@@ -204,7 +204,7 @@ delegate by way of `Dispatcher.Invoke` or `Dispatcher.InvokeAsync`". It does **n
 say whether an exception thrown inside a synchronous routed input handler — a pointer
 release, a key-down, a drop — travels the same path.
 
-That matters more than any other unknown here, because most of the 26 unguarded sites
+That matters more than any other unknown here, because most of the 39 unguarded sites
 are reached from input handlers rather than from a posted delegate. The first
 implementation task is therefore an empirical one: throw from a routed input handler
 and observe which hook fires. The design holds either way, but it claims different
@@ -316,58 +316,96 @@ exception on the calling context", implemented by `AwaitAndThrowIfFailed`. The
 exception surfaces from a continuation, so the button that invoked it cannot catch it,
 and the behavior matches `async void` exactly.
 
-`ChatViewModel.SubmitAsync` is the case that matters: it awaits the AI provider, whose
-surface includes HTTP failures, timeouts and parse errors from three different capture
-backends. It is the most likely crash in the app today. It guards internally with
-`TryMutateAsync`.
+`ChatViewModel.SubmitAsync` is the case that matters, though not for the reason first
+written here. `RoutedAiProvider.cs:56` already catches every backend HTTP failure,
+timeout and parse error and degrades it to a notice, so those do not escape. What does
+escape is the `projects.GetAll()` read at `RoutedAiProvider.cs:48` — outside that
+catch — and the SQLite writes inside `AiService` (`:70`, `:83`, `:96`, `:99`). Both
+`await` sites guard internally with `TryMutateAsync`.
 
 ### `BeBoosted.Desktop` — the constructor case
 
 One site throws from a **constructor**: `PrioritySortViewModel`'s constructor reaches
-`PrioritySortService.Complete`, and the shell constructs it in two places. A helper
-that wraps a method body cannot cover a throw from `new`, so this one is guarded at
-its construction sites in `ShellViewModel` rather than inside the view model. The
-design names it because it is the one member of the inventory the shared helper
-cannot serve.
+`PrioritySortService.Complete`, and the shell constructs it in two places
+(`ShellViewModel.cs:222` and `:257`). A helper that wraps a method body cannot cover a
+throw from `new`, so that path is guarded at its construction sites in `ShellViewModel`
+rather than inside the view model.
+
+**That is the constructor path only.** `_service.Complete` at
+`PrioritySortViewModel.cs:214` is also reached from `BuildPlanNow` (`:172`) and from
+`Answer` (`:188`), both ordinary command paths — so the member needs the in-view-model
+guard as well. The shared helper cannot serve the `new`; it serves the rest of the
+member normally.
 
 ## The inventory
 
-Verified against the code rather than estimated. Every call site in
-`src/BeBoosted.Desktop` that reaches a method capable of throwing:
+Independently re-verified at commit `5c2d0cc`, from the throwing side first. The full
+list — every site with its `file:line`, the call, sync/async, the surface in scope, and
+one line of evidence that it can throw — lives in
+[`docs/qa/failure-reporting-inventory-2026-09-17.md`](../../qa/failure-reporting-inventory-2026-09-17.md).
+**That document is the authority; these numbers follow it.**
 
 | Category | Count | What it needs |
 | --- | --- | --- |
-| Unguarded and genuinely throws | **26** | The new guard |
-| Partially guarded — catches `DomainException`, not `SqliteException` | **9** | The storage half only |
-| Correctly guarded | 18 | Nothing |
-| Reads, or pre-guarded so the throw is unreachable | ~52 | Nothing |
+| Unguarded and genuinely throws | **39** (27 + 12) | The new guard |
+| Partially guarded — catches `DomainException`, not `SqliteException` | **11** (across 10 `catch` clauses) | The storage half only |
+| Correctly guarded | 19 | Nothing |
+| Reads, or pre-guarded so the throw is unreachable | 60 | Nothing |
 
 A trap worth stating, because it inflates or deflates any count done by eye: **a
 `bool` return does not mean a method cannot throw.** `CompleteTask`, `ReopenTask`,
 `CompleteOccurrence`, `ReopenOccurrence`, `SetOccurrenceCompletion` and
 `ClearSessionOutcome` all return `bool` for *"nothing changed"* and still throw for
-*"the thing is gone"*.
+*"the thing is gone"*. Verified for all six.
 
-The 26 cluster into five behaviors, and **not one has an editor in scope** — which is
-the design's whole premise, confirmed rather than assumed:
+**27 of the 39 cluster into the five behaviors below, and not one has an editor in
+scope** — the design's whole premise, confirmed rather than assumed. Tasks 7-9 are
+sized against these 27:
 
-1. **Completion toggles** — the Today checkbox, the Week occurrence circle, the
-   project row circle, Inbox row completion. The largest group.
+1. **Completion toggles and row-level task actions** — the Today checkbox, the Week
+   occurrence circle, the project row circle, Inbox row completion, and the Inbox
+   row's Delete. The largest group, at 8.
 2. **Direct calendar manipulation** — the Inbox-to-timeline drop, block moves,
-   keyboard nudges.
-3. **Plan-draft mutations** — and these are inconsistent with their own siblings:
-   `ResizeBlock` is guarded while `MoveBlock` beside it is not.
-4. **Project and File CRUD outside `TryListMutation`** — including two calls on the
-   File surface that bypass the very guard that file defines.
-5. **Async AI and Priority Sort** — the command-propagation cases above.
+   keyboard nudges, unschedule. 3 sites.
+3. **Plan-draft mutations** — inconsistent with their own siblings, confirmed twice:
+   `ResizeBlock` is guarded while `MoveBlock` beside it is not, both for draft blocks
+   (`CalendarViewModel.cs:930` vs `:917`) and for real ones (`:1085` vs `:1075`).
+   3 sites.
+4. **Project, File and capture CRUD outside `TryListMutation`** — including two calls
+   on the File surface that bypass the very guard that file defines
+   (`FileDetailViewModel.cs:329` and `:358`), plus the Inbox's `Capture`. 7 sites.
+5. **Async AI and Priority Sort** — the command-propagation cases above. 6 sites.
+
+**The remaining 12 are settings persistence** — ten property writes in
+`SettingsViewModel`, `CalendarViewModel.cs:761` and `WindowStateService.cs:174`. Each
+goes through `SqliteSettingsStore.Set`/`.Remove`, so each can raise a `SqliteException`
+that nothing catches; none can raise a `DomainException`. They meet the bucket's rule
+but belong to none of the five behaviors, so **Tasks 7-9 do not cover them** and they
+need either a task of their own or an explicit decision to defer.
 
 Two are reachable by ordinary use rather than by a race. Clearing a draft's title and
-pressing "Add all" reaches `TaskItem.Create` with an empty title, which throws; the
-draft row's edit path does not validate. And the Priority Sort constructor throw
-happens on a normal start of a sort session.
+pressing "Add all" reaches `TaskItem.Create` with an empty title, which throws
+(`ChatViewModel.cs:49` trims and validates nothing); the draft row's edit path does not
+validate. And the Priority Sort constructor throw happens on a normal start of a sort
+session.
 
-The 9 partially-guarded sites already route a domain refusal somewhere sensible. They
-need `SqliteException` added to the same `catch`, not the new guard — a smaller,
+Two earlier claims in this spec did not survive verification and have been corrected
+above and in the QA document:
+
+- **`ChatViewModel.SubmitAsync` is not "the most likely crash in the app today".**
+  `RoutedAiProvider.cs:56` already catches every backend HTTP failure, timeout and
+  parse error and degrades it to a notice. The site stays unguarded on narrower
+  evidence — the `projects.GetAll()` read at `RoutedAiProvider.cs:48`, outside that
+  catch, and the SQLite writes in `AiService`.
+- **The Priority Sort constructor is not the whole of that site.**
+  `PrioritySortViewModel.cs:214` (`_service.Complete`) is reached from the constructor
+  *and* from two `[RelayCommand]` methods (`:172` and `:188`). Guarding the two
+  `ShellViewModel` construction sites covers the constructor path only; the command
+  paths still need the in-view-model guard.
+
+The 11 partially-guarded sites already route a domain refusal somewhere sensible. They
+need `SqliteException` added to the same `catch` — 10 `catch` clauses to edit, because
+`DailyListViewModel.cs:566` and `:570` share one — not the new guard. A smaller,
 separate change that the plan keeps separate.
 
 ## Risks
