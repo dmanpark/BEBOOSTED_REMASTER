@@ -45,10 +45,15 @@ been a crash rather than a notice is everything above.
 
 ## Non-goals
 
-- **No change to editor error reporting.** `editor.Error`, `ScheduleNotice`,
-  `GroupNotice`, `ImportNotice` and `OpenNotice` stay exactly as they are. They are
-  better placed than a shell bar: they sit beside the field that failed. The
-  seventeen `CalendarViewModel` catches are correct and are not touched.
+- **No change to where editor errors are reported.** `editor.Error`,
+  `ScheduleNotice`, `GroupNotice`, `ImportNotice` and `OpenNotice` stay exactly as
+  they are, and nothing that reports into them is moved to the shell bar. They are
+  better placed than a shell bar: they sit beside the field that failed.
+
+  This preserves the *surfaces*, not the `catch` clauses. Nine sites currently catch
+  `DomainException` and let `SqliteException` through, and those clauses do change —
+  they gain the storage half and keep reporting exactly where they already do. The
+  eighteen sites that already catch both are untouched.
 - **No change to what any service does.** No new service method, no changed
   signature, no domain change. This is Desktop-layer only.
 - **No retry, no undo, no crash reporting upload.** The log file is the record; the
@@ -176,8 +181,9 @@ abandoned task. By the time this hook fires the operation is long finished and
 garbage-collected, there is no user action to attribute it to, and there is nothing
 to refresh. A notice would be noise about something that already did not happen.
 
-**Three mandatory stop conditions.** On any of these the app logs, shows the fatal
-window, and exits:
+**Three mandatory stop conditions.** On any of these the app logs, *attempts* the
+fatal window, and exits — the same best-effort rule as above, so termination never
+depends on the window appearing:
 
 1. **Corrupted-state exceptions** — `OutOfMemoryException`, `AccessViolationException`,
    `SEHException`. Continuing after an out-of-memory condition means the next
