@@ -214,7 +214,7 @@ things:
   described — report, continue best-effort, stop on the three conditions.
 - **If they do not**, they reach `AppDomain.CurrentDomain.UnhandledException`, which
   cannot be marked handled. The backstop degrades for exactly the cases that matter
-  most: it logs and shows the fatal window rather than continuing. That is still a
+  most: it logs and attempts the fatal window rather than continuing. That is still a
   large improvement on today, where the process dies with no dialog and no log line —
   but it makes the **guard**, not the backstop, the mechanism that keeps the app
   alive, and the spec should not pretend otherwise.
