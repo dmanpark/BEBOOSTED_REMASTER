@@ -1309,9 +1309,9 @@ git commit -m "fix: guard calendar, plan-draft and project mutations"
 
 **The async hazard is the command, not `async void`.** No `async void` handler in this app calls an Application method. `[RelayCommand]` on an `async Task` method generates an `AsyncRelayCommand` with default options, which awaits the task and rethrows on the captured synchronization context — so the exception surfaces from a continuation and the button that invoked it cannot catch it. That is `async void` behaviour by another name.
 
-`ChatViewModel.SubmitAsync` is the one that matters: it awaits the AI provider, whose surface includes HTTP failures, timeouts, and parse errors from three capture backends. It is the most likely crash in the app today.
+On `ChatViewModel`, scope this to what actually throws. Task 1 disproved the spec's claim that `SubmitAsync` is the likeliest crash: `RoutedAiProvider` already degrades every backend HTTP, timeout and parse failure, so those never reach the command. What remains real is `AcceptDrafts`, which reaches `TaskItem.Create` with an empty title — user-reachable by clearing a draft's title and pressing "Add all".
 
-**The constructor case cannot use the helper.** `PrioritySortViewModel`'s constructor reaches a service that throws, and the shell constructs it in two places. A helper that wraps a method body cannot wrap a throw from `new`, so guard it at the two construction sites in `ShellViewModel` instead — `TryMutate(() => { _sort = new PrioritySortViewModel(...); })` around the construction, with the shell's own refresh as the refresh.
+**Priority Sort has three paths, not one.** Task 1's inventory disproved the spec's claim that this is only a constructor case: `PrioritySortService.Complete` is also reached from `BuildPlanNow` and from `Answer`. Guarding only the construction sites would leave both of those bare while looking finished. So `PrioritySortViewModel` becomes a `GuardedViewModelBase` for the `BuildPlanNow` and `Answer` paths, **and** the constructor stays guarded at its two construction sites in `ShellViewModel` — a helper that wraps a method body cannot wrap a throw from `new` — `TryMutate(() => { _sort = new PrioritySortViewModel(...); })` around the construction, with the shell's own refresh as the refresh.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1396,7 +1396,104 @@ git commit -m "fix: catch storage failures where domain refusals are already cau
 
 ---
 
-### Task 11: Gates, and a look at the result
+### Task 11: Stop a preference write from killing the app
+
+**Files:**
+- Modify: the twelve settings-persistence sites in Task 1's inventory — `ViewModels/SettingsViewModel.cs`, `ViewModels/CalendarViewModel.cs` (the `SetLastCalendarView` call), `Platform/WindowStateService.cs`
+- Test: `tests/BeBoosted.Desktop.Tests/ViewModels/PreferenceWriteTests.cs` (create)
+
+**Interfaces:**
+- Consumes: nothing. This task deliberately does **not** use `GuardedViewModelBase`.
+- Produces: nothing.
+
+**Why these are separate, and why they are quieter.** Task 1's verified inventory found twelve writes that persist a preference — the last calendar view, window position, a settings toggle. They can throw `SqliteException` and nothing catches them, so they meet the same bar as the rest of bucket A. But they fit none of the five behaviour clusters, and one of them lives in `WindowStateService`, which is not a view model and cannot inherit the guard.
+
+They also want different handling. A preference write is not an action the user asked for and not one they can do anything about. A bar reading "that didn't save" about the window position is noise about something nobody requested. So these get a **log-only** guard: the app must not die, and that is all.
+
+- [ ] **Step 1: Write the failing test**
+
+```csharp
+using BeBoosted.Desktop.ViewModels;
+using Microsoft.Data.Sqlite;
+
+namespace BeBoosted.Desktop.Tests.ViewModels;
+
+/// <summary>
+/// A preference write is incidental — the user did not ask for it and cannot act on
+/// its failure. It must not crash the app, and it must not interrupt with a notice
+/// about something nobody requested.
+/// </summary>
+public sealed class PreferenceWriteTests
+{
+    [Fact]
+    public void AFailedPreferenceWrite_DoesNotThrowAndDoesNotNotify()
+    {
+        var settings = new ThrowingSettingsStore();
+        var shell = TestShell.Create(settings: settings);
+
+        var exception = Record.Exception(() => shell.Calendar.ViewKind = CalendarViewKind.Week);
+
+        Assert.Null(exception);
+        Assert.False(shell.Failures.HasMessage, "a preference the user never asked to save is not worth a bar");
+    }
+
+    private sealed class ThrowingSettingsStore : ISettingsStore
+    {
+        public void SetLastCalendarView(CalendarViewKind kind)
+            => throw new SqliteException("database is locked", 5);
+
+        // Remaining members delegate to an in-memory store or throw NotSupportedException
+        // if this test does not reach them.
+    }
+}
+```
+
+Match `ISettingsStore`'s real member list — read the interface rather than trusting this sketch, and if `TestShell.Create` has no `settings` parameter, add one the way it takes `tasks` and `blocks`.
+
+- [ ] **Step 2: Run to verify it fails**
+
+Run: `dotnet test tests/BeBoosted.Desktop.Tests --filter "FullyQualifiedName~PreferenceWriteTests"`
+Expected: FAIL — the `SqliteException` escapes and `Record.Exception` returns it.
+
+- [ ] **Step 3: Guard the twelve sites**
+
+At each, wrap the write and log without reporting:
+
+```csharp
+// before
+_settings.SetLastCalendarView(value);
+
+// after
+try
+{
+    _settings.SetLastCalendarView(value);
+}
+catch (SqliteException error)
+{
+    // A preference the user did not ask to save. Losing it is a nuisance; crashing
+    // over it is not acceptable, and a notice about it would be noise.
+    Log.Error(error, "Could not persist a preference");
+}
+```
+
+Use the site list in `docs/qa/failure-reporting-inventory-2026-09-17.md`. Catch `SqliteException` specifically — a `DomainException` from a preference write would be a real bug and should not be swallowed.
+
+- [ ] **Step 4: Run to verify it passes, then the full Desktop suite**
+
+- [ ] **Step 5: Confirm the test discriminates**
+
+Remove one `catch` → the test fails with the escaped exception. Change the `catch` to also call `notices.Report(...)` → the `HasMessage` assertion fails. Revert both.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add src/BeBoosted.Desktop tests/BeBoosted.Desktop.Tests/ViewModels/PreferenceWriteTests.cs
+git commit -m "fix: a failed preference write no longer kills the app"
+```
+
+---
+
+### Task 12: Gates, and a look at the result
 
 **Files:**
 - No source changes unless the look-through finds something.
