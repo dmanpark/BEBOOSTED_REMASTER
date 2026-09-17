@@ -58,19 +58,36 @@ been a crash rather than a notice is everything above.
 
 ## Behavior
 
+### Where the failure bar goes
+
+There is no shared header to put it under. The review notice lives **inside**
+`CalendarView`, near the top of that one section; the shell's main column is a
+two-row grid whose first row is a `ContentControl` swapping the whole section view,
+with the Inbox scrim and drawer overlaying that same row.
+
+So the failure bar becomes a **new `Auto` row in the shell's main column, above the
+section `ContentControl`**. One bar, outside every section, serving Calendar,
+Projects and Settings identically — rather than three copies inside three views.
+
+This is what keeps it off the review notice. A sibling row above the section cannot
+cover anything inside it: when a failure arrives the section content shifts down as a
+unit, header and review bar together, and shifts back when it clears. An overlay at
+the top of row 0 — the pattern the scrim and drawer use — would have covered exactly
+the calendar header and review notice we need to leave alone.
+
+On Calendar it therefore appears immediately above the calendar's own header and the
+review notice below that, which is visually the region originally wanted. On Projects
+it sits above the breadcrumb, on Settings above the page title.
+
 ### Two notices, independent
 
-The shell renders two bars under the header. They are separate, and neither can
-dismiss the other.
+The **review notice** — "*N* previous blocks need an outcome" — is persistent chrome
+belonging to the calendar. It is derived from data, it stays until the data changes,
+and nothing in this design reads, writes, hides or re-derives its state.
 
-The **review notice** — "*N* previous blocks need an outcome" — is persistent chrome.
-It is derived from data, it stays until the data changes, and nothing in this design
-reads or writes its state.
-
-The **failure notice** is transient. It appears below the review notice, so the
-persistent bar keeps its position and does not jump when an error arrives. It holds
-one message, fades after its display window, and clears on the next navigation. When
-it goes, the review notice is exactly where it was.
+The **failure notice** is transient and belongs to the shell. It holds one message,
+fades after its display window, and clears on the next navigation. When it goes, the
+review notice is untouched and exactly where it was.
 
 ### One message at a time
 
@@ -92,21 +109,43 @@ is, and the raw detail goes to the log alone.
 
 ### The guard
 
-A guarded mutation does four things when it fails: logs the exception with its stack,
-reports a message, refreshes, and returns `false`.
+A guarded mutation logs the exception with its stack, reports a message, refreshes,
+and returns a result describing **the mutation** — never the refresh.
 
 **It refreshes after a recoverable failure, not only after success.** This is the
 motivating case, not an edge: a tick fails *because* the row is stale, so the moment
 the write is rejected is exactly when the list needs rebuilding. A guard that only
 refreshed on success would leave the user staring at the row that just failed.
 
-Two constraints on that refresh:
+Constraints on that refresh:
 
 - **The refresh is itself guarded.** A refresh that throws would escape the guard
   meant to contain it, which defeats the purpose.
 - **A refresh is not retried after a SQLite error.** If the store is what failed, a
   second read of the same store is how one error becomes a loop. The failure is
   reported and the stale view is left in place, described as stale.
+
+### Three outcomes, not two
+
+A mutation failure and a refresh failure are different events and must not share a
+message. Saying "that didn't save" when the write committed is both false and
+dangerous — it invites the user to do it again, and a duplicate write is worse than
+a stale row.
+
+| Mutation | Refresh | Returns | What the user is told |
+| --- | --- | --- | --- |
+| Succeeded | Succeeded | `true` | Nothing. |
+| Succeeded | **Threw** | `true` | The change **was saved**, but the view could not be updated — reopen or navigate away and back. The refresh exception goes to the log. |
+| **Threw** | Succeeded | `false` | The mutation's own message. The view is now current. |
+| **Threw** | **Threw** | `false` | **The original mutation error**, not the refresh's. Both go to the log. |
+
+The last row is the one that needs stating. When a refresh fails while recovering
+from a mutation failure, the mutation error is the one that explains what the user
+just tried to do; the refresh error is a second-order symptom. Reporting the refresh
+instead would replace a message about the user's action with one about our internals.
+
+The return value follows the mutation throughout, because callers use it to decide
+whether the action happened — and a refresh that failed does not un-happen a write.
 
 ### When the backstop continues, and when it stops
 
@@ -116,7 +155,15 @@ Three hooks, with different powers:
 | --- | --- | --- |
 | `Dispatcher.UnhandledException` | Available — `Handled = true` | Log, report, continue on a **best-effort** basis, subject to the stop conditions below. |
 | `TaskScheduler.UnobservedTaskException` | `SetObserved()` | **Log and mark observed.** No user-facing notice. |
-| `AppDomain.CurrentDomain.UnhandledException` | None | Log, show the fatal window, exit. |
+| `AppDomain.CurrentDomain.UnhandledException` | None | Log, attempt the fatal window, exit. |
+
+**The fatal window is best effort; logging and termination are the reliable path.**
+This handler can run during startup — before `Log.Logger` is assigned, when a log call
+is silently dropped into Serilog's no-op default — and it can run on a thread that
+cannot show an Avalonia window at all. So the order is: attempt to log, attempt the
+window only when the UI can actually support it (Avalonia's lifetime is running and
+we are on, or can get to, the UI thread), and terminate regardless of whether either
+succeeded. Neither attempt may block or prevent the exit.
 
 Continuing from the dispatcher hook is **best effort, not safe**. `Handled = true`
 keeps the process alive; it does not make the interrupted operation's state coherent,
@@ -196,11 +243,21 @@ reports, and stays out of the way.
 One method: `Report(string message)`. Defined in Desktop, because a notice is a
 presentation concern.
 
-### `BeBoosted.Desktop` — the shell's sink
+### `BeBoosted.Desktop` — `FailureNotice`, a standalone sink
 
-The shell implements `INoticeSink`, holding the current message and the time it
+`FailureNotice` implements `INoticeSink` and owns the current message and the time it
 arrived. Replacement, identical-repeat handling and expiry live here, so the rules are
 in one place and testable without a window.
+
+**It is its own object, not the shell.** `ShellViewModel`'s constructor already
+receives `CalendarViewModel`, `InboxViewModel`, `ProjectsViewModel`,
+`SettingsViewModel` and `ChatViewModel` — so making the shell the sink would be a
+dependency cycle: the guarded view models would need the shell to construct, and the
+shell needs them.
+
+`FailureNotice` is registered in DI and injected into both the guarded view models,
+which report into it, and the shell, which exposes it for binding. It depends on
+nothing, so it can be constructed first and handed to everyone.
 
 ### `BeBoosted.Desktop` — `GuardedViewModelBase`
 
@@ -326,10 +383,16 @@ separate change that the plan keeps separate.
   without re-announcing; the message expires.
 - The two bars: a failure notice does not dismiss or alter the review notice, and the
   review notice is unchanged after the failure notice clears.
-- The guard: a throwing mutation reports and returns `false` without the exception
-  escaping; a succeeding one runs `refresh`; **a failing one also runs `refresh`**; a
-  throwing `refresh` does not escape; a SQLite failure does not refresh; the async
-  overload matches the sync one on every point above.
+- The guard, one test per row of the outcomes table: a throwing mutation reports and
+  returns `false` without the exception escaping; a succeeding one runs `refresh`;
+  **a failing one also runs `refresh`**; a throwing `refresh` after a **successful**
+  mutation returns `true` and says the change was saved, never "did not save"; a
+  throwing `refresh` after a **failed** mutation reports the original mutation error
+  and not the refresh's; a throwing `refresh` does not escape; a SQLite failure does
+  not refresh; the async overload matches the sync one on every point above.
+- The bar's placement: it occupies its own row above the section host, and the review
+  notice is still visible and unmoved-relative-to-its-own-section while a failure
+  notice is showing.
 - Message policy: a `DomainException`'s sentence reaches the user; a
   `SqliteException`'s does not, and no SQL appears in the notice.
 - The backstop, by invoking the handlers directly with crafted exceptions rather than
