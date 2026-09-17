@@ -1,0 +1,353 @@
+# Failure reporting: a place to say "that didn't work"
+
+Date: 2026-09-17
+
+Status: Approved design, ready for implementation planning
+
+## Problem
+
+BeBoosted has no way to tell the user an action failed, unless an editor happens to
+be open.
+
+The Application layer throws. `CalendarService.Require` and `RequireTask` throw
+`DomainException` when an id no longer resolves; the domain throws on invalid
+transitions; SQLite throws. `CalendarViewModel` catches this seventeen times, and
+every one of those catches routes to `editor.Error` — which works, because those
+operations run inside an open editor that has somewhere to put a sentence.
+
+The actions with no editor open have nowhere. Ticking a task on Today, dragging from
+the Inbox onto the timeline, completing a row — these reach a throwing service with
+no surface to report into, which is plausibly why they were never guarded. There are
+four notice properties in the entire application, three of them in one file.
+`CalendarViewModel`, `DailyListViewModel`, `ProjectDetailViewModel`, `InboxViewModel`
+and `ChatViewModel` have none.
+
+Behind that, nothing catches what escapes. `Program.cs` is a bare
+`StartWithClassicDesktopLifetime`; there is no `Dispatcher.UnhandledException`
+handler, no `TaskScheduler.UnobservedTaskException` handler, and no
+`AppDomain.CurrentDomain.UnhandledException` handler anywhere in the solution. An
+exception from any unguarded call site kills the process with no dialog and no line
+in the log — the one failure mode that leaves a user with nothing to report and a
+developer with nothing to read.
+
+This was not hypothetical. A recent change wired a completion control to a service
+call the domain rejects; the crash was caught in review, and the reason it would have
+been a crash rather than a notice is everything above.
+
+## Goals
+
+- An action that fails outside an editor **says so**, in words the user can act on.
+- An exception that escapes everything is **logged and reported**, not silent.
+- The app **keeps running** where continuing is defensible, and **stops** where it is
+  not — with the boundary written down rather than assumed.
+- Guarding a mutation is **easy enough that new code does it by default**, and
+  omitting the plumbing is a compile error rather than a silent no-op.
+
+## Non-goals
+
+- **No change to editor error reporting.** `editor.Error`, `ScheduleNotice`,
+  `GroupNotice`, `ImportNotice` and `OpenNotice` stay exactly as they are. They are
+  better placed than a shell bar: they sit beside the field that failed. The
+  seventeen `CalendarViewModel` catches are correct and are not touched.
+- **No change to what any service does.** No new service method, no changed
+  signature, no domain change. This is Desktop-layer only.
+- **No retry, no undo, no crash reporting upload.** The log file is the record; the
+  user is told where it is.
+- **No focus-trapped modal.** The app has none today and this design does not add
+  one.
+
+## Behavior
+
+### Two notices, independent
+
+The shell renders two bars under the header. They are separate, and neither can
+dismiss the other.
+
+The **review notice** — "*N* previous blocks need an outcome" — is persistent chrome.
+It is derived from data, it stays until the data changes, and nothing in this design
+reads or writes its state.
+
+The **failure notice** is transient. It appears below the review notice, so the
+persistent bar keeps its position and does not jump when an error arrives. It holds
+one message, fades after its display window, and clears on the next navigation. When
+it goes, the review notice is exactly where it was.
+
+### One message at a time
+
+The sink holds a single message. A new report replaces the current one, so stacking
+is impossible by construction and the most recent failure is the one on screen.
+
+A repeat of an identical message inside the display window resets the dismiss timer
+but does not re-raise the accessibility announcement. An ongoing problem should not
+fade out on schedule; it also should not shout twice.
+
+### What the user reads
+
+A `DomainException`'s message is already a sentence written for a person — "That
+session was already removed" — and passes through unchanged.
+
+Everything else gets a written message. A `SqliteException` in particular never
+reaches the user verbatim: the user is told the action did not save and where the log
+is, and the raw detail goes to the log alone.
+
+### The guard
+
+A guarded mutation does four things when it fails: logs the exception with its stack,
+reports a message, refreshes, and returns `false`.
+
+**It refreshes after a recoverable failure, not only after success.** This is the
+motivating case, not an edge: a tick fails *because* the row is stale, so the moment
+the write is rejected is exactly when the list needs rebuilding. A guard that only
+refreshed on success would leave the user staring at the row that just failed.
+
+Two constraints on that refresh:
+
+- **The refresh is itself guarded.** A refresh that throws would escape the guard
+  meant to contain it, which defeats the purpose.
+- **A refresh is not retried after a SQLite error.** If the store is what failed, a
+  second read of the same store is how one error becomes a loop. The failure is
+  reported and the stale view is left in place, described as stale.
+
+### When the backstop continues, and when it stops
+
+Three hooks, with different powers:
+
+| Hook | Continuation | Behavior |
+| --- | --- | --- |
+| `Dispatcher.UnhandledException` | Available — `Handled = true` | Log, report, continue on a **best-effort** basis, subject to the stop conditions below. |
+| `TaskScheduler.UnobservedTaskException` | `SetObserved()` | **Log and mark observed.** No user-facing notice. |
+| `AppDomain.CurrentDomain.UnhandledException` | None | Log, show the fatal window, exit. |
+
+Continuing from the dispatcher hook is **best effort, not safe**. `Handled = true`
+keeps the process alive; it does not make the interrupted operation's state coherent,
+and Avalonia is explicit that the failed operation may have left inconsistent state.
+The stop conditions below are mandatory, not the only circumstances under which
+continuing carries risk.
+
+`SetObserved()` prevents escalation and nothing more — it does not resume the
+abandoned task. By the time this hook fires the operation is long finished and
+garbage-collected, there is no user action to attribute it to, and there is nothing
+to refresh. A notice would be noise about something that already did not happen.
+
+**Three mandatory stop conditions.** On any of these the app logs, shows the fatal
+window, and exits:
+
+1. **Corrupted-state exceptions** — `OutOfMemoryException`, `AccessViolationException`,
+   `SEHException`. Continuing after an out-of-memory condition means the next
+   allocation fails too. `StackOverflowException` cannot be caught and is not part of
+   this design.
+2. **SQLite corruption** — `SQLITE_CORRUPT` and `SQLITE_NOTADB`. Every subsequent
+   write is suspect, and compounding damage to a term's work is worse than stopping.
+3. **Repetition** — the same exception type reaching the backstop more than three
+   times within thirty seconds. At that point "continue" has become a loop: a broken
+   render or a re-entrant refresh spinning. Without this rule the other two are not
+   enough, because the dangerous case is not one bad exception but the same one
+   forever.
+
+### What the dispatcher hook actually covers, proven first
+
+Avalonia documents `Dispatcher.UnhandledException` as covering "execution of a
+delegate by way of `Dispatcher.Invoke` or `Dispatcher.InvokeAsync`". It does **not**
+say whether an exception thrown inside a synchronous routed input handler — a pointer
+release, a key-down, a drop — travels the same path.
+
+That matters more than any other unknown here, because most of the 26 unguarded sites
+are reached from input handlers rather than from a posted delegate. The first
+implementation task is therefore an empirical one: throw from a routed input handler
+and observe which hook fires. The design holds either way, but it claims different
+things:
+
+- **If input-handler exceptions reach the dispatcher hook**, the backstop works as
+  described — report, continue best-effort, stop on the three conditions.
+- **If they do not**, they reach `AppDomain.CurrentDomain.UnhandledException`, which
+  cannot be marked handled. The backstop degrades for exactly the cases that matter
+  most: it logs and shows the fatal window rather than continuing. That is still a
+  large improvement on today, where the process dies with no dialog and no log line —
+  but it makes the **guard**, not the backstop, the mechanism that keeps the app
+  alive, and the spec should not pretend otherwise.
+
+Either way the guard is what delivers the goal, and the backstop is the net. Proving
+which branch we are in changes the net's shape, not the plan.
+
+There is also an earlier hook, `Dispatcher.UnhandledExceptionFilter`, which fires
+first-chance before the stack unwinds and whose `RequestCatch` can suppress
+`UnhandledException` entirely. This design does not use it; it exists as a debugging
+escape hatch and adding it would only widen the surface.
+
+**Disk-full and I/O errors may allow continuation.** `SQLITE_FULL` and `SQLITE_IOERR`
+are reported and the app keeps running, because the user can sometimes act on the
+message. This design does not assert that the file on disk is intact: `SQLITE_IOERR`
+means an operating-system I/O operation failed, and what that implies depends on which
+operation failed.
+
+### The asymmetry between guard and backstop
+
+**The guard refreshes. The backstop does not.**
+
+The guard knows which action it attempted, so rebuilding that view's state is
+meaningful. The backstop has no idea what is consistent — a refresh there could throw
+again and trip the repetition breaker for a fault that is not the real one. It logs,
+reports, and stays out of the way.
+
+## Components
+
+### `BeBoosted.Desktop` — `INoticeSink`
+
+One method: `Report(string message)`. Defined in Desktop, because a notice is a
+presentation concern.
+
+### `BeBoosted.Desktop` — the shell's sink
+
+The shell implements `INoticeSink`, holding the current message and the time it
+arrived. Replacement, identical-repeat handling and expiry live here, so the rules are
+in one place and testable without a window.
+
+### `BeBoosted.Desktop` — `GuardedViewModelBase`
+
+A subclass of `ViewModelBase` whose **only constructor takes an `INoticeSink`**,
+exposing:
+
+```csharp
+protected bool TryMutate(Action mutation, Action? refresh = null)
+protected Task<bool> TryMutateAsync(Func<Task> mutation, Action? refresh = null)
+```
+
+The required constructor parameter is the point. A default sink would let a guard
+report into nothing, which is the silent no-op this codebase has repeatedly had to
+remove; making it a compile error means the plumbing cannot be forgotten. View models
+that do not guard keep the plain `ViewModelBase` and need no change.
+
+Both overloads behave identically: log, report, refresh, return `false` on failure;
+run `refresh` on success.
+
+### `BeBoosted.Desktop` — `Program` and `App`
+
+The three handlers are registered in `Program.Main` before
+`StartWithClassicDesktopLifetime`, so a failure during startup is covered too.
+
+Logging is available from the moment `Log.Logger` is assigned in `App`. A handler
+firing before that point writes through Serilog's silent default, so the fatal window
+carries the exception text itself rather than relying on a log file that may not
+exist yet.
+
+### `BeBoosted.Desktop` — the fatal window
+
+`StartupErrorWindow` is reused as a **type** — two strings, no DI, no view model, no
+coupling to the data root — but not as a mechanism. Today it is assigned to
+`desktop.MainWindow` before the lifetime starts and is never shown; its Close button
+calls `Close()`, which ends the app only because it *is* the main window. A runtime
+fatal must show it explicitly and then shut the application down, rather than
+dismissing back to a shell whose state is unknown.
+
+### `BeBoosted.Desktop` — async commands, not `async void`
+
+**No `async void` handler in this app calls an Application method.** The two that
+exist are view plumbing: the drag handler awaits `DoDragDropAsync`, and the
+file-picker handlers await `OpenFilePickerAsync` while their actual import call is
+already guarded per file.
+
+The async hazard is the **command**. `[RelayCommand]` on an `async Task` method
+generates an `AsyncRelayCommand` with default options, which awaits the returned task
+and rethrows on the captured synchronization context — documented as "propagate the
+exception on the calling context", implemented by `AwaitAndThrowIfFailed`. The
+exception surfaces from a continuation, so the button that invoked it cannot catch it,
+and the behavior matches `async void` exactly.
+
+`ChatViewModel.SubmitAsync` is the case that matters: it awaits the AI provider, whose
+surface includes HTTP failures, timeouts and parse errors from three different capture
+backends. It is the most likely crash in the app today. It guards internally with
+`TryMutateAsync`.
+
+### `BeBoosted.Desktop` — the constructor case
+
+One site throws from a **constructor**: `PrioritySortViewModel`'s constructor reaches
+`PrioritySortService.Complete`, and the shell constructs it in two places. A helper
+that wraps a method body cannot cover a throw from `new`, so this one is guarded at
+its construction sites in `ShellViewModel` rather than inside the view model. The
+design names it because it is the one member of the inventory the shared helper
+cannot serve.
+
+## The inventory
+
+Verified against the code rather than estimated. Every call site in
+`src/BeBoosted.Desktop` that reaches a method capable of throwing:
+
+| Category | Count | What it needs |
+| --- | --- | --- |
+| Unguarded and genuinely throws | **26** | The new guard |
+| Partially guarded — catches `DomainException`, not `SqliteException` | **9** | The storage half only |
+| Correctly guarded | 18 | Nothing |
+| Reads, or pre-guarded so the throw is unreachable | ~52 | Nothing |
+
+A trap worth stating, because it inflates or deflates any count done by eye: **a
+`bool` return does not mean a method cannot throw.** `CompleteTask`, `ReopenTask`,
+`CompleteOccurrence`, `ReopenOccurrence`, `SetOccurrenceCompletion` and
+`ClearSessionOutcome` all return `bool` for *"nothing changed"* and still throw for
+*"the thing is gone"*.
+
+The 26 cluster into five behaviors, and **not one has an editor in scope** — which is
+the design's whole premise, confirmed rather than assumed:
+
+1. **Completion toggles** — the Today checkbox, the Week occurrence circle, the
+   project row circle, Inbox row completion. The largest group.
+2. **Direct calendar manipulation** — the Inbox-to-timeline drop, block moves,
+   keyboard nudges.
+3. **Plan-draft mutations** — and these are inconsistent with their own siblings:
+   `ResizeBlock` is guarded while `MoveBlock` beside it is not.
+4. **Project and File CRUD outside `TryListMutation`** — including two calls on the
+   File surface that bypass the very guard that file defines.
+5. **Async AI and Priority Sort** — the command-propagation cases above.
+
+Two are reachable by ordinary use rather than by a race. Clearing a draft's title and
+pressing "Add all" reaches `TaskItem.Create` with an empty title, which throws; the
+draft row's edit path does not validate. And the Priority Sort constructor throw
+happens on a normal start of a sort session.
+
+The 9 partially-guarded sites already route a domain refusal somewhere sensible. They
+need `SqliteException` added to the same `catch`, not the new guard — a smaller,
+separate change that the plan keeps separate.
+
+## Risks
+
+- **A guard that reports into nowhere.** Addressed by construction — the sink is a
+  required constructor parameter — with a wiring test as a second check.
+- **The repetition breaker firing on unrelated failures.** Three of the same type
+  within thirty seconds is deliberately loose; a user hitting three genuinely
+  different faults that fast has a broken app anyway.
+- **The transient bar being missed.** Accepted. It is the surface chosen over a
+  persistent banner and a modal, on the grounds that most of these messages describe
+  something that is already over.
+- **Refreshing into a second failure.** The refresh is guarded and is not retried
+  after a store error, so the worst case is a stale view described as stale.
+
+## Testing
+
+- The sink: latest wins; stacking is impossible; an identical repeat resets the timer
+  without re-announcing; the message expires.
+- The two bars: a failure notice does not dismiss or alter the review notice, and the
+  review notice is unchanged after the failure notice clears.
+- The guard: a throwing mutation reports and returns `false` without the exception
+  escaping; a succeeding one runs `refresh`; **a failing one also runs `refresh`**; a
+  throwing `refresh` does not escape; a SQLite failure does not refresh; the async
+  overload matches the sync one on every point above.
+- Message policy: a `DomainException`'s sentence reaches the user; a
+  `SqliteException`'s does not, and no SQL appears in the notice.
+- The backstop, by invoking the handlers directly with crafted exceptions rather than
+  throwing on a live dispatcher: each stop condition goes fatal; an ordinary exception
+  continues; four of one type inside the window trips the breaker; the unobserved-task
+  hook logs without reporting.
+- Every one of these has its subject broken and is watched failing before it is
+  trusted. This codebase has found seven tests that passed without witnessing
+  anything; a test for an error path that cannot fail is worth less than none.
+
+## Known limitations
+
+- The failure notice is transient, so a user who looks away misses it. The log keeps
+  the record.
+- Continuing from the dispatcher hook is best effort. A user who continues after an
+  unhandled exception may be working against a view model in an odd state; the message
+  says the last action may not have been saved.
+- The repetition breaker is per exception **type**, not per site. Two different bugs
+  throwing the same type in quick succession will trip it and stop the app. Judged
+  acceptable: stopping is the safe direction.
+- `StackOverflowException` and a hard process kill remain uncoverable.
