@@ -14,19 +14,23 @@ public partial class MainWindow : Window
     private IInputElement? _drawerReturnFocus;
     private readonly DispatcherTimer _failureBarTimer;
 
+    /// <summary>Whether the failure bar's fade timer is currently running.</summary>
+    internal bool IsFailureBarTimerRunning => _failureBarTimer.IsEnabled;
+
     public MainWindow()
     {
         InitializeComponent();
 
-        // The failure bar fades on its own after DisplaySeconds, the same way the
-        // calendar's undo toast expires (CalendarView.axaml.cs): a one-shot timer that
-        // restarts whenever a new message arrives while it is running.
-        _failureBarTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(FailureNotice.DisplaySeconds) };
-        _failureBarTimer.Tick += (_, _) =>
-        {
-            _failureBarTimer.Stop();
-            (DataContext as ShellViewModel)?.Failures.Clear();
-        };
+        // The failure bar fades on its own after DisplaySeconds. A one-shot timer keyed
+        // to the first report is the wrong shape: an identical repeated Report() moves
+        // FailureNotice's internal _shownAt forward without raising PropertyChanged, so
+        // a one-shot timer due at the original deadline would fire, find the notice not
+        // yet expired, and never be asked again — pinning the message on screen
+        // forever. Instead this runs for as long as a message is showing and lets
+        // Tick(DateTimeOffset) decide for itself each time; a moved _shownAt then just
+        // works, with no restart signal needed.
+        _failureBarTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _failureBarTimer.Tick += (_, _) => (DataContext as ShellViewModel)?.Failures.Tick(DateTimeOffset.Now);
 
         // The drawer moves focus into its capture box on open, so close has to give it
         // back (BB-QA-006) — to the exact invoker when it survived, else to the rail
@@ -74,16 +78,23 @@ public partial class MainWindow : Window
                 }
             };
 
-            // A new failure message (re)starts the fade timer; an identical repeat
-            // raises no PropertyChanged (FailureNotice.Report), so it does not restart
-            // the clock — the same behavior the undo toast's own PropertyChanged hook
-            // has for a repeated approval.
+            // The fade timer runs for exactly as long as a message is showing: started
+            // when one appears, stopped the moment it is gone (expiry, Clear(), or
+            // navigation) — never self-stopped from inside the timer's own Tick.
             shell.Failures.PropertyChanged += (_, args) =>
             {
-                if (args.PropertyName == nameof(FailureNotice.Message) && shell.Failures.HasMessage)
+                if (args.PropertyName != nameof(FailureNotice.Message))
+                {
+                    return;
+                }
+
+                if (shell.Failures.HasMessage)
+                {
+                    _failureBarTimer.Start();
+                }
+                else
                 {
                     _failureBarTimer.Stop();
-                    _failureBarTimer.Start();
                 }
             };
 

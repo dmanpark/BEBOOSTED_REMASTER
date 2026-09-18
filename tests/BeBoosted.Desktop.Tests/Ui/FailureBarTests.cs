@@ -148,25 +148,116 @@ public sealed class FailureBarTests
     }
 
     /// <summary>
-    /// A transient bar that never clears is not transient. <see cref="FailureNotice"/>
-    /// exposes <c>DisplaySeconds</c> so its window can be honoured by whatever drives
-    /// it; this proves the shell actually drives it, with a real timer rather than a
-    /// faked clock, the same way the calendar's own undo toast does.
+    /// A transient bar that never clears is not transient — but a one-shot timer keyed
+    /// to the first report is the wrong shape, because an identical repeated
+    /// <c>Report()</c> moves <see cref="FailureNotice"/>'s internal deadline forward
+    /// without raising <c>PropertyChanged</c>. A one-shot timer would fire once, find
+    /// the notice not yet expired, and never be asked again — leaving the message on
+    /// screen forever. The fix is a timer that runs for as long as a message is
+    /// showing (started when one appears, stopped only when it is gone) rather than
+    /// one bound to a single report's deadline; this asserts exactly that lifecycle,
+    /// with no real waiting required.
     /// </summary>
     [AvaloniaFact]
-    public async Task AFailure_FadesAfterItsDisplayWindow()
+    public void TheFadeTimer_RunsOnlyWhileAMessageIsShowing()
+    {
+        var (window, shell) = Show();
+
+        Assert.False(window.IsFailureBarTimerRunning);
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+        Assert.True(window.IsFailureBarTimerRunning);
+
+        shell.Failures.Clear();
+        window.CaptureRenderedFrame();
+        Assert.False(window.IsFailureBarTimerRunning);
+    }
+
+    /// <summary>
+    /// The wiring side of expiry: something must actually call
+    /// <see cref="FailureNotice.Tick"/> while a message is showing and the bar must
+    /// disappear once it does. <c>Tick</c>'s own clearing logic (given enough elapsed
+    /// time it clears the message, otherwise it does not) is Task 3's concern, so this
+    /// drives it directly with an advanced timestamp instead of waiting out
+    /// <c>DisplaySeconds</c> for real.
+    /// </summary>
+    [AvaloniaFact]
+    public void TickingPastTheDisplayWindow_HidesTheBar()
     {
         var (window, shell) = Show();
 
         shell.Failures.Report("Something went wrong.");
         window.CaptureRenderedFrame();
-        Assert.True(shell.Failures.HasMessage);
+        Assert.NotNull(Bar(window));
+        Assert.True(Bar(window)!.IsEffectivelyVisible);
 
-        await Task.Delay(
-            TimeSpan.FromSeconds(FailureNotice.DisplaySeconds + 1), TestContext.Current.CancellationToken);
-        Dispatcher.UIThread.RunJobs();
+        shell.Failures.Tick(DateTimeOffset.Now.AddSeconds(FailureNotice.DisplaySeconds + 1));
         window.CaptureRenderedFrame();
 
+        Assert.False(shell.Failures.HasMessage);
+        Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
+    }
+
+    /// <summary>
+    /// The timer shape fixed by <see cref="TheFadeTimer_RunsOnlyWhileAMessageIsShowing"/>
+    /// only matters end to end if a real identical repeat actually pushes the display
+    /// window out from the repeat rather than leaving it anchored to the first report.
+    /// A one-shot timer restarted only when <c>Message</c>'s value actually changes
+    /// would miss this, because an identical repeat raises no <c>PropertyChanged</c>
+    /// (<see cref="FailureNotice.Report(string)"/>) — it would still fire, and clear
+    /// the bar, at the *original* deadline. This checks a point that lies strictly
+    /// between the two possible deadlines: past the first report's own window, but
+    /// short of the repeat's, so only a wiring that truly re-evaluates the (moved)
+    /// deadline keeps the message up there.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task AnIdenticalRepeat_ExtendsTheDisplayWindowFromTheRepeatNotTheFirstReport()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        // Polls in short slices instead of one long Task.Delay so the checkpoints below
+        // land close to their computed targets (typically within ~100ms) regardless of
+        // how much real wall-clock time the delays themselves end up taking on a loaded
+        // machine -- the targets are computed from measured timestamps, not assumed
+        // offsets, so only this residual polling slack can push a check past its target.
+        async Task WaitUntil(DateTimeOffset target)
+        {
+            while (DateTimeOffset.Now < target)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+
+        var (window, shell) = Show();
+
+        var firstReportAt = DateTimeOffset.Now;
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+
+        // Partway through the first report's own window (well short of DisplaySeconds).
+        await WaitUntil(firstReportAt.AddSeconds(5));
+        var repeatAt = DateTimeOffset.Now;
+        shell.Failures.Report("Something went wrong."); // identical text: no PropertyChanged
+        window.CaptureRenderedFrame();
+
+        // Strictly between the two possible deadlines: past the first report's own
+        // window (firstReportAt + 8s), short of the repeat's (repeatAt + 8s). Only a
+        // wiring that truly re-evaluates the (moved) deadline keeps the message up
+        // here -- one anchored to the first report alone would have cleared it already.
+        var firstDeadline = firstReportAt.AddSeconds(FailureNotice.DisplaySeconds);
+        var repeatDeadline = repeatAt.AddSeconds(FailureNotice.DisplaySeconds);
+        var midpoint = firstDeadline + TimeSpan.FromTicks((repeatDeadline - firstDeadline).Ticks / 2);
+        await WaitUntil(midpoint);
+        window.CaptureRenderedFrame();
+        Assert.True(shell.Failures.HasMessage);
+        Assert.NotNull(Bar(window));
+
+        // Comfortably past the repeat's own deadline. Transient still means transient
+        // -- it must fade eventually, not persist forever.
+        await WaitUntil(repeatDeadline.AddSeconds(2));
+        window.CaptureRenderedFrame();
         Assert.False(shell.Failures.HasMessage);
         Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
     }
