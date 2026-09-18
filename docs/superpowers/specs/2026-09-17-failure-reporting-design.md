@@ -220,21 +220,35 @@ the input-driven cases that make up most of bucket A, the backstop works as
 described: report, continue best-effort, stop on the three conditions below. It is
 not degraded to logging-and-terminating for these sites.
 
-**Caveat: this measured one event shape, and drag-and-drop is the case where
-generalizing from it is least safe.** The probe exercises exactly one thing: a
+**Caveat: this measured one event shape, and the Inbox→timeline OLE drop is the case
+where generalizing from it is least safe.** The probe exercises exactly one thing: a
 `Button.Click` raised by a routed `MouseDown`/`MouseUp` pointer pair. Ordinary
-pointer-button and keyboard routed events plausibly share that dispatch path, but
-drag-and-drop does not just resemble "a pointer event" — `InboxDrawerView.axaml.cs:57`
-awaits `DragDrop.DoDragDropAsync`, and on Windows that enters a native OLE drag loop
-nested beneath the handler: a separate, COM-driven message pump that plausibly does
-not route back through Avalonia's ordinary input dispatch at all. Whether an
-exception raised while that loop is running reaches `Dispatcher.UnhandledException`,
-falls through to `AppDomain.CurrentDomain.UnhandledException`, or unwinds some other
-way has not been checked. This design does **not** extend the click-based result
-above to bucket A2's drag sites (the Inbox-to-timeline drag/drop feeding
-`CalendarViewModel.cs:1068`, `:1075` and `:1176`) without that separate verification.
-Until it exists, treat those sites as covered by the guard only — the backstop's
-ability to continue past them is unproven, not confirmed.
+pointer-button and keyboard routed events plausibly share that dispatch path, and two
+of bucket A2's three sites are exactly that: block moves
+(`CalendarBlockView.axaml.cs:252`'s `OnPointerReleasedHandler`, feeding
+`CalendarBlockViewModel.cs:303` into `CalendarViewModel.cs:1075 MoveBlock`) are a
+hand-rolled drag built from ordinary `PointerPressed`/`PointerMoved`/
+`PointerReleased`, and unschedule (`UnscheduleCommand` on an ordinary `Button` at
+`CalendarBlockView.axaml:119` and `DailyTaskListView.axaml:394`, feeding
+`CalendarViewModel.cs:1176 UnscheduleBlock`) is a plain click — the same shape this
+probe already validates. Neither needs this caveat.
+
+What does is the one bucket-A2 site that is not an ordinary routed event at all:
+scheduling from the Inbox, feeding `CalendarViewModel.cs:1068 ScheduleTask`. Its drag
+side, `InboxDrawerView.axaml.cs:57`, awaits `DragDrop.DoDragDropAsync` — the only call
+to it anywhere in the codebase — and on Windows that enters a native, COM-driven OLE
+drag loop nested beneath the handler. Its drop side,
+`TimelineSurfaceView.axaml.cs:262`'s `OnDrop`, is the call site where `ScheduleTask`
+actually runs, and it is not separately safe merely for looking like an ordinary
+`Drop` handler: the OS calls back into that routed event from inside the same nested
+loop, so the receiving side inherits the initiator's uncertainty rather than escaping
+it. Whether an exception raised while that loop is running reaches
+`Dispatcher.UnhandledException`, falls through to
+`AppDomain.CurrentDomain.UnhandledException`, or unwinds some other way has not been
+checked. This design does **not** extend the click-based result above to
+`ScheduleTask`'s drag/drop path without that separate verification. Until it exists,
+treat that one site as covered by the guard only — the backstop's ability to continue
+past it is unproven, not confirmed.
 
 **Caveat: proven under Avalonia.Headless, not the real platform.** The probe runs on
 Avalonia's headless input pipeline, which dispatches synthetic pointer input through
