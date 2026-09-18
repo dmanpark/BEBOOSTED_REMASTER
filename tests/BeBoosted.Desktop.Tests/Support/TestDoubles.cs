@@ -768,7 +768,8 @@ public static class TestShell
             prioritySort,
             aiPermissions,
             new BeBoosted.Desktop.Platform.DefaultKeymapService(),
-            clock);
+            clock,
+            new FailureNotice());
     }
 
     /// <summary>

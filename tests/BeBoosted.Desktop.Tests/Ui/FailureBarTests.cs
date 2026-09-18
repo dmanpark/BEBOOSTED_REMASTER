@@ -1,0 +1,101 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using BeBoosted.Desktop.Tests.Support;
+using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Desktop.Views;
+using BeBoosted.Domain.Calendar;
+
+namespace BeBoosted.Desktop.Tests.Ui;
+
+public sealed class FailureBarTests
+{
+    private static (MainWindow Window, ShellViewModel Shell) Show()
+    {
+        // The third test asserts a failure does not disturb the review notice, which
+        // requires the review notice to be rendering. TestShell.Create() alone seeds no
+        // elapsed unresolved block, so seed some here the way FeatureScreenshotCaptureTests
+        // does: one-off sessions a few days before TestShell.DesignDate with no outcome.
+        //
+        // Two, not one: the notice text is grammar-sensitive ("1 previous block needs an
+        // outcome." vs "N previous blocks need an outcome."), and the third test's search
+        // string is "need an outcome" (no "s"). That substring only occurs in the plural
+        // phrasing, so a single seeded block would leave the review notice rendering a
+        // string the test's own search can never match, regardless of this bar's
+        // implementation. Seeding two keeps the fixed assertion text and the seed both
+        // truthful.
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        foreach (var (title, daysAgo) in new[] { ("Vocab review", 3), ("Reading response", 2) })
+        {
+            var overdueTask = BeBoosted.Domain.Tasks.TaskItem.Create(title, clock.Now);
+            tasks.Add(overdueTask);
+            blocks.Add(CalendarBlock.CreateTaskSession(
+                overdueTask.Id, TestShell.DesignDate.AddDays(-daysAgo), new TimeOnly(16, 0), new TimeOnly(17, 0),
+                clock.Now)); // stays incomplete -> overdue -> review notice
+        }
+
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks);
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        window.CaptureRenderedFrame();
+        return (window, shell);
+    }
+
+    private static Control? Bar(MainWindow window)
+        => window.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(c => c.Name == "FailureBar");
+
+    [AvaloniaFact]
+    public void TheBarIsAbsentUntilSomethingFails()
+    {
+        var (window, _) = Show();
+
+        Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
+    }
+
+    [AvaloniaFact]
+    public void AReportedFailure_RendersItsMessage()
+    {
+        var (window, shell) = Show();
+
+        shell.Failures.Report("That session was already removed.");
+        window.CaptureRenderedFrame();
+
+        var bar = Bar(window);
+        Assert.NotNull(bar);
+        Assert.True(bar!.IsEffectivelyVisible);
+        Assert.Contains(
+            window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text == "That session was already removed.");
+    }
+
+    /// <summary>
+    /// The review notice is the calendar's persistent chrome. A transient failure must
+    /// not dismiss it, hide it, or re-derive it — it is a sibling row above the whole
+    /// section, not an overlay across the top of it.
+    /// </summary>
+    [AvaloniaFact]
+    public void AFailure_DoesNotDisturbTheReviewNotice()
+    {
+        var (window, shell) = Show();
+
+        static TextBlock? ReviewText(MainWindow w)
+            => w.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(t => t.IsEffectivelyVisible
+                    && t.Text is not null
+                    && t.Text.Contains("need an outcome", StringComparison.Ordinal));
+
+        var before = ReviewText(window);
+        Assert.NotNull(before);
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+
+        var during = ReviewText(window);
+        Assert.NotNull(during);
+        Assert.Equal(before!.Text, during!.Text);
+    }
+}

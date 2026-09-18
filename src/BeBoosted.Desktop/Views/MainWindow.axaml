@@ -90,21 +90,34 @@
     </Border>
 
     <!-- Main column -->
-    <Grid Grid.Column="1" RowDefinitions="*,Auto">
+    <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
 
-      <ContentControl Grid.Row="0" Content="{Binding CurrentSection}" />
+      <!-- Failure notice: its own row above the section host, not an overlay, so it
+           cannot cover the calendar's own review notice. The section shifts down as a
+           unit while this is showing. -->
+      <Border Grid.Row="0" Name="FailureBar"
+              IsVisible="{Binding Failures.HasMessage}"
+              Background="{StaticResource BrushWorkbenchCream}"
+              BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
+              Padding="18,7">
+        <TextBlock Text="{Binding Failures.Message}" VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   FontSize="{StaticResource TextSizeSmall}" />
+      </Border>
+
+      <ContentControl Grid.Row="1" Content="{Binding CurrentSection}" />
 
       <!-- Recedes the surface behind the open drawer so the duplicate list stops
            competing with it. Deliberately light and non-blocking: the drawer is
            dismissible and does not trap focus, so this must not read as a modal. -->
-      <Border Grid.Row="0" Name="InboxScrim"
+      <Border Grid.Row="1" Name="InboxScrim"
               IsVisible="{Binding IsInboxOpen}"
               Background="{StaticResource BrushGraphite}"
               Opacity="0.12"
               IsHitTestVisible="False" />
 
       <!-- Inbox drawer: floats over the current surface, never reflows the calendar. -->
-      <Border Grid.Row="0"
+      <Border Grid.Row="1"
               Name="InboxDrawer"
               IsVisible="{Binding IsInboxOpen}"
               Width="372" MaxHeight="520"
@@ -151,7 +164,7 @@
       </Border>
 
       <!-- Collapsed chatbot composer -->
-      <Border Grid.Row="1" Margin="16,10,16,14"
+      <Border Grid.Row="2" Margin="16,10,16,14"
               Height="44"
               Background="{StaticResource BrushPaperWhite}"
               BorderBrush="{StaticResource BrushBorderDefault}"
@@ -197,7 +210,7 @@
       </Border>
 
       <!-- Expanded chat: temporary, over the current surface (frame 07) -->
-      <Border Grid.Row="0" Grid.RowSpan="2" Margin="100,120,100,0"
+      <Border Grid.Row="1" Grid.RowSpan="2" Margin="100,120,100,0"
               IsVisible="{Binding Chat.IsExpanded}"
               Background="{StaticResource BrushPaperWhite}"
               BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1,1,1,0"

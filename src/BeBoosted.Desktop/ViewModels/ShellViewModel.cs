@@ -24,7 +24,8 @@ public sealed partial class ShellViewModel : ViewModelBase
         PrioritySortService prioritySort,
         AiPermissionSettings aiPermissions,
         Platform.IKeymapService keymap,
-        IClock clock)
+        IClock clock,
+        FailureNotice failures)
     {
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
         Calendar = calendar;
@@ -35,6 +36,7 @@ public sealed partial class ShellViewModel : ViewModelBase
         _prioritySort = prioritySort;
         _aiPermissions = aiPermissions;
         _clock = clock;
+        Failures = failures;
         CurrentSection = calendar;
 
         Chat.Attach(
@@ -123,6 +125,9 @@ public sealed partial class ShellViewModel : ViewModelBase
     public SettingsViewModel Settings { get; }
 
     public ChatViewModel Chat { get; }
+
+    /// <summary>The app's one transient failure notice, shown above every section.</summary>
+    public FailureNotice Failures { get; }
 
     /// <summary>"Ctrl+J" on Windows, "⌘J" on macOS — shown on the composer chip.</summary>
     public string ComposerShortcutText { get; }

@@ -51,6 +51,8 @@ public partial class App : Avalonia.Application
             services.AddSingleton<IKeymapService, DefaultKeymapService>();
             services.AddSingleton<IFileRevealService, DefaultFileRevealService>();
             services.AddSingleton<WindowStateService>();
+            services.AddSingleton<FailureNotice>();
+            services.AddSingleton<INoticeSink>(sp => sp.GetRequiredService<FailureNotice>());
             services.AddSingleton<CalendarViewModel>();
             services.AddSingleton<InboxViewModel>();
             services.AddSingleton<ChatViewModel>();
