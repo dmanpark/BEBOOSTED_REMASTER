@@ -12,6 +12,7 @@ using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.ViewModels;
 
@@ -166,13 +167,23 @@ public sealed class GuardedCallSiteTests
     /// The Inbox-to-timeline drop: <c>CalendarViewModel.ScheduleTask</c>
     /// (inventory A2). <c>RequireTask</c> throws when the task is gone.
     /// </summary>
+    /// <remarks>
+    /// Fix round 1, should-fix 3: the dragged row comes from the Inbox drawer, so a
+    /// rejected schedule has to clear that row too — not just report and leave it stale.
+    /// <c>refresh</c> is <c>NotifyTasksMutated</c> (Reload + <c>DataChanged</c>), which
+    /// <c>ShellViewModel</c> wires to <c>Inbox.Reload</c>, rather than the bare
+    /// <c>Reload</c> the other block operations use.
+    /// </remarks>
     [Fact]
-    public void SchedulingATaskThatIsGone_ReportsInsteadOfThrowing()
+    public void SchedulingATaskThatIsGone_ReportsAndClearsTheStaleInboxRow()
     {
         var tasks = new InMemoryTaskRepository();
         var shell = TestShell.Create(tasks: tasks);
         var task = TaskItem.Create("Vanishes", DateTimeOffset.Now);
         tasks.Add(task);
+        shell.Inbox.Reload();
+        Assert.Single(shell.Inbox.Tasks);
+
         tasks.Delete(task.Id); // another pane deleted it before the drop landed
 
         var exception = Record.Exception(
@@ -180,6 +191,7 @@ public sealed class GuardedCallSiteTests
 
         Assert.Null(exception);
         Assert.True(shell.Failures.HasMessage);
+        Assert.Empty(shell.Inbox.Tasks);
     }
 
     /// <summary>
@@ -210,14 +222,19 @@ public sealed class GuardedCallSiteTests
 
     /// <summary>
     /// The drag-drop move, keyboard nudge's underlying call: <c>CalendarViewModel.MoveBlock</c>
-    /// (inventory A2). Its immediate sibling <c>ResizeBlockTo</c> is already guarded and
-    /// swallows a rejected resize silently ("Resizing below the minimum keeps the previous
-    /// size") rather than reporting anywhere; the brief says to match a guarded sibling's
-    /// behaviour rather than invent a third pattern, so a rejected move is silent the same
-    /// way — no exception, no report, no announcement, block unchanged.
+    /// (inventory A2).
     /// </summary>
+    /// <remarks>
+    /// Fix round 1, blocking 1: the review measured that <c>MoveBlock</c>'s sibling
+    /// <c>ResizeBlockTo</c> swallows a vanished-target <c>DomainException</c> in silence
+    /// too — its "Resizing below the minimum" comment describes only one of the two
+    /// populations its catch takes, not the stale-target case. There was no compliant
+    /// silent precedent to match, so both real-block siblings now route through
+    /// <c>TryMutate</c> and report. This test was rewritten from
+    /// <c>MovingABlockThatIsGone_DoesNotThrowOrReport</c>, which pinned the defect.
+    /// </remarks>
     [Fact]
-    public void MovingABlockThatIsGone_DoesNotThrowOrReport()
+    public void MovingABlockThatIsGone_ReportsInsteadOfThrowing()
     {
         var tasks = new InMemoryTaskRepository();
         var blocks = new InMemoryCalendarBlockRepository();
@@ -237,8 +254,113 @@ public sealed class GuardedCallSiteTests
             () => shell.Calendar.MoveBlock(block.Id, TestShell.DesignDate.AddDays(1), new TimeOnly(11, 0)));
 
         Assert.Null(exception);
-        Assert.False(shell.Failures.HasMessage);
-        Assert.Equal(0, announced);
+        Assert.True(shell.Failures.HasMessage);
+        Assert.Equal(0, announced); // nothing changed, so nothing is announced
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.ResizeBlockTo</c> — bucket B before fix round 1, moved into
+    /// this task by the coordinator because it is <c>MoveBlock</c>'s same-catch sibling
+    /// (see the remark on <see cref="MovingABlockThatIsGone_ReportsInsteadOfThrowing"/>).
+    /// </summary>
+    [Fact]
+    public void ResizingABlockThatIsGone_ReportsInsteadOfThrowing()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks);
+        var task = TaskItem.Create("Weekly review", DateTimeOffset.Now);
+        tasks.Add(task);
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(9, 0), new TimeOnly(10, 0), DateTimeOffset.Now);
+        blocks.Add(block);
+        shell.Calendar.Reload();
+
+        blocks.Delete(block.Id); // another pane deleted it
+
+        var exception = Record.Exception(
+            () => shell.Calendar.ResizeBlockTo(block.Id, new TimeOnly(11, 0)));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+    }
+
+    /// <summary>Delegates to the shared in-memory store; <c>Update</c> throws once while armed.</summary>
+    private sealed class FailingUpdateBlockRepository(InMemoryCalendarBlockRepository inner) : ICalendarBlockRepository
+    {
+        public Exception? FailNextUpdateWith { get; set; }
+
+        public void Add(CalendarBlock block) => inner.Add(block);
+
+        public void Update(CalendarBlock block)
+        {
+            if (FailNextUpdateWith is { } error)
+            {
+                FailNextUpdateWith = null;
+                throw error;
+            }
+
+            inner.Update(block);
+        }
+
+        public void Delete(CalendarBlockId id) => inner.Delete(id);
+
+        public CalendarBlock? GetById(CalendarBlockId id) => inner.GetById(id);
+
+        public IReadOnlyList<CalendarBlock> GetAll() => inner.GetAll();
+
+        public IReadOnlyList<CalendarBlock> GetCandidatesBetween(DateOnly from, DateOnly to)
+            => inner.GetCandidatesBetween(from, to);
+
+        public IReadOnlyList<CalendarBlock> GetForTask(TaskId taskId) => inner.GetForTask(taskId);
+
+        public IReadOnlyList<CalendarBlock> GetElapsedWithoutOutcome(DateOnly today, TimeOnly now)
+            => inner.GetElapsedWithoutOutcome(today, now);
+
+        public IReadOnlySet<TaskId> GetTaskIdsWithPendingBlocks() => inner.GetTaskIdsWithPendingBlocks();
+    }
+
+    /// <summary>
+    /// Fix round 1, blocking 2: the review measured that <c>MoveBlock</c>'s
+    /// <c>catch (DomainException)</c> let a <c>SqliteException</c> from
+    /// <c>blocks.Update</c> escape uncaught, and that no later task's bucket-B list
+    /// contains this call site. Routing through <c>TryMutate</c> (which catches
+    /// <c>Exception</c> generically) closes that hole.
+    /// </summary>
+    [Fact]
+    public void MovingABlockWhoseStoreWriteFails_ReportsInsteadOfThrowing()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var innerBlocks = new InMemoryCalendarBlockRepository { Tasks = tasks };
+        var failingBlocks = new FailingUpdateBlockRepository(innerBlocks)
+        {
+            FailNextUpdateWith = new SqliteException("database is locked", 5),
+        };
+        var completions = new InMemoryOccurrenceCompletionRepository();
+        var proposals = new InMemoryPlanningProposalRepository();
+        var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
+        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var inboxQuery = new InboxQueryService(tasks, failingBlocks);
+        var ranks = new InMemoryPrioritizationRepository();
+        var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
+        var projects = new InMemoryProjectRepository();
+        var notices = new FailureNotice();
+        var calendar = TestShell.CreateCalendarViewModel(
+            new InMemorySettingsStore(), clock, tasks, innerBlocks, projects, calendarService, planning, ranks,
+            notices);
+        var task = TaskItem.Create("Weekly review", clock.Now);
+        tasks.Add(task);
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(9, 0), new TimeOnly(10, 0), clock.Now);
+        innerBlocks.Add(block);
+        calendar.Reload();
+
+        var exception = Record.Exception(
+            () => calendar.MoveBlock(block.Id, TestShell.DesignDate.AddDays(1), new TimeOnly(11, 0)));
+
+        Assert.Null(exception);
+        Assert.True(notices.HasMessage);
     }
 
     // ---- Task 8, cluster A3: plan-draft mutations ----
@@ -344,13 +466,16 @@ public sealed class GuardedCallSiteTests
 
     /// <summary>
     /// <c>CalendarViewModel.MoveProposalBlock</c> → <c>_planning.MoveBlock</c>
-    /// (inventory A3). Its immediate sibling <c>ResizeProposalBlockTo</c> (13 lines below
-    /// in the pre-Task-7 numbering) is already guarded and swallows a rejected resize
-    /// silently; matching it rather than inventing a third pattern means a rejected move
-    /// is silent too — no exception, no report.
+    /// (inventory A3).
     /// </summary>
+    /// <remarks>
+    /// Fix round 1, blocking 1: <c>ResizeProposalBlockTo</c> swallows a vanished-draft
+    /// <c>DomainException</c> in silence too — the same non-compliant precedent as the
+    /// real-block pair. Rewritten from <c>MovingADraftBlockWhoseDraftIsGone_DoesNotThrowOrReport</c>,
+    /// which pinned the defect.
+    /// </remarks>
     [Fact]
-    public void MovingADraftBlockWhoseDraftIsGone_DoesNotThrowOrReport()
+    public void MovingADraftBlockWhoseDraftIsGone_ReportsInsteadOfThrowing()
     {
         var (calendar, tasks, proposals, notices) = CreatePlanningHarness();
         var task = TaskItem.Create(
@@ -365,7 +490,30 @@ public sealed class GuardedCallSiteTests
             () => calendar.MoveProposalBlock(blockId, TestShell.DesignDate.AddDays(1), new TimeOnly(9, 0)));
 
         Assert.Null(exception);
-        Assert.False(notices.HasMessage);
+        Assert.True(notices.HasMessage);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.ResizeProposalBlockTo</c> — bucket B before fix round 1,
+    /// moved into this task for the same reason as <see cref="ResizingABlockThatIsGone_ReportsInsteadOfThrowing"/>.
+    /// </summary>
+    [Fact]
+    public void ResizingADraftBlockWhoseDraftIsGone_ReportsInsteadOfThrowing()
+    {
+        var (calendar, tasks, proposals, notices) = CreatePlanningHarness();
+        var task = TaskItem.Create(
+            "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+        var draft = proposals.GetActiveDraft()!;
+        var blockId = draft.PendingBlocks.Single().Id;
+        proposals.Delete(draft.Id); // another pane discarded/replaced the plan
+
+        var exception = Record.Exception(
+            () => calendar.ResizeProposalBlockTo(blockId, new TimeOnly(11, 0)));
+
+        Assert.Null(exception);
+        Assert.True(notices.HasMessage);
     }
 
     // ---- Task 8, cluster A4: project, File and capture CRUD ----

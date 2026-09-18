@@ -141,8 +141,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         // Project labels are cached in Inbox, Daily, and Calendar snapshots; the one
         // central chain refreshes every dependent surface — and comes back through
         // RefreshActive, which rebuilds the cards holding the old name. refresh is the
-        // guard's own rebuild, so it also clears a detail left open on a project another
-        // pane just deleted.
+        // guard's own rebuild; it does not clear this Detail (only ClearDetail/CloseDetail
+        // do that, and neither is on this path) — on a rename that fails because the
+        // project is gone, the detail stays open with Tasks/Files rebuilt empty
+        // (ProjectService.GetProjectTasks filters rather than requiring the project).
         return TryMutate(
             () =>
             {
@@ -546,8 +548,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 () => createdId = _service.CreateFile(Project.Id, NewFileTitle, NewFileDescription).Id,
                 refresh: Refresh))
         {
-            // A refused title, or the project itself is gone: the typed text stays, and
-            // refresh (above) has already cleared a detail left open on a vanished project.
+            // A refused title, or the project itself is gone: the typed text stays.
+            // refresh (above) is this detail's own Refresh(), which rebuilds Tasks/Files
+            // from the project — empty if it is gone, since GetProjectTasks/GetForProject
+            // filter rather than requiring it — not a clear of the detail itself.
             return false;
         }
 

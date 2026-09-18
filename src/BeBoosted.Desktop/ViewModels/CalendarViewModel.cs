@@ -924,11 +924,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// Its immediate sibling <see cref="ResizeProposalBlockTo"/> is already guarded and
-    /// swallows a rejected resize silently — reported nowhere. Matching that sibling
-    /// rather than inventing a third pattern: a rejected move (the draft or the block is
-    /// gone) is silent the same way, so this stays a plain <c>try</c>/<c>catch</c> rather
-    /// than a <c>TryMutate</c> call, and never reports through the shared sink.
+    /// Fix round 1, blocking 1: same fix as <see cref="MoveBlock"/> — its draft-side
+    /// sibling <see cref="ResizeProposalBlockTo"/> already swallowed a vanished-draft
+    /// <see cref="DomainException"/> in silence, so there was no compliant silent
+    /// precedent to match. Both now route through <see cref="TryMutate"/> and report,
+    /// closing the same <c>SqliteException</c> hole on <c>proposals.Save</c>. Neither
+    /// announces <see cref="DataChanged"/> — plan drafts never did.
     /// </summary>
     public void MoveProposalBlock(CalendarBlockId blockId, DateOnly date, TimeOnly start)
     {
@@ -937,18 +938,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        try
-        {
-            _planning.MoveBlock(draft.Id, blockId, date, start);
-        }
-        catch (DomainException)
-        {
-            // The draft or the targeted block is gone: keep it where it was.
-        }
-
-        Reload();
+        TryMutate(
+            () => _planning.MoveBlock(draft.Id, blockId, date, start),
+            refresh: Reload);
     }
 
+    /// <summary>See the remark on <see cref="MoveProposalBlock"/> — same fix, same reason.</summary>
     public void ResizeProposalBlockTo(CalendarBlockId blockId, TimeOnly end)
     {
         if (_activeDraft is not { } draft)
@@ -956,16 +951,9 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        try
-        {
-            _planning.ResizeBlock(draft.Id, blockId, end);
-        }
-        catch (DomainException)
-        {
-            // Resizing below the minimum keeps the previous size.
-        }
-
-        Reload();
+        TryMutate(
+            () => _planning.ResizeBlock(draft.Id, blockId, end),
+            refresh: Reload);
     }
 
     [RelayCommand]
@@ -1095,70 +1083,48 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     // ---- Block operations (called by block VMs and the timeline surface) ----
 
     /// <summary>
-    /// Announces only — <c>refresh</c> is the guard's own rebuild, so reloading here too
-    /// would reload twice on every success (Task 7's fix).
+    /// Fix round 1, should-fix 3: the dragged row comes from the Inbox drawer, so a
+    /// rejected schedule has to clear that stale row too, not just report and leave it
+    /// sitting there. <c>refresh</c> is <see cref="NotifyTasksMutated"/> — this view's
+    /// own <see cref="Reload"/> plus <see cref="DataChanged"/> — rather than the bare
+    /// <see cref="Reload"/> the other block operations use, because <c>ShellViewModel</c>
+    /// wires <see cref="DataChanged"/> to <c>Inbox.Reload</c> and a rejected schedule
+    /// never reaches <see cref="DataChanged"/> any other way. One rebuild either way:
+    /// nothing in the mutation itself reloads or announces.
     /// </summary>
     public void ScheduleTask(TaskId taskId, DateOnly date, TimeOnly start)
         => TryMutate(
+            () => _calendar.ScheduleTask(taskId, date, start),
+            refresh: NotifyTasksMutated);
+
+    /// <summary>
+    /// Fix round 1, blocking 1: this and <see cref="ResizeBlockTo"/> were matched to each
+    /// other as a "silent snap-back" pair, but the review measured that
+    /// <c>ResizeBlockTo</c>'s catch already swallowed a vanished-block
+    /// <see cref="DomainException"/> in silence, not just the ordering-constraint
+    /// rejection its comment named — there was no compliant silent precedent to copy.
+    /// Both now route through <see cref="TryMutate"/> and report; this also closes
+    /// blocking 2, the <c>SqliteException</c> that a bare <c>catch (DomainException)</c>
+    /// let escape from <c>blocks.Update</c>.
+    /// </summary>
+    public void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly start)
+        => TryMutate(
             () =>
             {
-                _calendar.ScheduleTask(taskId, date, start);
+                _calendar.MoveBlock(id, date, start);
                 DataChanged?.Invoke();
             },
             refresh: Reload);
 
-    /// <summary>
-    /// Its immediate sibling <see cref="ResizeBlockTo"/> is already guarded and swallows a
-    /// rejected resize silently ("Resizing below the minimum keeps the previous size") —
-    /// reported nowhere. Matching that sibling rather than inventing a third pattern (the
-    /// task 8 brief is explicit about this pair): a rejected move is silent the same way,
-    /// so this stays a plain <c>try</c>/<c>catch</c> rather than a <c>TryMutate</c> call,
-    /// and never reports through the shared sink.
-    /// </summary>
-    public void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly start)
-    {
-        var moved = true;
-        try
-        {
-            _calendar.MoveBlock(id, date, start);
-        }
-        catch (DomainException)
-        {
-            // The block (or its session) is gone: keep it where it was, same as a
-            // rejected resize.
-            moved = false;
-        }
-
-        Reload();
-
-        // Announce only real changes — a rejected move must not refresh listeners.
-        if (moved)
-        {
-            DataChanged?.Invoke();
-        }
-    }
-
+    /// <summary>See the remark on <see cref="MoveBlock"/> — same fix, same reason.</summary>
     public void ResizeBlockTo(CalendarBlockId id, TimeOnly end)
-    {
-        var resized = true;
-        try
-        {
-            _calendar.ResizeBlock(id, end);
-        }
-        catch (DomainException)
-        {
-            // Resizing below the minimum keeps the previous size.
-            resized = false;
-        }
-
-        Reload();
-
-        // Announce only real changes — a rejected resize must not refresh listeners.
-        if (resized)
-        {
-            DataChanged?.Invoke();
-        }
-    }
+        => TryMutate(
+            () =>
+            {
+                _calendar.ResizeBlock(id, end);
+                DataChanged?.Invoke();
+            },
+            refresh: Reload);
 
     public void RecordOutcome(CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining)
     {
