@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
@@ -120,9 +121,45 @@ public partial class App : Avalonia.Application
             };
             _services.GetRequiredService<WindowStateService>().Attach(window);
             desktop.MainWindow = window;
+
+            // Only from here does the shell exist for a transient message to land in,
+            // or a genuine "the app is running" state for a fatal dialog to interrupt.
+            // The two early-return failures above never reach this line.
+            FailureBackstop.AttachUi(new DesktopFailureBridge(_services));
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// Forwards the backstop into the running shell: a transient message through the
+    /// same <see cref="FailureNotice"/> singleton the guard already reports into, and a
+    /// fatal dialog shown explicitly — never by repurposing the (already-started) main
+    /// window the way the two startup failures above do.
+    /// </summary>
+    private sealed class DesktopFailureBridge : FailureBackstop.INoticeSinkBridge
+    {
+        private readonly ServiceProvider _services;
+
+        public DesktopFailureBridge(ServiceProvider services) => _services = services;
+
+        public void Report(string message) => _services.GetRequiredService<FailureNotice>().Report(message);
+
+        public void ShowFatal(string title, string detail)
+        {
+            // Best effort: a corrupted-state exception, or one from a thread with no
+            // Avalonia dispatcher at all, may leave nothing able to show a window. Check
+            // rather than throw-and-let-Fatal's-catch-swallow-it, so the common case
+            // does not depend on exception handling to behave.
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                return;
+            }
+
+            // Show(), not ShowDialog(): Fatal() terminates right after this call
+            // returns, so nothing here may wait on the user.
+            new StartupErrorWindow(title, detail).Show();
+        }
     }
 
     /// <summary>

@@ -7,8 +7,11 @@ internal static class Program
 {
     // Avalonia and third-party APIs must not be used before AppMain runs.
     [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp()
-        .StartWithClassicDesktopLifetime(args);
+    public static void Main(string[] args)
+    {
+        FailureBackstop.Install();
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
 
     // Also used by the visual designer.
     public static AppBuilder BuildAvaloniaApp()
