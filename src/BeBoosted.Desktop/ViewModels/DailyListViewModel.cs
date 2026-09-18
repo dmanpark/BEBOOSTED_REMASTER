@@ -32,7 +32,6 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     private readonly ITaskRepository _tasks;
     private readonly IProjectRepository _projects;
     private readonly IClock _clock;
-    private readonly INoticeSink _notices;
 
     private DateOnly _date;
     private Dictionary<ProjectId, string> _projectNames = [];
@@ -57,7 +56,6 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         _tasks = tasks;
         _projects = projects;
         _clock = clock;
-        _notices = notices;
         _date = clock.Today;
     }
 
@@ -374,7 +372,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         => new(
             task, _calendar, _clock, _notices,
             onRemoved: _ => _owner.NotifyTasksMutated(),
-            ProjectNameFor(task.ProjectId),
+            refresh: _owner.Reload,
+            projectName: ProjectNameFor(task.ProjectId),
             onEditRequested: row => _owner.OpenTaskEditorForTask(row.Task.Id));
 
     private string? ProjectNameFor(ProjectId? projectId)
@@ -431,7 +430,9 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             .ThenBy(r => r.CompletedAt ?? DateTimeOffset.MaxValue)
             .ThenBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase);
 
-    // ---- Row mutations (each announces exactly once through the owner) ----
+    // ---- Row mutations (each announces exactly once through the owner; the owner's
+    // guard `refresh` owns the rebuild, so these announce only — calling
+    // NotifyTasksMutated here too would reload the calendar twice on every success) ----
 
     internal void CompleteTask(DailyRowViewModel row)
         => TryMutate(
@@ -441,7 +442,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
                 // Task in one transaction; a no-op announces nothing.
                 if (row.TaskId is { } id && _calendar.CompleteTask(id))
                 {
-                    _owner.NotifyTasksMutated();
+                    _owner.AnnounceDataChanged();
                 }
             },
             refresh: _owner.Reload);
@@ -475,8 +476,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
                     {
                         // Reopening a Task still clears every Done one-off session of
                         // it — the inverse of completing the Task, which resolves them
-                        // all together.
-                        _owner.NotifyTasksMutated();
+                        // all together. Announce only; refresh below owns the rebuild.
+                        _owner.AnnounceDataChanged();
                     }
                 },
                 refresh: _owner.Reload);

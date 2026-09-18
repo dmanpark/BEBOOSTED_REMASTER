@@ -75,7 +75,7 @@ public sealed partial class InboxViewModel : ViewModelBase
     {
         var projectName = task.ProjectId is { } projectId ? _projectNames.GetValueOrDefault(projectId) : null;
         return new TaskRowViewModel(
-            task, _calendar, _clock, _notices, RemoveRow, projectName,
+            task, _calendar, _clock, _notices, RemoveRow, Reload, projectName,
             onEditRequested: row => EditRequested?.Invoke(row.Task.Id),
             onRerankRequested: row => RerankRequested?.Invoke(row.Task.Id))
         {

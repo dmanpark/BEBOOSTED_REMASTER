@@ -486,7 +486,11 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// Whole-task completion, and its undo, from a project row: the authoritative
     /// service path reconciles the Task with its one-off sessions either way, then one
     /// announcement through the central chain refreshes every dependent — including
-    /// this detail — exactly once. No-ops and failures announce nothing.
+    /// this detail — exactly once. Unlike the Today/Week paths, the announcement is
+    /// not gated on a real change: <c>refresh</c> is the guard's own rebuild, which
+    /// runs every time the mutation is attempted — on a no-op, and on a recoverable
+    /// failure too, which is what clears a row whose task another pane already
+    /// removed.
     /// </summary>
     internal void SetTaskRowDone(TaskItem task, bool done)
         => TryMutate(

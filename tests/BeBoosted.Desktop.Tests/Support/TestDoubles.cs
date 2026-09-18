@@ -654,6 +654,24 @@ public sealed class FakeAppDataPaths : IAppDataPaths
     public string ResourcesDirectory => Path.Combine(DataDirectory, "resources");
 }
 
+/// <summary>
+/// The default <see cref="INoticeSink"/> for a test that builds a guarded view model
+/// without supplying its own. Before the guard existed, a mutation that started
+/// throwing escaped straight through the command and reddened the test that exercised
+/// it — that is the signal a silently-swallowing default sink (a bare
+/// <see cref="FailureNotice"/> nobody reads) would take away. This one restores it by
+/// failing the test loudly, with the reported message, the moment anything reports
+/// into it. A test that means to exercise a guarded failure should pass its own sink
+/// (a <see cref="FailureNotice"/>) explicitly and assert on it.
+/// </summary>
+public sealed class StrictNoticeSink : INoticeSink
+{
+    public void Report(string message)
+        => Assert.Fail($"An unexpected guarded failure was reported: \"{message}\". "
+            + "If this test means to exercise a guarded failure, pass an explicit "
+            + "INoticeSink (a FailureNotice) instead of relying on this strict default.");
+}
+
 public static class TestShell
 {
     /// <summary>Tuesday, August 11, 2026 — the date used across the design frames.</summary>
@@ -698,7 +716,7 @@ public static class TestShell
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
-            notices ?? new FailureNotice());
+            notices ?? new StrictNoticeSink());
     }
 
     public static ShellViewModel Create(

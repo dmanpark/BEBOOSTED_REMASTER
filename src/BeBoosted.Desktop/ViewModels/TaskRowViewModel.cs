@@ -11,12 +11,24 @@ namespace BeBoosted.Desktop.ViewModels;
 /// One Inbox row wrapping a task. Editing always opens the one canonical Task editor
 /// (via <paramref name="onEditRequested"/>) — the row keeps no form state of its own.
 /// </summary>
+/// <param name="onRemoved">
+/// Called only when the mutation actually changed something — the row's own way of
+/// telling its host to drop it and announce.
+/// </param>
+/// <param name="refresh">
+/// The host's rebuild, passed straight through as the guard's <c>TryMutate</c> refresh.
+/// This row owns no collection of its own, so a recoverable failure — the task another
+/// pane already completed or deleted — has nothing to clear the stale row without it;
+/// <paramref name="onRemoved"/> alone cannot serve, since it also fires on every
+/// success and a failed <em>delete</em> must never remove the row.
+/// </param>
 public sealed partial class TaskRowViewModel(
     TaskItem task,
     Application.Calendar.CalendarService calendar,
     IClock clock,
     INoticeSink notices,
     Action<TaskRowViewModel> onRemoved,
+    Action refresh,
     string? projectName = null,
     Action<TaskRowViewModel>? onEditRequested = null,
     Action<TaskRowViewModel>? onRerankRequested = null) : GuardedViewModelBase(notices)
@@ -66,25 +78,29 @@ public sealed partial class TaskRowViewModel(
 
     [RelayCommand]
     private void Complete()
-        => TryMutate(() =>
-        {
-            // The authoritative path: reconciles any one-off session outcome with the
-            // Task in one transaction. A no-op stays silent.
-            if (calendar.CompleteTask(Task.Id))
+        => TryMutate(
+            () =>
             {
-                onRemoved(this);
-            }
-        });
+                // The authoritative path: reconciles any one-off session outcome with the
+                // Task in one transaction. A no-op stays silent.
+                if (calendar.CompleteTask(Task.Id))
+                {
+                    onRemoved(this);
+                }
+            },
+            refresh: refresh);
 
     [RelayCommand]
     private void Delete()
-        => TryMutate(() =>
-        {
-            // Deletion owns the whole aggregate: the Task, its sessions, and their
-            // occurrence rows go together in one transaction — never an orphan.
-            calendar.DeleteTask(Task.Id);
-            onRemoved(this);
-        });
+        => TryMutate(
+            () =>
+            {
+                // Deletion owns the whole aggregate: the Task, its sessions, and their
+                // occurrence rows go together in one transaction — never an orphan.
+                calendar.DeleteTask(Task.Id);
+                onRemoved(this);
+            },
+            refresh: refresh);
 
     /// <summary>Opens the one canonical Task editor for this task.</summary>
     [RelayCommand]

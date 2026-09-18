@@ -243,8 +243,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The one per-occurrence completion path (repeating sessions): persists the
-    /// requested state and, only when something actually changed, reloads and
-    /// announces it exactly once.
+    /// requested state and, only when something actually changed, announces it exactly
+    /// once. The guard's own <c>refresh</c> — not this method — owns the rebuild, on
+    /// success, a no-op, or a recoverable failure alike; announcing here too would
+    /// reload the calendar twice on every success.
     /// </summary>
     public void SetOccurrenceDone(CalendarBlockId id, DateOnly occurrenceDate, bool done)
         => TryMutate(
@@ -252,7 +254,6 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             {
                 if (_calendar.SetOccurrenceCompletion(id, occurrenceDate, done))
                 {
-                    Reload();
                     DataChanged?.Invoke();
                 }
             },
@@ -1145,12 +1146,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     {
         if (taskId is { } completedTaskId && _tasks.GetById(completedTaskId)?.IsCompleted == true)
         {
+            // Announce only — the guard's own refresh (below) owns the rebuild, so
+            // calling NotifyTasksMutated here too would reload twice on success.
             TryMutate(
                 () =>
                 {
                     if (_calendar.ReopenTask(completedTaskId))
                     {
-                        NotifyTasksMutated();
+                        AnnounceDataChanged();
                     }
                 },
                 refresh: Reload);
@@ -1287,6 +1290,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         Reload();
         DataChanged?.Invoke();
     }
+
+    /// <summary>
+    /// The narrow half of <see cref="NotifyTasksMutated"/>: announces without also
+    /// reloading. For a guarded call whose <c>TryMutate</c> <c>refresh</c> argument
+    /// already owns the rebuild (success, no-op, or a recoverable failure alike) —
+    /// calling <see cref="NotifyTasksMutated"/> instead would reload twice on every
+    /// success, once here and once as the guard's own refresh.
+    /// </summary>
+    internal void AnnounceDataChanged() => DataChanged?.Invoke();
 
     /// <summary>
     /// Refreshes the current-time indicator in place (called by a view timer) —

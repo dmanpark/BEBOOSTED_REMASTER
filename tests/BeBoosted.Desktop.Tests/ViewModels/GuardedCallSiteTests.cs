@@ -100,8 +100,15 @@ public sealed class GuardedCallSiteTests
     /// Inbox row completion: <c>TaskRowViewModel.Complete</c>
     /// (<c>TaskRowViewModel.cs:71</c>, inventory A1).
     /// </summary>
+    /// <remarks>
+    /// Fix round 1, Finding 1 (BLOCKING): the first cut of this site passed no
+    /// <c>refresh</c>, so the stale row survived the guarded failure — the exact
+    /// motivating case the guard exists for. The row is now asserted gone, not just
+    /// "no crash", because <c>InboxViewModel.Reload()</c> is threaded through as the
+    /// row's <c>refresh</c>.
+    /// </remarks>
     [Fact]
-    public void CompletingAnInboxRowWhoseTaskIsGone_ReportsInsteadOfThrowing()
+    public void CompletingAnInboxRowWhoseTaskIsGone_ReportsAndClearsTheStaleRow()
     {
         var tasks = new InMemoryTaskRepository();
         var shell = TestShell.Create(tasks: tasks);
@@ -116,5 +123,30 @@ public sealed class GuardedCallSiteTests
 
         Assert.Null(exception);
         Assert.True(shell.Failures.HasMessage);
+        Assert.Empty(shell.Inbox.Tasks);
+    }
+
+    /// <summary>
+    /// Inbox row deletion: <c>TaskRowViewModel.Delete</c>
+    /// (<c>TaskRowViewModel.cs:82</c>, inventory A1). Same fix-round-1 finding as
+    /// above, for the delete half of the same row.
+    /// </summary>
+    [Fact]
+    public void DeletingAnInboxRowWhoseTaskIsAlreadyGone_ReportsAndClearsTheStaleRow()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var shell = TestShell.Create(tasks: tasks);
+        var task = TaskItem.Create("Vanishes", DateTimeOffset.Now);
+        tasks.Add(task);
+        shell.Inbox.Reload();
+
+        var row = shell.Inbox.Tasks.Single(r => r.Title == "Vanishes");
+        tasks.Delete(task.Id); // another pane already deleted it
+
+        var exception = Record.Exception(() => row.DeleteCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+        Assert.Empty(shell.Inbox.Tasks);
     }
 }

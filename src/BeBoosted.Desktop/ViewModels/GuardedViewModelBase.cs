@@ -14,7 +14,12 @@ namespace BeBoosted.Desktop.ViewModels;
 /// </summary>
 public abstract class GuardedViewModelBase : ViewModelBase
 {
-    private readonly INoticeSink _notices;
+    /// <summary>
+    /// Protected, not private: a view model that builds guarded children (a row, a
+    /// child editor) needs this same sink to construct them, and a private field would
+    /// force every such view model to keep its own duplicate copy just to forward it.
+    /// </summary>
+    protected readonly INoticeSink _notices;
 
     protected GuardedViewModelBase(INoticeSink notices)
     {
