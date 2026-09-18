@@ -230,11 +230,17 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         var period = CurrentPlanningPeriod;
         var live = Calendar.OpenTasks;
 
-        // A helper that wraps a method body cannot wrap a throw from `new`: when the
-        // seeded session already arrives complete, the constructor itself reaches
-        // PrioritySortService.Complete (see the remark on PrioritySortViewModel's
-        // constructor). No stale row is left behind on that failure — nothing else
-        // observable changed before it — so there is no refresh to pass here.
+        // A helper that wraps a method body cannot wrap a throw from `new`, so this
+        // guards the whole construction from the outside — not just the write inside
+        // PrioritySortService.Complete. Unlike ChatViewModel.AcceptDrafts's rebuild
+        // (fix round 1), the one here is not separable into `refresh:`: when the
+        // seeded session arrives already complete, Finish() invokes onSaved
+        // (ApplyNewRanking) from inside this same constructor, before it returns — so
+        // a throw from Calendar.Reload there, after PrioritySortService.Complete has
+        // already succeeded, is still reported as "that didn't save" even though the
+        // ranking committed. Accepted here: PrioritySortViewModel's own call chain
+        // gives this method no seam to move that rebuild out to a `refresh:` argument
+        // without changing how it invokes onSaved.
         TryMutate(() =>
         {
             ActiveSort = new PrioritySortViewModel(
@@ -274,7 +280,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             return;
         }
 
-        // Same reasoning as StartPrioritySort: guarded at the `new` site, not inside it.
+        // Same reasoning as StartPrioritySort, including the same not-separable
+        // onSaved rebuild — see the remark there.
         TryMutate(() =>
         {
             ActiveSort = new PrioritySortViewModel(

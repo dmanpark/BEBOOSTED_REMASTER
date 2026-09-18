@@ -304,15 +304,20 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
     /// path. Returns 0 on a guarded failure so the caller can tell "nothing to add"
     /// from "the write was refused" without duplicating the report.
     /// </summary>
+    /// <remarks>
+    /// <c>_onTasksChanged</c> is the guard's <c>refresh</c>, not part of the mutation:
+    /// fix round 1 found it inline, which meant a rebuild throw <em>after a successful
+    /// write</em> reported "that didn't save" and left the drafts on screen — inviting a
+    /// duplicate submission of work that had already landed. Separating them means a
+    /// refresh failure is reported as one ("saved, but this view could not be updated"),
+    /// never disowning a write that committed.
+    /// </remarks>
     internal int AcceptDrafts(IReadOnlyList<ExtractedTaskDraft> drafts)
     {
         var added = 0;
-        TryMutate(() =>
-        {
-            var acceptedTasks = _ai.AcceptDrafts(drafts);
-            _onTasksChanged?.Invoke();
-            added = acceptedTasks.Count;
-        });
+        TryMutate(
+            () => added = _ai.AcceptDrafts(drafts).Count,
+            refresh: () => _onTasksChanged?.Invoke());
         return added;
     }
 

@@ -853,20 +853,66 @@ public sealed class GuardedCallSiteTests
     /// user-reachable path to <c>TaskItem.Create</c>'s blank-title invariant.
     /// </summary>
     [Fact]
-    public void AddingAllDraftsWhenOneHasABlankTitle_ReportsInsteadOfThrowing()
+    public async Task AddingAllDraftsWhenOneHasABlankTitle_ReportsInsteadOfThrowing()
     {
         var shell = TestShell.Create();
         shell.Chat.InputText = "Draft the essay outline. Also email the recommendation request.";
-        shell.Chat.SubmitCommand.Execute(null);
+        // Fix round 1: awaiting the command's own task, not calling the fire-and-forget
+        // Execute(null), is what actually guarantees the review list exists by the next
+        // line — no undocumented assumption that the async chain happens to finish
+        // synchronously.
+        await shell.Chat.SubmitCommand.ExecuteAsync(null);
         var review = Assert.IsType<ChatReviewItemViewModel>(shell.Chat.Items[^1]);
         review.Drafts[0].EditTitle = "   "; // trims to blank
 
+        // AddAll is a plain sync [RelayCommand] (no AsyncRelayCommand indirection), so
+        // Execute(null) here runs on this thread and Record.Exception genuinely observes it.
         var exception = Record.Exception(() => review.AddAllCommand.Execute(null));
 
         Assert.Null(exception);
         Assert.True(shell.Failures.HasMessage);
         Assert.True(review.IsPending); // drafts kept so the blank title can be fixed and retried
         Assert.Empty(shell.Inbox.Tasks);
+    }
+
+    /// <summary>
+    /// Fix round 1, elevated finding: <c>ChatViewModel.AcceptDrafts</c>
+    /// (<c>ChatViewModel.cs:277</c>) kept its rebuild (<c>_onTasksChanged</c>) inside the
+    /// mutation, so a rebuild throw <em>after a successful write</em> reported "that
+    /// didn't save" and left the drafts on screen — inviting the user to add the same
+    /// task again. The write here always succeeds (a real title, a real in-memory task
+    /// store); only the rebuild callback throws.
+    /// </summary>
+    [Fact]
+    public void AcceptingDraftsWhenTheRebuildThrows_ReportsSavedNotFailed()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var projects = new InMemoryProjectRepository();
+        var permissions = new AiPermissionSettings(new InMemorySettingsStore());
+        var aiService = new AiService(
+            new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projects),
+            new InMemoryAiProvenanceRepository(), tasks, permissions, clock);
+        var notices = new FailureNotice();
+        var chat = new ChatViewModel(aiService, permissions, clock, notices);
+        chat.Attach(
+            contextProvider: () => new AiContext(null, clock.Today),
+            projectNameLookup: _ => null,
+            requestPlan: _ => string.Empty,
+            onTasksChanged: () => throw new InvalidOperationException("The Inbox rebuild blew up."),
+            openResource: _ => { });
+        var drafts = new List<ExtractedTaskDraft>
+        {
+            new("Draft the essay outline", null, null, null, "test"),
+        };
+
+        var exception = Record.Exception(() => chat.AcceptDrafts(drafts));
+
+        Assert.Null(exception);
+        Assert.Single(tasks.GetAll()); // the write committed — the guard must not disown it
+        Assert.True(notices.HasMessage);
+        Assert.Contains("saved", notices.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("didn't save", notices.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Delegates to the shared in-memory store; <c>SaveSessionResult</c> throws once while armed.</summary>
