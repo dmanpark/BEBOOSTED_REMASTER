@@ -55,12 +55,15 @@ public sealed class DesktopServiceRegistrationTests
     }
 
     /// <summary>
-    /// Nothing exercises <see cref="App.OnFrameworkInitializationCompleted"/> itself (it
-    /// needs a real classic desktop lifetime), so without this, deleting the
-    /// FailureBackstop.AttachUi wiring there leaves every test in this suite green while
-    /// the backstop silently stops speaking to the user. This is the seam that actually
-    /// pins it: the same container FailureBackstop.AttachUi is built from, resolving the
-    /// same FailureNotice singleton the shell binds to.
+    /// Pins <see cref="App.DesktopFailureBridge"/> itself: that its Report forwards into
+    /// the same container-resolved FailureNotice singleton the shell binds to, rather
+    /// than, say, a private instance of its own. It does NOT pin the one call site that
+    /// wires the bridge in — deleting FailureBackstop.AttachUi(...) from
+    /// <see cref="App.OnFrameworkInitializationCompleted"/> still leaves this test, and
+    /// every other test in the suite, green: nothing exercises
+    /// OnFrameworkInitializationCompleted itself, since it needs a real classic desktop
+    /// lifetime. This is the seam available for the bridge class; the call site remains
+    /// unpinned.
     /// </summary>
     [Fact]
     public void DesktopFailureBridge_Report_ReachesTheResolvedFailureNoticeSingleton()

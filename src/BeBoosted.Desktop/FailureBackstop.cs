@@ -95,20 +95,17 @@ public static class FailureBackstop
         }
 
         // Environment.Exit below is this file's "reliable path" in name only unless it
-        // is actually reliable: a scratch Avalonia 12.1.1 app matching this exact shape
-        // — show a window, then call Environment.Exit(1) — hung 3/3 runs (killed at
-        // 25s/45s) whenever that window was the process's *first* window, and exited in
-        // about a second whenever a main window already existed, or when the window
-        // attempt was rigged to throw instead of showing. So the hang is caused by Exit
-        // itself unwinding after a successful first Show(), not by anything on the
-        // exception path. AttachUi is wired in App.axaml.cs only after desktop.MainWindow
-        // is assigned, which keeps a first-window StartupErrorWindow out of every normal
-        // run — but it does not exclude it *by construction*: an exception between that
-        // assignment and Avalonia actually showing the real window would still land here
-        // with no window ever shown yet, and ShowFatal's window would be the first one.
-        // A watchdog is what actually makes termination unconditional, independently of
-        // whether AttachUi happened to run first — Exit's own return is no longer load
-        // bearing for the process actually ending.
+        // is actually reliable: measured against this exact shape (Avalonia 12.1.1, show
+        // a window, then call Environment.Exit(1)) across 73 trials, Exit hangs
+        // intermittently — roughly 20-30% of runs — and this is NOT confined to a
+        // first-shown window: it happened in both window configurations measured,
+        // including with a main window already present (3 of 12 such runs hung, at a
+        // similar rate to the first-window case). So AttachUi's placement in App.axaml.cs
+        // (after desktop.MainWindow is assigned) narrows when a first-window
+        // StartupErrorWindow can occur, but it does not make Exit itself reliable, and
+        // window configuration does not explain or bound this hang either way. A
+        // watchdog is what actually makes termination unconditional — see
+        // StartExitWatchdog for what "unconditional" costs in practice.
         StartExitWatchdog();
 
         try
@@ -124,10 +121,25 @@ public static class FailureBackstop
     }
 
     /// <summary>
-    /// FailFast bypasses finalizers and ProcessExit handlers entirely — unlike Exit, it
-    /// cannot itself hang on the same thing that may be hanging Exit. Started before the
-    /// window attempt, per the empirical finding in <see cref="Fatal"/>, so a wedged
-    /// Show() is covered too, not just a wedged Exit called after it returns.
+    /// Started before the window attempt, per the measurement in <see cref="Fatal"/>, so
+    /// a wedged Show() is covered too, not just a wedged Exit called after it returns.
+    ///
+    /// FailFast is not itself immune to the hang the way it might sound: heartbeat
+    /// instrumentation confirmed this thread is never suspended and calls FailFast right
+    /// on schedule (+5.2s) even against a wedged process — but FailFast then blocks
+    /// behind Windows Error Reporting's own crash-report generation, and the process
+    /// does not actually die until roughly 26-31s in (exit code 0x80131623), not
+    /// promptly. What this guarantees is "always terminates, eventually" — turning
+    /// Exit's "may never return" into a bounded wait — not "terminates quickly".
+    /// Shortening the timeout would not close that gap: most of it is the WER tail that
+    /// runs after FailFast is already called, not time spent waiting to call it.
+    ///
+    /// The termination itself leaves no trace in this app's own log: Log.CloseAndFlush
+    /// has already run by the time FailFast fires, so nothing reaches the Serilog file.
+    /// The record instead lands in Windows' own Application event log, as a ".NET
+    /// Runtime" source, event id 1025, carrying this method's message verbatim — that is
+    /// where to look (Event Viewer), not the app's log file, if BeBoosted appears to hang
+    /// and then vanish rather than exit visibly.
     /// </summary>
     private static void StartExitWatchdog()
     {
