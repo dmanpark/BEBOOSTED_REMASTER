@@ -82,5 +82,8 @@ public sealed class DispatcherScopeProbeTests
         Assert.True(
             seen is not null || escaped is not null,
             "the throw vanished entirely, which would mean the probe did not run the handler");
+
+        // Not just "an exception arrived" — the deliberate one from the Click handler.
+        Assert.Equal("from input", (seen ?? escaped)!.Message);
     }
 }

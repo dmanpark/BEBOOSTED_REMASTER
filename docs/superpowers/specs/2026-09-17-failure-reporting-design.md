@@ -220,6 +220,22 @@ the input-driven cases that make up most of bucket A, the backstop works as
 described: report, continue best-effort, stop on the three conditions below. It is
 not degraded to logging-and-terminating for these sites.
 
+**Caveat: this measured one event shape, and drag-and-drop is the case where
+generalizing from it is least safe.** The probe exercises exactly one thing: a
+`Button.Click` raised by a routed `MouseDown`/`MouseUp` pointer pair. Ordinary
+pointer-button and keyboard routed events plausibly share that dispatch path, but
+drag-and-drop does not just resemble "a pointer event" — `InboxDrawerView.axaml.cs:57`
+awaits `DragDrop.DoDragDropAsync`, and on Windows that enters a native OLE drag loop
+nested beneath the handler: a separate, COM-driven message pump that plausibly does
+not route back through Avalonia's ordinary input dispatch at all. Whether an
+exception raised while that loop is running reaches `Dispatcher.UnhandledException`,
+falls through to `AppDomain.CurrentDomain.UnhandledException`, or unwinds some other
+way has not been checked. This design does **not** extend the click-based result
+above to bucket A2's drag sites (the Inbox-to-timeline drag/drop feeding
+`CalendarViewModel.cs:1068`, `:1075` and `:1176`) without that separate verification.
+Until it exists, treat those sites as covered by the guard only — the backstop's
+ability to continue past them is unproven, not confirmed.
+
 **Caveat: proven under Avalonia.Headless, not the real platform.** The probe runs on
 Avalonia's headless input pipeline, which dispatches synthetic pointer input through
 its own platform implementation rather than through Win32's message pump and WndProc.
