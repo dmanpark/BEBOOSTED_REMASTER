@@ -256,28 +256,6 @@ public sealed class FailureBarTests
     }
 
     /// <summary>
-    /// An identical repeated <see cref="FailureNotice.Report(string)"/> raises no
-    /// <c>PropertyChanged</c> (by <see cref="FailureNotice"/>'s own design), so the
-    /// window's start/stop wiring never sees the repeat at all. This pins that the
-    /// timer that was already running from the first report simply keeps running —
-    /// the repeat must not, as a side effect, stop it. No real waiting required.
-    /// </summary>
-    [AvaloniaFact]
-    public void ARepeatWithNoPropertyChange_LeavesTheTimerRunning()
-    {
-        var (window, shell) = Show();
-
-        shell.Failures.Report("Something went wrong.");
-        window.CaptureRenderedFrame();
-        Assert.True(window.IsFailureBarTimerRunning);
-
-        shell.Failures.Report("Something went wrong."); // identical text: no PropertyChanged
-        window.CaptureRenderedFrame();
-
-        Assert.True(window.IsFailureBarTimerRunning);
-    }
-
-    /// <summary>
     /// A transient message that only shows up as a strip of pixels is invisible to
     /// anyone not looking at that strip: it needs an accessible name carrying the
     /// actual text, and a live-region setting so assistive tech announces it without

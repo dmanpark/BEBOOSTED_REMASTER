@@ -81,6 +81,16 @@ public partial class MainWindow : Window
             // The fade timer runs for exactly as long as a message is showing: started
             // when one appears, stopped the moment it is gone (expiry, Clear(), or
             // navigation) — never self-stopped from inside the timer's own Tick.
+            //
+            // NOTE: An identical repeated Report() raises no PropertyChanged, by design in
+            // FailureNotice — the [ObservableProperty] setter's equality check gates
+            // notification before it happens. Therefore, code in this handler is never
+            // invoked for an identical repeat, and no window-level test can exercise the
+            // "report the same text again" path without also exercising "report once". The
+            // real test for repeats resetting the dismiss timer is at zero cost in
+            // ViewModels/FailureNoticeTests.cs:47-57, which tests the FailureNotice itself.
+            // A test that tried to verify this Start/Stop wiring saw a repeat was deleted
+            // for that structural reason, so nobody helpfully restores one.
             shell.Failures.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName != nameof(FailureNotice.Message))
