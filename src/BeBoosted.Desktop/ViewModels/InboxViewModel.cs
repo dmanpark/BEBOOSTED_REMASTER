@@ -7,12 +7,11 @@ using CommunityToolkit.Mvvm.Input;
 namespace BeBoosted.Desktop.ViewModels;
 
 /// <summary>The universal Inbox: one capture queue for unscheduled work.</summary>
-public sealed partial class InboxViewModel : ViewModelBase
+public sealed partial class InboxViewModel : GuardedViewModelBase
 {
     private readonly TaskService _service;
     private readonly Application.Calendar.CalendarService _calendar;
     private readonly IClock _clock;
-    private readonly INoticeSink _notices;
 
     /// <summary>Raised when a row asks for the one canonical Task editor.</summary>
     public event Action<Domain.TaskId>? EditRequested;
@@ -36,6 +35,7 @@ public sealed partial class InboxViewModel : ViewModelBase
         Application.Ai.AiService ai,
         IClock clock,
         INoticeSink notices)
+        : base(notices)
     {
         _service = service;
         _calendar = calendar;
@@ -43,7 +43,6 @@ public sealed partial class InboxViewModel : ViewModelBase
         _projects = projects;
         _ai = ai;
         _clock = clock;
-        _notices = notices;
         Reload();
 
         Tasks.CollectionChanged += (_, _) =>
@@ -118,12 +117,19 @@ public sealed partial class InboxViewModel : ViewModelBase
             return;
         }
 
-        var task = _service.Capture(title);
-        Tasks.Add(CreateRow(task));
-        CaptureText = string.Empty;
-        // Capture is a mutation like completing or deleting: the Daily list and
-        // project views behind the drawer pick it up through the shared chain.
-        TasksMutated?.Invoke();
+        // No refresh argument: a failed capture writes nothing, so Tasks is already
+        // correct as it stands — there is no stale row to clear. CaptureText is left
+        // exactly as it was, in the lambda, so a failure keeps the typed text.
+        TryMutate(() =>
+        {
+            var task = _service.Capture(title);
+            Tasks.Add(CreateRow(task));
+            CaptureText = string.Empty;
+
+            // Capture is a mutation like completing or deleting: the Daily list and
+            // project views behind the drawer pick it up through the shared chain.
+            TasksMutated?.Invoke();
+        });
     }
 
     private void RemoveRow(TaskRowViewModel row)

@@ -138,14 +138,18 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             return false;
         }
 
-        Project = _service.RenameProject(Project.Id, RenameName);
-        OnPropertyChanged(nameof(Name));
-
         // Project labels are cached in Inbox, Daily, and Calendar snapshots; the one
         // central chain refreshes every dependent surface — and comes back through
-        // RefreshActive, which rebuilds the cards holding the old name. One rebuild.
-        _owner.NotifyTasksMutated();
-        return true;
+        // RefreshActive, which rebuilds the cards holding the old name. refresh is the
+        // guard's own rebuild, so it also clears a detail left open on a project another
+        // pane just deleted.
+        return TryMutate(
+            () =>
+            {
+                Project = _service.RenameProject(Project.Id, RenameName);
+                OnPropertyChanged(nameof(Name));
+            },
+            refresh: _owner.NotifyTasksMutated);
     }
 
     /// <summary>The open two-step delete confirmation, or null when nothing is pending.</summary>
@@ -171,15 +175,20 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             IsTaskDeletion: false);
         _pendingConfirmedAction = () =>
         {
-            _service.DeleteProject(Project.Id);
-
-            // Tear the detail down before ringing the refresh chain: NotifyTasksMutated
-            // reaches RefreshActive, which refreshes whichever surface is open — and while
-            // this detail is still open, that means refreshing the project just deleted.
-            // ClearDetail rather than CloseDetail because that chain ends in ReloadList,
-            // so closing must not rebuild the card list a second time.
-            _owner.ClearDetail();
-            _owner.NotifyTasksMutated();
+            // No refresh argument: this call's only realistic exposure is the delete
+            // transaction itself (SQLite only) — nothing about the project shown here
+            // goes stale when it fails, so there is nothing to refresh. Only a genuine
+            // success tears the detail down and rings the refresh chain.
+            if (TryMutate(() => _service.DeleteProject(Project.Id)))
+            {
+                // Tear the detail down before ringing the refresh chain: NotifyTasksMutated
+                // reaches RefreshActive, which refreshes whichever surface is open — and
+                // while this detail is still open, that means refreshing the project just
+                // deleted. ClearDetail rather than CloseDetail because that chain ends in
+                // ReloadList, so closing must not rebuild the card list a second time.
+                _owner.ClearDetail();
+                _owner.NotifyTasksMutated();
+            }
         };
     }
 
@@ -532,11 +541,19 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             return false;
         }
 
-        var file = _service.CreateFile(Project.Id, NewFileTitle, NewFileDescription);
+        Domain.ProjectFileId? createdId = null;
+        if (!TryMutate(
+                () => createdId = _service.CreateFile(Project.Id, NewFileTitle, NewFileDescription).Id,
+                refresh: Refresh))
+        {
+            // A refused title, or the project itself is gone: the typed text stays, and
+            // refresh (above) has already cleared a detail left open on a vanished project.
+            return false;
+        }
+
         NewFileTitle = string.Empty;
         NewFileDescription = string.Empty;
-        Refresh();
-        _owner.OpenFile(file.Id);
+        _owner.OpenFile(createdId!.Value);
         return true;
     }
 

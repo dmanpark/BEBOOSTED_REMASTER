@@ -318,7 +318,12 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// <summary>Seeds the flyout so the field opens on the current title.</summary>
     public void BeginRename() => RenameTitle = File.Title;
 
-    /// <summary>Returns true when the rename committed (the view closes its flyout).</summary>
+    /// <summary>
+    /// Returns true when the rename committed (the view closes its flyout). Routes
+    /// through <see cref="TryListMutation"/> like every other mutation on this surface —
+    /// a throw (the File itself gone) reports as <see cref="GroupNotice"/>, not the shell
+    /// bar.
+    /// </summary>
     public bool TryCommitRename()
     {
         if (string.IsNullOrWhiteSpace(RenameTitle))
@@ -326,10 +331,12 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             return false;
         }
 
-        File = _service.RenameFile(File.Id, RenameTitle);
-        OnPropertyChanged(nameof(Title));
-        _owner.Detail?.Refresh(); // the card behind this surface carries the title too
-        return true;
+        return TryListMutation(() =>
+        {
+            File = _service.RenameFile(File.Id, RenameTitle);
+            OnPropertyChanged(nameof(Title));
+            _owner.Detail?.Refresh(); // the card behind this surface carries the title too
+        });
     }
 
     /// <summary>The open two-step delete confirmation, or null when nothing is pending.</summary>
@@ -355,8 +362,14 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             IsTaskDeletion: false);
         _pendingConfirmedAction = () =>
         {
-            _service.DeleteFile(File.Id);
-            _owner.CloseFile();
+            // Routes through TryListMutation like every other mutation here: its only
+            // realistic exposure is the delete transaction (SQLite only), and a failure
+            // reports as GroupNotice, keeping the File open rather than closing it on a
+            // delete that never happened.
+            if (TryListMutation(() => _service.DeleteFile(File.Id)))
+            {
+                _owner.CloseFile();
+            }
         };
     }
 

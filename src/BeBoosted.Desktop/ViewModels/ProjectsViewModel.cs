@@ -13,7 +13,7 @@ namespace BeBoosted.Desktop.ViewModels;
 /// The Projects destination: a simple index, a deliberately sparse project view, and the
 /// File reading surface. Navigation is a two-level stack (list → project → File).
 /// </summary>
-public sealed partial class ProjectsViewModel : ViewModelBase
+public sealed partial class ProjectsViewModel : GuardedViewModelBase
 {
     private readonly ProjectService _service;
     private readonly IProjectRepository _projects;
@@ -23,7 +23,6 @@ public sealed partial class ProjectsViewModel : ViewModelBase
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
     private readonly Application.Abstractions.IClock _clock;
-    private readonly INoticeSink _notices;
 
     public ProjectsViewModel(
         ProjectService service,
@@ -35,6 +34,7 @@ public sealed partial class ProjectsViewModel : ViewModelBase
         Application.Ai.AiService ai,
         Application.Abstractions.IClock clock,
         INoticeSink notices)
+        : base(notices)
     {
         _service = service;
         _projects = projects;
@@ -44,7 +44,6 @@ public sealed partial class ProjectsViewModel : ViewModelBase
         _opener = opener;
         _ai = ai;
         _clock = clock;
-        _notices = notices;
         ReloadList();
     }
 
@@ -140,10 +139,16 @@ public sealed partial class ProjectsViewModel : ViewModelBase
             return false;
         }
 
-        var project = _service.CreateProject(NewProjectName);
+        ProjectId? createdId = null;
+        if (!TryMutate(() => createdId = _service.CreateProject(NewProjectName).Id, refresh: ReloadList))
+        {
+            // A refused name or a folder that could not be claimed: the typed text
+            // stays, the same as a refused File or group title elsewhere on this surface.
+            return false;
+        }
+
         NewProjectName = string.Empty;
-        ReloadList();
-        OpenProject(project.Id);
+        OpenProject(createdId!.Value);
         return true;
     }
 

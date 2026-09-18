@@ -826,21 +826,27 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     public bool HasDraftLeftoverNote => DraftLeftoverNote is not null;
 
-    /// <summary>Creates a fresh draft for the period and shows it on the matching view.</summary>
+    /// <summary>
+    /// Creates a fresh draft for the period and shows it on the matching view. Its only
+    /// realistic exposure is the transaction's own save (SQLite only); <c>refresh</c>
+    /// owns the one rebuild, so nothing here reloads on its own.
+    /// </summary>
     public void CreateDraft(PlanningPeriod period)
-    {
-        var result = _planning.CreateDraft(period);
-        _lastUnplaced = result.Unplaced;
+        => TryMutate(
+            () =>
+            {
+                var result = _planning.CreateDraft(period);
+                _lastUnplaced = result.Unplaced;
 
-        // A new planning session supersedes every earlier plan: reverting one of
-        // their approvals would resurrect a replaced plan beside this one, so the
-        // service rejects it. Withdraw those offers instead of letting Ctrl+Z
-        // retry an obsolete plan over and over.
-        _approvalUndoStack.RemoveAll(entry => entry.ProposalId != result.Proposal.Id);
-        ViewKind = period.Kind == PlanningPeriodKind.Week ? CalendarViewKind.Week : CalendarViewKind.Today;
-        VisibleDate = _clock.Today;
-        Reload();
-    }
+                // A new planning session supersedes every earlier plan: reverting one of
+                // their approvals would resurrect a replaced plan beside this one, so the
+                // service rejects it. Withdraw those offers instead of letting Ctrl+Z
+                // retry an obsolete plan over and over.
+                _approvalUndoStack.RemoveAll(entry => entry.ProposalId != result.Proposal.Id);
+                ViewKind = period.Kind == PlanningPeriodKind.Week ? CalendarViewKind.Week : CalendarViewKind.Today;
+                VisibleDate = _clock.Today;
+            },
+            refresh: Reload);
 
     [RelayCommand]
     private void ApproveDraft()
@@ -908,11 +914,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _planning.RemoveBlock(draft.Id, blockId);
-        _lastUnplaced = null;
-        Reload();
+        TryMutate(
+            () =>
+            {
+                _planning.RemoveBlock(draft.Id, blockId);
+                _lastUnplaced = null;
+            },
+            refresh: Reload);
     }
 
+    /// <summary>
+    /// Its immediate sibling <see cref="ResizeProposalBlockTo"/> is already guarded and
+    /// swallows a rejected resize silently — reported nowhere. Matching that sibling
+    /// rather than inventing a third pattern: a rejected move (the draft or the block is
+    /// gone) is silent the same way, so this stays a plain <c>try</c>/<c>catch</c> rather
+    /// than a <c>TryMutate</c> call, and never reports through the shared sink.
+    /// </summary>
     public void MoveProposalBlock(CalendarBlockId blockId, DateOnly date, TimeOnly start)
     {
         if (_activeDraft is not { } draft)
@@ -920,7 +937,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _planning.MoveBlock(draft.Id, blockId, date, start);
+        try
+        {
+            _planning.MoveBlock(draft.Id, blockId, date, start);
+        }
+        catch (DomainException)
+        {
+            // The draft or the targeted block is gone: keep it where it was.
+        }
+
         Reload();
     }
 
@@ -1069,18 +1094,48 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     // ---- Block operations (called by block VMs and the timeline surface) ----
 
+    /// <summary>
+    /// Announces only — <c>refresh</c> is the guard's own rebuild, so reloading here too
+    /// would reload twice on every success (Task 7's fix).
+    /// </summary>
     public void ScheduleTask(TaskId taskId, DateOnly date, TimeOnly start)
-    {
-        _calendar.ScheduleTask(taskId, date, start);
-        Reload();
-        DataChanged?.Invoke();
-    }
+        => TryMutate(
+            () =>
+            {
+                _calendar.ScheduleTask(taskId, date, start);
+                DataChanged?.Invoke();
+            },
+            refresh: Reload);
 
+    /// <summary>
+    /// Its immediate sibling <see cref="ResizeBlockTo"/> is already guarded and swallows a
+    /// rejected resize silently ("Resizing below the minimum keeps the previous size") —
+    /// reported nowhere. Matching that sibling rather than inventing a third pattern (the
+    /// task 8 brief is explicit about this pair): a rejected move is silent the same way,
+    /// so this stays a plain <c>try</c>/<c>catch</c> rather than a <c>TryMutate</c> call,
+    /// and never reports through the shared sink.
+    /// </summary>
     public void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly start)
     {
-        _calendar.MoveBlock(id, date, start);
+        var moved = true;
+        try
+        {
+            _calendar.MoveBlock(id, date, start);
+        }
+        catch (DomainException)
+        {
+            // The block (or its session) is gone: keep it where it was, same as a
+            // rejected resize.
+            moved = false;
+        }
+
         Reload();
-        DataChanged?.Invoke();
+
+        // Announce only real changes — a rejected move must not refresh listeners.
+        if (moved)
+        {
+            DataChanged?.Invoke();
+        }
     }
 
     public void ResizeBlockTo(CalendarBlockId id, TimeOnly end)
@@ -1183,12 +1238,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         DataChanged?.Invoke();
     }
 
+    /// <summary>Announces only — <c>refresh</c> owns the one rebuild (see <see cref="ScheduleTask"/>).</summary>
     public void UnscheduleBlock(CalendarBlockId id)
-    {
-        _calendar.UnscheduleSession(id);
-        Reload();
-        DataChanged?.Invoke();
-    }
+        => TryMutate(
+            () =>
+            {
+                _calendar.UnscheduleSession(id);
+                DataChanged?.Invoke();
+            },
+            refresh: Reload);
 
     public void NudgeBlock(CalendarBlockViewModel block, int minutes)
     {
