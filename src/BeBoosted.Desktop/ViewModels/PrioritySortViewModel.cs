@@ -32,7 +32,7 @@ public sealed record TierGroupViewModel(string TierLabel, PlanningTier Tier, IRe
 /// The focused full-screen Priority Sort flow: adaptive comparisons, real ties, undo,
 /// early exit via Build my plan now, and a results stage with tier groups.
 /// </summary>
-public sealed partial class PrioritySortViewModel : ViewModelBase
+public sealed partial class PrioritySortViewModel : GuardedViewModelBase
 {
     private readonly ComparisonSession _session;
     private readonly PrioritySortService _service;
@@ -46,11 +46,12 @@ public sealed partial class PrioritySortViewModel : ViewModelBase
         IReadOnlyList<TaskItem> candidates,
         PrioritySortService service,
         IClock clock,
+        INoticeSink notices,
         Action onClosed,
         Action<IReadOnlyList<PriorityRank>> onSaved)
         : this(
             period, candidates, service.StartSession(period, candidates.Select(t => t.Id)),
-            service, clock, onClosed, onSaved)
+            service, clock, notices, onClosed, onSaved)
     {
     }
 
@@ -58,15 +59,28 @@ public sealed partial class PrioritySortViewModel : ViewModelBase
     /// Runs a prepared session. <paramref name="knownTasks"/> must cover every task the
     /// session can name, seed anchors included, because they appear as comparison cards.
     /// </summary>
+    /// <remarks>
+    /// <see cref="Finish"/> reaches <see cref="PrioritySortService.Complete"/>, which can
+    /// throw (a SQLite-only exposure). Called from here — mid-construction, before the
+    /// session even exists as a screen — that throw is deliberately left unguarded: a
+    /// helper wrapping a method body cannot wrap a throw from <c>new</c>, so this path is
+    /// guarded from the outside, at the two <c>ShellViewModel</c> call sites that
+    /// construct this type. <see cref="BuildPlanNow"/> and <see cref="Answer"/> call the
+    /// same <see cref="Finish"/> long after construction, with no such outer guard
+    /// watching, so those two route through <see cref="GuardedViewModelBase.TryMutate"/>
+    /// themselves.
+    /// </remarks>
     public PrioritySortViewModel(
         PlanningPeriod period,
         IReadOnlyList<TaskItem> knownTasks,
         ComparisonSession session,
         PrioritySortService service,
         IClock clock,
+        INoticeSink notices,
         Action onClosed,
         Action<IReadOnlyList<PriorityRank>> onSaved,
         bool isRerank = false)
+        : base(notices)
     {
         _service = service;
         _clock = clock;
@@ -159,7 +173,9 @@ public sealed partial class PrioritySortViewModel : ViewModelBase
     /// <summary>
     /// Early exit: ranks what is known; unplaced tasks share the trailing ordinal.
     /// A re-rank has no partial-save exit, so the command refuses even if a view
-    /// regression were to render it again.
+    /// regression were to render it again. Guarded: unlike the same <see cref="Finish"/>
+    /// call from the constructor, this command runs long after construction, with no
+    /// outer <c>ShellViewModel</c> guard watching this particular click.
     /// </summary>
     [RelayCommand]
     private void BuildPlanNow()
@@ -169,7 +185,7 @@ public sealed partial class PrioritySortViewModel : ViewModelBase
             return;
         }
 
-        Finish();
+        TryMutate(Finish);
     }
 
     [RelayCommand]
@@ -185,7 +201,9 @@ public sealed partial class PrioritySortViewModel : ViewModelBase
         _session.Record(result);
         if (_session.IsComplete)
         {
-            Finish();
+            // Same reasoning as BuildPlanNow: this Finish() runs from a comparison
+            // command well after construction, so it needs its own guard.
+            TryMutate(Finish);
         }
         else
         {

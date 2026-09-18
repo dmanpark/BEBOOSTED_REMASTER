@@ -726,7 +726,7 @@ public static class TestShell
         InMemoryProjectRepository? projects = null,
         InMemoryOccurrenceCompletionRepository? completions = null,
         DateOnly? today = null,
-        InMemoryPrioritizationRepository? ranks = null,
+        IPrioritizationRepository? ranks = null,
         BeBoosted.Desktop.Platform.IFileRevealService? reveal = null,
         IResourceStorage? resourceStorage = null,
         IProjectMutations? projectMutations = null,
@@ -789,11 +789,12 @@ public static class TestShell
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
                 new ReversibleTestProtector()),
-            new ChatViewModel(aiService, aiPermissions, clock),
+            new ChatViewModel(aiService, aiPermissions, clock, failureNotice),
             prioritySort,
             aiPermissions,
             new BeBoosted.Desktop.Platform.DefaultKeymapService(),
             clock,
+            failureNotice,
             failureNotice);
     }
 

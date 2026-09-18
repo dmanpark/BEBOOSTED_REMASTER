@@ -753,4 +753,289 @@ public sealed class GuardedCallSiteTests
         Assert.Empty(inbox.Tasks);
         Assert.Equal("Buy milk", inbox.CaptureText); // kept so the user can retry
     }
+
+    // ---- Task 9, cluster A5: async commands and the Priority Sort constructor ----
+
+    /// <summary>
+    /// An <c>IAiProvider</c> whose <c>AnswerQuestionAsync</c> throws — standing in for
+    /// whatever backend failure reaches <c>AiService.AskProjectAsync</c> (provenance
+    /// writes are SQLite-only; a provider throw is the simplest reliable trigger for a
+    /// test double).
+    /// </summary>
+    private sealed class ThrowingAnswerProvider : IAiProvider
+    {
+        public Task<CaptureExtractionResult> ExtractTasksAsync(
+            string message, AiContext context, CancellationToken cancellationToken = default)
+            => Task.FromResult(new CaptureExtractionResult([]));
+
+        public Task<TaskMetadataSuggestion> SuggestMetadataAsync(
+            string title, AiContext context, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TaskMetadataSuggestion(null, null));
+
+        public Task<ProjectAnswerResult> AnswerQuestionAsync(
+            ProjectId projectId, string question, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("The provider backend is unreachable.");
+    }
+
+    /// <summary>
+    /// <c>ChatViewModel.SubmitAsync</c> → <c>await _ai.AskProjectAsync</c> (inventory A5,
+    /// <c>ChatViewModel.cs:232</c>).
+    /// </summary>
+    /// <remarks>
+    /// <c>[RelayCommand]</c> on an <c>async Task</c> method generates an
+    /// <c>AsyncRelayCommand</c> that rethrows a faulted command on the captured
+    /// synchronization context — a mistake it cannot reach through a plain
+    /// <c>Execute</c> call, so the test <c>await</c>s <c>ExecuteAsync</c> directly, which
+    /// returns the command's own task and genuinely observes a fault. Confirmed to
+    /// discriminate by temporarily reverting the <c>TryMutateAsync</c> wrap: the awaited
+    /// <c>ExecuteAsync</c> then rethrows <see cref="InvalidOperationException"/> and this
+    /// test goes red for that reason, not a mismatched assertion.
+    /// </remarks>
+    [Fact]
+    public async Task AskingAProjectQuestionWhoseProviderThrows_ReportsInsteadOfCrashing()
+    {
+        var shell = TestShell.Create(aiProvider: new ThrowingAnswerProvider());
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.NewProjectName = "Schoolwork";
+        Assert.True(shell.Projects.TryCreateProject());
+
+        shell.Chat.InputText = "What is due first?";
+        var exception = await Record.ExceptionAsync(() => shell.Chat.SubmitCommand.ExecuteAsync(null));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+    }
+
+    /// <summary>
+    /// An <c>IAiProvider</c> whose <c>ExtractTasksAsync</c> throws directly — standing in
+    /// for <c>RoutedAiProvider</c>'s own <c>projects.GetAll()</c> read, which sits outside
+    /// its degrade-to-notice <c>catch</c> (see the inventory's correction to the spec's
+    /// <c>SubmitAsync</c> claim).
+    /// </summary>
+    private sealed class ThrowingExtractionProvider : IAiProvider
+    {
+        public Task<CaptureExtractionResult> ExtractTasksAsync(
+            string message, AiContext context, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("The project list could not be read.");
+
+        public Task<TaskMetadataSuggestion> SuggestMetadataAsync(
+            string title, AiContext context, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TaskMetadataSuggestion(null, null));
+
+        public Task<ProjectAnswerResult> AnswerQuestionAsync(
+            ProjectId projectId, string question, CancellationToken cancellationToken = default)
+            => Task.FromResult(new ProjectAnswerResult("no answer", []));
+    }
+
+    /// <summary>
+    /// <c>ChatViewModel.SubmitAsync</c> → <c>await _ai.ExtractTasksAsync</c> (inventory
+    /// A5, <c>ChatViewModel.cs:248</c>). Same discrimination method as the question path
+    /// above: reverting its <c>TryMutateAsync</c> wrap makes the awaited
+    /// <c>ExecuteAsync</c> rethrow instead of completing quietly.
+    /// </summary>
+    [Fact]
+    public async Task CapturingATaskWhoseProviderThrows_ReportsInsteadOfCrashing()
+    {
+        var shell = TestShell.Create(aiProvider: new ThrowingExtractionProvider());
+
+        shell.Chat.InputText = "Draft the essay outline before Sunday.";
+        var exception = await Record.ExceptionAsync(() => shell.Chat.SubmitCommand.ExecuteAsync(null));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+        Assert.Empty(shell.Chat.Items.OfType<ChatReviewItemViewModel>()); // no drafts were ever shown
+    }
+
+    /// <summary>
+    /// <c>ChatReviewItemViewModel.AddAll</c> → <c>ChatViewModel.AcceptDrafts</c> →
+    /// <c>_ai.AcceptDrafts</c> (inventory A5, <c>ChatViewModel.cs:277</c>). Clearing a
+    /// draft's title in the review list and pressing "Add all" is the app's one
+    /// user-reachable path to <c>TaskItem.Create</c>'s blank-title invariant.
+    /// </summary>
+    [Fact]
+    public void AddingAllDraftsWhenOneHasABlankTitle_ReportsInsteadOfThrowing()
+    {
+        var shell = TestShell.Create();
+        shell.Chat.InputText = "Draft the essay outline. Also email the recommendation request.";
+        shell.Chat.SubmitCommand.Execute(null);
+        var review = Assert.IsType<ChatReviewItemViewModel>(shell.Chat.Items[^1]);
+        review.Drafts[0].EditTitle = "   "; // trims to blank
+
+        var exception = Record.Exception(() => review.AddAllCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+        Assert.True(review.IsPending); // drafts kept so the blank title can be fixed and retried
+        Assert.Empty(shell.Inbox.Tasks);
+    }
+
+    /// <summary>Delegates to the shared in-memory store; <c>SaveSessionResult</c> throws once while armed.</summary>
+    private sealed class FailingPrioritizationRepository(InMemoryPrioritizationRepository inner)
+        : IPrioritizationRepository
+    {
+        public bool FailNextSave { get; set; }
+
+        public void SaveSessionResult(
+            string periodKey, IReadOnlyList<ComparisonDecision> decisions, IReadOnlyList<PriorityRank> ranks)
+        {
+            if (FailNextSave)
+            {
+                FailNextSave = false;
+                throw new InvalidOperationException("The priority sort table could not be written.");
+            }
+
+            inner.SaveSessionResult(periodKey, decisions, ranks);
+        }
+
+        public void SaveDecisions(IReadOnlyList<ComparisonDecision> decisions) => inner.SaveDecisions(decisions);
+
+        public IReadOnlyList<ComparisonDecision> GetDecisions(string periodKey) => inner.GetDecisions(periodKey);
+
+        public void ReplaceRanks(string periodKey, IReadOnlyList<PriorityRank> ranks)
+            => inner.ReplaceRanks(periodKey, ranks);
+
+        public IReadOnlyList<PriorityRank> GetRanks(string periodKey) => inner.GetRanks(periodKey);
+    }
+
+    /// <summary>
+    /// <c>ShellViewModel.StartPrioritySort</c> → <c>new PrioritySortViewModel(...)</c>
+    /// (inventory A5, <c>ShellViewModel.cs:222</c>). Two stale rank entries (for tasks no
+    /// longer live) keep the sort gate open for a single newly captured task with an
+    /// empty seed, so the freshly seeded session arrives already complete and the
+    /// constructor itself reaches <c>Finish()</c> → <c>PrioritySortService.Complete</c>,
+    /// which is where the write fails.
+    /// </summary>
+    [Fact]
+    public void StartingASortThatCompletesImmediatelyAndFailsToSave_ReportsInsteadOfThrowing()
+    {
+        var ranks = new FailingPrioritizationRepository(new InMemoryPrioritizationRepository());
+        var shell = TestShell.Create(ranks: ranks);
+        shell.Inbox.CaptureText = "Alpha";
+        shell.Inbox.CaptureCommand.Execute(null);
+        shell.Inbox.CaptureText = "Beta";
+        shell.Inbox.CaptureCommand.Execute(null);
+        shell.StartPrioritySortCommand.Execute(null);
+        while (!shell.ActiveSort!.IsFinished)
+        {
+            shell.ActiveSort.ChooseLeftCommand.Execute(null);
+        }
+
+        shell.ActiveSort.CloseCommand.Execute(null);
+        foreach (var row in shell.Inbox.Tasks.ToList())
+        {
+            row.DeleteCommand.Execute(null);
+        }
+
+        shell.Inbox.CaptureText = "Gamma";
+        shell.Inbox.CaptureCommand.Execute(null);
+        Assert.True(shell.StartPrioritySortCommand.CanExecute(null));
+
+        ranks.FailNextSave = true;
+        var exception = Record.Exception(() => shell.StartPrioritySortCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+        Assert.Null(shell.ActiveSort); // construction never completed, so nothing opened
+    }
+
+    /// <summary>
+    /// <c>ShellViewModel.StartRerank</c> → <c>new PrioritySortViewModel(...)</c>
+    /// (inventory A5, <c>ShellViewModel.cs:257</c>). Re-ranking the only live ranked task
+    /// needs no comparisons (empty seed after excluding the target), so this is the same
+    /// immediate-completion shape as <see cref="StartingASortThatCompletesImmediatelyAndFailsToSave_ReportsInsteadOfThrowing"/>,
+    /// through the sibling construction site.
+    /// </summary>
+    [Fact]
+    public void RerankingTheOnlyLiveRankedTaskWhenTheSaveFails_ReportsInsteadOfThrowing()
+    {
+        var ranks = new FailingPrioritizationRepository(new InMemoryPrioritizationRepository());
+        var shell = TestShell.Create(ranks: ranks);
+        shell.Inbox.CaptureText = "Alpha";
+        shell.Inbox.CaptureCommand.Execute(null);
+        shell.Inbox.CaptureText = "Beta";
+        shell.Inbox.CaptureCommand.Execute(null);
+        shell.StartPrioritySortCommand.Execute(null);
+        while (!shell.ActiveSort!.IsFinished)
+        {
+            shell.ActiveSort.ChooseRightCommand.Execute(null);
+        }
+
+        shell.ActiveSort.CloseCommand.Execute(null);
+        var alpha = shell.Inbox.Tasks.Single(r => r.Title == "Alpha").Task.Id;
+        shell.Inbox.Tasks.Single(r => r.Title == "Beta").DeleteCommand.Execute(null);
+
+        ranks.FailNextSave = true;
+        var exception = Record.Exception(() => shell.StartRerank(alpha));
+
+        Assert.Null(exception);
+        Assert.True(shell.Failures.HasMessage);
+        Assert.Null(shell.ActiveSort);
+    }
+
+    /// <summary>
+    /// <c>PrioritySortViewModel.BuildPlanNow</c> → <c>Finish()</c> →
+    /// <c>_service.Complete</c> (inventory A5, <c>PrioritySortViewModel.cs:214</c>, the
+    /// <c>BuildPlanNow</c> entry point). Unlike the constructor entry point above, this
+    /// command runs long after construction — the sort screen is already open and the
+    /// outer <c>ShellViewModel</c> guard that covered the moment it opened is not
+    /// watching this click, so the view model needs its own guard.
+    /// </summary>
+    [Fact]
+    public void BuildingThePlanEarlyWhenTheSaveFails_ReportsInsteadOfThrowing()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var ranks = new FailingPrioritizationRepository(new InMemoryPrioritizationRepository());
+        var service = new PrioritySortService(ranks, clock);
+        var period = PlanningPeriod.ForWeek(TestShell.DesignDate);
+        var tasks = new List<TaskItem>
+        {
+            TaskItem.Create("Task 0", clock.Now),
+            TaskItem.Create("Task 1", clock.Now),
+            TaskItem.Create("Task 2", clock.Now),
+        };
+        var notices = new FailureNotice();
+        var sort = new PrioritySortViewModel(
+            period, tasks, service, clock, notices,
+            onClosed: () => { }, onSaved: _ => { });
+        Assert.False(sort.IsFinished);
+
+        ranks.FailNextSave = true;
+        var exception = Record.Exception(() => sort.BuildPlanNowCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(notices.HasMessage);
+        Assert.False(sort.IsFinished); // the write never landed, so the results screen never showed
+    }
+
+    /// <summary>
+    /// <c>PrioritySortViewModel.Answer</c> (via <c>ChooseLeft</c>) → <c>Finish()</c> →
+    /// <c>_service.Complete</c> (inventory A5, <c>PrioritySortViewModel.cs:214</c>, the
+    /// <c>Answer</c> entry point). Two tasks resolve in a single comparison, so the one
+    /// answer both finishes the session and exercises this guard.
+    /// </summary>
+    [Fact]
+    public void AnsweringTheLastComparisonWhenTheSaveFails_ReportsInsteadOfThrowing()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var ranks = new FailingPrioritizationRepository(new InMemoryPrioritizationRepository());
+        var service = new PrioritySortService(ranks, clock);
+        var period = PlanningPeriod.ForWeek(TestShell.DesignDate);
+        var tasks = new List<TaskItem>
+        {
+            TaskItem.Create("Task 0", clock.Now),
+            TaskItem.Create("Task 1", clock.Now),
+        };
+        var notices = new FailureNotice();
+        var sort = new PrioritySortViewModel(
+            period, tasks, service, clock, notices,
+            onClosed: () => { }, onSaved: _ => { });
+        Assert.False(sort.IsFinished);
+
+        ranks.FailNextSave = true;
+        var exception = Record.Exception(() => sort.ChooseLeftCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(notices.HasMessage);
+        Assert.False(sort.IsFinished);
+    }
 }

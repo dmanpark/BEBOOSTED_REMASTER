@@ -35,7 +35,7 @@ public sealed class PrioritySortViewModelTests
         var closed = new List<bool>();
         var saved = new List<IReadOnlyList<PriorityRank>>();
         var sort = new PrioritySortViewModel(
-            Period, tasks, service, clock,
+            Period, tasks, service, clock, new StrictNoticeSink(),
             onClosed: () => closed.Add(true),
             onSaved: saved.Add);
         return new Context(sort, repository, tasks, closed, saved);

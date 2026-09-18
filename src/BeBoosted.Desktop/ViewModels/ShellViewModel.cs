@@ -9,7 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.ViewModels;
 
-public sealed partial class ShellViewModel : ViewModelBase
+public sealed partial class ShellViewModel : GuardedViewModelBase
 {
     private readonly PrioritySortService _prioritySort;
     private readonly AiPermissionSettings _aiPermissions;
@@ -25,7 +25,9 @@ public sealed partial class ShellViewModel : ViewModelBase
         AiPermissionSettings aiPermissions,
         Platform.IKeymapService keymap,
         IClock clock,
+        INoticeSink notices,
         FailureNotice failures)
+        : base(notices)
     {
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
         Calendar = calendar;
@@ -227,14 +229,24 @@ public sealed partial class ShellViewModel : ViewModelBase
 
         var period = CurrentPlanningPeriod;
         var live = Calendar.OpenTasks;
-        ActiveSort = new PrioritySortViewModel(
-            period,
-            live,
-            _prioritySort.StartIncrementalSession(period, [.. live.Select(t => t.Id)]),
-            _prioritySort,
-            _clock,
-            onClosed: () => ActiveSort = null,
-            onSaved: _ => ApplyNewRanking());
+
+        // A helper that wraps a method body cannot wrap a throw from `new`: when the
+        // seeded session already arrives complete, the constructor itself reaches
+        // PrioritySortService.Complete (see the remark on PrioritySortViewModel's
+        // constructor). No stale row is left behind on that failure — nothing else
+        // observable changed before it — so there is no refresh to pass here.
+        TryMutate(() =>
+        {
+            ActiveSort = new PrioritySortViewModel(
+                period,
+                live,
+                _prioritySort.StartIncrementalSession(period, [.. live.Select(t => t.Id)]),
+                _prioritySort,
+                _clock,
+                _notices,
+                onClosed: () => ActiveSort = null,
+                onSaved: _ => ApplyNewRanking());
+        });
     }
 
     /// <summary>
@@ -262,15 +274,20 @@ public sealed partial class ShellViewModel : ViewModelBase
             return;
         }
 
-        ActiveSort = new PrioritySortViewModel(
-            period,
-            live,
-            _prioritySort.StartRerankSession(period, taskId, [.. live.Select(t => t.Id)]),
-            _prioritySort,
-            _clock,
-            onClosed: () => ActiveSort = null,
-            onSaved: _ => ApplyNewRanking(),
-            isRerank: true);
+        // Same reasoning as StartPrioritySort: guarded at the `new` site, not inside it.
+        TryMutate(() =>
+        {
+            ActiveSort = new PrioritySortViewModel(
+                period,
+                live,
+                _prioritySort.StartRerankSession(period, taskId, [.. live.Select(t => t.Id)]),
+                _prioritySort,
+                _clock,
+                _notices,
+                onClosed: () => ActiveSort = null,
+                onSaved: _ => ApplyNewRanking(),
+                isRerank: true);
+        });
     }
 
     /// <summary>Escape closes the topmost temporary surface: modal, sort, expanded chat, then drawer.</summary>

@@ -124,7 +124,16 @@ public sealed partial class ChatReviewItemViewModel : ChatItemViewModel
     [RelayCommand]
     private void AddAll()
     {
+        var pending = Drafts.Count;
         var added = _owner.AcceptDrafts(Drafts.Select(d => d.Edited).ToList());
+        if (added == 0 && pending > 0)
+        {
+            // The guard already reported why (a blank title, most likely); leave the
+            // drafts in place so it can be fixed and Add all retried, rather than
+            // claiming "Added 0 tasks" and discarding them.
+            return;
+        }
+
         ResolutionText = added == 1 ? "Added 1 task to your Inbox." : $"Added {added} tasks to your Inbox.";
         Drafts.Clear();
     }
@@ -142,7 +151,7 @@ public sealed partial class ChatReviewItemViewModel : ChatItemViewModel
 /// surface. Deterministic local provider in v1 — capture review, project-scoped answers
 /// with citations, and plan requests, all provenance-tracked.
 /// </summary>
-public sealed partial class ChatViewModel : ViewModelBase
+public sealed partial class ChatViewModel : GuardedViewModelBase
 {
     private readonly AiService _ai;
     private readonly AiPermissionSettings _permissions;
@@ -154,7 +163,8 @@ public sealed partial class ChatViewModel : ViewModelBase
     private Action? _onTasksChanged;
     private Action<ResourceId>? _openResource;
 
-    public ChatViewModel(AiService ai, AiPermissionSettings permissions, IClock clock)
+    public ChatViewModel(AiService ai, AiPermissionSettings permissions, IClock clock, INoticeSink notices)
+        : base(notices)
     {
         _ai = ai;
         _permissions = permissions;
@@ -229,12 +239,18 @@ public sealed partial class ChatViewModel : ViewModelBase
 
         if (context.ActiveProjectId is { } projectId && IsQuestion(text))
         {
-            var outcome = await _ai.AskProjectAsync(projectId, text);
-            var citations = outcome.Citations
-                .Select(citation => new CitationChipViewModel(
-                    citation.Title, citation.Id, id => _openResource?.Invoke(id)))
-                .ToList();
-            Items.Add(new ChatAssistantMessageViewModel(outcome.Answer.AnswerText, citations));
+            // Awaited on a [RelayCommand]'s AsyncRelayCommand: a throw here rethrows on
+            // the captured synchronization context, past anything the button could
+            // catch, so it needs TryMutateAsync rather than a bare try/catch.
+            await TryMutateAsync(async () =>
+            {
+                var outcome = await _ai.AskProjectAsync(projectId, text);
+                var citations = outcome.Citations
+                    .Select(citation => new CitationChipViewModel(
+                        citation.Title, citation.Id, id => _openResource?.Invoke(id)))
+                    .ToList();
+                Items.Add(new ChatAssistantMessageViewModel(outcome.Answer.AnswerText, citations));
+            });
             return;
         }
 
@@ -245,7 +261,17 @@ public sealed partial class ChatViewModel : ViewModelBase
             return;
         }
 
-        var extraction = await _ai.ExtractTasksAsync(text, context);
+        TaskExtractionOutcome? extraction = null;
+        var extractedOk = await TryMutateAsync(async () =>
+        {
+            extraction = await _ai.ExtractTasksAsync(text, context);
+        });
+        if (!extractedOk || extraction is null)
+        {
+            // Reported through the guard already; nothing more to add to the transcript.
+            return;
+        }
+
         if (extraction.DegradedNotice is { } degraded)
         {
             // Before the drafts, because it explains them.
@@ -272,11 +298,22 @@ public sealed partial class ChatViewModel : ViewModelBase
         Items.Add(new ChatReviewItemViewModel(this, extraction.Drafts, _projectNameLookup ?? (_ => null)));
     }
 
+    /// <summary>
+    /// A blank title (a draft edited down to nothing in the review list) reaches
+    /// <c>TaskItem.Create</c>'s invariant here — the one user-reachable throw on this
+    /// path. Returns 0 on a guarded failure so the caller can tell "nothing to add"
+    /// from "the write was refused" without duplicating the report.
+    /// </summary>
     internal int AcceptDrafts(IReadOnlyList<ExtractedTaskDraft> drafts)
     {
-        var added = _ai.AcceptDrafts(drafts);
-        _onTasksChanged?.Invoke();
-        return added.Count;
+        var added = 0;
+        TryMutate(() =>
+        {
+            var acceptedTasks = _ai.AcceptDrafts(drafts);
+            _onTasksChanged?.Invoke();
+            added = acceptedTasks.Count;
+        });
+        return added;
     }
 
     private string HandlePlanRequest(string text, DateOnly today)
