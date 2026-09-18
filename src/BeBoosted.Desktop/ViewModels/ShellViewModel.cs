@@ -174,6 +174,9 @@ public sealed partial class ShellViewModel : ViewModelBase
             AppSection.Settings => Settings,
             _ => Calendar,
         };
+        // A failure notice is scoped to the surface where the action failed; carrying it
+        // to the next section would misattribute it, so navigation clears it.
+        Failures.Clear();
         RefreshChatScope();
     }
 

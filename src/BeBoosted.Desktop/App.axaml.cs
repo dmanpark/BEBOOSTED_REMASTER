@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Services;
@@ -46,19 +47,7 @@ public partial class App : Avalonia.Application
                 .CreateLogger();
 
             var services = new ServiceCollection();
-            services.AddLogging(builder => builder.AddSerilog());
-            services.AddBeBoostedInfrastructure(paths);
-            services.AddSingleton<IKeymapService, DefaultKeymapService>();
-            services.AddSingleton<IFileRevealService, DefaultFileRevealService>();
-            services.AddSingleton<WindowStateService>();
-            services.AddSingleton<FailureNotice>();
-            services.AddSingleton<INoticeSink>(sp => sp.GetRequiredService<FailureNotice>());
-            services.AddSingleton<CalendarViewModel>();
-            services.AddSingleton<InboxViewModel>();
-            services.AddSingleton<ChatViewModel>();
-            services.AddSingleton<ProjectsViewModel>();
-            services.AddSingleton<SettingsViewModel>();
-            services.AddSingleton<ShellViewModel>();
+            AddDesktopServices(services, paths);
             _services = services.BuildServiceProvider();
 
             desktop.Exit += (_, _) =>
@@ -134,5 +123,29 @@ public partial class App : Avalonia.Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// The full Desktop DI graph: infrastructure plus every Desktop-only registration.
+    /// Extracted out of <see cref="OnFrameworkInitializationCompleted"/> — which nothing
+    /// in the test suite calls — so a test can build the same container and check
+    /// wiring that only shows up at resolution time, such as <see cref="INoticeSink"/>
+    /// and <see cref="FailureNotice"/> resolving to one shared instance.
+    /// </summary>
+    internal static void AddDesktopServices(IServiceCollection services, IAppDataPaths paths)
+    {
+        services.AddLogging(builder => builder.AddSerilog());
+        services.AddBeBoostedInfrastructure(paths);
+        services.AddSingleton<IKeymapService, DefaultKeymapService>();
+        services.AddSingleton<IFileRevealService, DefaultFileRevealService>();
+        services.AddSingleton<WindowStateService>();
+        services.AddSingleton<FailureNotice>();
+        services.AddSingleton<INoticeSink>(sp => sp.GetRequiredService<FailureNotice>());
+        services.AddSingleton<CalendarViewModel>();
+        services.AddSingleton<InboxViewModel>();
+        services.AddSingleton<ChatViewModel>();
+        services.AddSingleton<ProjectsViewModel>();
+        services.AddSingleton<SettingsViewModel>();
+        services.AddSingleton<ShellViewModel>();
     }
 }

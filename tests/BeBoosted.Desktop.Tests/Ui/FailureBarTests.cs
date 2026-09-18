@@ -1,6 +1,9 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
@@ -97,5 +100,93 @@ public sealed class FailureBarTests
         var during = ReviewText(window);
         Assert.NotNull(during);
         Assert.Equal(before!.Text, during!.Text);
+    }
+
+    /// <summary>
+    /// A bounds-intersection check is a weak pin here: the calendar header sits above
+    /// the review notice and is taller than the bar, so an overlay at the top of the
+    /// section row would cover the header, miss the notice, and still read as
+    /// non-intersecting. Displacement catches any overlay placement regardless of
+    /// relative heights, because a true sibling row is the only shape that always
+    /// pushes the section down by exactly the bar's own height.
+    /// </summary>
+    [AvaloniaFact]
+    public void AFailure_DisplacesTheSectionRatherThanOverlappingIt()
+    {
+        var (window, shell) = Show();
+
+        var host = window.GetVisualDescendants().OfType<ContentControl>()
+            .First(c => c.Content == shell.CurrentSection);
+        var before = host.TranslatePoint(default, window)!.Value.Y;
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+
+        var bar = Bar(window)!;
+        var barRect = new Rect(bar.TranslatePoint(default, window)!.Value, bar.Bounds.Size);
+        var after = host.TranslatePoint(default, window)!.Value.Y;
+
+        Assert.True(barRect.Height > 0);
+        Assert.Equal(before + barRect.Height, after, 1);
+        Assert.True(barRect.Bottom <= after);
+    }
+
+    [AvaloniaFact]
+    public void NavigatingAway_ClearsTheFailure()
+    {
+        var (window, shell) = Show();
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+        Assert.True(shell.Failures.HasMessage);
+
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        window.CaptureRenderedFrame();
+
+        Assert.False(shell.Failures.HasMessage);
+        Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
+    }
+
+    /// <summary>
+    /// A transient bar that never clears is not transient. <see cref="FailureNotice"/>
+    /// exposes <c>DisplaySeconds</c> so its window can be honoured by whatever drives
+    /// it; this proves the shell actually drives it, with a real timer rather than a
+    /// faked clock, the same way the calendar's own undo toast does.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task AFailure_FadesAfterItsDisplayWindow()
+    {
+        var (window, shell) = Show();
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+        Assert.True(shell.Failures.HasMessage);
+
+        await Task.Delay(
+            TimeSpan.FromSeconds(FailureNotice.DisplaySeconds + 1), TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+
+        Assert.False(shell.Failures.HasMessage);
+        Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
+    }
+
+    /// <summary>
+    /// A transient message that only shows up as a strip of pixels is invisible to
+    /// anyone not looking at that strip: it needs an accessible name carrying the
+    /// actual text, and a live-region setting so assistive tech announces it without
+    /// the user having to go looking for it.
+    /// </summary>
+    [AvaloniaFact]
+    public void AReportedFailure_AnnouncesItselfToAssistiveTech()
+    {
+        var (window, shell) = Show();
+
+        shell.Failures.Report("That session was already removed.");
+        window.CaptureRenderedFrame();
+
+        var bar = Bar(window)!;
+        Assert.Equal("That session was already removed.", AutomationProperties.GetName(bar));
+        Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(bar));
     }
 }

@@ -12,10 +12,21 @@ public partial class MainWindow : Window
 {
     private IInputElement? _taskEditorReturnFocus;
     private IInputElement? _drawerReturnFocus;
+    private readonly DispatcherTimer _failureBarTimer;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        // The failure bar fades on its own after DisplaySeconds, the same way the
+        // calendar's undo toast expires (CalendarView.axaml.cs): a one-shot timer that
+        // restarts whenever a new message arrives while it is running.
+        _failureBarTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(FailureNotice.DisplaySeconds) };
+        _failureBarTimer.Tick += (_, _) =>
+        {
+            _failureBarTimer.Stop();
+            (DataContext as ShellViewModel)?.Failures.Clear();
+        };
 
         // The drawer moves focus into its capture box on open, so close has to give it
         // back (BB-QA-006) — to the exact invoker when it survived, else to the rail
@@ -60,6 +71,19 @@ public partial class MainWindow : Window
                 if (args.PropertyName is nameof(CalendarViewModel.ActiveTaskEditor))
                 {
                     OnEditorSlotsChanged(shell.Calendar);
+                }
+            };
+
+            // A new failure message (re)starts the fade timer; an identical repeat
+            // raises no PropertyChanged (FailureNotice.Report), so it does not restart
+            // the clock — the same behavior the undo toast's own PropertyChanged hook
+            // has for a repeated approval.
+            shell.Failures.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(FailureNotice.Message) && shell.Failures.HasMessage)
+                {
+                    _failureBarTimer.Stop();
+                    _failureBarTimer.Start();
                 }
             };
 

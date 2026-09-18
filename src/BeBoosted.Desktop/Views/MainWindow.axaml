@@ -97,6 +97,8 @@
            unit while this is showing. -->
       <Border Grid.Row="0" Name="FailureBar"
               IsVisible="{Binding Failures.HasMessage}"
+              AutomationProperties.Name="{Binding Failures.Message}"
+              AutomationProperties.LiveSetting="Polite"
               Background="{StaticResource BrushWorkbenchCream}"
               BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
               Padding="18,7">
