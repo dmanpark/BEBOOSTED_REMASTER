@@ -53,4 +53,26 @@ public sealed class DesktopServiceRegistrationTests
 
         Assert.Same(provider.GetRequiredService<INoticeSink>(), provider.GetRequiredService<FailureNotice>());
     }
+
+    /// <summary>
+    /// Nothing exercises <see cref="App.OnFrameworkInitializationCompleted"/> itself (it
+    /// needs a real classic desktop lifetime), so without this, deleting the
+    /// FailureBackstop.AttachUi wiring there leaves every test in this suite green while
+    /// the backstop silently stops speaking to the user. This is the seam that actually
+    /// pins it: the same container FailureBackstop.AttachUi is built from, resolving the
+    /// same FailureNotice singleton the shell binds to.
+    /// </summary>
+    [Fact]
+    public void DesktopFailureBridge_Report_ReachesTheResolvedFailureNoticeSingleton()
+    {
+        using var paths = new TemporaryPaths();
+        var services = new ServiceCollection();
+        App.AddDesktopServices(services, paths);
+        using var provider = services.BuildServiceProvider();
+
+        var bridge = new App.DesktopFailureBridge(provider);
+        bridge.Report("Something went wrong.");
+
+        Assert.Equal("Something went wrong.", provider.GetRequiredService<FailureNotice>().Message);
+    }
 }

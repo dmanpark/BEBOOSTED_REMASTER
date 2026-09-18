@@ -135,9 +135,13 @@ public partial class App : Avalonia.Application
     /// Forwards the backstop into the running shell: a transient message through the
     /// same <see cref="FailureNotice"/> singleton the guard already reports into, and a
     /// fatal dialog shown explicitly — never by repurposing the (already-started) main
-    /// window the way the two startup failures above do.
+    /// window the way the two startup failures above do. Internal, not private: nothing
+    /// exercises <see cref="OnFrameworkInitializationCompleted"/> itself (it needs a real
+    /// classic desktop lifetime), so this is the only seam a test has to confirm Report
+    /// actually reaches the container's resolved FailureNotice — see
+    /// DesktopServiceRegistrationTests.
     /// </summary>
-    private sealed class DesktopFailureBridge : FailureBackstop.INoticeSinkBridge
+    internal sealed class DesktopFailureBridge : FailureBackstop.INoticeSinkBridge
     {
         private readonly ServiceProvider _services;
 

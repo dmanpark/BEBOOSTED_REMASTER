@@ -5,7 +5,14 @@ namespace BeBoosted.Desktop;
 
 internal static class Program
 {
-    // Avalonia and third-party APIs must not be used before AppMain runs.
+    // Most Avalonia and third-party APIs must not be used before AppMain runs.
+    // FailureBackstop.Install() is the one deliberate exception: it only subscribes to
+    // Dispatcher.UIThread.UnhandledException, TaskScheduler.UnobservedTaskException and
+    // AppDomain.CurrentDomain.UnhandledException, none of which need the platform to be
+    // set up yet. A scratch probe against this exact Avalonia version confirmed
+    // subscribing to Dispatcher.UIThread pre-setup does not throw, and that the handler
+    // survives platform setup and still fires afterward — it is the same singleton
+    // Dispatcher instance throughout, not one that setup replaces.
     [STAThread]
     public static void Main(string[] args)
     {

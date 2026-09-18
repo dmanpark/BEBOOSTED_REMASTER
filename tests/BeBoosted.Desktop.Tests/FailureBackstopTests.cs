@@ -87,4 +87,37 @@ public sealed class FailureBackstopTests
                 Start.AddSeconds(i * 20)));
         }
     }
+
+    /// <summary>
+    /// "Your saved work is unaffected" is exactly the claim GuardedViewModelBase already
+    /// refuses to make for a plain SqliteException (it says the screen may be stale
+    /// instead). An ordinary repeat trip is not a known-corrupted condition — the loop is
+    /// what's unsafe, not the exception itself — so the reassurance is still true there.
+    /// </summary>
+    [Fact]
+    public void FatalDetail_ForAnOrdinaryException_SaysSavedWorkIsUnaffected()
+    {
+        var detail = FailureBackstop.FatalDetail(new InvalidOperationException("boom"));
+
+        Assert.Contains("Your saved work is unaffected.", detail);
+    }
+
+    [Theory]
+    [MemberData(nameof(CorruptedState))]
+    public void FatalDetail_ForACorruptedStateException_DoesNotClaimSavedWorkIsUnaffected(Exception error)
+    {
+        var detail = FailureBackstop.FatalDetail(error);
+
+        Assert.DoesNotContain("Your saved work is unaffected.", detail);
+    }
+
+    [Theory]
+    [InlineData(11)] // SQLITE_CORRUPT
+    [InlineData(26)] // SQLITE_NOTADB
+    public void FatalDetail_ForSqliteCorruption_DoesNotClaimSavedWorkIsUnaffected(int code)
+    {
+        var detail = FailureBackstop.FatalDetail(new SqliteException("corrupt", code));
+
+        Assert.DoesNotContain("Your saved work is unaffected.", detail);
+    }
 }
