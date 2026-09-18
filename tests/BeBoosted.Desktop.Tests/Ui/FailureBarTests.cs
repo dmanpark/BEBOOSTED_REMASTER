@@ -151,12 +151,13 @@ public sealed class FailureBarTests
     /// A transient bar that never clears is not transient — but a one-shot timer keyed
     /// to the first report is the wrong shape, because an identical repeated
     /// <c>Report()</c> moves <see cref="FailureNotice"/>'s internal deadline forward
-    /// without raising <c>PropertyChanged</c>. A one-shot timer would fire once, find
-    /// the notice not yet expired, and never be asked again — leaving the message on
-    /// screen forever. The fix is a timer that runs for as long as a message is
-    /// showing (started when one appears, stopped only when it is gone) rather than
-    /// one bound to a single report's deadline; this asserts exactly that lifecycle,
-    /// with no real waiting required.
+    /// without raising <c>PropertyChanged</c>. A one-shot timer restarted only when
+    /// <c>Message</c> actually changes would still fire, and clear the bar, at the
+    /// *original* deadline — dismissing a still-ongoing problem too early instead of
+    /// honoring the extended window. The fix is a timer that runs for as long as a
+    /// message is showing (started when one appears, stopped only when it is gone)
+    /// rather than one bound to a single report's deadline; this asserts exactly that
+    /// lifecycle, with no real waiting required.
     /// </summary>
     [AvaloniaFact]
     public void TheFadeTimer_RunsOnlyWhileAMessageIsShowing()
@@ -175,12 +176,14 @@ public sealed class FailureBarTests
     }
 
     /// <summary>
-    /// The wiring side of expiry: something must actually call
-    /// <see cref="FailureNotice.Tick"/> while a message is showing and the bar must
-    /// disappear once it does. <c>Tick</c>'s own clearing logic (given enough elapsed
-    /// time it clears the message, otherwise it does not) is Task 3's concern, so this
-    /// drives it directly with an advanced timestamp instead of waiting out
-    /// <c>DisplaySeconds</c> for real.
+    /// The binding side of expiry: once <see cref="FailureNotice.Message"/> is cleared
+    /// (here, by calling <see cref="FailureNotice.Tick"/> directly with an advanced
+    /// timestamp), the bar must actually leave the visual tree. This proves only that
+    /// half — that the binding reacts once <c>Tick</c> is called — not that anything
+    /// in the window actually calls <c>Tick</c> on a real clock; that end-to-end claim
+    /// belongs to <see cref="ABackdatedReport_ExpiresOnItsNextTick"/>. <c>Tick</c>'s own
+    /// elapsed-time decision (given enough elapsed time it clears, otherwise it does
+    /// not) is Task 3's concern.
     /// </summary>
     [AvaloniaFact]
     public void TickingPastTheDisplayWindow_HidesTheBar()
@@ -189,8 +192,7 @@ public sealed class FailureBarTests
 
         shell.Failures.Report("Something went wrong.");
         window.CaptureRenderedFrame();
-        Assert.NotNull(Bar(window));
-        Assert.True(Bar(window)!.IsEffectivelyVisible);
+        Assert.True(Bar(window) is { IsEffectivelyVisible: true });
 
         shell.Failures.Tick(DateTimeOffset.Now.AddSeconds(FailureNotice.DisplaySeconds + 1));
         window.CaptureRenderedFrame();
@@ -200,66 +202,79 @@ public sealed class FailureBarTests
     }
 
     /// <summary>
-    /// The timer shape fixed by <see cref="TheFadeTimer_RunsOnlyWhileAMessageIsShowing"/>
-    /// only matters end to end if a real identical repeat actually pushes the display
-    /// window out from the repeat rather than leaving it anchored to the first report.
-    /// A one-shot timer restarted only when <c>Message</c>'s value actually changes
-    /// would miss this, because an identical repeat raises no <c>PropertyChanged</c>
-    /// (<see cref="FailureNotice.Report(string)"/>) — it would still fire, and clear
-    /// the bar, at the *original* deadline. This checks a point that lies strictly
-    /// between the two possible deadlines: past the first report's own window, but
-    /// short of the repeat's, so only a wiring that truly re-evaluates the (moved)
-    /// deadline keeps the message up there.
+    /// Proves the window's own timer handler actually fires on real elapsed time and
+    /// passes a real clock into <see cref="FailureNotice.Tick"/> — something neither
+    /// <see cref="TheFadeTimer_RunsOnlyWhileAMessageIsShowing"/> (reads only
+    /// <c>IsEnabled</c>) nor <see cref="TickingPastTheDisplayWindow_HidesTheBar"/>
+    /// (calls <c>Tick</c> itself, never the timer) can witness. Backdating
+    /// <c>_shownAt</c> through the internal <see cref="FailureNotice.Report(string,
+    /// DateTimeOffset)"/> overload starts the timer with the deadline already in the
+    /// past, so the only irreducible real wait is one timer interval — not
+    /// <c>DisplaySeconds</c>. This goes red if the handler stops calling <c>Tick</c>,
+    /// red if the interval regresses toward <c>DisplaySeconds</c>, and red against the
+    /// old one-shot shape (whose fixed interval would not have fired yet).
     /// </summary>
     [AvaloniaFact]
-    public async Task AnIdenticalRepeat_ExtendsTheDisplayWindowFromTheRepeatNotTheFirstReport()
+    public async Task ABackdatedReport_ExpiresOnItsNextTick()
     {
-        var ct = TestContext.Current.CancellationToken;
-
-        // Polls in short slices instead of one long Task.Delay so the checkpoints below
-        // land close to their computed targets (typically within ~100ms) regardless of
-        // how much real wall-clock time the delays themselves end up taking on a loaded
-        // machine -- the targets are computed from measured timestamps, not assumed
-        // offsets, so only this residual polling slack can push a check past its target.
-        async Task WaitUntil(DateTimeOffset target)
-        {
-            while (DateTimeOffset.Now < target)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
-                Dispatcher.UIThread.RunJobs();
-            }
-        }
-
         var (window, shell) = Show();
 
-        var firstReportAt = DateTimeOffset.Now;
+        shell.Failures.Report("x", DateTimeOffset.Now.AddSeconds(-20)); // starts the timer, already expired
+        window.CaptureRenderedFrame();
+        Assert.True(shell.Failures.HasMessage);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+
+        Assert.False(shell.Failures.HasMessage);
+        Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
+    }
+
+    /// <summary>
+    /// A periodic tick must not clear a message before its window is up — the
+    /// historical bug in an earlier commit was the opposite of a stuck bar: the
+    /// handler called <see cref="FailureNotice.Clear"/> unconditionally, without
+    /// consulting <c>_shownAt</c>, so any tick dismissed the message regardless of
+    /// how recently it was shown. This waits one real interval, well short of
+    /// <see cref="FailureNotice.DisplaySeconds"/>, and asserts the message survives.
+    /// </summary>
+    [AvaloniaFact]
+    public async Task APeriodicTick_DoesNotClearAnUnexpiredMessage()
+    {
+        var (window, shell) = Show();
+
         shell.Failures.Report("Something went wrong.");
         window.CaptureRenderedFrame();
 
-        // Partway through the first report's own window (well short of DisplaySeconds).
-        await WaitUntil(firstReportAt.AddSeconds(5));
-        var repeatAt = DateTimeOffset.Now;
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+
+        Assert.True(shell.Failures.HasMessage);
+        Assert.True(Bar(window) is { IsEffectivelyVisible: true });
+    }
+
+    /// <summary>
+    /// An identical repeated <see cref="FailureNotice.Report(string)"/> raises no
+    /// <c>PropertyChanged</c> (by <see cref="FailureNotice"/>'s own design), so the
+    /// window's start/stop wiring never sees the repeat at all. This pins that the
+    /// timer that was already running from the first report simply keeps running —
+    /// the repeat must not, as a side effect, stop it. No real waiting required.
+    /// </summary>
+    [AvaloniaFact]
+    public void ARepeatWithNoPropertyChange_LeavesTheTimerRunning()
+    {
+        var (window, shell) = Show();
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+        Assert.True(window.IsFailureBarTimerRunning);
+
         shell.Failures.Report("Something went wrong."); // identical text: no PropertyChanged
         window.CaptureRenderedFrame();
 
-        // Strictly between the two possible deadlines: past the first report's own
-        // window (firstReportAt + 8s), short of the repeat's (repeatAt + 8s). Only a
-        // wiring that truly re-evaluates the (moved) deadline keeps the message up
-        // here -- one anchored to the first report alone would have cleared it already.
-        var firstDeadline = firstReportAt.AddSeconds(FailureNotice.DisplaySeconds);
-        var repeatDeadline = repeatAt.AddSeconds(FailureNotice.DisplaySeconds);
-        var midpoint = firstDeadline + TimeSpan.FromTicks((repeatDeadline - firstDeadline).Ticks / 2);
-        await WaitUntil(midpoint);
-        window.CaptureRenderedFrame();
-        Assert.True(shell.Failures.HasMessage);
-        Assert.NotNull(Bar(window));
-
-        // Comfortably past the repeat's own deadline. Transient still means transient
-        // -- it must fade eventually, not persist forever.
-        await WaitUntil(repeatDeadline.AddSeconds(2));
-        window.CaptureRenderedFrame();
-        Assert.False(shell.Failures.HasMessage);
-        Assert.True(Bar(window) is null or { IsEffectivelyVisible: false });
+        Assert.True(window.IsFailureBarTimerRunning);
     }
 
     /// <summary>

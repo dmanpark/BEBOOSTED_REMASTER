@@ -24,11 +24,11 @@ public partial class MainWindow : Window
         // The failure bar fades on its own after DisplaySeconds. A one-shot timer keyed
         // to the first report is the wrong shape: an identical repeated Report() moves
         // FailureNotice's internal _shownAt forward without raising PropertyChanged, so
-        // a one-shot timer due at the original deadline would fire, find the notice not
-        // yet expired, and never be asked again — pinning the message on screen
-        // forever. Instead this runs for as long as a message is showing and lets
-        // Tick(DateTimeOffset) decide for itself each time; a moved _shownAt then just
-        // works, with no restart signal needed.
+        // a one-shot timer restarted only on that event would still fire, and clear
+        // the bar, at the *original* deadline — dismissing a still-ongoing problem too
+        // early instead of honoring the extended window. Instead this runs for as long
+        // as a message is showing and lets Tick(DateTimeOffset) decide for itself each
+        // time; a moved _shownAt then just works, with no restart signal needed.
         _failureBarTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _failureBarTimer.Tick += (_, _) => (DataContext as ShellViewModel)?.Failures.Tick(DateTimeOffset.Now);
 
