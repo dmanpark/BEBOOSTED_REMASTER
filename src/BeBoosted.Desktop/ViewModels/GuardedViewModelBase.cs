@@ -8,10 +8,20 @@ namespace BeBoosted.Desktop.ViewModels;
 /// A view model that can report a failure. The sink is a required constructor
 /// parameter on purpose: a default would let a guard report into nothing, which is the
 /// silent no-op this codebase keeps having to remove. Making it a compile error means
-/// the plumbing cannot be forgotten.
+/// the plumbing cannot be forgotten, and validating it in the constructor means a null
+/// or a DI misregistration fails there rather than silently at the first report — the
+/// one moment the user needs the message.
 /// </summary>
-public abstract class GuardedViewModelBase(INoticeSink notices) : ViewModelBase
+public abstract class GuardedViewModelBase : ViewModelBase
 {
+    private readonly INoticeSink _notices;
+
+    protected GuardedViewModelBase(INoticeSink notices)
+    {
+        ArgumentNullException.ThrowIfNull(notices);
+        _notices = notices;
+    }
+
     /// <summary>
     /// Runs a mutation, reports what went wrong, and refreshes. The result describes
     /// the MUTATION, never the refresh — a refresh that failed does not un-happen a
@@ -33,7 +43,17 @@ public abstract class GuardedViewModelBase(INoticeSink notices) : ViewModelBase
         return Settle(mutationError, refresh);
     }
 
-    /// <inheritdoc cref="TryMutate"/>
+    /// <summary>
+    /// Binding an async lambda to <see cref="Action"/> compiles as `async void`:
+    /// everything after the first `await` escapes <see cref="TryMutate(Action, Action?)"/>
+    /// entirely, and the guard silently does nothing. This overload exists only so that
+    /// mistake is a compile error — call <see cref="TryMutateAsync"/> instead.
+    /// </summary>
+    [Obsolete("Use TryMutateAsync.", true)]
+    protected bool TryMutate(Func<Task> mutation, Action? refresh = null) =>
+        throw new NotSupportedException("Use TryMutateAsync.");
+
+    /// <inheritdoc cref="TryMutate(Action, Action?)"/>
     protected async Task<bool> TryMutateAsync(Func<Task> mutation, Action? refresh = null)
     {
         Exception? mutationError = null;
@@ -66,7 +86,7 @@ public abstract class GuardedViewModelBase(INoticeSink notices) : ViewModelBase
 
                 if (mutationError is null)
                 {
-                    notices.Report(
+                    _notices.Report(
                         "Your change was saved, but this view could not be updated. "
                         + "Move away and back to see the current state.");
                     return true;
@@ -79,7 +99,7 @@ public abstract class GuardedViewModelBase(INoticeSink notices) : ViewModelBase
 
         if (mutationError is not null)
         {
-            notices.Report(MessageFor(mutationError));
+            _notices.Report(MessageFor(mutationError));
             return false;
         }
 
@@ -87,12 +107,17 @@ public abstract class GuardedViewModelBase(INoticeSink notices) : ViewModelBase
     }
 
     /// <summary>
-    /// A DomainException is already a sentence written for a person. Everything else —
-    /// a SqliteException above all — gets a written message, with the detail in the log.
+    /// A DomainException is already a sentence written for a person. A SqliteException
+    /// gets its own arm: the refresh above was skipped for it, so the view on screen is
+    /// unverified and the message must say so — a claim that would be wrong on the other
+    /// arm, where the refresh did run. Everything else gets a written message pointing at
+    /// where the detail actually lives, with the detail itself going to the log.
     /// </summary>
     private static string MessageFor(Exception error) => error switch
     {
         DomainException => error.Message,
-        _ => "That didn't save. Settings → About shows where the log file is.",
+        SqliteException => "That didn't save, and what's on screen may be out of date. "
+            + "Settings → About shows your data folder; the log is in its logs subfolder.",
+        _ => "That didn't save. Settings → About shows your data folder; the log is in its logs subfolder.",
     };
 }
