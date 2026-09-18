@@ -204,23 +204,31 @@ delegate by way of `Dispatcher.Invoke` or `Dispatcher.InvokeAsync`". It does **n
 say whether an exception thrown inside a synchronous routed input handler — a pointer
 release, a key-down, a drop — travels the same path.
 
-That matters more than any other unknown here, because most of the 39 unguarded sites
-are reached from input handlers rather than from a posted delegate. The first
-implementation task is therefore an empirical one: throw from a routed input handler
-and observe which hook fires. The design holds either way, but it claims different
-things:
+That mattered more than any other unknown here, because most of the 39 unguarded
+sites are reached from input handlers rather than from a posted delegate. This was
+settled empirically rather than assumed:
+`tests/BeBoosted.Desktop.Tests/Ui/DispatcherScopeProbeTests.cs` wires a `Button.Click`
+handler that throws, drives it with a real `MouseDown`/`MouseUp` pair routed through
+Avalonia's input pipeline (not a direct call to the handler), and checks which hook
+observes the exception.
 
-- **If input-handler exceptions reach the dispatcher hook**, the backstop works as
-  described — report, continue best-effort, stop on the three conditions.
-- **If they do not**, they reach `AppDomain.CurrentDomain.UnhandledException`, which
-  cannot be marked handled. The backstop degrades for exactly the cases that matter
-  most: it logs and attempts the fatal window rather than continuing. That is still a
-  large improvement on today, where the process dies with no dialog and no log line —
-  but it makes the **guard**, not the backstop, the mechanism that keeps the app
-  alive, and the spec should not pretend otherwise.
+**Result: input-handler exceptions reach the dispatcher hook.** The click's exception
+arrived at `Dispatcher.UIThread.UnhandledException` — the same hook a posted
+delegate's exception reaches — and did not escape to
+`AppDomain.CurrentDomain.UnhandledException` in any of several repeated runs. So for
+the input-driven cases that make up most of bucket A, the backstop works as
+described: report, continue best-effort, stop on the three conditions below. It is
+not degraded to logging-and-terminating for these sites.
 
-Either way the guard is what delivers the goal, and the backstop is the net. Proving
-which branch we are in changes the net's shape, not the plan.
+**Caveat: proven under Avalonia.Headless, not the real platform.** The probe runs on
+Avalonia's headless input pipeline, which dispatches synthetic pointer input through
+its own platform implementation rather than through Win32's message pump and WndProc.
+That the dispatcher hook sits above the platform-specific input source in Avalonia's
+architecture makes it plausible that Win32 behaves the same way, but this design does
+not claim that identity has been verified against a running Windows build — only
+against the headless test host. If a real-platform run is ever observed to differ,
+the guard (not the backstop) is still what keeps the app alive, exactly as it would be
+if this probe had gone the other way.
 
 There is also an earlier hook, `Dispatcher.UnhandledExceptionFilter`, which fires
 first-chance before the stack unwinds and whose `RequestCatch` can suppress
