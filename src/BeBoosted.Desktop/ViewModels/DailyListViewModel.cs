@@ -22,7 +22,7 @@ namespace BeBoosted.Desktop.ViewModels;
 /// <see cref="CalendarViewModel.Reload"/>; every mutation refreshes dependents exactly once
 /// through the owner.
 /// </summary>
-public sealed partial class DailyListViewModel : ViewModelBase
+public sealed partial class DailyListViewModel : GuardedViewModelBase
 {
     private readonly CalendarViewModel _owner;
     private readonly InboxQueryService _inboxQuery;
@@ -32,6 +32,7 @@ public sealed partial class DailyListViewModel : ViewModelBase
     private readonly ITaskRepository _tasks;
     private readonly IProjectRepository _projects;
     private readonly IClock _clock;
+    private readonly INoticeSink _notices;
 
     private DateOnly _date;
     private Dictionary<ProjectId, string> _projectNames = [];
@@ -44,7 +45,9 @@ public sealed partial class DailyListViewModel : ViewModelBase
         CalendarService calendar,
         ITaskRepository tasks,
         IProjectRepository projects,
-        IClock clock)
+        IClock clock,
+        INoticeSink notices)
+        : base(notices)
     {
         _owner = owner;
         _inboxQuery = inboxQuery;
@@ -54,6 +57,7 @@ public sealed partial class DailyListViewModel : ViewModelBase
         _tasks = tasks;
         _projects = projects;
         _clock = clock;
+        _notices = notices;
         _date = clock.Today;
     }
 
@@ -368,7 +372,7 @@ public sealed partial class DailyListViewModel : ViewModelBase
 
     private TaskRowViewModel CreateTaskRow(TaskItem task)
         => new(
-            task, _calendar, _clock,
+            task, _calendar, _clock, _notices,
             onRemoved: _ => _owner.NotifyTasksMutated(),
             ProjectNameFor(task.ProjectId),
             onEditRequested: row => _owner.OpenTaskEditorForTask(row.Task.Id));
@@ -430,14 +434,17 @@ public sealed partial class DailyListViewModel : ViewModelBase
     // ---- Row mutations (each announces exactly once through the owner) ----
 
     internal void CompleteTask(DailyRowViewModel row)
-    {
-        // The authoritative path reconciles any one-off session outcome with the
-        // Task in one transaction; a no-op announces nothing.
-        if (row.TaskId is { } id && _calendar.CompleteTask(id))
-        {
-            _owner.NotifyTasksMutated();
-        }
-    }
+        => TryMutate(
+            () =>
+            {
+                // The authoritative path reconciles any one-off session outcome with the
+                // Task in one transaction; a no-op announces nothing.
+                if (row.TaskId is { } id && _calendar.CompleteTask(id))
+                {
+                    _owner.NotifyTasksMutated();
+                }
+            },
+            refresh: _owner.Reload);
 
     internal void ReopenRow(DailyRowViewModel row)
     {
@@ -459,13 +466,20 @@ public sealed partial class DailyListViewModel : ViewModelBase
             // task, so it passes the id rather than making the owner look it up.
             _owner.ReopenSession(sessionId, row.TaskId);
         }
-        else if (row.Kind == DailyRowKind.Task
-            && row.TaskId is { } taskId
-            && _calendar.ReopenTask(taskId))
+        else if (row.Kind == DailyRowKind.Task && row.TaskId is { } taskId)
         {
-            // Reopening a Task still clears every Done one-off session of it — the
-            // inverse of completing the Task, which resolves them all together.
-            _owner.NotifyTasksMutated();
+            TryMutate(
+                () =>
+                {
+                    if (_calendar.ReopenTask(taskId))
+                    {
+                        // Reopening a Task still clears every Done one-off session of
+                        // it — the inverse of completing the Task, which resolves them
+                        // all together.
+                        _owner.NotifyTasksMutated();
+                    }
+                },
+                refresh: _owner.Reload);
         }
     }
 

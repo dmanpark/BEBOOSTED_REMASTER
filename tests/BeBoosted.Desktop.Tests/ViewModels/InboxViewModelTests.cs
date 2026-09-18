@@ -13,7 +13,8 @@ public sealed class InboxViewModelTests
         InboxViewModel Inbox,
         InMemoryTaskRepository Repository,
         InMemoryCalendarBlockRepository Blocks,
-        FakeClock Clock);
+        FakeClock Clock,
+        FailureNotice Notices);
 
     private static Context Create(
         InMemoryTaskRepository? repository = null, ICalendarMutations? mutations = null)
@@ -34,9 +35,10 @@ public sealed class InboxViewModelTests
             repo,
             new BeBoosted.Application.Ai.AiPermissionSettings(new InMemorySettingsStore()),
             clock);
+        var notices = new FailureNotice();
         return new Context(
-            new InboxViewModel(new TaskService(repo, clock), calendar, query, projectRepo, ai, clock),
-            repo, blocks, clock);
+            new InboxViewModel(new TaskService(repo, clock), calendar, query, projectRepo, ai, clock, notices),
+            repo, blocks, clock, notices);
     }
 
     [Fact]
@@ -158,7 +160,12 @@ public sealed class InboxViewModelTests
         Assert.Equal(1, mutations);
     }
 
-    /// <summary>A failed delete keeps the row and announces nothing.</summary>
+    /// <summary>
+    /// A failed delete keeps the row and announces nothing. Guarded (Task 7): the
+    /// transaction failure used to escape the command straight through Avalonia's
+    /// binding layer; now <see cref="TaskRowViewModel.Delete"/> catches it, reports it
+    /// through the sink instead, and the row and its data are left exactly as they were.
+    /// </summary>
     [Fact]
     public void Delete_WhenTheTransactionFails_KeepsTheRow_AndStaysSilent()
     {
@@ -168,8 +175,10 @@ public sealed class InboxViewModelTests
         context.Inbox.TasksMutated += () => mutations++;
         var row = context.Inbox.Tasks.Single(r => r.Title == "Abandoned errand");
 
-        Assert.ThrowsAny<InvalidOperationException>(() => row.DeleteCommand.Execute(null));
+        var exception = Record.Exception(() => row.DeleteCommand.Execute(null));
 
+        Assert.Null(exception);
+        Assert.True(context.Notices.HasMessage);
         Assert.Contains(context.Inbox.Tasks, r => r.Title == "Abandoned errand");
         Assert.NotNull(context.Repository.GetById(task.Id));
         Assert.NotEmpty(context.Blocks.GetForTask(task.Id));

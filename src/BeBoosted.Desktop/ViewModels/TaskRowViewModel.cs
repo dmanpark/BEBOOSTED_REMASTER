@@ -15,10 +15,11 @@ public sealed partial class TaskRowViewModel(
     TaskItem task,
     Application.Calendar.CalendarService calendar,
     IClock clock,
+    INoticeSink notices,
     Action<TaskRowViewModel> onRemoved,
     string? projectName = null,
     Action<TaskRowViewModel>? onEditRequested = null,
-    Action<TaskRowViewModel>? onRerankRequested = null) : ViewModelBase
+    Action<TaskRowViewModel>? onRerankRequested = null) : GuardedViewModelBase(notices)
 {
     public TaskItem Task { get; } = task;
 
@@ -65,23 +66,25 @@ public sealed partial class TaskRowViewModel(
 
     [RelayCommand]
     private void Complete()
-    {
-        // The authoritative path: reconciles any one-off session outcome with the
-        // Task in one transaction. A no-op stays silent.
-        if (calendar.CompleteTask(Task.Id))
+        => TryMutate(() =>
         {
-            onRemoved(this);
-        }
-    }
+            // The authoritative path: reconciles any one-off session outcome with the
+            // Task in one transaction. A no-op stays silent.
+            if (calendar.CompleteTask(Task.Id))
+            {
+                onRemoved(this);
+            }
+        });
 
     [RelayCommand]
     private void Delete()
-    {
-        // Deletion owns the whole aggregate: the Task, its sessions, and their
-        // occurrence rows go together in one transaction — never an orphan.
-        calendar.DeleteTask(Task.Id);
-        onRemoved(this);
-    }
+        => TryMutate(() =>
+        {
+            // Deletion owns the whole aggregate: the Task, its sessions, and their
+            // occurrence rows go together in one transaction — never an orphan.
+            calendar.DeleteTask(Task.Id);
+            onRemoved(this);
+        });
 
     /// <summary>Opens the one canonical Task editor for this task.</summary>
     [RelayCommand]

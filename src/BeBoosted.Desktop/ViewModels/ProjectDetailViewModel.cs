@@ -57,7 +57,7 @@ internal sealed record HeldOccurrence(
     Domain.CalendarBlockId BlockId, DateOnly Date, TimeOnly StartTime, bool Done);
 
 /// <summary>Frame 05: a deliberately sparse project — tasks, upcoming blocks, and Files.</summary>
-public sealed partial class ProjectDetailViewModel : ViewModelBase
+public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 {
     private readonly ProjectsViewModel _owner;
     private readonly ProjectService _service;
@@ -71,7 +71,9 @@ public sealed partial class ProjectDetailViewModel : ViewModelBase
         ProjectService service,
         IProjectFileRepository files,
         Application.Calendar.CalendarService calendar,
-        Application.Abstractions.IClock clock)
+        Application.Abstractions.IClock clock,
+        INoticeSink notices)
+        : base(notices)
     {
         _owner = owner;
         _service = service;
@@ -487,12 +489,9 @@ public sealed partial class ProjectDetailViewModel : ViewModelBase
     /// this detail — exactly once. No-ops and failures announce nothing.
     /// </summary>
     internal void SetTaskRowDone(TaskItem task, bool done)
-    {
-        if (done ? _calendar.CompleteTask(task.Id) : _calendar.ReopenTask(task.Id))
-        {
-            _owner.NotifyTasksMutated();
-        }
-    }
+        => TryMutate(
+            () => _ = done ? _calendar.CompleteTask(task.Id) : _calendar.ReopenTask(task.Id),
+            refresh: _owner.NotifyTasksMutated);
 
     /// <summary>
     /// The occurrence half: a repeating task completes per occurrence, so its row ticks
@@ -500,12 +499,9 @@ public sealed partial class ProjectDetailViewModel : ViewModelBase
     /// timeline already make — only the way it is reached is new.
     /// </summary>
     internal void SetOccurrenceRowDone(Domain.CalendarBlockId blockId, DateOnly date, bool done)
-    {
-        if (_calendar.SetOccurrenceCompletion(blockId, date, done))
-        {
-            _owner.NotifyTasksMutated();
-        }
-    }
+        => TryMutate(
+            () => _ = _calendar.SetOccurrenceCompletion(blockId, date, done),
+            refresh: _owner.NotifyTasksMutated);
 
     /// <summary>Every edit affordance routes to the one canonical Task editor.</summary>
     internal void RequestTaskEdit(TaskItem task) => _owner.RequestTaskEdit(task.Id);

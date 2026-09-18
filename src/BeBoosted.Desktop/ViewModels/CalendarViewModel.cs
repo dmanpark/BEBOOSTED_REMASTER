@@ -20,7 +20,7 @@ using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.ViewModels;
 
-public sealed partial class CalendarViewModel : ViewModelBase
+public sealed partial class CalendarViewModel : GuardedViewModelBase
 {
     /// <summary>Default drag/keyboard snap; fine snap is used with the platform modifier held.</summary>
     public const int SnapMinutes = 15;
@@ -51,7 +51,9 @@ public sealed partial class CalendarViewModel : ViewModelBase
         IProjectRepository projects,
         InboxQueryService inboxQuery,
         PrioritySortService prioritySort,
-        AiService ai)
+        AiService ai,
+        INoticeSink notices)
+        : base(notices)
     {
         _settings = settings;
         _clock = clock;
@@ -60,7 +62,7 @@ public sealed partial class CalendarViewModel : ViewModelBase
         _planning = planning;
         _projects = projects;
         Daily = new DailyListViewModel(
-            this, inboxQuery, prioritySort, ai, calendar, tasks, projects, clock);
+            this, inboxQuery, prioritySort, ai, calendar, tasks, projects, clock, notices);
         VisibleDate = clock.Today;
         ViewKind = settings.GetLastCalendarView();
         _initialized = true;
@@ -245,13 +247,16 @@ public sealed partial class CalendarViewModel : ViewModelBase
     /// announces it exactly once.
     /// </summary>
     public void SetOccurrenceDone(CalendarBlockId id, DateOnly occurrenceDate, bool done)
-    {
-        if (_calendar.SetOccurrenceCompletion(id, occurrenceDate, done))
-        {
-            Reload();
-            DataChanged?.Invoke();
-        }
-    }
+        => TryMutate(
+            () =>
+            {
+                if (_calendar.SetOccurrenceCompletion(id, occurrenceDate, done))
+                {
+                    Reload();
+                    DataChanged?.Invoke();
+                }
+            },
+            refresh: Reload);
 
     // ---- Scope-led editors (F-03): the ActiveTaskEditor slot ----
 
@@ -1140,11 +1145,15 @@ public sealed partial class CalendarViewModel : ViewModelBase
     {
         if (taskId is { } completedTaskId && _tasks.GetById(completedTaskId)?.IsCompleted == true)
         {
-            if (_calendar.ReopenTask(completedTaskId))
-            {
-                NotifyTasksMutated();
-            }
-
+            TryMutate(
+                () =>
+                {
+                    if (_calendar.ReopenTask(completedTaskId))
+                    {
+                        NotifyTasksMutated();
+                    }
+                },
+                refresh: Reload);
             return;
         }
 

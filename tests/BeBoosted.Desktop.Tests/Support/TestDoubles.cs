@@ -686,7 +686,8 @@ public static class TestShell
         InMemoryProjectRepository projects,
         CalendarService service,
         PlanningService planning,
-        InMemoryPrioritizationRepository? ranks = null)
+        InMemoryPrioritizationRepository? ranks = null,
+        INoticeSink? notices = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -696,7 +697,8 @@ public static class TestShell
             new AppSettings(store), clock, service, tasks, planning, projects,
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
-            aiService);
+            aiService,
+            notices ?? new FailureNotice());
     }
 
     public static ShellViewModel Create(
@@ -753,14 +755,19 @@ public static class TestShell
                 ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
             completionRepository, clock, groupRepo, aiService);
+        // One shared sink: every guarded view model reports into it, and it is the same
+        // instance the shell exposes as Failures — so a test can assert on the message a
+        // guard produced no matter which surface routed the failed mutation.
+        var failureNotice = new FailureNotice();
         return new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
-                inboxQuery, prioritySort, aiService),
-            new InboxViewModel(taskService, calendarService, inboxQuery, projectRepo, aiService, clock),
+                inboxQuery, prioritySort, aiService, failureNotice),
+            new InboxViewModel(
+                taskService, calendarService, inboxQuery, projectRepo, aiService, clock, failureNotice),
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
-                calendarService, reveal ?? new FakeFileReveal(), aiService, clock),
+                calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
                 new ReversibleTestProtector()),
@@ -769,7 +776,7 @@ public static class TestShell
             aiPermissions,
             new BeBoosted.Desktop.Platform.DefaultKeymapService(),
             clock,
-            new FailureNotice());
+            failureNotice);
     }
 
     /// <summary>

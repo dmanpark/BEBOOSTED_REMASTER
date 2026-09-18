@@ -23,6 +23,7 @@ public sealed partial class ProjectsViewModel : ViewModelBase
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
     private readonly Application.Abstractions.IClock _clock;
+    private readonly INoticeSink _notices;
 
     public ProjectsViewModel(
         ProjectService service,
@@ -32,7 +33,8 @@ public sealed partial class ProjectsViewModel : ViewModelBase
         Application.Calendar.CalendarService calendar,
         IFileRevealService opener,
         Application.Ai.AiService ai,
-        Application.Abstractions.IClock clock)
+        Application.Abstractions.IClock clock,
+        INoticeSink notices)
     {
         _service = service;
         _projects = projects;
@@ -42,6 +44,7 @@ public sealed partial class ProjectsViewModel : ViewModelBase
         _opener = opener;
         _ai = ai;
         _clock = clock;
+        _notices = notices;
         ReloadList();
     }
 
@@ -148,7 +151,8 @@ public sealed partial class ProjectsViewModel : ViewModelBase
     {
         if (_projects.GetById(id) is { } project)
         {
-            Detail = new ProjectDetailViewModel(this, project, _service, _files, _calendar, _clock);
+            Detail = new ProjectDetailViewModel(
+                this, project, _service, _files, _calendar, _clock, _notices);
         }
     }
 

@@ -12,6 +12,7 @@ public sealed partial class InboxViewModel : ViewModelBase
     private readonly TaskService _service;
     private readonly Application.Calendar.CalendarService _calendar;
     private readonly IClock _clock;
+    private readonly INoticeSink _notices;
 
     /// <summary>Raised when a row asks for the one canonical Task editor.</summary>
     public event Action<Domain.TaskId>? EditRequested;
@@ -33,7 +34,8 @@ public sealed partial class InboxViewModel : ViewModelBase
         InboxQueryService query,
         Application.Projects.IProjectRepository projects,
         Application.Ai.AiService ai,
-        IClock clock)
+        IClock clock,
+        INoticeSink notices)
     {
         _service = service;
         _calendar = calendar;
@@ -41,6 +43,7 @@ public sealed partial class InboxViewModel : ViewModelBase
         _projects = projects;
         _ai = ai;
         _clock = clock;
+        _notices = notices;
         Reload();
 
         Tasks.CollectionChanged += (_, _) =>
@@ -72,7 +75,7 @@ public sealed partial class InboxViewModel : ViewModelBase
     {
         var projectName = task.ProjectId is { } projectId ? _projectNames.GetValueOrDefault(projectId) : null;
         return new TaskRowViewModel(
-            task, _calendar, _clock, RemoveRow, projectName,
+            task, _calendar, _clock, _notices, RemoveRow, projectName,
             onEditRequested: row => EditRequested?.Invoke(row.Task.Id),
             onRerankRequested: row => RerankRequested?.Invoke(row.Task.Id))
         {
