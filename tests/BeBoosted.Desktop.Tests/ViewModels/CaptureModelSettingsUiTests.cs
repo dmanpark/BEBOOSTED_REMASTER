@@ -25,7 +25,7 @@ public sealed class CaptureModelSettingsUiTests
         var capture = new CaptureModelSettings(store);
         var vm = new SettingsViewModel(
             new FakeAppDataPaths(), new AiPermissionSettings(store), capture,
-            new FakeProtector(protectorAvailable));
+            new FakeProtector(protectorAvailable), new StrictNoticeSink());
         return (vm, capture);
     }
 

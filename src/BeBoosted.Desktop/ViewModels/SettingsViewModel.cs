@@ -3,6 +3,8 @@ using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -10,7 +12,8 @@ public sealed partial class SettingsViewModel(
     IAppDataPaths paths,
     AiPermissionSettings aiPermissions,
     CaptureModelSettings captureModel,
-    ISecretProtector protector) : ViewModelBase
+    ISecretProtector protector,
+    INoticeSink notices) : ViewModelBase
 {
     public string DataDirectory => paths.DataDirectory;
 
@@ -26,7 +29,8 @@ public sealed partial class SettingsViewModel(
         {
             if (value)
             {
-                aiPermissions.TaskCapture = TaskCapturePermission.ReviewBeforeAdding;
+                PreferenceWriteGuard.BestEffort(
+                    () => aiPermissions.TaskCapture = TaskCapturePermission.ReviewBeforeAdding);
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsTaskCaptureAuto));
             }
@@ -40,7 +44,8 @@ public sealed partial class SettingsViewModel(
         {
             if (value)
             {
-                aiPermissions.TaskCapture = TaskCapturePermission.AddAutomatically;
+                PreferenceWriteGuard.BestEffort(
+                    () => aiPermissions.TaskCapture = TaskCapturePermission.AddAutomatically);
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsTaskCaptureReview));
             }
@@ -54,7 +59,8 @@ public sealed partial class SettingsViewModel(
         {
             if (value)
             {
-                aiPermissions.CalendarPlanning = CalendarPlanningPermission.ReviewEveryPlan;
+                PreferenceWriteGuard.BestEffort(
+                    () => aiPermissions.CalendarPlanning = CalendarPlanningPermission.ReviewEveryPlan);
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsPlanningAuto));
             }
@@ -68,7 +74,8 @@ public sealed partial class SettingsViewModel(
         {
             if (value)
             {
-                aiPermissions.CalendarPlanning = CalendarPlanningPermission.ApplyAutomatically;
+                PreferenceWriteGuard.BestEffort(
+                    () => aiPermissions.CalendarPlanning = CalendarPlanningPermission.ApplyAutomatically);
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsPlanningReview));
             }
@@ -122,7 +129,7 @@ public sealed partial class SettingsViewModel(
             return;
         }
 
-        captureModel.Source = source;
+        PreferenceWriteGuard.BestEffort(() => captureModel.Source = source);
         OnPropertyChanged(nameof(IsCaptureHeuristic));
         OnPropertyChanged(nameof(IsCaptureOllama));
         OnPropertyChanged(nameof(IsCaptureClaude));
@@ -174,7 +181,7 @@ public sealed partial class SettingsViewModel(
         get => captureModel.OllamaEndpoint;
         set
         {
-            captureModel.OllamaEndpoint = value;
+            PreferenceWriteGuard.BestEffort(() => captureModel.OllamaEndpoint = value);
             OnPropertyChanged();
             // The consent line is derived from this address, so it is stale the moment
             // the address changes.
@@ -186,13 +193,13 @@ public sealed partial class SettingsViewModel(
     public string OllamaModel
     {
         get => captureModel.OllamaModel;
-        set { captureModel.OllamaModel = value; OnPropertyChanged(); }
+        set { PreferenceWriteGuard.BestEffort(() => captureModel.OllamaModel = value); OnPropertyChanged(); }
     }
 
     public string ClaudeModel
     {
         get => captureModel.ClaudeModel;
-        set { captureModel.ClaudeModel = value; OnPropertyChanged(); }
+        set { PreferenceWriteGuard.BestEffort(() => captureModel.ClaudeModel = value); OnPropertyChanged(); }
     }
 
     /// <summary>The entry box only. The saved key is write-only by design — once protected
@@ -211,7 +218,19 @@ public sealed partial class SettingsViewModel(
             return;
         }
 
-        captureModel.ProtectedClaudeKey = protector.Protect(ApiKeyEntry.Trim());
+        // Protect() runs outside PersistRequestedChange on purpose: it can fail for
+        // reasons that have nothing to do with the SQLite write that method exists to
+        // shield, and any exception it throws may carry the plaintext key in its own
+        // Message. Catching it here would mean deciding how to report a failure without
+        // ever logging or displaying that message; leaving it alone means it reaches the
+        // app's existing unhandled-exception backstop, which never echoes a caught
+        // exception's message back to the user or into a templated log line.
+        var encrypted = protector.Protect(ApiKeyEntry.Trim());
+        if (!PersistRequestedChange(() => captureModel.ProtectedClaudeKey = encrypted))
+        {
+            return;
+        }
+
         ApiKeyEntry = string.Empty;
         OnPropertyChanged(nameof(HasSavedKey));
     }
@@ -219,7 +238,37 @@ public sealed partial class SettingsViewModel(
     [RelayCommand]
     private void RemoveApiKey()
     {
-        captureModel.ProtectedClaudeKey = null;
+        if (!PersistRequestedChange(() => captureModel.ProtectedClaudeKey = null))
+        {
+            return;
+        }
+
         OnPropertyChanged(nameof(HasSavedKey));
+    }
+
+    /// <summary>
+    /// SaveApiKey and RemoveApiKey sit behind explicit buttons, unlike every other write
+    /// in this file: a user who presses one and sees nothing wrong will believe the key
+    /// is stored (or gone). That belief is worth correcting, so a failed write here
+    /// reaches the shell's failure bar instead of only the log. The message never
+    /// includes the exception itself — a <see cref="SqliteException"/> from this store's
+    /// key/value table carries no key material, but nothing here repeats its text to the
+    /// user either, to keep that true regardless of what the message happens to say.
+    /// </summary>
+    private bool PersistRequestedChange(Action write)
+    {
+        try
+        {
+            write();
+            return true;
+        }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "Could not persist the API key setting");
+            notices.Report(
+                "That didn't save. Settings → About shows your data folder; "
+                + "the log is in its logs subfolder.");
+            return false;
+        }
     }
 }

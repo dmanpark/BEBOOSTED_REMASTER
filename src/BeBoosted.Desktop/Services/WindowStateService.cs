@@ -171,6 +171,6 @@ public sealed class WindowStateService(AppSettings settings)
             (int)window.Width,
             (int)window.Height,
             window.WindowState == WindowState.Maximized);
-        settings.SetWindowPlacement(placement);
+        PreferenceWriteGuard.BestEffort(() => settings.SetWindowPlacement(placement));
     }
 }

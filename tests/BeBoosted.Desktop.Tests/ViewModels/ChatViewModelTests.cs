@@ -176,7 +176,8 @@ public sealed class SettingsViewModelTests
         var permissions = new AiPermissionSettings(store);
         var settings = new SettingsViewModel(
             new BeBoosted.Infrastructure.Storage.DefaultAppDataPaths(Path.GetTempPath()), permissions,
-            new CaptureModelSettings(store), new BeBoosted.Infrastructure.Security.UnavailableSecretProtector());
+            new CaptureModelSettings(store), new BeBoosted.Infrastructure.Security.UnavailableSecretProtector(),
+            new StrictNoticeSink());
 
         Assert.True(settings.IsTaskCaptureReview);
         Assert.True(settings.IsPlanningReview);

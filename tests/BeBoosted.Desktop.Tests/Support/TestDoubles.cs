@@ -720,7 +720,7 @@ public static class TestShell
     }
 
     public static ShellViewModel Create(
-        InMemorySettingsStore? store = null,
+        ISettingsStore? store = null,
         InMemoryTaskRepository? tasks = null,
         InMemoryCalendarBlockRepository? blocks = null,
         InMemoryProjectRepository? projects = null,
@@ -788,7 +788,7 @@ public static class TestShell
                 calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
-                new ReversibleTestProtector()),
+                new ReversibleTestProtector(), failureNotice),
             new ChatViewModel(aiService, aiPermissions, clock, failureNotice),
             prioritySort,
             aiPermissions,

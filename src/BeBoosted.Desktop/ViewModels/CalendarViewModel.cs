@@ -780,7 +780,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     {
         if (_initialized)
         {
-            _settings.SetLastCalendarView(value);
+            PreferenceWriteGuard.BestEffort(() => _settings.SetLastCalendarView(value));
             Reload();
         }
 
