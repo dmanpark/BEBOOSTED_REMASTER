@@ -30,13 +30,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// Task 10: shown by every toast-reporting catch below on a <see cref="SqliteException"/>
     /// that reaches it beside an already-handled <see cref="DomainException"/>. None of these
-    /// sites reload on ANY exception path (only their success path does), so unlike a
-    /// DomainException — whose message is the one fact this class has — a storage failure
-    /// leaves the view unverified against the store: the safe claim is about the view, not
-    /// the store, which is exactly <see cref="GuardedViewModelBase"/>'s own SqliteException
-    /// wording. Reused verbatim rather than "Couldn't save — nothing was changed" (the
-    /// editor catches' wording): that claim needs the write to be provably atomic, which
-    /// these manual try/catch sites — unlike the guard's <c>TryMutate</c> — never established.
+    /// sites reload on ANY exception path (only their success path does), so this class
+    /// never re-verifies the view against the store after this catch — the view is the one
+    /// thing it cannot vouch for, which is exactly <see cref="GuardedViewModelBase"/>'s own
+    /// SqliteException wording. Reused verbatim rather than "Couldn't save — nothing was
+    /// changed" (the editor catches' wording): that is a claim about the store, and the
+    /// missing reload here neither confirms nor refutes it — it only leaves the view
+    /// unverified, which is the one thing this comment needs to justify the wording above.
     /// </summary>
     private const string StorageFailureNotice =
         "That didn't save, and what's on screen may be out of date. "

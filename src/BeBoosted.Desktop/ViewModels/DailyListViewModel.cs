@@ -596,8 +596,9 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         {
             // Task 10: same wording and same reasoning as CalendarViewModel's
             // StorageFailureNotice — this method never reloads on ANY exception path
-            // (only NotifyTasksMutated below, on success, does), so the safe claim is
-            // that the view is unverified, not that the store is untouched.
+            // (only NotifyTasksMutated below, on success, does), so the view is the one
+            // thing this catch cannot vouch for; the missing reload says nothing about
+            // the store either way.
             Log.Error(error, "A guarded schedule confirmation failed");
             editor.Error = "That didn't save, and what's on screen may be out of date. "
                 + "Settings → About shows your data folder; the log is in its logs subfolder.";
