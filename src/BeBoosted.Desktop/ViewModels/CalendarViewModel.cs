@@ -17,6 +17,7 @@ using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -25,6 +26,21 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>Default drag/keyboard snap; fine snap is used with the platform modifier held.</summary>
     public const int SnapMinutes = 15;
     public const int FineSnapMinutes = 5;
+
+    /// <summary>
+    /// Task 10: shown by every toast-reporting catch below on a <see cref="SqliteException"/>
+    /// that reaches it beside an already-handled <see cref="DomainException"/>. None of these
+    /// sites reload on ANY exception path (only their success path does), so unlike a
+    /// DomainException — whose message is the one fact this class has — a storage failure
+    /// leaves the view unverified against the store: the safe claim is about the view, not
+    /// the store, which is exactly <see cref="GuardedViewModelBase"/>'s own SqliteException
+    /// wording. Reused verbatim rather than "Couldn't save — nothing was changed" (the
+    /// editor catches' wording): that claim needs the write to be provably atomic, which
+    /// these manual try/catch sites — unlike the guard's <c>TryMutate</c> — never established.
+    /// </summary>
+    private const string StorageFailureNotice =
+        "That didn't save, and what's on screen may be out of date. "
+        + "Settings → About shows your data folder; the log is in its logs subfolder.";
 
     private readonly AppSettings _settings;
     private readonly IClock _clock;
@@ -868,6 +884,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             ShowNotice(exception.Message);
             return;
         }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "A guarded plan approval failed");
+            ShowNotice(StorageFailureNotice);
+            return;
+        }
 
         if (created.Count == 0)
         {
@@ -897,6 +919,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         catch (DomainException exception)
         {
             ShowNotice(exception.Message);
+            return;
+        }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "A guarded block approval failed");
+            ShowNotice(StorageFailureNotice);
             return;
         }
 
@@ -975,6 +1003,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             ShowNotice(exception.Message);
             return;
         }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "A guarded draft discard failed");
+            ShowNotice(StorageFailureNotice);
+            return;
+        }
 
         _lastUnplaced = null;
         Reload();
@@ -999,6 +1033,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         catch (DomainException exception)
         {
             ShowNotice(exception.Message);
+            return;
+        }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "A guarded approval undo failed");
+            ShowNotice(StorageFailureNotice);
             return;
         }
 
@@ -1139,6 +1179,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             ShowNotice(exception.Message);
             return;
         }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "A guarded outcome record failed");
+            ShowNotice(StorageFailureNotice);
+            return;
+        }
 
         Reload();
         DataChanged?.Invoke();
@@ -1197,6 +1243,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         catch (DomainException exception)
         {
             ShowNotice(exception.Message);
+            return;
+        }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "A guarded outcome clear failed");
+            ShowNotice(StorageFailureNotice);
             return;
         }
 

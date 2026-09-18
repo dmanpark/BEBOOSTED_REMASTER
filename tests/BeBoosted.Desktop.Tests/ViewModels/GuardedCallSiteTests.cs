@@ -10,6 +10,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 using Microsoft.Data.Sqlite;
@@ -371,8 +372,20 @@ public sealed class GuardedCallSiteTests
     {
         public bool FailNextSave { get; set; }
 
+        /// <summary>Task 10: an exact exception for the next <see cref="Save"/>, checked
+        /// before <see cref="FailNextSave"/> so a test can arm a specific type (a
+        /// <see cref="SqliteException"/>) rather than the fixed <see cref="InvalidOperationException"/>
+        /// the older flag throws.</summary>
+        public Exception? FailNextSaveWith { get; set; }
+
         public void Save(PlanningProposal proposal)
         {
+            if (FailNextSaveWith is { } error)
+            {
+                FailNextSaveWith = null;
+                throw error;
+            }
+
             if (FailNextSave)
             {
                 FailNextSave = false;
@@ -1083,5 +1096,316 @@ public sealed class GuardedCallSiteTests
         Assert.Null(exception);
         Assert.True(notices.HasMessage);
         Assert.False(sort.IsFinished);
+    }
+
+    // ---- Task 10, bucket B: a SqliteException reaching a catch that already handles
+    // DomainException, reporting to the same surface that catch already used. None of
+    // these tests supplies its own INoticeSink: TestShell.CreateCalendarViewModel then
+    // defaults to StrictNoticeSink, so if a fix accidentally routed through the shared
+    // guard (_notices.Report) instead of the site's own local catch, the test would fail
+    // loudly on that sink rather than pass by coincidence. ----
+
+    /// <summary>
+    /// A harness like <see cref="CreatePlanningHarness"/> but exposing the
+    /// <see cref="FailingProposalRepository"/> itself, so a test can let an earlier save
+    /// (creating the fixture) succeed and arm the failure only for the call under test.
+    /// </summary>
+    private static (CalendarViewModel Calendar, InMemoryTaskRepository Tasks, FailingProposalRepository Proposals)
+        CreateArmablePlanningHarness()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository { Tasks = tasks };
+        var completions = new InMemoryOccurrenceCompletionRepository();
+        var proposals = new InMemoryPlanningProposalRepository();
+        var failingProposals = new FailingProposalRepository(proposals);
+        var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, failingProposals);
+        var calendarService = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var ranks = new InMemoryPrioritizationRepository();
+        var inboxQuery = new InboxQueryService(tasks, blocks);
+        var planning = new PlanningService(failingProposals, inboxQuery, ranks, calendarService, mutations, clock);
+        var projects = new InMemoryProjectRepository();
+        var calendar = TestShell.CreateCalendarViewModel(
+            new InMemorySettingsStore(), clock, tasks, blocks, projects, calendarService, planning, ranks);
+        return (calendar, tasks, failingProposals);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.ApproveDraft</c> (<c>CalendarViewModel.cs:864</c>, bucket B).
+    /// <c>_planning.ApproveAll</c>'s only realistic exposure is its own proposal save, so
+    /// the double fails exactly that — after the draft's own creation save succeeds.
+    /// </summary>
+    [Fact]
+    public void ApprovingADraftWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    {
+        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness();
+        var task = TaskItem.Create(
+            "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+
+        failingProposals.FailNextSaveWith = new SqliteException("database is locked", 5);
+        var exception = Record.Exception(() => calendar.ApproveDraftCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(calendar.IsUndoToastVisible);
+        Assert.False(calendar.IsUndoAvailable); // ShowNotice, not the undo-offering toast
+        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.ApproveProposalBlock</c> (<c>CalendarViewModel.cs:897</c>,
+    /// bucket B). Same reasoning as <see cref="ApprovingADraftWhoseStoreWriteFails_ShowsTheStorageNoticeToast"/>.
+    /// </summary>
+    [Fact]
+    public void ApprovingOneDraftBlockWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    {
+        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness();
+        var task = TaskItem.Create(
+            "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+        var blockId = failingProposals.GetActiveDraft()!.PendingBlocks.Single().Id;
+
+        failingProposals.FailNextSaveWith = new SqliteException("database is locked", 5);
+        var exception = Record.Exception(() => calendar.ApproveProposalBlock(blockId));
+
+        Assert.Null(exception);
+        Assert.True(calendar.IsUndoToastVisible);
+        Assert.False(calendar.IsUndoAvailable);
+        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.DiscardDraft</c> (<c>CalendarViewModel.cs:971</c>, bucket B).
+    /// </summary>
+    [Fact]
+    public void DiscardingADraftWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    {
+        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness();
+        var task = TaskItem.Create(
+            "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+
+        failingProposals.FailNextSaveWith = new SqliteException("database is locked", 5);
+        var exception = Record.Exception(() => calendar.DiscardDraftCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(calendar.IsUndoToastVisible);
+        Assert.False(calendar.IsUndoAvailable);
+        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.UndoLastApproval</c> (<c>CalendarViewModel.cs:999</c>,
+    /// bucket B). The first approval succeeds (pushing the undo entry); only the undo's
+    /// own save is failed.
+    /// </summary>
+    [Fact]
+    public void UndoingAnApprovalWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    {
+        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness();
+        var task = TaskItem.Create(
+            "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+        calendar.ApproveDraftCommand.Execute(null); // succeeds; pushes the undo entry
+
+        failingProposals.FailNextSaveWith = new SqliteException("database is locked", 5);
+        var exception = Record.Exception(() => calendar.UndoLastApprovalCommand.Execute(null));
+
+        Assert.Null(exception);
+        Assert.True(calendar.IsUndoToastVisible);
+        Assert.False(calendar.IsUndoAvailable);
+        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.RecordOutcome</c> (<c>CalendarViewModel.cs:1135</c>,
+    /// bucket B). Reuses <see cref="FailingUpdateBlockRepository"/>, the same double
+    /// <see cref="MovingABlockWhoseStoreWriteFails_ReportsInsteadOfThrowing"/> uses for
+    /// <c>blocks.Update</c> — <c>CalendarService.RecordOutcome</c>'s only write.
+    /// </summary>
+    [Fact]
+    public void RecordingAnOutcomeWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var innerBlocks = new InMemoryCalendarBlockRepository { Tasks = tasks };
+        var failingBlocks = new FailingUpdateBlockRepository(innerBlocks)
+        {
+            FailNextUpdateWith = new SqliteException("database is locked", 5),
+        };
+        var completions = new InMemoryOccurrenceCompletionRepository();
+        var proposals = new InMemoryPlanningProposalRepository();
+        var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
+        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var inboxQuery = new InboxQueryService(tasks, failingBlocks);
+        var ranks = new InMemoryPrioritizationRepository();
+        var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
+        var projects = new InMemoryProjectRepository();
+        var calendar = TestShell.CreateCalendarViewModel(
+            new InMemorySettingsStore(), clock, tasks, innerBlocks, projects, calendarService, planning, ranks);
+        var task = TaskItem.Create("Weekly review", clock.Now);
+        tasks.Add(task);
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(9, 0), new TimeOnly(10, 0), clock.Now);
+        innerBlocks.Add(block);
+        calendar.Reload();
+
+        var exception = Record.Exception(
+            () => calendar.RecordOutcome(block.Id, BlockOutcome.Done, null));
+
+        Assert.Null(exception);
+        Assert.True(calendar.IsUndoToastVisible);
+        Assert.False(calendar.IsUndoAvailable);
+        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// <c>CalendarViewModel.ClearSessionOutcome</c> (<c>CalendarViewModel.cs:1197</c>,
+    /// bucket B). The block needs a recorded outcome first, or the method's own no-op
+    /// guard returns before ever reaching the repository write.
+    /// </summary>
+    [Fact]
+    public void ClearingASessionOutcomeWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var innerBlocks = new InMemoryCalendarBlockRepository { Tasks = tasks };
+        var failingBlocks = new FailingUpdateBlockRepository(innerBlocks)
+        {
+            FailNextUpdateWith = new SqliteException("database is locked", 5),
+        };
+        var completions = new InMemoryOccurrenceCompletionRepository();
+        var proposals = new InMemoryPlanningProposalRepository();
+        var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
+        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var inboxQuery = new InboxQueryService(tasks, failingBlocks);
+        var ranks = new InMemoryPrioritizationRepository();
+        var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
+        var projects = new InMemoryProjectRepository();
+        var calendar = TestShell.CreateCalendarViewModel(
+            new InMemorySettingsStore(), clock, tasks, innerBlocks, projects, calendarService, planning, ranks);
+        var task = TaskItem.Create("Weekly review", clock.Now);
+        tasks.Add(task);
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(9, 0), new TimeOnly(10, 0), clock.Now);
+        block.RecordOutcome(BlockOutcome.Done, clock.Now);
+        innerBlocks.Add(block);
+        calendar.Reload();
+
+        var exception = Record.Exception(() => calendar.ClearSessionOutcome(block.Id));
+
+        Assert.Null(exception);
+        Assert.True(calendar.IsUndoToastVisible);
+        Assert.False(calendar.IsUndoAvailable);
+        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// <c>DailyListViewModel.ConfirmSchedule</c> (<c>DailyListViewModel.cs:588</c>,
+    /// bucket B) — the session-row half (<c>_calendar.RescheduleSession</c>); the
+    /// task-row half (<c>_calendar.ScheduleTask</c>) shares the same <c>try</c>/<c>catch</c>.
+    /// Reuses <see cref="FailingUpdateBlockRepository"/> for <c>blocks.Update</c>, the
+    /// write <c>RescheduleSession</c> makes.
+    /// </summary>
+    [Fact]
+    public void ReschedulingASessionWhoseStoreWriteFails_SetsFlyoutErrorNotTheShellBar()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var tasks = new InMemoryTaskRepository();
+        var innerBlocks = new InMemoryCalendarBlockRepository { Tasks = tasks };
+        var failingBlocks = new FailingUpdateBlockRepository(innerBlocks)
+        {
+            FailNextUpdateWith = new SqliteException("database is locked", 5),
+        };
+        var completions = new InMemoryOccurrenceCompletionRepository();
+        var proposals = new InMemoryPlanningProposalRepository();
+        var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
+        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var ranks = new InMemoryPrioritizationRepository();
+        var inboxQuery = new InboxQueryService(tasks, failingBlocks);
+        var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
+        var projects = new InMemoryProjectRepository();
+        var calendar = TestShell.CreateCalendarViewModel(
+            new InMemorySettingsStore(), clock, tasks, innerBlocks, projects, calendarService, planning, ranks);
+        var task = TaskItem.Create("Rescheduled work", clock.Now);
+        tasks.Add(task);
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(9, 0), new TimeOnly(10, 0), clock.Now);
+        innerBlocks.Add(block);
+        calendar.Reload();
+
+        var editor = calendar.Daily.ScheduledRows.Single().ScheduleEditor!;
+
+        var confirmed = editor.Confirm();
+
+        Assert.False(confirmed);
+        Assert.NotNull(editor.Error);
+        Assert.Contains("didn't save", editor.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Wraps a real storage double; <c>Store</c> throws once while armed.</summary>
+    private sealed class FailingStoreStorage(IResourceStorage inner) : IResourceStorage
+    {
+        public Exception? FailNextStoreWith { get; set; }
+
+        public string Store(
+            string relativeFolder, string preferredFileName, string sourcePath,
+            IReadOnlySet<string> claimedFolders)
+        {
+            if (FailNextStoreWith is { } error)
+            {
+                FailNextStoreWith = null;
+                throw error;
+            }
+
+            return inner.Store(relativeFolder, preferredFileName, sourcePath, claimedFolders);
+        }
+
+        public string? MoveInto(
+            string currentStoredPath, string relativeFolder, string preferredFileName,
+            IReadOnlySet<string> claimedFolders)
+            => inner.MoveInto(currentStoredPath, relativeFolder, preferredFileName, claimedFolders);
+
+        public string ResolvePath(string storedPath) => inner.ResolvePath(storedPath);
+
+        public bool Exists(string storedPath) => inner.Exists(storedPath);
+
+        public void Delete(string storedPath) => inner.Delete(storedPath);
+
+        public string ReserveFolderSegment(
+            string relativeParent, string preferredSegment, IReadOnlySet<string> claimed, string? ownedSegment = null)
+            => inner.ReserveFolderSegment(relativeParent, preferredSegment, claimed, ownedSegment);
+    }
+
+    /// <summary>
+    /// <c>FileDetailViewModel.Import</c> → <c>_service.ImportFile</c>
+    /// (<c>FileDetailViewModel.cs:586</c>, bucket B). <c>ImportFile</c>'s one write is
+    /// <c>resources.Add</c>, reached through <c>storage.Store</c> first — failing the
+    /// storage double is the simplest reliable trigger without a new repository double,
+    /// and the catch's own filter can't tell a <c>SqliteException</c> from <c>Store</c>
+    /// apart from one deeper in the write.
+    /// </summary>
+    [Fact]
+    public void ImportingAFileWhoseStoreWriteFails_SetsImportNoticePerFile()
+    {
+        var storage = new FailingStoreStorage(new FakeResourceStorage());
+        var shell = TestShell.Create(resourceStorage: storage);
+        shell.Projects.NewProjectName = "Chemistry";
+        Assert.True(shell.Projects.TryCreateProject());
+        shell.Projects.Detail!.NewFileTitle = "Notes";
+        Assert.True(shell.Projects.Detail.TryCreateFile());
+        var file = shell.Projects.FileDetail!;
+
+        storage.FailNextStoreWith = new SqliteException("database is locked", 5);
+        var exception = Record.Exception(() => file.Import(ResourceKind.Image, ["photo.png"]));
+
+        Assert.Null(exception);
+        Assert.NotNull(file.ImportNotice);
+        Assert.Contains("photo.png", file.ImportNotice);
+        Assert.False(shell.Failures.HasMessage); // reported on ImportNotice, not the shell bar
     }
 }

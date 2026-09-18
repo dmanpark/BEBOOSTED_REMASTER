@@ -13,6 +13,8 @@ using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -588,6 +590,17 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         catch (DomainException exception)
         {
             editor.Error = exception.Message;
+            return false;
+        }
+        catch (SqliteException error)
+        {
+            // Task 10: same wording and same reasoning as CalendarViewModel's
+            // StorageFailureNotice — this method never reloads on ANY exception path
+            // (only NotifyTasksMutated below, on success, does), so the safe claim is
+            // that the view is unverified, not that the store is untouched.
+            Log.Error(error, "A guarded schedule confirmation failed");
+            editor.Error = "That didn't save, and what's on screen may be out of date. "
+                + "Settings → About shows your data folder; the log is in its logs subfolder.";
             return false;
         }
 

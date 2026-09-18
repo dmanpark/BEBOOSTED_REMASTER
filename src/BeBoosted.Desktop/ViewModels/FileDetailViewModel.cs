@@ -7,6 +7,8 @@ using BeBoosted.Desktop.Platform;
 using BeBoosted.Domain.Projects;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -584,8 +586,20 @@ public sealed partial class FileDetailViewModel : ViewModelBase
                 _service.ImportFile(File.Id, kind, path);
             }
             catch (Exception exception) when (exception
-                is IOException or UnauthorizedAccessException or Domain.DomainException)
+                is IOException or UnauthorizedAccessException or Domain.DomainException or SqliteException)
             {
+                // Task 10: added SqliteException to this filter rather than a second
+                // catch, per the brief. The existing body already fits it without
+                // change — ImportNotice below only ever names the failed file, never
+                // the exception's own message, so a storage failure needs no new
+                // wording. It does need its own log line, since (unlike the other
+                // three types here) a storage failure is worth the log-file detail this
+                // message never carries.
+                if (exception is SqliteException error)
+                {
+                    Log.Error(error, "A guarded file import failed");
+                }
+
                 failures.Add(Path.GetFileName(path));
             }
         }
