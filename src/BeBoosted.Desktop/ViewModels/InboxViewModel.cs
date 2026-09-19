@@ -117,19 +117,32 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
             return;
         }
 
-        // No refresh argument: a failed capture writes nothing, so Tasks is already
-        // correct as it stands — there is no stale row to clear. CaptureText is left
-        // exactly as it was, in the lambda, so a failure keeps the typed text.
-        TryMutate(() =>
-        {
-            var task = _service.Capture(title);
-            Tasks.Add(CreateRow(task));
-            CaptureText = string.Empty;
+        // The mutation lambda is the write and nothing else; everything that follows a
+        // successful write — the row, clearing the typed text, and announcing to the
+        // surfaces behind the drawer — is the guard's `refresh`. Whole-branch review,
+        // blocking 2: with all of it inside the mutation, a throw from the announce
+        // (which reaches Calendar.NotifyTasksMutated and from there the Daily list and
+        // the project views) was reported as "that didn't save" on a task that was
+        // already in the store, with the typed text cleared — so the user retypes it and
+        // gets two. `captured` is what keeps the failure path honest: a refused capture
+        // leaves it null, so no row is added and the typed text stays for a second try.
+        Domain.Tasks.TaskItem? captured = null;
+        TryMutate(
+            () => captured = _service.Capture(title),
+            refresh: () =>
+            {
+                if (captured is null)
+                {
+                    return;
+                }
 
-            // Capture is a mutation like completing or deleting: the Daily list and
-            // project views behind the drawer pick it up through the shared chain.
-            TasksMutated?.Invoke();
-        });
+                Tasks.Add(CreateRow(captured));
+                CaptureText = string.Empty;
+
+                // Capture is a mutation like completing or deleting: the Daily list and
+                // project views behind the drawer pick it up through the shared chain.
+                TasksMutated?.Invoke();
+            });
     }
 
     private void RemoveRow(TaskRowViewModel row)

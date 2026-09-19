@@ -260,20 +260,21 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// The one per-occurrence completion path (repeating sessions): persists the
     /// requested state and, only when something actually changed, announces it exactly
-    /// once. The guard's own <c>refresh</c> — not this method — owns the rebuild, on
-    /// success, a no-op, or a recoverable failure alike; announcing here too would
-    /// reload the calendar twice on every success.
+    /// once. The mutation lambda is the write and nothing else — whole-branch review,
+    /// blocking 2: <see cref="DataChanged"/> reaches the Inbox reload, the project
+    /// refresh and a CanExecute predicate that reads the store, so announcing from
+    /// inside the mutation made any failure in that chain — strictly after the write had
+    /// committed — come out as "that didn't save". It belongs in <c>refresh</c>, where
+    /// the guard reports it as the refresh failure it is. One rebuild either way:
+    /// <see cref="RebuildAndAnnounceIf"/> reloads once and announces once.
     /// </summary>
     public void SetOccurrenceDone(CalendarBlockId id, DateOnly occurrenceDate, bool done)
-        => TryMutate(
-            () =>
-            {
-                if (_calendar.SetOccurrenceCompletion(id, occurrenceDate, done))
-                {
-                    DataChanged?.Invoke();
-                }
-            },
-            refresh: Reload);
+    {
+        var changed = false;
+        TryMutate(
+            () => changed = _calendar.SetOccurrenceCompletion(id, occurrenceDate, done),
+            refresh: RebuildAndAnnounceIf(() => changed));
+    }
 
     // ---- Scope-led editors (F-03): the ActiveTaskEditor slot ----
 
@@ -1147,24 +1148,41 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// blocking 2, the <c>SqliteException</c> that a bare <c>catch (DomainException)</c>
     /// let escape from <c>blocks.Update</c>.
     /// </summary>
+    /// <remarks>
+    /// Whole-branch review, blocking 2: the announce moved out of the mutation lambda
+    /// into <c>refresh</c>. Not <see cref="NotifyTasksMutated"/> straight, the way
+    /// <see cref="ScheduleTask"/> passes it — that announces unconditionally, which this
+    /// site must not do: a rejected move changed nothing, and both
+    /// <c>MovingABlockThatIsGone_ReportsInsteadOfThrowing</c> and
+    /// <c>ResizingALinkedTask_RefreshesTheDetail_ButFailuresStayQuiet</c> pin that.
+    /// <see cref="RebuildAndAnnounceIf"/> keeps the rebuild unconditional and the
+    /// announce conditional, which is what the old shape did — only now the announce is
+    /// on the refresh side of the guard, where its failures belong.
+    /// </remarks>
     public void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly start)
-        => TryMutate(
+    {
+        var moved = false;
+        TryMutate(
             () =>
             {
                 _calendar.MoveBlock(id, date, start);
-                DataChanged?.Invoke();
+                moved = true;
             },
-            refresh: Reload);
+            refresh: RebuildAndAnnounceIf(() => moved));
+    }
 
     /// <summary>See the remark on <see cref="MoveBlock"/> — same fix, same reason.</summary>
     public void ResizeBlockTo(CalendarBlockId id, TimeOnly end)
-        => TryMutate(
+    {
+        var resized = false;
+        TryMutate(
             () =>
             {
                 _calendar.ResizeBlock(id, end);
-                DataChanged?.Invoke();
+                resized = true;
             },
-            refresh: Reload);
+            refresh: RebuildAndAnnounceIf(() => resized));
+    }
 
     public void RecordOutcome(CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining)
     {
@@ -1213,17 +1231,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     {
         if (taskId is { } completedTaskId && _tasks.GetById(completedTaskId)?.IsCompleted == true)
         {
-            // Announce only — the guard's own refresh (below) owns the rebuild, so
-            // calling NotifyTasksMutated here too would reload twice on success.
+            // The write only; refresh owns every rebuild, announce included (whole-branch
+            // review, blocking 2 — announcing from inside the mutation reported a failed
+            // rebuild as a failed write). A no-op still rebuilds and still announces
+            // nothing, exactly as before.
+            var reopened = false;
             TryMutate(
-                () =>
-                {
-                    if (_calendar.ReopenTask(completedTaskId))
-                    {
-                        AnnounceDataChanged();
-                    }
-                },
-                refresh: Reload);
+                () => reopened = _calendar.ReopenTask(completedTaskId),
+                refresh: RebuildAndAnnounceIf(() => reopened));
             return;
         }
 
@@ -1256,15 +1271,21 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         DataChanged?.Invoke();
     }
 
-    /// <summary>Announces only — <c>refresh</c> owns the one rebuild (see <see cref="ScheduleTask"/>).</summary>
+    /// <summary>
+    /// The write only — <c>refresh</c> owns the one rebuild, announce included (see
+    /// <see cref="ScheduleTask"/> and the remark on <see cref="MoveBlock"/>).
+    /// </summary>
     public void UnscheduleBlock(CalendarBlockId id)
-        => TryMutate(
+    {
+        var unscheduled = false;
+        TryMutate(
             () =>
             {
                 _calendar.UnscheduleSession(id);
-                DataChanged?.Invoke();
+                unscheduled = true;
             },
-            refresh: Reload);
+            refresh: RebuildAndAnnounceIf(() => unscheduled));
+    }
 
     public void NudgeBlock(CalendarBlockViewModel block, int minutes)
     {
@@ -1368,13 +1389,37 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// The narrow half of <see cref="NotifyTasksMutated"/>: announces without also
-    /// reloading. For a guarded call whose <c>TryMutate</c> <c>refresh</c> argument
-    /// already owns the rebuild (success, no-op, or a recoverable failure alike) —
-    /// calling <see cref="NotifyTasksMutated"/> instead would reload twice on every
-    /// success, once here and once as the guard's own refresh.
+    /// The <c>refresh</c> every guarded block and row mutation on this view model
+    /// shares. Two rules in one place:
+    ///
+    /// <list type="bullet">
+    /// <item>It always rebuilds this view, on success, a no-op and a recoverable failure
+    /// alike — a rejected write usually means the row the user acted on was stale, which
+    /// is exactly when the list needs rebuilding.</item>
+    /// <item>It announces to the other surfaces only when something actually changed.
+    /// Passing <see cref="NotifyTasksMutated"/> unconditionally would tell the Inbox and
+    /// the project views about a change that never happened.</item>
+    /// </list>
+    ///
+    /// It is a <c>refresh</c> and not part of the mutation on purpose (whole-branch
+    /// review, blocking 2): the announce reaches the Inbox reload, the project refresh
+    /// and a CanExecute predicate that reads the store, and a throw from any of them —
+    /// strictly after the write committed — must be reported as a refresh failure, not
+    /// as "that didn't save". <paramref name="changed"/> is read when the refresh runs,
+    /// so callers pass a closure over a flag their mutation sets.
     /// </summary>
-    internal void AnnounceDataChanged() => DataChanged?.Invoke();
+    internal Action RebuildAndAnnounceIf(Func<bool> changed)
+        => () =>
+        {
+            if (changed())
+            {
+                NotifyTasksMutated();
+            }
+            else
+            {
+                Reload();
+            }
+        };
 
     /// <summary>
     /// Refreshes the current-time indicator in place (called by a view timer) —

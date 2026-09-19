@@ -432,22 +432,25 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             .ThenBy(r => r.CompletedAt ?? DateTimeOffset.MaxValue)
             .ThenBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase);
 
-    // ---- Row mutations (each announces exactly once through the owner; the owner's
-    // guard `refresh` owns the rebuild, so these announce only — calling
-    // NotifyTasksMutated here too would reload the calendar twice on every success) ----
+    // ---- Row mutations. The mutation lambda is the write and nothing else: the owner's
+    // guard `refresh` owns every rebuild, announce included. Whole-branch review,
+    // blocking 2 — announcing from inside the mutation meant a throw anywhere in the
+    // cross-view chain the announce reaches (Inbox reload, project refresh, a CanExecute
+    // predicate that reads the store) was caught by the mutation arm and reported as
+    // "that didn't save", on a write that had already committed. CalendarViewModel's
+    // RebuildAndAnnounceIf keeps both halves of the old behaviour — the rebuild runs
+    // whatever happened, the announce only when something changed — and still rebuilds
+    // exactly once per gesture. ----
 
     internal void CompleteTask(DailyRowViewModel row)
-        => TryMutate(
-            () =>
-            {
-                // The authoritative path reconciles any one-off session outcome with the
-                // Task in one transaction; a no-op announces nothing.
-                if (row.TaskId is { } id && _calendar.CompleteTask(id))
-                {
-                    _owner.AnnounceDataChanged();
-                }
-            },
-            refresh: _owner.Reload);
+    {
+        var completed = false;
+        TryMutate(
+            // The authoritative path reconciles any one-off session outcome with the
+            // Task in one transaction; a no-op announces nothing.
+            () => completed = row.TaskId is { } id && _calendar.CompleteTask(id),
+            refresh: _owner.RebuildAndAnnounceIf(() => completed));
+    }
 
     internal void ReopenRow(DailyRowViewModel row)
     {
@@ -471,18 +474,13 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
         else if (row.Kind == DailyRowKind.Task && row.TaskId is { } taskId)
         {
+            // Reopening a Task still clears every Done one-off session of it — the
+            // inverse of completing the Task, which resolves them all together. The
+            // write only; refresh below owns the rebuild and the announce alike.
+            var reopened = false;
             TryMutate(
-                () =>
-                {
-                    if (_calendar.ReopenTask(taskId))
-                    {
-                        // Reopening a Task still clears every Done one-off session of
-                        // it — the inverse of completing the Task, which resolves them
-                        // all together. Announce only; refresh below owns the rebuild.
-                        _owner.AnnounceDataChanged();
-                    }
-                },
-                refresh: _owner.Reload);
+                () => reopened = _calendar.ReopenTask(taskId),
+                refresh: _owner.RebuildAndAnnounceIf(() => reopened));
         }
     }
 

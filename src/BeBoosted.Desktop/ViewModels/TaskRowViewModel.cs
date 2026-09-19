@@ -76,31 +76,57 @@ public sealed partial class TaskRowViewModel(
 
     public bool HasRank => RankText is not null;
 
+    // Both commands below keep the write, and only the write, in the mutation lambda.
+    // `onRemoved` is a rebuild — it drops the row from the host's collection and raises
+    // TasksMutated, which reaches the calendar, the Daily list and the project views —
+    // so it belongs with `refresh`. Whole-branch review, blocking 2: inside the mutation
+    // it meant a throw from any of those rebuilds, strictly after the write had
+    // committed, was reported to the user as "that didn't save".
+    //
+    // The captured flag is what keeps the failure path honest: a refused complete or
+    // delete leaves it false, so the row is not dropped from a list it still belongs in.
+
     [RelayCommand]
     private void Complete()
-        => TryMutate(
-            () =>
+    {
+        var completed = false;
+        TryMutate(
+            // The authoritative path: reconciles any one-off session outcome with the
+            // Task in one transaction. A no-op stays silent.
+            () => completed = calendar.CompleteTask(Task.Id),
+            refresh: () =>
             {
-                // The authoritative path: reconciles any one-off session outcome with the
-                // Task in one transaction. A no-op stays silent.
-                if (calendar.CompleteTask(Task.Id))
+                if (completed)
                 {
                     onRemoved(this);
                 }
-            },
-            refresh: refresh);
+
+                refresh();
+            });
+    }
 
     [RelayCommand]
     private void Delete()
-        => TryMutate(
+    {
+        var deleted = false;
+        TryMutate(
             () =>
             {
                 // Deletion owns the whole aggregate: the Task, its sessions, and their
                 // occurrence rows go together in one transaction — never an orphan.
                 calendar.DeleteTask(Task.Id);
-                onRemoved(this);
+                deleted = true;
             },
-            refresh: refresh);
+            refresh: () =>
+            {
+                if (deleted)
+                {
+                    onRemoved(this);
+                }
+
+                refresh();
+            });
+    }
 
     /// <summary>Opens the one canonical Task editor for this task.</summary>
     [RelayCommand]
