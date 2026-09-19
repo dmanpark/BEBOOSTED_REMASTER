@@ -168,6 +168,46 @@ public sealed class FailureBarTests
         Assert.True(barRect.Bottom <= after);
     }
 
+    /// <summary>
+    /// The Priority Sort is a full-screen surface with an opaque background, and both
+    /// guarded sites on it (<c>PrioritySortViewModel</c>'s <c>Finish</c> and
+    /// <c>BuildPlanNow</c>) report into this bar. Rendered as a later sibling of the bar
+    /// it painted straight over it: <c>IsEffectivelyVisible</c> stayed true, the message
+    /// was set, and the user saw nothing at all — a failed save on the last comparison
+    /// gave no message, dead choose buttons, and a lost session.
+    ///
+    /// Presence in the tree is therefore not what this pins. Opacity plus geometry is:
+    /// the sort's fill is checked to be fully opaque (so anything under it is gone), and
+    /// its rectangle must not reach the bar's — the bar is a row above it, exactly as it
+    /// is above every section, with the sort shifted down as a unit.
+    /// </summary>
+    [AvaloniaFact]
+    public void AFailureDuringAPrioritySort_IsNotPaintedOverByTheSortSurface()
+    {
+        var (window, shell) = Show();
+
+        shell.StartPrioritySortCommand.Execute(null);
+        window.CaptureRenderedFrame();
+        Assert.True(shell.IsSortActive, "the probe needs a sort actually open to mean anything");
+
+        shell.Failures.Report("That didn't save.");
+        window.CaptureRenderedFrame();
+
+        var bar = Bar(window);
+        Assert.NotNull(bar);
+        Assert.True(bar!.IsEffectivelyVisible);
+        var sort = window.GetVisualDescendants().OfType<PrioritySortView>().Single();
+        Assert.True(sort.IsEffectivelyVisible);
+
+        var barRect = new Rect(bar.TranslatePoint(default, window)!.Value, bar.Bounds.Size);
+        var sortRect = new Rect(sort.TranslatePoint(default, window)!.Value, sort.Bounds.Size);
+
+        Assert.True(barRect.Height > 0);
+        Assert.Equal(byte.MaxValue, Painted(sort.Background).A); // opaque: it hides what it covers
+        Assert.False(sortRect.Intersects(barRect));
+        Assert.True(sortRect.Top >= barRect.Bottom);
+    }
+
     [AvaloniaFact]
     public void NavigatingAway_ClearsTheFailure()
     {

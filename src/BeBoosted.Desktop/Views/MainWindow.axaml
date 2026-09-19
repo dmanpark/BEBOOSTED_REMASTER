@@ -19,11 +19,16 @@
     <KeyBinding Gesture="Meta+J" Command="{Binding FocusComposerCommand}" />
   </Window.KeyBindings>
 
-  <Panel>
-  <Grid ColumnDefinitions="52,*">
+  <!-- Two rows, not one: the failure bar is row 0 and everything the app draws is row
+       1, so no surface can paint over the bar — including the Priority Sort, which is
+       full-screen and opaque and used to render straight over it. The bar still starts
+       at the rail's right edge (column 1) and the rail still spans both rows, so on
+       Calendar, Projects and Settings this renders exactly as it did when the bar was a
+       row inside the main column. -->
+  <Grid ColumnDefinitions="52,*" RowDefinitions="Auto,*">
 
     <!-- Icon rail -->
-    <Border Grid.Column="0"
+    <Border Grid.Column="0" Grid.Row="0" Grid.RowSpan="2"
             BorderBrush="{StaticResource BrushRuleDefault}"
             BorderThickness="0,0,1,0">
       <DockPanel LastChildFill="False" Margin="0,12,0,14">
@@ -89,41 +94,42 @@
       </DockPanel>
     </Border>
 
+    <!-- Failure notice: its own row above everything the app draws, not an overlay, so
+         it cannot cover the calendar's own review notice and nothing — section host,
+         modal, or the full-screen Priority Sort — can cover it. Whatever is below
+         shifts down as a unit while this is showing. Paper-white against the cream
+         chrome above and below it, with the app's own error accent (BrushAccentUmber —
+         the same colour SessionEditorView and WholeTaskEditorView mark invalid fields
+         with) on its left edge and its rule, so it reads as a notice rather than
+         another strip of the same chrome. -->
+    <Border Grid.Row="0" Grid.Column="1" Name="FailureBar"
+            IsVisible="{Binding Failures.HasMessage}"
+            AutomationProperties.Name="{Binding Failures.Message}"
+            AutomationProperties.LiveSetting="Polite"
+            Background="{StaticResource BrushPaperWhite}"
+            BorderBrush="{StaticResource BrushAccentUmber}" BorderThickness="3,0,0,1"
+            Padding="18,7">
+      <TextBlock Text="{Binding Failures.Message}" VerticalAlignment="Center"
+                 TextWrapping="Wrap"
+                 FontSize="{StaticResource TextSizeSmall}" />
+    </Border>
+
     <!-- Main column -->
-    <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
+    <Grid Grid.Column="1" Grid.Row="1" RowDefinitions="*,Auto">
 
-      <!-- Failure notice: its own row above the section host, not an overlay, so it
-           cannot cover the calendar's own review notice. The section shifts down as a
-           unit while this is showing. Paper-white against the cream chrome above and
-           below it, with the app's own error accent (BrushAccentUmber — the same
-           colour SessionEditorView and WholeTaskEditorView mark invalid fields with)
-           on its left edge and its rule, so it reads as a notice rather than another
-           strip of the same chrome. -->
-      <Border Grid.Row="0" Name="FailureBar"
-              IsVisible="{Binding Failures.HasMessage}"
-              AutomationProperties.Name="{Binding Failures.Message}"
-              AutomationProperties.LiveSetting="Polite"
-              Background="{StaticResource BrushPaperWhite}"
-              BorderBrush="{StaticResource BrushAccentUmber}" BorderThickness="3,0,0,1"
-              Padding="18,7">
-        <TextBlock Text="{Binding Failures.Message}" VerticalAlignment="Center"
-                   TextWrapping="Wrap"
-                   FontSize="{StaticResource TextSizeSmall}" />
-      </Border>
-
-      <ContentControl Grid.Row="1" Content="{Binding CurrentSection}" />
+      <ContentControl Grid.Row="0" Content="{Binding CurrentSection}" />
 
       <!-- Recedes the surface behind the open drawer so the duplicate list stops
            competing with it. Deliberately light and non-blocking: the drawer is
            dismissible and does not trap focus, so this must not read as a modal. -->
-      <Border Grid.Row="1" Name="InboxScrim"
+      <Border Grid.Row="0" Name="InboxScrim"
               IsVisible="{Binding IsInboxOpen}"
               Background="{StaticResource BrushGraphite}"
               Opacity="0.12"
               IsHitTestVisible="False" />
 
       <!-- Inbox drawer: floats over the current surface, never reflows the calendar. -->
-      <Border Grid.Row="1"
+      <Border Grid.Row="0"
               Name="InboxDrawer"
               IsVisible="{Binding IsInboxOpen}"
               Width="372" MaxHeight="520"
@@ -170,7 +176,7 @@
       </Border>
 
       <!-- Collapsed chatbot composer -->
-      <Border Grid.Row="2" Margin="16,10,16,14"
+      <Border Grid.Row="1" Margin="16,10,16,14"
               Height="44"
               Background="{StaticResource BrushPaperWhite}"
               BorderBrush="{StaticResource BrushBorderDefault}"
@@ -216,7 +222,7 @@
       </Border>
 
       <!-- Expanded chat: temporary, over the current surface (frame 07) -->
-      <Border Grid.Row="1" Grid.RowSpan="2" Margin="100,120,100,0"
+      <Border Grid.Row="0" Grid.RowSpan="2" Margin="100,120,100,0"
               IsVisible="{Binding Chat.IsExpanded}"
               Background="{StaticResource BrushPaperWhite}"
               BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1,1,1,0"
@@ -379,12 +385,12 @@
       </Border>
 
     </Grid>
-  </Grid>
 
   <!-- Task editing, centered over every surface; the scrim blocks background
        interaction. The scope-led editors (whole task / session) are the only
-       editing surfaces. -->
-  <Border Name="TaskModalScrim"
+       editing surfaces. Row 1, both columns: over the rail and the section, under
+       the failure bar — a dimmed-out notice is no more use than a covered one. -->
+  <Border Name="TaskModalScrim" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
           Background="{StaticResource BrushGraphite40}"
           IsVisible="{Binding Calendar.IsTaskEditorOpen}"
           KeyDown="OnTaskModalKeyDown">
@@ -403,10 +409,14 @@
     </Panel>
   </Border>
 
-  <!-- Priority Sort: focused, full-screen comparison flow over everything -->
-  <Panel IsVisible="{Binding IsSortActive}">
+  <!-- Priority Sort: focused, full-screen comparison flow over every surface. Row 1,
+       both columns — so it still covers the rail and the whole section, but the
+       failure bar in row 0 stays above it. Its own guarded sites (Finish and
+       BuildPlanNow) report into that bar, and an opaque surface painted over it left
+       a failed save on the last comparison with no message at all. -->
+  <Panel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" IsVisible="{Binding IsSortActive}">
     <views:PrioritySortView DataContext="{Binding ActiveSort}" />
   </Panel>
-  </Panel>
+  </Grid>
 
 </Window>
