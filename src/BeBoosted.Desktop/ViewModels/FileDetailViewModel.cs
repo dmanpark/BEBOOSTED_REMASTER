@@ -159,13 +159,36 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         }
         catch (Exception error)
         {
-            GroupNotice = error.Message;
+            Log.Error(error, "A guarded File-surface mutation failed");
+            GroupNotice = NoticeFor(error);
             return false;
         }
 
         RefreshOrNotice();
         return true;
     }
+
+    /// <summary>
+    /// What the user reads when a mutation on this surface is refused. A
+    /// <see cref="Domain.DomainException"/>'s message is already a sentence written for a
+    /// person and passes through unchanged, the same rule
+    /// <see cref="GuardedViewModelBase"/> applies.
+    ///
+    /// Everything else gets written wording. This matters most for a
+    /// <see cref="SqliteException"/>, whose message carries SQL text and the database
+    /// file's path — the spec forbids it reaching the user verbatim, and the delete
+    /// confirmation on this surface can produce no other kind. The raw detail goes to the
+    /// log line above instead, so it is not lost in either direction.
+    ///
+    /// "May be out of date" is true of every arm here, not only the storage one: unlike
+    /// the guard, this helper rebuilds nothing after a failure — the collections are left
+    /// exactly as they were, by design — so nothing has re-verified them against the
+    /// store.
+    /// </summary>
+    private static string NoticeFor(Exception error) => error is Domain.DomainException
+        ? error.Message
+        : "That didn't save, and this list may be out of date. "
+            + "Settings → About shows your data folder; the log is in its logs subfolder.";
 
     /// <summary>The refresh half of <see cref="TryListMutation"/>, for callers that guard
     /// their mutation another way — an import batch reports its failures per file.</summary>
@@ -177,7 +200,12 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         }
         catch (Exception error)
         {
-            GroupNotice = $"That worked, but this list couldn't be reloaded: {error.Message}";
+            // The write committed and only the rebuild failed, so this must not read as a
+            // failure — and it must not carry the exception's own message either, which on
+            // this surface names tables and columns. The detail goes to the log.
+            Log.Error(error, "A File-surface refresh failed after a committed write");
+            GroupNotice = "That worked, but this list couldn't be reloaded. "
+                + "Move away and back to see the current state.";
         }
     }
 

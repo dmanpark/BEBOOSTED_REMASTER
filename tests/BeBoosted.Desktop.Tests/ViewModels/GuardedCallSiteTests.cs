@@ -700,9 +700,63 @@ public sealed class GuardedCallSiteTests
         var exception = Record.Exception(() => file.ConfirmPromptCommand.Execute(null));
 
         Assert.Null(exception);
-        Assert.NotNull(file.GroupNotice);
+        // A DomainException's message is already a sentence written for a person, so it
+        // passes through here exactly as it does through GuardedViewModelBase. Asserted,
+        // not just NotNull: the should-fix 1 change below adds a written-wording arm, and
+        // this is what stops that arm from swallowing the domain's own sentence.
+        Assert.Equal("The database is busy.", file.GroupNotice);
         Assert.False(shell.Failures.HasMessage);
         Assert.Same(file, shell.Projects.FileDetail); // stayed open; nothing was actually deleted
+    }
+
+    /// <summary>
+    /// Whole-branch review, should-fix 1. <c>TryListMutation</c> put the raw exception
+    /// message straight into <see cref="FileDetailViewModel.GroupNotice"/>, and the
+    /// inventory records <c>DeleteFile</c>'s only exposure as <c>SQLite only</c> — so the
+    /// one message this site could ever produce was a <c>SqliteException</c>'s, carrying
+    /// SQL text and the database file's path. The spec forbids exactly that: "A
+    /// SqliteException in particular never reaches the user verbatim: the user is told
+    /// the action did not save and where the log is, and the raw detail goes to the log
+    /// alone."
+    /// </summary>
+    [Fact]
+    public void DeletingAFileWhoseStorageFails_ShowsWrittenWording_NotTheRawSqliteMessage()
+    {
+        var shell = TestShell.Create(projectMutations: new StorageFailingProjectMutations());
+        shell.Projects.NewProjectName = "Chemistry";
+        Assert.True(shell.Projects.TryCreateProject());
+        shell.Projects.Detail!.NewFileTitle = "Notes";
+        Assert.True(shell.Projects.Detail.TryCreateFile());
+        var file = shell.Projects.FileDetail!;
+
+        file.RequestDeleteCommand.Execute(null);
+        var exception = Record.Exception(() => file.ConfirmPromptCommand.Execute(null));
+
+        Assert.Null(exception);
+        var notice = file.GroupNotice;
+        Assert.NotNull(notice);
+        Assert.DoesNotContain("DELETE FROM", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("beboosted.db", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SQLite Error", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("didn't save", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("log", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.False(shell.Failures.HasMessage); // still beside the File, not the shell bar
+        Assert.Same(file, shell.Projects.FileDetail);
+    }
+
+    /// <summary>
+    /// A storage failure shaped the way a real one is: the message carries the statement
+    /// and the database path, which is precisely what must not be shown.
+    /// </summary>
+    private sealed class StorageFailingProjectMutations : IProjectMutations
+    {
+        public void Execute(
+            Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
+                IResourceGroupRepository> mutation)
+            => throw new SqliteException(
+                "SQLite Error 13: 'database or disk is full'. "
+                + @"DELETE FROM project_files WHERE id = $id; C:\Users\someone\AppData\beboosted.db",
+                13);
     }
 
     /// <summary>Delegates to the shared in-memory store; <c>Add</c> throws once while armed.</summary>

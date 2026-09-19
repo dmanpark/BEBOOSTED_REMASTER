@@ -582,6 +582,12 @@ public sealed class ResourceGroupsViewModelTests
         Assert.True(file.TryCreateGroup());
 
         Assert.False(string.IsNullOrWhiteSpace(file.GroupNotice));
+        // Whole-branch review, should-fix 1: the notice used to interpolate the refresh
+        // exception's own message, which on this surface is a storage message carrying
+        // table and column names. What the user needs is that the write landed and the
+        // list is stale; the detail belongs in the log.
+        Assert.DoesNotContain(
+            "resource_groups", file.GroupNotice!, StringComparison.OrdinalIgnoreCase);
         Assert.Same(groupBefore, Assert.Single(file.Groups));
         Assert.Equal(string.Empty, file.NewGroupTitle);
     }
