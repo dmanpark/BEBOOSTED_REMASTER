@@ -251,6 +251,84 @@ public sealed class FeatureScreenshotCaptureTests
         window.Close();
     }
 
+    /// <summary>
+    /// The transient failure bar (Task 5), captured together with the calendar's
+    /// persistent review notice so the two can be checked side by side, and again on
+    /// Projects and Settings where there is no review notice above it. One capture uses
+    /// a long message, in the style of the guard's own SqliteException-path wording
+    /// (see <c>GuardedViewModelBase.MessageFor</c>) but extended further, to prove
+    /// wrapping rather than truncation — the guard's own short-form message alone still
+    /// fits on a single line at these widths.
+    /// </summary>
+    [AvaloniaFact]
+    public void CaptureFailureBarScreens()
+    {
+        var directory = Environment.GetEnvironmentVariable("BEBOOSTED_SCREENSHOT_DIR");
+        Assert.SkipWhen(string.IsNullOrWhiteSpace(directory), "BEBOOSTED_SCREENSHOT_DIR is not set");
+        Directory.CreateDirectory(directory!);
+
+        const string shortMessage = "That session was already removed.";
+        // Long enough to force wrapping at both widths (the guard's own short-form
+        // SqliteException message alone fits on one line even at 1280px).
+        const string longMessage =
+            "That didn't save, and what's on screen may be out of date. The database file "
+            + "could not be reached — it may be locked by another process, out of disk "
+            + "space, or the data folder may have been moved while BeBoosted was still "
+            + "running. Settings → About shows your data folder; the log is in its logs "
+            + "subfolder.";
+
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        {
+            // Calendar with the persistent review notice already showing — the same
+            // seeding FailureBarTests.Show() uses: two elapsed one-off sessions with no
+            // recorded outcome (two, not one, so the notice renders its plural wording).
+            var clock = new FakeClock(TestShell.DesignDate);
+            var tasks = new InMemoryTaskRepository();
+            var blocks = new InMemoryCalendarBlockRepository();
+            foreach (var (title, daysAgo) in new[] { ("Vocab review", 3), ("Reading response", 2) })
+            {
+                var overdueTask = BeBoosted.Domain.Tasks.TaskItem.Create(title, clock.Now);
+                tasks.Add(overdueTask);
+                blocks.Add(CalendarBlock.CreateTaskSession(
+                    overdueTask.Id, TestShell.DesignDate.AddDays(-daysAgo),
+                    new TimeOnly(16, 0), new TimeOnly(17, 0),
+                    clock.Now)); // stays incomplete -> overdue -> review notice
+            }
+
+            var calendarShell = TestShell.Create(tasks: tasks, blocks: blocks);
+            var calendarWindow = new MainWindow
+            { DataContext = calendarShell, Width = width, Height = height };
+            calendarWindow.Show();
+
+            calendarShell.Failures.Report(shortMessage);
+            Capture(calendarWindow, directory!, $"failure-bar-calendar-with-review-{width}x{height}.png");
+
+            // The latest report replaces the message in place (Task 3's "one message,
+            // latest wins"), so this also proves a long message wraps beneath the still
+            // unmoved review notice rather than displacing or truncating against it.
+            calendarShell.Failures.Report(longMessage);
+            Capture(calendarWindow, directory!, $"failure-bar-calendar-long-message-{width}x{height}.png");
+            calendarWindow.Close();
+
+            // Projects and Settings: no review notice above the bar. A fresh shell with
+            // no overdue blocks, navigated to each section before reporting — Navigate
+            // clears any existing failure, so the report has to come after it.
+            var sectionShell = TestShell.Create();
+            var sectionWindow = new MainWindow
+            { DataContext = sectionShell, Width = width, Height = height };
+            sectionWindow.Show();
+
+            sectionShell.NavigateCommand.Execute(AppSection.Projects);
+            sectionShell.Failures.Report(shortMessage);
+            Capture(sectionWindow, directory!, $"failure-bar-projects-{width}x{height}.png");
+
+            sectionShell.NavigateCommand.Execute(AppSection.Settings);
+            sectionShell.Failures.Report(shortMessage);
+            Capture(sectionWindow, directory!, $"failure-bar-settings-{width}x{height}.png");
+            sectionWindow.Close();
+        }
+    }
+
     private static void Capture(MainWindow window, string directory, string fileName)
     {
         var frame = window.CaptureRenderedFrame();
