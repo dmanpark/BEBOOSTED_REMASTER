@@ -94,13 +94,17 @@
 
       <!-- Failure notice: its own row above the section host, not an overlay, so it
            cannot cover the calendar's own review notice. The section shifts down as a
-           unit while this is showing. -->
+           unit while this is showing. Paper-white against the cream chrome above and
+           below it, with the app's own error accent (BrushAccentUmber — the same
+           colour SessionEditorView and WholeTaskEditorView mark invalid fields with)
+           on its left edge and its rule, so it reads as a notice rather than another
+           strip of the same chrome. -->
       <Border Grid.Row="0" Name="FailureBar"
               IsVisible="{Binding Failures.HasMessage}"
               AutomationProperties.Name="{Binding Failures.Message}"
               AutomationProperties.LiveSetting="Polite"
-              Background="{StaticResource BrushWorkbenchCream}"
-              BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
+              Background="{StaticResource BrushPaperWhite}"
+              BorderBrush="{StaticResource BrushAccentUmber}" BorderThickness="3,0,0,1"
               Padding="18,7">
         <TextBlock Text="{Binding Failures.Message}" VerticalAlignment="Center"
                    TextWrapping="Wrap"

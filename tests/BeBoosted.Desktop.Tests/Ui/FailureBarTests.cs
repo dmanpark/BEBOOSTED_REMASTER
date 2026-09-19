@@ -3,6 +3,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.Tests.Support;
@@ -74,6 +76,41 @@ public sealed class FailureBarTests
             window.GetVisualDescendants().OfType<TextBlock>(),
             t => t.IsEffectivelyVisible && t.Text == "That session was already removed.");
     }
+
+    /// <summary>
+    /// The bar's only prior distinction from the header directly beneath it was a 1px
+    /// grey rule — same cream fill as that header (and the window itself), no accent,
+    /// body-weight text: it read as chrome, not a notice. The app already has an error
+    /// colour (<c>BrushAccentUmber</c>: invalid session/task fields in
+    /// SessionEditorView and WholeTaskEditorView); this pins the bar as a place that
+    /// colour now reaches too — a background that actually differs from the surrounding
+    /// cream chrome, plus the umber accent — without dictating exactly which edge
+    /// carries it, so a restyle within that shape does not have to fight this test.
+    /// </summary>
+    [AvaloniaFact]
+    public void AReportedFailure_UsesTheAppsErrorAccent_NotTheSurroundingChrome()
+    {
+        var (window, shell) = Show();
+
+        shell.Failures.Report("Something went wrong.");
+        window.CaptureRenderedFrame();
+
+        var bar = (Border)Bar(window)!;
+        Assert.NotEqual(Token("BrushWorkbenchCream"), Painted(bar.Background));
+        Assert.Equal(Token("BrushAccentUmber"), Painted(bar.BorderBrush));
+    }
+
+    /// <summary>The colour behind a palette token, so tests name the token, not a hex.</summary>
+    private static Color Token(string key)
+    {
+        Assert.True(
+            Avalonia.Application.Current!.TryFindResource(key, ThemeVariant.Light, out var value),
+            $"no such palette token: {key}");
+        return Assert.IsAssignableFrom<ISolidColorBrush>(value).Color;
+    }
+
+    private static Color Painted(IBrush? brush)
+        => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
 
     /// <summary>
     /// The review notice is the calendar's persistent chrome. A transient failure must
