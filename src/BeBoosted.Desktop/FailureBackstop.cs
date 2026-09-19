@@ -18,6 +18,20 @@ public static class FailureBackstop
     /// <summary>How long the exit watchdog gives Environment.Exit before giving up on it.</summary>
     private static readonly TimeSpan ExitWatchdogTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// What the user reads when the dispatcher hook continues past an exception. A
+    /// constant so it has a subject a test can hold: this is a message about where to
+    /// look, and it has to name somewhere that actually holds what it promises.
+    ///
+    /// It used to say "About shows where the log file is". About renders VERSION and DATA
+    /// LOCATION only (SettingsView.axaml), so this is <see cref="ViewModels.GuardedViewModelBase"/>'s
+    /// wording instead — the same panel, described as what it actually contains, with the
+    /// one extra hop the user has to make spelled out.
+    /// </summary>
+    internal const string ContinueNotice =
+        "Something went wrong and the last action may not have been saved. "
+        + "Settings → About shows your data folder; the log is in its logs subfolder.";
+
     private static readonly Breaker Repeats = new();
 
     // Read from arbitrary threads (the AppDomain hook can fire on any of them) and
@@ -54,9 +68,7 @@ public static class FailureBackstop
 
             // Best effort: Handled keeps the process running, it does not make the
             // interrupted operation's state coherent.
-            _bridge?.Report(
-                "Something went wrong and the last action may not have been saved. "
-                + "Settings → About shows where the log file is.");
+            _bridge?.Report(ContinueNotice);
             e.Handled = true;
         };
 
@@ -158,16 +170,30 @@ public static class FailureBackstop
     /// <summary>
     /// "Your saved work is unaffected" is exactly the claim this design refuses to make
     /// everywhere else — a SqliteException leaves GuardedViewModelBase saying the screen
-    /// may be stale, not that things are fine. It is true for an ordinary repeat trip
-    /// (the loop is what's unsafe, not the exception itself), but not for a known
-    /// corrupted-state condition, where nothing about earlier saved work is knowable.
+    /// may be stale, not that things are fine. It is true for an ordinary repeat trip of
+    /// some non-storage exception (the loop is what's unsafe, not the exception itself),
+    /// but not for a known corrupted-state condition, where nothing about earlier saved
+    /// work is knowable.
+    ///
+    /// Nor for a storage failure that is not corruption. SQLITE_IOERR and SQLITE_FULL are
+    /// deliberately kept out of the corruption set so the app may continue — which means
+    /// four of one in thirty seconds trip the breaker and arrive here. The spec refuses
+    /// the reassurance for exactly those: "This design does not assert that the file on
+    /// disk is intact: SQLITE_IOERR means an operating-system I/O operation failed, and
+    /// what that implies depends on which operation failed." So that arm says what is
+    /// known and claims nothing about the file.
     /// </summary>
-    internal static string FatalDetail(Exception? error) => IsKnownCorruption(error)
-        ? $"{error!.Message}\n\n"
+    internal static string FatalDetail(Exception? error) => error switch
+    {
+        _ when IsKnownCorruption(error) => $"{error!.Message}\n\n"
             + "Whether work saved before this point is intact cannot be guaranteed. "
-            + "Details are in the log file."
-        : $"{error?.Message ?? "An unexpected error occurred."}\n\n"
-            + "Your saved work is unaffected. Details are in the log file.";
+            + "Details are in the log file.",
+        SqliteException => $"{error!.Message}\n\n"
+            + "Storage is what failed, so what did and did not reach the disk is not "
+            + "something this app can tell you. Details are in the log file.",
+        _ => $"{error?.Message ?? "An unexpected error occurred."}\n\n"
+            + "Your saved work is unaffected. Details are in the log file.",
+    };
 
     /// <summary>
     /// The two conditions under which continuing is not just risky but unknowable:

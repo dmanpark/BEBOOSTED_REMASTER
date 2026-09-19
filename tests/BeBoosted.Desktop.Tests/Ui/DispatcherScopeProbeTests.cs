@@ -78,10 +78,16 @@ public sealed class DispatcherScopeProbeTests
             Dispatcher.UIThread.UnhandledException -= Handler;
         }
 
-        // One of these is true, and which one decides what the backstop can promise.
-        Assert.True(
-            seen is not null || escaped is not null,
-            "the throw vanished entirely, which would mean the probe did not run the handler");
+        // Whole-branch review, minor 4. This used to assert `seen is not null || escaped
+        // is not null` — true whichever way the measurement came out, so nothing in the
+        // suite defended the answer. The spec leans on one specific branch of it ("Result:
+        // input-handler exceptions reach the dispatcher hook"), and the backstop's whole
+        // continue-on-input-failure behaviour rests on that property, so it is pinned:
+        // the dispatcher hook saw it, and it did not escape past the input pipeline. If
+        // Avalonia ever routes these somewhere else, this goes red and the spec's claim —
+        // and the backstop's — has to be rewritten rather than quietly becoming false.
+        Assert.NotNull(seen);
+        Assert.Null(escaped);
 
         // Not just "an exception arrived" — the deliberate one from the Click handler.
         Assert.Equal("from input", (seen ?? escaped)!.Message);

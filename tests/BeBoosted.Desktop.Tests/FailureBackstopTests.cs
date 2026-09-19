@@ -120,4 +120,42 @@ public sealed class FailureBackstopTests
 
         Assert.DoesNotContain("Your saved work is unaffected.", detail);
     }
+
+    /// <summary>
+    /// Whole-branch review, minor 2. SQLITE_IOERR and SQLITE_FULL are deliberately kept
+    /// out of the corruption set (see <see cref="SqliteCorruption_MustStop"/>), so four
+    /// of one inside the window trip the breaker and reach <c>FatalDetail</c> through its
+    /// non-corruption arm — which promised the saved work was fine. The spec refuses that
+    /// claim for exactly these: "This design does not assert that the file on disk is
+    /// intact: SQLITE_IOERR means an operating-system I/O operation failed, and what that
+    /// implies depends on which operation failed."
+    /// </summary>
+    [Theory]
+    [InlineData(10)] // SQLITE_IOERR
+    [InlineData(13)] // SQLITE_FULL
+    public void FatalDetail_ForAStorageFailure_DoesNotClaimSavedWorkIsUnaffected(int code)
+    {
+        var detail = FailureBackstop.FatalDetail(new SqliteException("disk", code));
+
+        Assert.DoesNotContain("Your saved work is unaffected.", detail);
+        Assert.Contains("log file", detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whole-branch review, minor 2. The dispatcher hook's notice told the user "Settings
+    /// → About shows where the log file is." The About panel renders VERSION and DATA
+    /// LOCATION only. This branch had already written that rule down for the guard's own
+    /// message — <c>GuardedViewModelBaseTests</c>: "the message must point at a panel that
+    /// actually contains what it promises" — and then worded the backstop's the way that
+    /// test forbids.
+    /// </summary>
+    [Fact]
+    public void TheContinueNotice_PointsAtWhatTheAboutPanelActuallyShows()
+    {
+        var notice = FailureBackstop.ContinueNotice;
+
+        Assert.DoesNotContain("log file", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("data folder", notice, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("logs", notice, StringComparison.OrdinalIgnoreCase);
+    }
 }

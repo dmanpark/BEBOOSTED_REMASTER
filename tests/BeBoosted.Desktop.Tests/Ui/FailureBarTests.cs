@@ -290,6 +290,13 @@ public sealed class FailureBarTests
     /// <c>DisplaySeconds</c>. This goes red if the handler stops calling <c>Tick</c>,
     /// red if the interval regresses toward <c>DisplaySeconds</c>, and red against the
     /// old one-shot shape (whose fixed interval would not have fired yet).
+    ///
+    /// The wait is a bounded poll, not a fixed sleep: one fixed 1200 ms against a 1000 ms
+    /// timer is only 200 ms of slack, which is what made this fail once inside a full
+    /// suite run and pass alone. Polling keeps every assertion — the loop exits on the
+    /// tick, and the assertions below still have to hold when it does — while removing
+    /// the race. It still goes red on a regression: nothing ticks, the poll runs out, and
+    /// <c>HasMessage</c> is still true at the end.
     /// </summary>
     [AvaloniaFact]
     public async Task ABackdatedReport_ExpiresOnItsNextTick()
@@ -300,8 +307,13 @@ public sealed class FailureBarTests
         window.CaptureRenderedFrame();
         Assert.True(shell.Failures.HasMessage);
 
-        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
-        Dispatcher.UIThread.RunJobs();
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (shell.Failures.HasMessage && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+        }
+
         window.CaptureRenderedFrame();
 
         Assert.False(shell.Failures.HasMessage);
