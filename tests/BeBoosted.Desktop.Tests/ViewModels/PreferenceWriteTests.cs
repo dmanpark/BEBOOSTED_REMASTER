@@ -6,16 +6,17 @@ using Microsoft.Data.Sqlite;
 namespace BeBoosted.Desktop.Tests.ViewModels;
 
 /// <summary>
-/// Task 11: the two remaining preference-write call sites
-/// (<c>CalendarViewModel.OnViewKindChanged</c>, <c>CalendarViewModel.cs:783</c>, and
-/// <c>WindowStateService.Save</c>, <c>WindowStateService.cs:174</c>) share
-/// <see cref="PreferenceWriteGuard"/> with the ten already wrapped in
-/// <see cref="SettingsViewModel"/> — a log-only backstop for a write nobody asked for
-/// and nobody can act on if it fails. The two API-key sites are the deliberate
-/// exception: they sit behind explicit buttons, so a failure there escalates to the
-/// shell's failure bar instead. These two tests witness both halves of that split
-/// through view models this test project can already drive end to end — a calendar
-/// write that stays silent, and an API-key write that does not.
+/// Task 11: <c>CalendarViewModel.OnViewKindChanged</c>'s write
+/// (<c>CalendarViewModel.cs:783</c>) shares <see cref="PreferenceWriteGuard"/> with the
+/// ten sites already wrapped in <see cref="SettingsViewModel"/> and with the twelfth,
+/// <c>WindowStateService.Save</c> (<c>WindowStateService.cs:174</c>, tested separately in
+/// <c>WindowStateServiceTests</c>, since exercising it needs a live <c>Window</c> rather
+/// than a view model) — a log-only backstop for a write nobody asked for and nobody can
+/// act on if it fails. The two API-key sites are the deliberate exception: they sit
+/// behind explicit buttons, so a failure there escalates to the shell's failure bar
+/// instead. The two tests below witness both halves of that split through view models
+/// this test project can already drive end to end — a calendar write that stays silent,
+/// and an API-key write that does not.
 /// </summary>
 public sealed class PreferenceWriteTests
 {
@@ -71,14 +72,18 @@ public sealed class PreferenceWriteTests
     /// the key is stored, so a failed write here reaches the failure bar instead of only
     /// the log. The key is an obviously fake placeholder, never a real credential, and
     /// the assertions never inspect the caught exception's own message — matching the
-    /// production code's own care not to echo it back.
+    /// production code's own care not to echo it back. The entry box is also pinned as
+    /// still holding that same placeholder: <c>SaveApiKey</c> only clears it after a
+    /// successful write, and that is the difference between a user who can retry and one
+    /// whose typed key silently vanished.
     /// </summary>
     [Fact]
     public void SavingAnApiKeyWhoseStoreWriteFails_DoesNotThrowButDoesReport()
     {
+        const string fakeKey = "sk-test-not-a-real-key";
         var store = new FailingSettingsStore(new InMemorySettingsStore());
         var shell = TestShell.Create(store: store);
-        shell.Settings.ApiKeyEntry = "sk-test-not-a-real-key";
+        shell.Settings.ApiKeyEntry = fakeKey;
         store.FailNextSetWith = new SqliteException("database is locked", 5);
 
         var exception = Record.Exception(() => shell.Settings.SaveApiKeyCommand.Execute(null));
@@ -86,5 +91,6 @@ public sealed class PreferenceWriteTests
         Assert.Null(exception);
         Assert.True(shell.Failures.HasMessage);
         Assert.False(shell.Settings.HasSavedKey);
+        Assert.Equal(fakeKey, shell.Settings.ApiKeyEntry);
     }
 }

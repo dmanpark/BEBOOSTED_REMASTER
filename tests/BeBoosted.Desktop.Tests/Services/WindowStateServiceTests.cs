@@ -2,9 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Settings;
 using BeBoosted.Desktop.Services;
 using BeBoosted.Desktop.Tests.Support;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.Services;
 
@@ -30,6 +32,36 @@ public sealed class WindowStateServiceTests
         MinHeight = 720,
         WindowStartupLocation = WindowStartupLocation.CenterScreen,
     };
+
+    /// <summary>
+    /// Task 11, site 12: <c>WindowStateService.Save</c>'s only write
+    /// (<c>WindowStateService.cs:174</c>) is guarded by the same
+    /// <c>PreferenceWriteGuard.BestEffort</c> as the ten sites in
+    /// <c>SettingsViewModel</c> and <c>CalendarViewModel</c>, but this is the one call
+    /// site that is not reachable through <c>ShellViewModel</c> — it needs a live
+    /// <see cref="Window"/>, not a view model — so it gets its own throwing store here
+    /// rather than reusing the double in <c>PreferenceWriteTests</c>. Delegates to the
+    /// shared in-memory store; <c>Set</c> throws once while armed.
+    /// </summary>
+    private sealed class FailingSettingsStore(InMemorySettingsStore inner) : ISettingsStore
+    {
+        public Exception? FailNextSetWith { get; set; }
+
+        public string? Get(string key) => inner.Get(key);
+
+        public void Set(string key, string value)
+        {
+            if (FailNextSetWith is { } error)
+            {
+                FailNextSetWith = null;
+                throw error;
+            }
+
+            inner.Set(key, value);
+        }
+
+        public void Remove(string key) => inner.Remove(key);
+    }
 
     private static void AssertInsideWorkArea(Window window)
     {
@@ -371,5 +403,32 @@ public sealed class WindowStateServiceTests
         {
             window.Close();
         }
+    }
+
+    /// <summary>
+    /// Task 11, site 12: closing a window whose placement write fails must not crash the
+    /// close, and — being log-only, like the other nine non-button sites — must not leave
+    /// any trace for a caller to observe beyond the log. There is no failure bar reachable
+    /// from here (no view model sits between this service and the store), so the only
+    /// observable half of "log-only" this test can pin is silence: no exception, and the
+    /// store never ends up holding a placement it never actually accepted.
+    /// </summary>
+    [AvaloniaFact]
+    public void Close_WhoseStoreWriteFails_DoesNotThrow()
+    {
+        var store = new FailingSettingsStore(new InMemorySettingsStore());
+        var settings = new AppSettings(store);
+        var service = new WindowStateService(settings);
+        var window = CreateShellSizedWindow();
+        service.Attach(window);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        window.Position = new PixelPoint(96, 64);
+
+        store.FailNextSetWith = new SqliteException("database is locked", 5);
+        var exception = Record.Exception(() => window.Close());
+
+        Assert.Null(exception);
+        Assert.Null(settings.GetWindowPlacement());
     }
 }

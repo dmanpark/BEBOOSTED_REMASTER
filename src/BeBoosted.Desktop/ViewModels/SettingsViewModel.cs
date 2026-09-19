@@ -218,13 +218,14 @@ public sealed partial class SettingsViewModel(
             return;
         }
 
-        // Protect() runs outside PersistRequestedChange on purpose: it can fail for
-        // reasons that have nothing to do with the SQLite write that method exists to
-        // shield, and any exception it throws may carry the plaintext key in its own
-        // Message. Catching it here would mean deciding how to report a failure without
-        // ever logging or displaying that message; leaving it alone means it reaches the
-        // app's existing unhandled-exception backstop, which never echoes a caught
-        // exception's message back to the user or into a templated log line.
+        // Protect() runs outside PersistRequestedChange because that method's catch
+        // filters on SqliteException, and Protect() cannot throw one: DpapiSecretProtector
+        // wraps a DPAPI call (ArgumentNullException or CryptographicException, neither
+        // carrying the plaintext), and UnavailableSecretProtector's throw is never reached
+        // here (the IsAvailable check above returns first). Moving the call inside would
+        // change nothing. No key material can leak through it either way — the reason is
+        // that neither protector implementation ever puts the plaintext key into an
+        // exception's Message, not any property of where the call happens to sit.
         var encrypted = protector.Protect(ApiKeyEntry.Trim());
         if (!PersistRequestedChange(() => captureModel.ProtectedClaudeKey = encrypted))
         {
