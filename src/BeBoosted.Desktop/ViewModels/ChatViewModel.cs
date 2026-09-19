@@ -4,10 +4,19 @@ using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.ViewModels;
+
+/// <summary>
+/// What one "Add all" did. <c>Added</c> alone cannot tell a batch that was refused before
+/// any of it was written from one that was attempted and failed partway — and since
+/// <c>AiService.AcceptDrafts</c> is not atomic, only the second of those can have left
+/// tasks in the Inbox. The caller needs both to decide whether offering a retry is safe.
+/// </summary>
+internal readonly record struct DraftAcceptance(int Added, bool WriteAttempted);
 
 /// <summary>One proposed task row in the review list (title editable in place).</summary>
 public sealed partial class DraftRowViewModel : ViewModelBase
@@ -125,16 +134,34 @@ public sealed partial class ChatReviewItemViewModel : ChatItemViewModel
     private void AddAll()
     {
         var pending = Drafts.Count;
-        var added = _owner.AcceptDrafts(Drafts.Select(d => d.Edited).ToList());
-        if (added == 0 && pending > 0)
+        var outcome = _owner.AcceptDrafts(Drafts.Select(d => d.Edited).ToList());
+        if (outcome.Added == 0 && pending > 0)
         {
-            // The guard already reported why (a blank title, most likely); leave the
-            // drafts in place so it can be fixed and Add all retried, rather than
-            // claiming "Added 0 tasks" and discarding them.
+            if (!outcome.WriteAttempted)
+            {
+                // The batch was refused before anything was written, so nothing is in the
+                // Inbox and nothing can be duplicated. The guard already reported why (a
+                // blank title, most likely); leave the drafts in place so it can be fixed
+                // and Add all retried, rather than claiming "Added 0 tasks" and
+                // discarding them.
+                return;
+            }
+
+            // A write was attempted and failed anyway, and AiService.AcceptDrafts is not
+            // atomic — so one or more of these may already be in the Inbox and this side
+            // cannot tell which. Offering the retry here would be offering a duplicate
+            // (whole-branch review, should-fix 2), so the review closes and points at the
+            // one place the user can check.
+            ResolutionText =
+                "Something went wrong partway through adding these — check your Inbox, "
+                + "some of them may already be there.";
+            Drafts.Clear();
             return;
         }
 
-        ResolutionText = added == 1 ? "Added 1 task to your Inbox." : $"Added {added} tasks to your Inbox.";
+        ResolutionText = outcome.Added == 1
+            ? "Added 1 task to your Inbox."
+            : $"Added {outcome.Added} tasks to your Inbox.";
         Drafts.Clear();
     }
 
@@ -312,13 +339,45 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
     /// refresh failure is reported as one ("saved, but this view could not be updated"),
     /// never disowning a write that committed.
     /// </remarks>
-    internal int AcceptDrafts(IReadOnlyList<ExtractedTaskDraft> drafts)
+    internal DraftAcceptance AcceptDrafts(IReadOnlyList<ExtractedTaskDraft> drafts)
     {
         var added = 0;
+        var attempted = false;
         TryMutate(
-            () => added = _ai.AcceptDrafts(drafts).Count,
+            () =>
+            {
+                // Whole-branch review, should-fix 2. AiService.AcceptDrafts persists one
+                // task at a time with no transaction, so a draft the domain refuses
+                // partway through leaves the ones before it in the store while this
+                // reports none added — and the caller's "fix it and press Add all again"
+                // affordance then adds those a second time.
+                //
+                // Constructing every task first refuses the batch as a whole before any
+                // of it is written. TaskItem.Create is pure — it validates and returns,
+                // touching no repository — and using it rather than a hand-written blank
+                // check keeps the rule and the sentence the user reads in the domain,
+                // where the real write will apply them again.
+                //
+                // Anything this misses (a rule the real call applies with the provenance
+                // id, or a storage failure) still falls through to the real write, and
+                // `attempted` tells the caller that a partial batch is possible — which
+                // is the arm where the retry is withdrawn instead.
+                foreach (var draft in drafts)
+                {
+                    _ = TaskItem.Create(
+                        draft.Title,
+                        _clock.Now,
+                        TaskOrigin.Ai,
+                        estimatedDuration: draft.EstimatedDuration,
+                        deadline: draft.Deadline,
+                        projectId: draft.ProjectId);
+                }
+
+                attempted = true;
+                added = _ai.AcceptDrafts(drafts).Count;
+            },
             refresh: () => _onTasksChanged?.Invoke());
-        return added;
+        return new DraftAcceptance(added, attempted);
     }
 
     private string HandlePlanRequest(string text, DateOnly today)
