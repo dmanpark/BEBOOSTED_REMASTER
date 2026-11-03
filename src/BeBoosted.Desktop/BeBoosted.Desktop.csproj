@@ -3,6 +3,9 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\BeBoosted.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>BeBoosted</Product>
     <AssemblyName>BeBoosted</AssemblyName>
     <RootNamespace>BeBoosted.Desktop</RootNamespace>
   </PropertyGroup>

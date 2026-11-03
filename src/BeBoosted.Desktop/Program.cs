@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Media;
+using BeBoosted.Desktop.Services;
+using BeBoosted.Infrastructure.Storage;
 
 namespace BeBoosted.Desktop;
 
@@ -17,6 +19,16 @@ internal static class Program
     public static void Main(string[] args)
     {
         FailureBackstop.Install();
+
+        // Before Avalonia starts, so a refused launch never opens a window or the database.
+        // CreateDefault only reads an environment variable; it touches no files.
+        using var gate = SingleInstanceGate.TryAcquire(DefaultAppDataPaths.CreateDefault().DataDirectory);
+        if (gate is null)
+        {
+            RunningInstance.BringToFront();
+            return;
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
