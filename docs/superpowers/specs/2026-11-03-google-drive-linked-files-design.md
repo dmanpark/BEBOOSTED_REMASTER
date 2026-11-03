@@ -321,7 +321,8 @@ Ollama's 60 s client. Endpoints:
 `GoogleOAuth` runs the installed-app flow: PKCE S256, `state` check, `access_type=offline`,
 `prompt=consent`, scope `https://www.googleapis.com/auth/drive.readonly`, and a loopback
 listener on `http://127.0.0.1:{random free port}/` that accepts exactly one matching
-redirect. Errors are classified by HTTP status and OAuth error code, never by exception
+redirect. Settings shows "Not connected — sign-in expired." until the next successful
+Connect, which is tracked by a stored flag. Errors are classified by HTTP status and OAuth error code, never by exception
 type alone. Catch filters use `when (!cancellationToken.IsCancellationRequested)`,
 because an `HttpClient` timeout surfaces as `TaskCanceledException` (the bug that once
 crashed capture).
@@ -342,7 +343,8 @@ exceptions, so a fire-and-forget sync would fail silently.
 
 ## Dependencies
 
-No new NuGet packages. The code uses `System.Net.Http`, `System.Net.HttpListener`,
+No new NuGet packages. The code uses `System.Net.Http`, `System.Net.Sockets.TcpListener`
+(a one-request loopback receiver; `HttpListener` can need a URL ACL on Windows),
 `System.Security.Cryptography` (PKCE), and the existing `ISecretProtector`.
 
 ## Risks
