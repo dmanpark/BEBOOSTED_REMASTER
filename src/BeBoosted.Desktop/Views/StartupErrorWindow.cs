@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform;
 
 namespace BeBoosted.Desktop.Views;
 
@@ -10,6 +11,7 @@ public sealed class StartupErrorWindow : Window
     public StartupErrorWindow(string title, string detail)
     {
         Title = "BeBoosted";
+        Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://BeBoosted/Assets/BeBoosted.ico")));
         Width = 560;
         Height = 320;
         CanResize = false;

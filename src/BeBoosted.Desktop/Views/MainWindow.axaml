@@ -5,6 +5,7 @@
         x:Class="BeBoosted.Desktop.Views.MainWindow"
         x:DataType="vm:ShellViewModel"
         Title="BeBoosted"
+        Icon="/Assets/BeBoosted.ico"
         Width="1440" Height="960"
         MinWidth="1100" MinHeight="720"
         WindowStartupLocation="CenterScreen"
