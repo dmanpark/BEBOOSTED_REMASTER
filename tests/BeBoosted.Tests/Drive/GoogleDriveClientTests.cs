@@ -306,6 +306,74 @@ public sealed class GoogleDriveClientTests
     }
 
     [Fact]
+    public async Task Status400_IsUnreadableReply()
+    {
+        var (client, _, _, _) = Create(r => IsToken(r) ? Json(TokenJson()) : Json("{}", HttpStatusCode.BadRequest));
+        var ex = await Assert.ThrowsAsync<DriveClientException>(() => client.GetItemAsync("x", Ct));
+        Assert.Equal(DriveSyncProblem.UnreadableReply, ex.Problem);
+    }
+
+    [Theory]
+    [InlineData("invalid_client")]
+    [InlineData("unauthorized_client")]
+    public async Task RefreshInvalidClient_ClearsAndIsSignInExpired(string code)
+    {
+        var (client, _, connection, _) = Create(_ =>
+            Json("{\"error\":\"" + code + "\"}", HttpStatusCode.Unauthorized));
+        var ex = await Assert.ThrowsAsync<DriveClientException>(() => client.ListChildrenAsync("f", Ct));
+        Assert.Equal(DriveSyncProblem.SignInExpired, ex.Problem);
+        Assert.True(connection.SignInExpired);
+        Assert.False(connection.IsConnected);
+    }
+
+    [Fact]
+    public async Task RefreshServerError_IsUnreachable_AndKeepsTheConnection()
+    {
+        var (client, _, connection, _) = Create(_ => Json("{}", HttpStatusCode.ServiceUnavailable));
+        var ex = await Assert.ThrowsAsync<DriveClientException>(() => client.ListChildrenAsync("f", Ct));
+        Assert.Equal(DriveSyncProblem.Unreachable, ex.Problem);
+        Assert.True(connection.IsConnected);
+        Assert.False(connection.SignInExpired);
+    }
+
+    [Fact]
+    public async Task StaleInvalidGrant_DoesNotClearANewToken()
+    {
+        DriveConnection? conn = null;
+        var (client, _, connection, _) = Create(r =>
+        {
+            conn!.ProtectedRefreshToken = new ReversibleProtector().Protect("rt-new");
+            return Json("""{"error":"invalid_grant"}""", HttpStatusCode.BadRequest);
+        });
+        conn = connection;
+
+        var ex = await Assert.ThrowsAsync<DriveClientException>(() => client.ListChildrenAsync("f", Ct));
+
+        Assert.Equal(DriveSyncProblem.SignInExpired, ex.Problem);
+        Assert.True(connection.IsConnected);
+        Assert.False(connection.SignInExpired);
+    }
+
+    [Fact]
+    public async Task RepeatedPageToken_IsUnreadableReply()
+    {
+        var (client, _, _, _) = Create(r => IsToken(r)
+            ? Json(TokenJson())
+            : Json("""{"nextPageToken":"same","files":[]}"""));
+        var ex = await Assert.ThrowsAsync<DriveClientException>(() => client.ListChildrenAsync("f", Ct));
+        Assert.Equal(DriveSyncProblem.UnreadableReply, ex.Problem);
+    }
+
+    [Fact]
+    public async Task FolderIdWithQuoteAndBackslash_IsEscapedInQ()
+    {
+        var (client, handler, _, _) = Create(r => IsToken(r) ? Json(TokenJson()) : Json("""{"files":[]}"""));
+        await client.ListChildrenAsync(@"it's\x", Ct);
+        var q = System.Web.HttpUtility.ParseQueryString(handler.DriveCalls.Single().RequestUri!.Query)["q"];
+        Assert.Equal(@"'it\'s\\x' in parents and trashed=false", q);
+    }
+
+    [Fact]
     public async Task NoToken_IsNotConnected_WithoutAnyRequest()
     {
         var (client, handler, _, _) = Create(_ => Json("{}"), connected: false);

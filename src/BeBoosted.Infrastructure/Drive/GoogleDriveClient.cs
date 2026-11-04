@@ -40,6 +40,7 @@ public sealed class GoogleDriveClient(
     {
         var entries = new List<DriveEntry>();
         string? pageToken = null;
+        var seenPages = new HashSet<string>();
         do
         {
             var url = BaseUrl + "files"
@@ -68,6 +69,11 @@ public sealed class GoogleDriveClient(
             pageToken = root.TryGetProperty("nextPageToken", out var next) && next.ValueKind == JsonValueKind.String
                 ? next.GetString()
                 : null;
+
+            if (!string.IsNullOrEmpty(pageToken) && !seenPages.Add(pageToken))
+            {
+                throw Unreadable("The Drive listing repeated a page token.");
+            }
         }
         while (!string.IsNullOrEmpty(pageToken));
 
@@ -156,6 +162,12 @@ public sealed class GoogleDriveClient(
     private DriveClientException MapStatus(HttpStatusCode status, string body)
     {
         var code = (int)status;
+        var reasons = Reasons(body);
+        if (reasons.Count > 0)
+        {
+            logger.LogWarning("Google Drive replied {Status} with reasons {Reasons}", code, string.Join(",", reasons));
+        }
+
         return status switch
         {
             HttpStatusCode.Forbidden when IsRateLimit(body) =>
@@ -164,12 +176,16 @@ public sealed class GoogleDriveClient(
                 Wrap(DriveSyncProblem.NoAccess, $"Google Drive denied access ({code})."),
             _ when code == 429 || code >= 500 =>
                 Wrap(DriveSyncProblem.Unreachable, $"Google Drive is unavailable ({code})."),
-            _ => Wrap(DriveSyncProblem.Unreachable, $"Google Drive refused the request ({code})."),
+            _ => Wrap(DriveSyncProblem.UnreadableReply, $"Google Drive sent an unexpected reply ({code})."),
         };
     }
 
-    private static bool IsRateLimit(string body)
+    private static bool IsRateLimit(string body) =>
+        Reasons(body).Any(r => r is "rateLimitExceeded" or "userRateLimitExceeded");
+
+    private static List<string> Reasons(string body)
     {
+        var result = new List<string>();
         try
         {
             using var doc = JsonDocument.Parse(body);
@@ -179,18 +195,23 @@ public sealed class GoogleDriveClient(
                 && error.TryGetProperty("errors", out var errors)
                 && errors.ValueKind == JsonValueKind.Array)
             {
-                return errors.EnumerateArray().Any(e =>
-                    e.ValueKind == JsonValueKind.Object
-                    && e.TryGetProperty("reason", out var reason)
-                    && reason.ValueKind == JsonValueKind.String
-                    && reason.GetString() is "rateLimitExceeded" or "userRateLimitExceeded");
+                foreach (var e in errors.EnumerateArray())
+                {
+                    if (e.ValueKind == JsonValueKind.Object
+                        && e.TryGetProperty("reason", out var reason)
+                        && reason.ValueKind == JsonValueKind.String
+                        && reason.GetString() is { } text)
+                    {
+                        result.Add(text);
+                    }
+                }
             }
         }
         catch (JsonException)
         {
         }
 
-        return false;
+        return result;
     }
 
     private async Task<string> GetAccessTokenAsync(bool forceRefresh, CancellationToken ct)
@@ -231,15 +252,24 @@ public sealed class GoogleDriveClient(
                 _tokenCipher = cipher;
                 return _token.Token;
             }
-            catch (GoogleOAuthException ex) when (ex.ErrorCode == "invalid_grant")
+            catch (GoogleOAuthException ex)
+                when (ex.ErrorCode is "invalid_grant" or "invalid_client" or "unauthorized_client")
             {
-                connection.Clear(signInExpired: true);
+                // Only the connection this refresh was made for may be cleared; a newer Connect or a
+                // deliberate Disconnect during the await must survive a stale rejection.
+                if (connection.ProtectedRefreshToken == cipher)
+                {
+                    connection.Clear(signInExpired: true);
+                }
+
+                _token = null;
+                _tokenCipher = null;
                 throw Wrap(DriveSyncProblem.SignInExpired, "Google sign-in has expired.", ex);
             }
             catch (GoogleOAuthException ex)
             {
                 throw Wrap(
-                    ex.Status is >= 200 and < 300 ? DriveSyncProblem.UnreadableReply : DriveSyncProblem.Unreachable,
+                    ex.Status == 429 || ex.Status >= 500 ? DriveSyncProblem.Unreachable : DriveSyncProblem.UnreadableReply,
                     "Google would not issue an access token.",
                     ex);
             }
