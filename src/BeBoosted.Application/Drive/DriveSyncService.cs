@@ -91,12 +91,21 @@ public sealed class DriveSyncService(
             DriveTree tree;
             try
             {
+                // The folder itself first (Ruling 17). Drive trashes a trashed folder's
+                // contents with it, so its listing is empty with 200 OK — applying that
+                // would remove every item. Only the folder's own read shows the trash.
+                var root = await client.GetItemAsync(link.FolderId, ct);
+                if (root.MimeType != DriveTypes.Folder)
+                {
+                    return RecordFailure(fileId, link.FolderId, DriveSyncProblem.NoAccess);
+                }
+
+                // All-or-nothing: one failed list call means the tree is incomplete, and
+                // applying it would remove every item the missing pages held.
                 tree = await DriveTreeReader.ReadAsync(client, link.FolderId, ct);
             }
             catch (DriveClientException e) when (!ct.IsCancellationRequested)
             {
-                // All-or-nothing: one failed list call means the tree is incomplete, and
-                // applying it would remove every item the missing pages held.
                 return RecordFailure(fileId, link.FolderId, e.Problem);
             }
 

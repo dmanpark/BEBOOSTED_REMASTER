@@ -29,11 +29,22 @@ public sealed class GoogleDriveClient(
     private GoogleAccessToken? _token;
     private string? _tokenCipher;
 
+    /// <summary>
+    /// One item, which is NoAccess when it is in the trash (Ruling 17): a trashed folder's
+    /// contents are trashed with it, so its listing is empty with 200 OK, and this read is
+    /// the only place the trash shows.
+    /// </summary>
     public async Task<DriveEntry> GetItemAsync(string id, CancellationToken ct)
     {
-        var url = $"{BaseUrl}files/{Uri.EscapeDataString(id)}?fields={Uri.EscapeDataString(EntryFields)}&supportsAllDrives=true";
+        var url = $"{BaseUrl}files/{Uri.EscapeDataString(id)}?fields={Uri.EscapeDataString(EntryFields + ",trashed")}&supportsAllDrives=true";
         using var doc = await GetJsonAsync(url, ct);
-        return ParseEntry(doc.RootElement);
+        var entry = ParseEntry(doc.RootElement);
+        if (doc.RootElement.TryGetProperty("trashed", out var trashed) && trashed.ValueKind == JsonValueKind.True)
+        {
+            throw Wrap(DriveSyncProblem.NoAccess, "The Drive item is in the trash.");
+        }
+
+        return entry;
     }
 
     public async Task<IReadOnlyList<DriveEntry>> ListChildrenAsync(string folderId, CancellationToken ct)

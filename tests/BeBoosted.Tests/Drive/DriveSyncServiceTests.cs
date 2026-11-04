@@ -40,6 +40,9 @@ public sealed class DriveSyncServiceTests : IDisposable
         _service = new DriveSyncService(_drive, _connection, _f.Projects, _f.Files, _f.Resources, _f.Groups,
             _f.Mutations, _f.Storage, _f, _invalidator);
         _fileId = _f.CreateService().CreateLinkedFile(_f.Project.Id, "NASA Spaceapp 2026", "root").Id;
+
+        // The sync reads the linked folder itself before listing it, as the real client must.
+        _drive.SetItem(Folder("root", "NASA Spaceapp 2026"));
     }
 
     public void Dispose() => _f.Dispose();
@@ -246,6 +249,45 @@ public sealed class DriveSyncServiceTests : IDisposable
 
         var file = LinkedFile();
         Assert.Equal(new DriveLink("root", null, DriveSyncProblem.NotConnected, _f.Now), file.Drive);
+        Assert.Empty(_drive.ListCalls);
+        Assert.Empty(_f.Resources.GetForFile(_fileId));
+    }
+
+    /// <summary>
+    /// Drive marks a trashed folder's contents trashed too, so its listing comes back empty
+    /// with 200 OK. Applying that would remove every item — the folder itself is read first,
+    /// and a trashed root is a failure that applies nothing.
+    /// </summary>
+    [Fact]
+    public async Task TrashedRoot_FailsWithNoAccess_AndKeepsTheList()
+    {
+        _drive.SetChildren("root", Doc("d1", "Track Ideas", T0), Folder("sub", "Research"));
+        _drive.SetChildren("sub", Doc("d2", "Budget", T0));
+        Assert.Equal(DriveSyncOutcome.Synced, await Sync());
+        var syncedAt = _f.Now;
+        var before = _f.Resources.GetForFile(_fileId).Select(r => (r.Id, r.GroupId)).OrderBy(x => x.Id.Value).ToList();
+        var groupsBefore = _f.Groups.GetForFile(_fileId).Select(g => g.Id).ToList();
+
+        _drive.Trash("root");
+        _f.Now = _f.Now.AddMinutes(5);
+
+        Assert.Equal(DriveSyncOutcome.Failed, await Sync());
+
+        Assert.Equal(before, _f.Resources.GetForFile(_fileId).Select(r => (r.Id, r.GroupId)).OrderBy(x => x.Id.Value));
+        Assert.Equal(groupsBefore, _f.Groups.GetForFile(_fileId).Select(g => g.Id));
+        Assert.Equal(new DriveLink("root", syncedAt, DriveSyncProblem.NoAccess, _f.Now), LinkedFile().Drive);
+        Assert.Empty(_invalidator.Calls);
+    }
+
+    [Fact]
+    public async Task RootThatIsNotAFolder_FailsWithNoAccess()
+    {
+        _drive.SetItem(Doc("root", "Now a doc", T0));
+        _drive.SetChildren("root", Doc("d1", "Track Ideas", T0));
+
+        Assert.Equal(DriveSyncOutcome.Failed, await Sync());
+
+        Assert.Equal(new DriveLink("root", null, DriveSyncProblem.NoAccess, _f.Now), LinkedFile().Drive);
         Assert.Empty(_drive.ListCalls);
         Assert.Empty(_f.Resources.GetForFile(_fileId));
     }

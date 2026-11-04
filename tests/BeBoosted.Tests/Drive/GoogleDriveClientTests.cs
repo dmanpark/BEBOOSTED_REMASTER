@@ -136,7 +136,36 @@ public sealed class GoogleDriveClientTests
         Assert.Equal("/drive/v3/files/x", call.RequestUri!.AbsolutePath);
         var q = System.Web.HttpUtility.ParseQueryString(call.RequestUri.Query);
         Assert.Equal("true", q["supportsAllDrives"]);
-        Assert.Equal("id,name,mimeType,modifiedTime,webViewLink,shortcutDetails(targetId,targetMimeType)", q["fields"]);
+        Assert.Equal(
+            "id,name,mimeType,modifiedTime,webViewLink,shortcutDetails(targetId,targetMimeType),trashed", q["fields"]);
+    }
+
+    /// <summary>
+    /// Ruling 17: a trashed folder's children are trashed too, so its listing is empty with
+    /// 200 OK. The item read is the only place the trash shows, and it reads as no access.
+    /// </summary>
+    [Fact]
+    public async Task GetItem_Trashed_IsNoAccess()
+    {
+        var (client, handler, _, _) = Create(r => IsToken(r)
+            ? Json(TokenJson())
+            : Json("""{"id":"x","name":"X","mimeType":"application/vnd.google-apps.folder","trashed":true}"""));
+
+        var ex = await Assert.ThrowsAsync<DriveClientException>(() => client.GetItemAsync("x", Ct));
+
+        Assert.Equal(DriveSyncProblem.NoAccess, ex.Problem);
+        var q = System.Web.HttpUtility.ParseQueryString(handler.DriveCalls.Single().RequestUri!.Query);
+        Assert.Contains("trashed", q["fields"]!.Split(','));
+    }
+
+    [Fact]
+    public async Task GetItem_NotTrashed_IsReturned()
+    {
+        var (client, _, _, _) = Create(r => IsToken(r)
+            ? Json(TokenJson())
+            : Json("""{"id":"x","name":"X","mimeType":"application/vnd.google-apps.folder","trashed":false}"""));
+
+        Assert.Equal(DriveTypes.Folder, (await client.GetItemAsync("x", Ct)).MimeType);
     }
 
     [Fact]
