@@ -1,6 +1,7 @@
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
 using BeBoosted.Application.Calendar;
+using BeBoosted.Application.Drive;
 using BeBoosted.Application.Planning;
 using BeBoosted.Application.Prioritization;
 using BeBoosted.Application.Projects;
@@ -8,6 +9,7 @@ using BeBoosted.Application.Settings;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Infrastructure.Ai;
 using BeBoosted.Infrastructure.Calendar;
+using BeBoosted.Infrastructure.Drive;
 using BeBoosted.Infrastructure.Persistence;
 using BeBoosted.Infrastructure.Planning;
 using BeBoosted.Infrastructure.Prioritization;
@@ -75,6 +77,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AiPermissionSettings>();
         services.AddSingleton<AiService>();
         services.AddSingleton<IProvenanceInvalidator>(sp => sp.GetRequiredService<AiService>());
+        services.AddSingleton<GoogleDriveHttp>();
+        services.AddSingleton<GoogleOAuth>();
+        services.AddSingleton<DriveConnection>();
+        services.AddSingleton<IDriveClient, GoogleDriveClient>();
+        services.AddSingleton<IDriveAuthorizer, GoogleDriveAuthorizer>();
+        services.AddSingleton<DriveConnectionService>();
+        services.AddSingleton<DriveSyncService>();
         return services;
     }
 }
