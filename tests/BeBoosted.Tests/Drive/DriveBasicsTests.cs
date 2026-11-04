@@ -64,6 +64,13 @@ public sealed class DriveBasicsTests
     }
 
     [Fact]
+    public void Cap_WhenTheOnlyLineBreakIsTheFirstCharacter_CutsHard()
+    {
+        var capped = DriveIndexText.Cap("\n" + new string('x', DriveIndexText.MaxTextLength + 50));
+        Assert.Equal(DriveIndexText.MaxTextLength, capped.Length);
+    }
+
+    [Fact]
     public void Build_JoinsTitlePathAndText_SkippingNulls()
     {
         Assert.Equal("T\nA/B\nbody", DriveIndexText.Build("T", "A/B", "body"));

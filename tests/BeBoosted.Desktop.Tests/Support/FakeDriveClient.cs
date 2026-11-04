@@ -23,6 +23,9 @@ public sealed class FakeDriveClient : IDriveClient
     public List<string> ListCalls { get; } = [];
     public List<string> ExportCalls { get; } = [];
     public DriveSyncProblem? GetItemFailure { get; set; }
+
+    /// <summary>When set, every get waits on it — a cancelled test cannot hang on a held gate.</summary>
+    public TaskCompletionSource? GetItemGate { get; set; }
     public string AccountEmail { get; set; } = "me@example.com";
 
     public void SetChildren(string folderId, params DriveEntry[] children)
@@ -38,11 +41,14 @@ public sealed class FakeDriveClient : IDriveClient
     /// <summary>Moves an item to the trash, as the real client sees it: get is NoAccess, and it lists and is listed as nothing.</summary>
     public void Trash(string id) => _trashed.Add(id);
 
-    public Task<DriveEntry> GetItemAsync(string id, CancellationToken ct) =>
-        GetItemFailure is { } failure ? throw new DriveClientException(failure, "Get failed.") :
-        !_trashed.Contains(id) && _items.TryGetValue(id, out var e)
-            ? Task.FromResult(e)
+    public async Task<DriveEntry> GetItemAsync(string id, CancellationToken ct)
+    {
+        if (GetItemGate is { } gate) await gate.Task.WaitAsync(ct);
+        if (GetItemFailure is { } failure) throw new DriveClientException(failure, "Get failed.");
+        return !_trashed.Contains(id) && _items.TryGetValue(id, out var e)
+            ? e
             : throw new DriveClientException(DriveSyncProblem.NoAccess, $"No item {id}.");
+    }
 
     public async Task<IReadOnlyList<DriveEntry>> ListChildrenAsync(string folderId, CancellationToken ct)
     {

@@ -180,3 +180,55 @@ public sealed class DriveSettingsViewModelTests
         Assert.Contains(rig.Reveal.Opened, url => url.Contains("accounts.google.com"));
     }
 }
+
+/// <summary>
+/// What a failed sign-in leaves in the log. In <see cref="GlobalLoggerCollection"/> because
+/// it swaps the process-wide Serilog logger to see what was logged.
+/// </summary>
+[Collection(GlobalLoggerCollection.Name)]
+public sealed class DriveSettingsLoggingTests
+{
+    private sealed class CapturingSink : Serilog.Core.ILogEventSink
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<Serilog.Events.LogEvent> Events { get; } = new();
+
+        public void Emit(Serilog.Events.LogEvent logEvent) => Events.Enqueue(logEvent);
+    }
+
+    /// <summary>Ruling 19: the cause of a named failure reaches the log as a warning; the secret never does.</summary>
+    [Fact]
+    public async Task Connect_NamedFailure_LogsItsCauseAsAWarning()
+    {
+        var connection = new DriveConnection(new InMemorySettingsStore());
+        var cause = new InvalidOperationException($"Google OAuth request failed (503) ({Guid.NewGuid():N}).");
+        var authorizer = new FakeDriveAuthorizer
+        {
+            Failure = new DriveConnectException(DriveConnectFailure.Unreachable, cause),
+        };
+        var vm = new DriveSettingsViewModel(
+            new DriveConnectionService(connection, new ReversibleTestProtector(), authorizer, new FakeDriveClient()),
+            connection, new FakeFileReveal())
+        {
+            ClientIdEntry = "id-1",
+            ClientSecretEntry = "secret-1",
+        };
+        var sink = new CapturingSink();
+        var previous = Serilog.Log.Logger;
+        var capturing = new Serilog.LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+        Serilog.Log.Logger = capturing;
+        try
+        {
+            await vm.ConnectCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            Serilog.Log.Logger = previous;
+            capturing.Dispose();
+        }
+
+        Assert.Equal("Couldn't reach Google — check your connection and try again.", vm.StatusLine);
+        var logged = Assert.Single(sink.Events, e => ReferenceEquals(e.Exception?.InnerException, cause));
+        Assert.Equal(Serilog.Events.LogEventLevel.Warning, logged.Level);
+        Assert.DoesNotContain(sink.Events, e => e.RenderMessage().Contains("secret-1", StringComparison.Ordinal));
+    }
+}

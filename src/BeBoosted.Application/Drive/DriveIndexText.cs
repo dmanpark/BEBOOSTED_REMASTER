@@ -21,7 +21,10 @@ public static class DriveIndexText
         return string.Join('\n', parts);
     }
 
-    /// <summary>Cuts at the last line break at or before the limit, or hard at the limit when there is none.</summary>
+    /// <summary>
+    /// Cuts at the last line break at or before the limit, or hard at the limit when there is
+    /// none — or when the only one is the very first character, which would cut to nothing.
+    /// </summary>
     public static string Cap(string text)
     {
         if (text.Length <= MaxTextLength)
@@ -30,6 +33,6 @@ public static class DriveIndexText
         }
 
         var cut = text.LastIndexOf('\n', MaxTextLength);
-        return cut >= 0 ? text[..cut] : text[..MaxTextLength];
+        return cut > 0 ? text[..cut] : text[..MaxTextLength];
     }
 }

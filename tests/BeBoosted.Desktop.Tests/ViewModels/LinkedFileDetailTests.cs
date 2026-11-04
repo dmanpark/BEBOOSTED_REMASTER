@@ -314,6 +314,44 @@ public sealed class LinkedFileDetailTests
         Assert.Equal(["Draft", "Outline"], file.Resources.Select(r => r.Title).Order());
     }
 
+    /// <summary>Ruling 19: deleting a linked File removes BeBoosted's copy of the list, and says Drive is untouched.</summary>
+    [Fact]
+    public void DeletingALinkedFile_SaysNothingInDriveChanges()
+    {
+        var fixture = Connected();
+        SeedFolder(fixture.Drive.Client);
+        var file = Link(fixture);
+
+        file.RequestDeleteCommand.Execute(null);
+
+        Assert.Equal(
+            "Delete 'Essays'? Its 3 items are removed from BeBoosted. Nothing in Google Drive is changed.",
+            file.Confirmation!.Message);
+        Assert.Equal("Delete File", file.Confirmation.ConfirmLabel);
+    }
+
+    [Fact]
+    public async Task DeletingALinkedFile_CountsOneItemOrNone()
+    {
+        var fixture = Connected();
+        fixture.Drive.Client.SetChildren(FolderId, FakeDriveClient.Doc("d1", "Draft"));
+        var file = Link(fixture);
+
+        file.RequestDeleteCommand.Execute(null);
+        Assert.Equal(
+            "Delete 'Essays'? Its 1 item is removed from BeBoosted. Nothing in Google Drive is changed.",
+            file.Confirmation!.Message);
+        file.KeepPromptCommand.Execute(null);
+
+        fixture.Drive.Client.SetChildren(FolderId);
+        await Bounded(file.SyncNowCommand.ExecuteAsync(null));
+        Assert.Empty(file.Resources);
+        file.RequestDeleteCommand.Execute(null);
+        Assert.Equal(
+            "Delete 'Essays'? It's empty, so nothing else goes with it. Nothing in Google Drive is changed.",
+            file.Confirmation!.Message);
+    }
+
     [Fact]
     public async Task LinkedFileEmptyState_SaysWhetherItHasSyncedYet()
     {

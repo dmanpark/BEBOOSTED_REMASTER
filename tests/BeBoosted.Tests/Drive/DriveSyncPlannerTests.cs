@@ -273,4 +273,30 @@ public sealed class DriveSyncPlannerTests
         Assert.Empty(DriveSyncPlanner.NeedsExport(resources, tree));
         Assert.True(DriveSyncPlanner.Plan(groups, resources, tree, texts).IsEmpty);
     }
+
+    /// <summary>
+    /// A shortcut's own link opens the shortcut, not what it points at. A shortcut to a file
+    /// opens its target; a shortcut to a folder keeps its own link, which Drive opens as the folder.
+    /// </summary>
+    [Fact]
+    public void FileShortcut_OpensItsTarget_FolderShortcutKeepsItsOwnLink()
+    {
+        static DriveTreeItem Shortcut(string id, string targetId, string? targetMime) =>
+            new(new DriveEntry(id, id, DriveTypes.Shortcut, T1, "https://drive/" + id, targetId, targetMime), null, null);
+
+        var tree = Tree([],
+            Shortcut("toDoc", "doc9", DriveTypes.Doc),
+            Shortcut("toFolder", "folder9", DriveTypes.Folder),
+            Shortcut("unknown", "x9", null));
+        var plan = DriveSyncPlanner.Plan([], [], tree, NoTexts);
+
+        string UrlOf(string id) => plan.ItemsToAdd.Single(i => i.Drive.FileId == id).Url;
+        Assert.Equal("https://drive.google.com/open?id=doc9", UrlOf("toDoc"));
+        Assert.Equal("https://drive/toFolder", UrlOf("toFolder"));
+        Assert.Equal("https://drive/unknown", UrlOf("unknown"));
+
+        // Mirrored, the same tree changes nothing: the target link is what is compared.
+        var (groups, resources) = Apply(plan);
+        Assert.True(DriveSyncPlanner.Plan(groups, resources, tree, NoTexts).IsEmpty);
+    }
 }

@@ -19,7 +19,7 @@ public enum DriveSyncOutcome
     /// <summary>A sync of this File is already in flight; this request was ignored.</summary>
     AlreadyRunning,
 
-    /// <summary>Not connected, or the listing failed. The problem is recorded; the last good list is kept.</summary>
+    /// <summary>Not connected, or the folder could not be read. The problem is recorded; the last good list is kept.</summary>
     Failed,
 
     /// <summary>The File is missing, is not linked, or was deleted or relinked mid-sync. Nothing was written.</summary>
@@ -92,6 +92,7 @@ public sealed class DriveSyncService(
             }
 
             DriveTree tree;
+            IReadOnlyDictionary<string, string> texts;
             try
             {
                 // The folder itself first (Ruling 17). Drive trashes a trashed folder's
@@ -104,15 +105,15 @@ public sealed class DriveSyncService(
                 }
 
                 // All-or-nothing: one failed list call means the tree is incomplete, and
-                // applying it would remove every item the missing pages held.
+                // applying it would remove every item the missing pages held. A sign-in
+                // lost during the exports fails the sync the same way.
                 tree = await DriveTreeReader.ReadAsync(client, link.FolderId, ct);
+                texts = await ExportChangedAsync(fileId, tree, ct);
             }
             catch (DriveClientException e) when (!ct.IsCancellationRequested)
             {
                 return RecordFailure(fileId, link.FolderId, e.Problem);
             }
-
-            var texts = await ExportChangedAsync(fileId, tree, ct);
 
             // A cancelled sync applies nothing, even when every call happened to finish.
             ct.ThrowIfCancellationRequested();
@@ -164,7 +165,8 @@ public sealed class DriveSyncService(
     /// <summary>
     /// Exports the text of every Google-native item that is new or changed. One item's
     /// failed export only skips that item: the planner keeps its old text and marks it for
-    /// a retry, and the sync records no problem.
+    /// a retry, and the sync records no problem. A lost sign-in is not one item's problem —
+    /// every later call fails the same way — so it leaves and fails the whole sync.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, string>> ExportChangedAsync(
         ProjectFileId fileId, DriveTree tree, CancellationToken ct)
@@ -181,7 +183,8 @@ public sealed class DriveSyncService(
             {
                 texts[item.Entry.Id] = await client.ExportTextAsync(item.Entry.Id, exportMime, ct);
             }
-            catch (DriveClientException) when (!ct.IsCancellationRequested)
+            catch (DriveClientException e) when (!ct.IsCancellationRequested
+                && e.Problem is not (DriveSyncProblem.SignInExpired or DriveSyncProblem.NotConnected))
             {
                 // Skipped: absent from texts is exactly what the planner reads as "export failed".
             }

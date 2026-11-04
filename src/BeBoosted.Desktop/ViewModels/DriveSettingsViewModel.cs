@@ -91,6 +91,8 @@ public sealed partial class DriveSettingsViewModel : ViewModelBase
         }
         catch (DriveConnectException error)
         {
+            // The cause carries Google's status and error code only, never a token or secret.
+            Log.Warning(error, "Connecting Google Drive failed ({Failure})", error.Failure);
             message = SentenceFor(error.Failure);
         }
         catch (SqliteException error)

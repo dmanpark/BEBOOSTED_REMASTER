@@ -18,8 +18,12 @@ public enum DriveConnectFailure
     Unreachable,
 }
 
-public sealed class DriveConnectException(DriveConnectFailure failure)
-    : Exception($"Google Drive sign-in failed: {failure}.")
+/// <summary>
+/// A sign-in that failed in a way Settings can name. <paramref name="inner"/> carries the
+/// cause for the log — status and error code only, never a token or secret.
+/// </summary>
+public sealed class DriveConnectException(DriveConnectFailure failure, Exception? inner = null)
+    : Exception($"Google Drive sign-in failed: {failure}.", inner)
 {
     public DriveConnectFailure Failure { get; } = failure;
 }

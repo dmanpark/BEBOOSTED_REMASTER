@@ -292,6 +292,35 @@ public sealed class DriveSyncServiceTests : IDisposable
         Assert.Empty(_f.Resources.GetForFile(_fileId));
     }
 
+    /// <summary>
+    /// Losing the sign-in while exporting is not one item's trouble: every later call fails
+    /// the same way, so the sync stops, records it, and applies nothing — rather than
+    /// recording a success over a half-exported mirror.
+    /// </summary>
+    [Theory]
+    [InlineData(DriveSyncProblem.SignInExpired)]
+    [InlineData(DriveSyncProblem.NotConnected)]
+    public async Task SignInLostDuringExport_FailsTheSyncAndAppliesNothing(DriveSyncProblem problem)
+    {
+        _drive.SetChildren("root", Doc("d1", "Track Ideas", T0));
+        _drive.SetExport("d1", "deflection");
+        await Sync();
+        var syncedAt = _f.Now;
+        var before = ByDriveId("d1");
+
+        _drive.SetChildren("root", Doc("d1", "Track Ideas v2", T1), Doc("d2", "Budget", T1));
+        _drive.FailExport("d1", problem);
+        _f.Now = _f.Now.AddMinutes(5);
+
+        Assert.Equal(DriveSyncOutcome.Failed, await Sync());
+
+        var kept = ByDriveId("d1");
+        Assert.Equal((before.Id, "Track Ideas", T0), (kept.Id, kept.Title, kept.Drive!.ModifiedTime));
+        Assert.Single(_f.Resources.GetForFile(_fileId));
+        Assert.Equal(new DriveLink("root", syncedAt, problem, _f.Now), LinkedFile().Drive);
+        Assert.Empty(_invalidator.Calls);
+    }
+
     /// <summary>Ruling 18: a disconnect is told at once, not hidden behind the open throttle.</summary>
     [Fact]
     public async Task Disconnected_RecordsNotConnectedEvenWithinTheThrottle()

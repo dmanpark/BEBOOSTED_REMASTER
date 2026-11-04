@@ -121,6 +121,35 @@ public sealed class LoopbackAuthorizationListenerTests
         Assert.Equal(DriveConnectFailure.Unreachable, ex.Failure);
     }
 
+    /// <summary>
+    /// Ruling 19: Google failing to answer the code exchange (429, 5xx) is a reach problem,
+    /// not a verdict on the Client ID — and the cause rides along for the log.
+    /// </summary>
+    [Theory]
+    [InlineData(503, null, DriveConnectFailure.Unreachable)]
+    [InlineData(429, null, DriveConnectFailure.Unreachable)]
+    [InlineData(500, "internal_failure", DriveConnectFailure.Unreachable)]
+    [InlineData(401, "invalid_client", DriveConnectFailure.Rejected)]
+    [InlineData(400, "invalid_grant", DriveConnectFailure.Rejected)]
+    public async Task Authorize_ExchangeFailure_MapsByStatus_AndKeepsTheCause(
+        int status, string? code, DriveConnectFailure expected)
+    {
+        var body = code is null ? "" : "{\"error\":\"" + code + "\"}";
+        var handler = new StubHandler(_ => Json(body, (HttpStatusCode)status));
+        var authorizer = new GoogleDriveAuthorizer(
+            new GoogleOAuth(new GoogleDriveHttp(handler), new FixedClock(DateTimeOffset.UnixEpoch)));
+
+        var ex = await Assert.ThrowsAsync<DriveConnectException>(() => authorizer.AuthorizeAsync("cid", "sec", uri =>
+        {
+            var (state, redirect) = Parse(uri);
+            Fire(redirect, $"code=abc&state={Uri.EscapeDataString(state)}");
+        }, TestContext.Current.CancellationToken));
+
+        Assert.Equal(expected, ex.Failure);
+        var cause = Assert.IsType<GoogleOAuthException>(ex.InnerException);
+        Assert.Equal((status, code), (cause.Status, cause.ErrorCode));
+    }
+
     [Fact]
     public async Task Authorize_AccessDenied_IsDenied()
     {

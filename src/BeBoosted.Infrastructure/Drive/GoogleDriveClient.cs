@@ -299,7 +299,10 @@ public sealed class GoogleDriveClient(
         }
 
         var id = Text(item, "id") ?? throw Unreadable("A Drive entry had no id.");
-        var name = Text(item, "name") ?? throw Unreadable("A Drive entry had no name.");
+        // Drive allows an empty name, which the planner titles "Untitled"; only a missing one is unreadable.
+        var name = item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+            ? n.GetString()!
+            : throw Unreadable("A Drive entry had no name.");
         var mime = Text(item, "mimeType") ?? throw Unreadable("A Drive entry had no mimeType.");
         DateTimeOffset? modified = Text(item, "modifiedTime") is { } stamp
             && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)

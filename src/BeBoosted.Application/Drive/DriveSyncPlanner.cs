@@ -77,6 +77,7 @@ public static class DriveSyncPlanner
         {
             var entry = item.Entry;
             var title = NormalizeTitle(entry.Name);
+            var url = UrlFor(entry);
             var native = DriveTypes.ExportMimeFor(entry.MimeType) is not null;
             var hasText = exportedTexts.TryGetValue(entry.Id, out var text);
             byFileId.TryGetValue(entry.Id, out var current);
@@ -86,7 +87,7 @@ public static class DriveSyncPlanner
                 var modified = native && !hasText ? null : entry.ModifiedTime;
                 var drive = new DriveItem(entry.Id, entry.MimeType, modified, item.Path);
                 var index = DriveIndexText.Build(title, item.Path, native && hasText ? text : null);
-                itemsToAdd.Add(new PlannedItem(title, entry.WebViewLink, drive, item.TopFolderId, index));
+                itemsToAdd.Add(new PlannedItem(title, url, drive, item.TopFolderId, index));
                 continue;
             }
 
@@ -108,13 +109,13 @@ public static class DriveSyncPlanner
             var newDrive = new DriveItem(entry.Id, entry.MimeType, newModified, item.Path);
             var currentTop = current.GroupId is { } gid && groupFolderById.TryGetValue(gid, out var f) ? f : null;
             var differs = metaChanged
-                || current.Url != entry.WebViewLink
+                || current.Url != url
                 || old != newDrive
                 || currentTop != item.TopFolderId
                 || newIndex is not null;
             if (differs)
             {
-                itemsToChange.Add(new ItemChange(current, title, entry.WebViewLink, newDrive, item.TopFolderId, newIndex));
+                itemsToChange.Add(new ItemChange(current, title, url, newDrive, item.TopFolderId, newIndex));
             }
         }
 
@@ -126,6 +127,17 @@ public static class DriveSyncPlanner
     }
 
     private static string NormalizeTitle(string name) => string.IsNullOrWhiteSpace(name) ? "Untitled" : name.Trim();
+
+    /// <summary>
+    /// What a row opens. A shortcut's own link opens the shortcut, so a shortcut to a file
+    /// opens its target instead (Ruling 19). A shortcut to a folder, or to something Drive
+    /// did not name, keeps its own link.
+    /// </summary>
+    private static string UrlFor(DriveEntry entry)
+        => entry is { MimeType: DriveTypes.Shortcut, ShortcutTargetId: { Length: > 0 } targetId, ShortcutTargetMimeType: { } targetMime }
+            && targetMime != DriveTypes.Folder
+                ? $"https://drive.google.com/open?id={Uri.EscapeDataString(targetId)}"
+                : entry.WebViewLink;
 
     private static Dictionary<string, Resource> IndexByFileId(IReadOnlyList<Resource> resources)
         => resources.Where(r => r.Drive is not null)

@@ -545,17 +545,26 @@ public sealed partial class FileDetailViewModel : ViewModelBase
 
     /// <summary>
     /// Deleting a File takes its resources and their bytes with it, so the prompt
-    /// counts what goes rather than asking a bare "are you sure".
+    /// counts what goes rather than asking a bare "are you sure". A linked File holds no
+    /// bytes, only BeBoosted's copy of the list, and its prompt says Drive is untouched.
     /// </summary>
     [RelayCommand]
     private void RequestDelete()
     {
         var count = Resources.Count;
         Confirmation = new ConfirmationPrompt(
-            count == 0
-                ? $"Delete '{Title}'? It's empty, so nothing else goes with it."
-                : $"Delete '{Title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
+            (count, IsLinked) switch
+            {
+                (0, false) => $"Delete '{Title}'? It's empty, so nothing else goes with it.",
+                (_, false) => $"Delete '{Title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
                     + "and any stored documents are deleted too.",
+                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. "
+                    + "Nothing in Google Drive is changed.",
+                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. "
+                    + "Nothing in Google Drive is changed.",
+                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. "
+                    + "Nothing in Google Drive is changed.",
+            },
             "Delete File",
             IsTaskDeletion: false);
         _pendingConfirmedAction = () =>

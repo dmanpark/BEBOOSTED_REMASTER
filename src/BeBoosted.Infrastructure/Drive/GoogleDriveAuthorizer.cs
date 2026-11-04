@@ -32,17 +32,21 @@ public sealed class GoogleDriveAuthorizer(GoogleOAuth oauth) : IDriveAuthorizer
                 clientId, clientSecret, redirect.Code, verifier, listener.RedirectUri, ct);
             return tokens.RefreshToken;
         }
-        catch (GoogleOAuthException)
+        catch (GoogleOAuthException ex)
         {
-            throw new DriveConnectException(DriveConnectFailure.Rejected);
+            // Google not answering the exchange (rate limit, server error) says nothing about
+            // the Client ID or secret; every other refusal does (Ruling 19).
+            throw new DriveConnectException(
+                ex.Status == 429 || ex.Status >= 500 ? DriveConnectFailure.Unreachable : DriveConnectFailure.Rejected,
+                ex);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex)
         {
-            throw new DriveConnectException(DriveConnectFailure.Unreachable);
+            throw new DriveConnectException(DriveConnectFailure.Unreachable, ex);
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new DriveConnectException(DriveConnectFailure.Unreachable);
+            throw new DriveConnectException(DriveConnectFailure.Unreachable, ex);
         }
     }
 

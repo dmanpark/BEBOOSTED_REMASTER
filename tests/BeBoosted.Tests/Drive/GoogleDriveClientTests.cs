@@ -168,6 +168,19 @@ public sealed class GoogleDriveClientTests
         Assert.Equal(DriveTypes.Folder, (await client.GetItemAsync("x", Ct)).MimeType);
     }
 
+    /// <summary>Drive allows an empty name; the planner titles it "Untitled". Only a missing name is unreadable.</summary>
+    [Fact]
+    public async Task EmptyName_IsAccepted()
+    {
+        var (client, _, _, _) = Create(r => IsToken(r)
+            ? Json(TokenJson())
+            : Json("""{"files":[{"id":"a","name":"","mimeType":"text/plain","webViewLink":"https://x/a"}]}"""));
+
+        var entry = Assert.Single(await client.ListChildrenAsync("f", Ct));
+
+        Assert.Equal(("a", ""), (entry.Id, entry.Name));
+    }
+
     [Fact]
     public async Task Export_SendsTheMimeTypeAndReturnsTheBody()
     {

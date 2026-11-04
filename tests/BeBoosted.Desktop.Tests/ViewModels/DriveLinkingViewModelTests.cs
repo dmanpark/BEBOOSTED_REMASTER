@@ -71,6 +71,57 @@ public sealed class DriveLinkingViewModelTests
         Assert.Empty(detail.Files);
     }
 
+    /// <summary>
+    /// Ruling 19: a link Google answers with no access — a folder in the trash reads the same
+    /// way since Ruling 17 — is not a folder the user can link.
+    /// </summary>
+    [Fact]
+    public async Task Link_NoAccessOrTrashed_SaysNotAFolderLink()
+    {
+        var (_, drive, detail) = Open();
+        drive.Client.SetItem(FakeDriveClient.Folder("folder123", "Essays"));
+        drive.Client.Trash("folder123");
+        detail.NewDriveFolderLink = FolderUrl;
+
+        Assert.False(await detail.TryLinkDriveFolderAsync());
+
+        Assert.Equal("That isn't a Google Drive folder link.", detail.DriveLinkError);
+        Assert.Empty(detail.Files);
+    }
+
+    /// <summary>
+    /// Ruling 19: the user moved to another project while Google was being asked. The File
+    /// still lands in the project it was linked from, but the screen stays where the user went.
+    /// </summary>
+    [Fact]
+    public async Task Link_ProjectSwitchedDuringTheCheck_CreatesTheFileWithoutOpeningIt()
+    {
+        var (shell, drive, detail) = Open();
+        drive.Client.SetItem(FakeDriveClient.Folder("folder123", "Essays"));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        drive.Client.GetItemGate = gate;
+        detail.NewDriveFolderLink = FolderUrl;
+
+        var linking = detail.TryLinkDriveFolderAsync();
+        Assert.False(linking.IsCompleted);
+        shell.Projects.NewProjectName = "Robotics";
+        Assert.True(shell.Projects.TryCreateProject());
+        var other = shell.Projects.Detail!;
+        Assert.NotSame(detail, other);
+
+        drive.Client.GetItemGate = null;
+        gate.SetResult();
+        Assert.True(await linking.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+
+        Assert.Same(other, shell.Projects.Detail);
+        Assert.Null(shell.Projects.FileDetail);
+        Assert.Empty(other.Files);
+        var card = Assert.Single(detail.Files);
+        Assert.Equal("Essays", card.Title);
+        Assert.True(card.File.IsLinked);
+        Assert.Equal(detail.Project.Id, card.File.ProjectId);
+    }
+
     [Fact]
     public async Task Link_Success_CreatesALinkedFileNamedAfterTheFolderAndOpensIt()
     {

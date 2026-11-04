@@ -584,7 +584,11 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         }
         catch (Application.Drive.DriveClientException error)
         {
-            DriveLinkError = DriveStatusText.ForProblem(error.Problem, null, _clock.Now);
+            // No access is how Google answers a link to nothing the user can open — and a
+            // folder in the trash reads the same way (Ruling 17): neither can be linked.
+            DriveLinkError = error.Problem == DriveSyncProblem.NoAccess
+                ? NotAFolder
+                : DriveStatusText.ForProblem(error.Problem, null, _clock.Now);
             return false;
         }
         catch (Exception error)
@@ -613,7 +617,15 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         }
 
         NewDriveFolderLink = string.Empty;
-        _owner.OpenFile(createdId!.Value);
+
+        // The user may have moved to another project while Google was asked. The File
+        // belongs here and is created here, but opening it would put it on the screen of a
+        // project it is not part of — the user's own move wins.
+        if (ReferenceEquals(_owner.Detail, this))
+        {
+            _owner.OpenFile(createdId!.Value);
+        }
+
         return true;
     }
 
