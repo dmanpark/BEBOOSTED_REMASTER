@@ -18,6 +18,7 @@ public sealed class LoopbackAuthorizationListener : IDisposable
     private static readonly TimeSpan ConnectionTimeout = TimeSpan.FromSeconds(5);
 
     private readonly TcpListener _listener;
+    private int _disposed;
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<AuthorizationRedirect> _redirects = Channel.CreateUnbounded<AuthorizationRedirect>();
 
@@ -43,9 +44,14 @@ public sealed class LoopbackAuthorizationListener : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
         _stop.Cancel();
         _listener.Stop();
-        _stop.Dispose();
+        _redirects.Writer.TryComplete();
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
@@ -59,7 +65,7 @@ public sealed class LoopbackAuthorizationListener : IDisposable
             {
                 client = await _listener.AcceptTcpClientAsync(ct);
             }
-            catch (Exception ex) when (ex is ObjectDisposedException or SocketException or OperationCanceledException)
+            catch (Exception ex) when (ex is ObjectDisposedException or SocketException or OperationCanceledException or InvalidOperationException)
             {
                 return;
             }

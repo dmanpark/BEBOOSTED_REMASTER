@@ -82,12 +82,43 @@ public sealed class LoopbackAuthorizationListenerTests
         var token = await authorizer.AuthorizeAsync("cid", "sec", uri =>
         {
             var (state, redirect) = Parse(uri);
-            Fire(redirect, "code=evil&state=wrong");
-            Fire(redirect, $"code=abc&state={Uri.EscapeDataString(state)}");
+            // The wrong-state request is answered before the real one is sent, so the mismatch is
+            // always seen first.
+            _ = Task.Run(async () =>
+            {
+                using var http = new HttpClient();
+                await http.GetAsync(redirect + "?code=evil&state=wrong");
+                await http.GetAsync(redirect + $"?code=abc&state={Uri.EscapeDataString(state)}");
+            });
         }, TestContext.Current.CancellationToken);
 
         Assert.Equal("rt-final", token);
         Assert.Contains("code=abc", handler.LastBody);
+        Assert.DoesNotContain("evil", handler.LastBody);
+    }
+
+    [Fact]
+    public void Listener_DisposeTwice_DoesNotThrow()
+    {
+        var listener = LoopbackAuthorizationListener.Start();
+        listener.Dispose();
+        listener.Dispose();
+    }
+
+    [Fact]
+    public async Task Authorize_HttpTimeoutDuringExchange_IsUnreachable()
+    {
+        var handler = new StubHandler(_ => throw new TaskCanceledException());
+        var authorizer = new GoogleDriveAuthorizer(
+            new GoogleOAuth(new GoogleDriveHttp(handler), new FixedClock(DateTimeOffset.UnixEpoch)));
+
+        var ex = await Assert.ThrowsAsync<DriveConnectException>(() => authorizer.AuthorizeAsync("cid", "sec", uri =>
+        {
+            var (state, redirect) = Parse(uri);
+            Fire(redirect, $"code=abc&state={Uri.EscapeDataString(state)}");
+        }, TestContext.Current.CancellationToken));
+
+        Assert.Equal(DriveConnectFailure.Unreachable, ex.Failure);
     }
 
     [Fact]

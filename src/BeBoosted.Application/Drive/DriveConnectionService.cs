@@ -3,19 +3,34 @@ using BeBoosted.Application.Abstractions;
 namespace BeBoosted.Application.Drive;
 
 /// <summary>Connects and disconnects the Google Drive account, keeping every secret protected at rest.</summary>
-public sealed class DriveConnectionService(
-    DriveConnection connection,
-    ISecretProtector protector,
-    IDriveAuthorizer authorizer,
-    IDriveClient client,
-    TimeSpan authorizationTimeout)
+public sealed class DriveConnectionService
 {
     public static readonly TimeSpan AuthorizationTimeout = TimeSpan.FromMinutes(5);
+
+    private readonly DriveConnection connection;
+    private readonly ISecretProtector protector;
+    private readonly IDriveAuthorizer authorizer;
+    private readonly IDriveClient client;
+    private readonly TimeSpan authorizationTimeout;
 
     public DriveConnectionService(
         DriveConnection connection, ISecretProtector protector, IDriveAuthorizer authorizer, IDriveClient client)
         : this(connection, protector, authorizer, client, AuthorizationTimeout)
     {
+    }
+
+    internal DriveConnectionService(
+        DriveConnection connection,
+        ISecretProtector protector,
+        IDriveAuthorizer authorizer,
+        IDriveClient client,
+        TimeSpan authorizationTimeout)
+    {
+        this.connection = connection;
+        this.protector = protector;
+        this.authorizer = authorizer;
+        this.client = client;
+        this.authorizationTimeout = authorizationTimeout;
     }
 
     public bool IsAvailable => protector.IsAvailable;
