@@ -84,6 +84,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // The header's "New task" button opens the same editor as the shell's own
         // New task button, with the project already chosen.
         Projects.NewTaskRequested += Calendar.OpenNewTaskEditorInProject;
+        Projects.SettingsRequested += () => Navigate(AppSection.Settings);
 
         Inbox.PropertyChanged += (_, e) =>
         {

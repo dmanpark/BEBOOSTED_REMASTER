@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using BeBoosted.Application.Abstractions;
+using BeBoosted.Application.Drive;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Services;
@@ -185,6 +186,10 @@ public partial class App : Avalonia.Application
         services.AddSingleton<CalendarViewModel>();
         services.AddSingleton<InboxViewModel>();
         services.AddSingleton<ChatViewModel>();
+        services.AddSingleton(sp => new DriveServices(
+            sp.GetRequiredService<DriveConnection>(),
+            sp.GetRequiredService<IDriveClient>(),
+            sp.GetRequiredService<DriveSyncService>()));
         services.AddSingleton<ProjectsViewModel>();
         services.AddSingleton<DriveSettingsViewModel>();
         services.AddSingleton<SettingsViewModel>();

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
 using BeBoosted.Application.Projects;
+using BeBoosted.Desktop.Services;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
@@ -23,6 +24,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
     private readonly Application.Abstractions.IClock _clock;
+    private readonly DriveServices _drive;
 
     public ProjectsViewModel(
         ProjectService service,
@@ -33,7 +35,8 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         IFileRevealService opener,
         Application.Ai.AiService ai,
         Application.Abstractions.IClock clock,
-        INoticeSink notices)
+        INoticeSink notices,
+        DriveServices drive)
         : base(notices)
     {
         _service = service;
@@ -44,6 +47,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         _opener = opener;
         _ai = ai;
         _clock = clock;
+        _drive = drive;
         ReloadList();
     }
 
@@ -69,6 +73,11 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     public event Action? TasksMutated;
 
     internal void RequestTaskEdit(Domain.TaskId taskId) => TaskEditRequested?.Invoke(taskId);
+
+    /// <summary>Raised when a Drive prompt sends the user to Settings to connect.</summary>
+    public event Action? SettingsRequested;
+
+    internal void RequestSettings() => SettingsRequested?.Invoke();
 
     internal void RequestNewTaskInProject(Domain.ProjectId projectId) => NewTaskRequested?.Invoke(projectId);
 
@@ -157,7 +166,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         if (_projects.GetById(id) is { } project)
         {
             Detail = new ProjectDetailViewModel(
-                this, project, _service, _files, _calendar, _clock, _notices);
+                this, project, _service, _files, _calendar, _clock, _notices, _drive);
         }
     }
 

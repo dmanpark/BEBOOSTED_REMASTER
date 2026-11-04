@@ -42,3 +42,20 @@ public static class TestDrive
         return new DriveSettingsViewModel(service, connection, new FakeFileReveal());
     }
 }
+
+/// <summary>
+/// The Drive pieces a test shell is built over: the connection (set
+/// <c>ProtectedRefreshToken</c> to mark it connected) and the fake client (seed items).
+/// Pass one to <c>TestShell.Create(drive: ...)</c> to keep hold of them.
+/// </summary>
+public sealed class TestDriveHost
+{
+    public TestDriveHost(ISettingsStore? store = null)
+    {
+        Connection = new DriveConnection(store ?? new InMemorySettingsStore());
+    }
+
+    public DriveConnection Connection { get; }
+
+    public FakeDriveClient Client { get; } = new();
+}

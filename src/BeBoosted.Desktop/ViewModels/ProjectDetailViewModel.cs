@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
 using BeBoosted.Application.Projects;
+using BeBoosted.Desktop.Services;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
@@ -64,6 +65,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     private readonly IProjectFileRepository _files;
     private readonly Application.Calendar.CalendarService _calendar;
     private readonly Application.Abstractions.IClock _clock;
+    private readonly DriveServices _drive;
 
     public ProjectDetailViewModel(
         ProjectsViewModel owner,
@@ -72,7 +74,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         IProjectFileRepository files,
         Application.Calendar.CalendarService calendar,
         Application.Abstractions.IClock clock,
-        INoticeSink notices)
+        INoticeSink notices,
+        DriveServices drive)
         : base(notices)
     {
         _owner = owner;
@@ -80,6 +83,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         _files = files;
         _calendar = calendar;
         _clock = clock;
+        _drive = drive;
         Project = project;
         Refresh();
     }
@@ -535,6 +539,84 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     [RelayCommand]
     private void NewTask() => _owner.RequestNewTaskInProject(Project.Id);
 
+    /// <summary>The Drive folder link typed into the New File flyout.</summary>
+    [ObservableProperty]
+    public partial string NewDriveFolderLink { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string? DriveLinkError { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLinkingDrive { get; set; }
+
+    /// <summary>Read fresh each time: connecting in Settings must show here without reopening the project.</summary>
+    public bool IsDriveConnected => _drive.Connection.IsConnected;
+
+    internal void RefreshDriveConnection() => OnPropertyChanged(nameof(IsDriveConnected));
+
+    [RelayCommand]
+    private void OpenDriveSettings() => _owner.RequestSettings();
+
+    /// <summary>Checks the pasted link with Google and, when it is a folder, creates a linked File and opens it.</summary>
+    public async Task<bool> TryLinkDriveFolderAsync()
+    {
+        RefreshDriveConnection();
+        DriveLinkError = null;
+
+        if (!IsDriveConnected)
+        {
+            DriveLinkError = "Connect Google Drive in Settings first.";
+            return false;
+        }
+
+        const string NotAFolder = "That isn't a Google Drive folder link.";
+        if (Application.Drive.DriveFolderLink.TryParse(NewDriveFolderLink) is not { } folderId)
+        {
+            DriveLinkError = NotAFolder;
+            return false;
+        }
+
+        Application.Drive.DriveEntry entry;
+        IsLinkingDrive = true;
+        try
+        {
+            entry = await _drive.Client.GetItemAsync(folderId, CancellationToken.None);
+        }
+        catch (Application.Drive.DriveClientException error)
+        {
+            DriveLinkError = DriveStatusText.ForProblem(error.Problem, null, _clock.Now);
+            return false;
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Error(error, "Checking a Google Drive folder link failed");
+            DriveLinkError = "Something went wrong — details are in the log.";
+            return false;
+        }
+        finally
+        {
+            IsLinkingDrive = false;
+        }
+
+        if (entry.MimeType != Application.Drive.DriveTypes.Folder)
+        {
+            DriveLinkError = NotAFolder;
+            return false;
+        }
+
+        Domain.ProjectFileId? createdId = null;
+        if (!TryMutate(
+                () => createdId = _service.CreateLinkedFile(Project.Id, entry.Name, folderId).Id,
+                refresh: Refresh))
+        {
+            return false;
+        }
+
+        NewDriveFolderLink = string.Empty;
+        _owner.OpenFile(createdId!.Value);
+        return true;
+    }
+
     /// <summary>Returns true when the File was created (the view closes its flyout).</summary>
     public bool TryCreateFile()
     {
@@ -710,6 +792,8 @@ public sealed partial class FolioCardViewModel(
     public IBrush AccentBrush => ProjectsViewModel.BrushFor(accentColor);
 
     public string CountText => $"{resourceCount} resource{(resourceCount == 1 ? string.Empty : "s")}";
+
+    public bool IsLinked => File.IsLinked;
 
     [RelayCommand]
     private void Open() => owner.OpenFile(File.Id);

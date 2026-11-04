@@ -15,6 +15,7 @@ public sealed class FakeDriveClient : IDriveClient
     public TaskCompletionSource? ListGate { get; set; }
     public List<string> ListCalls { get; } = [];
     public List<string> ExportCalls { get; } = [];
+    public DriveSyncProblem? GetItemFailure { get; set; }
     public string AccountEmail { get; set; } = "me@example.com";
 
     public void SetChildren(string folderId, params DriveEntry[] children)
@@ -28,6 +29,7 @@ public sealed class FakeDriveClient : IDriveClient
     public void FailExport(string fileId, DriveSyncProblem problem) => _exportFailures[fileId] = problem;
 
     public Task<DriveEntry> GetItemAsync(string id, CancellationToken ct) =>
+        GetItemFailure is { } failure ? throw new DriveClientException(failure, "Get failed.") :
         _items.TryGetValue(id, out var e)
             ? Task.FromResult(e)
             : throw new DriveClientException(DriveSyncProblem.NoAccess, $"No item {id}.");
