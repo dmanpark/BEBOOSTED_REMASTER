@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using BeBoosted.Application.Drive;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Domain.Projects;
@@ -19,6 +20,11 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     private readonly ProjectService _service;
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
+    private readonly DriveSyncService? _driveSync;
+    private readonly Application.Abstractions.IClock? _clock;
+
+    /// <summary>The last sync this view model started; a request while it runs joins it.</summary>
+    private Task? _sync;
 
     public FileDetailViewModel(
         ProjectsViewModel owner,
@@ -26,15 +32,20 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         ProjectFile file,
         ProjectService service,
         IFileRevealService opener,
-        Application.Ai.AiService ai)
+        Application.Ai.AiService ai,
+        DriveSyncService? driveSync = null,
+        Application.Abstractions.IClock? clock = null)
     {
         _owner = owner;
         _service = service;
         _opener = opener;
         _ai = ai;
+        _driveSync = driveSync;
+        _clock = clock;
         Project = project;
         File = file;
         Refresh();
+        DriveStatus = ComputeDriveStatus();
     }
 
     /// <summary>
@@ -101,6 +112,105 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     public string TabLabel => $"FILE · {Project.Name.ToUpperInvariant()}";
 
     public IBrush AccentBrush => ProjectsViewModel.BrushFor(Project.AccentColor);
+
+    /// <summary>True when this File mirrors a Google Drive folder.</summary>
+    public bool IsLinked => File.IsLinked;
+
+    /// <summary>
+    /// False for a linked File, whose contents belong to Drive: every add, group, move,
+    /// rename and remove affordance is hidden, here and on each group and row. The File
+    /// itself can still be renamed and deleted — that title and that copy are BeBoosted's.
+    /// </summary>
+    public bool IsEditable => !IsLinked;
+
+    /// <summary>
+    /// The linked File's status line ("Syncing…", "Synced 3 min ago", or the current
+    /// problem); empty for an ordinary File. Kept apart from <see cref="GroupNotice"/>, which
+    /// <see cref="Refresh"/> clears: this one describes the last sync, not the last edit.
+    /// </summary>
+    [ObservableProperty]
+    public partial string DriveStatus { get; private set; } = string.Empty;
+
+    /// <summary>True while a sync this view model started is running.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SyncNowCommand))]
+    public partial bool IsSyncing { get; private set; }
+
+    /// <summary>
+    /// The sync opening a linked File starts: non-forced, so the open throttle applies.
+    /// Never throws — <see cref="ProjectsViewModel.OpenFile"/> starts it without awaiting.
+    /// While a sync this view model started is still running, returns that one instead.
+    /// </summary>
+    public Task SyncOnOpenAsync() => StartSync(force: false);
+
+    /// <summary>Sync now ignores the open throttle.</summary>
+    [RelayCommand(CanExecute = nameof(CanSyncNow))]
+    private Task SyncNowAsync() => StartSync(force: true);
+
+    private bool CanSyncNow() => IsLinked && !IsSyncing && _driveSync is not null;
+
+    private Task StartSync(bool force)
+    {
+        if (_driveSync is null || !IsLinked)
+        {
+            return Task.CompletedTask;
+        }
+
+        // Joined by completion, not by a field the sync clears on its way out: a sync that
+        // finishes synchronously would clear it before it had ever been assigned.
+        if (_sync is { IsCompleted: false } running)
+        {
+            return running;
+        }
+
+        _sync = SyncAsync(_driveSync, force);
+        return _sync;
+    }
+
+    /// <summary>
+    /// Runs one sync and shows how it went. The service records an ordinary failure on the
+    /// File itself, so the status line reads it back from the reloaded File. Anything the
+    /// service throws instead is unexpected: it is logged and named calmly, never raised,
+    /// because the open path does not await this.
+    ///
+    /// Navigating away does not cancel the sync, and its result still lands in the library.
+    /// What it must not do is rebuild a screen the user has left: it reloads and refreshes
+    /// only while this view model is still the open File. A File that was deleted or
+    /// relinked meanwhile (FileGone) is left as it is — the owner's own refresh deals with
+    /// a File that has gone.
+    /// </summary>
+    private async Task SyncAsync(DriveSyncService driveSync, bool force)
+    {
+        IsSyncing = true;
+        DriveStatus = ComputeDriveStatus();
+        string? unexpected = null;
+        try
+        {
+            var outcome = await driveSync.SyncAsync(File.Id, force, CancellationToken.None);
+            if (outcome != DriveSyncOutcome.FileGone && ReferenceEquals(_owner.FileDetail, this))
+            {
+                File = _service.GetFile(File.Id) ?? File;
+                OnPropertyChanged(nameof(Title));
+                OnPropertyChanged(nameof(Description));
+                RefreshOrNotice();
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Error(error, "A Google Drive sync of a linked File failed unexpectedly");
+            unexpected = "Sync failed unexpectedly — details are in the log.";
+        }
+        finally
+        {
+            IsSyncing = false;
+        }
+
+        DriveStatus = unexpected ?? ComputeDriveStatus();
+    }
+
+    private string ComputeDriveStatus() => File.Drive is { } link
+        ? DriveStatusText.For(link, IsSyncing, _clock?.Now ?? DateTimeOffset.Now)
+        : string.Empty;
 
     /// <summary>
     /// Every resource in this File, grouped or not — the canonical index. The count, the
@@ -444,6 +554,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             {
                 StoredAbsolutePath = SafeResolve(resource),
                 Derivations = _ai.GetDerivations(resource.Id),
+                IsEditable = IsEditable,
             })
             .ToList();
 
@@ -475,6 +586,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             {
                 // A group that did not exist before this refresh arrives expanded.
                 IsExpanded = !expansion.TryGetValue(group.Id, out var wasExpanded) || wasExpanded,
+                IsEditable = IsEditable,
             })
             .ToList();
 
@@ -684,10 +796,36 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
             is { Length: > 0 and <= 4 } extension ? extension : "DOC",
     };
 
+    /// <summary>
+    /// Whether this row's rename, remove and move actions are offered: false inside a
+    /// linked File. Set by the refresh that built the row, from its File.
+    /// </summary>
+    public bool IsEditable { get; init; } = true;
+
+    /// <summary>A Drive item's type ("Google Doc", "PDF"…); empty for a resource BeBoosted holds itself.</summary>
+    public string TypeLabel => Resource.Drive is { } drive ? DriveTypes.LabelFor(drive.MimeType) : string.Empty;
+
+    /// <summary>
+    /// A Drive item's folder path, only when it sits deeper than a top-level folder
+    /// ("Research / Notes"). A shallower path says no more than the group header above it.
+    /// </summary>
+    public string PathLabel => Resource.Drive?.Path is { } path && path.Contains(" / ", StringComparison.Ordinal)
+        ? path
+        : string.Empty;
+
+    /// <summary>
+    /// The row's second line. A Drive item names its type and, when deep, its path; an
+    /// ordinary resource keeps its source, date and index state.
+    /// </summary>
     public string MetaText
     {
         get
         {
+            if (Resource.Drive is not null)
+            {
+                return PathLabel.Length == 0 ? TypeLabel : $"{TypeLabel} · {PathLabel}";
+            }
+
             var added = Resource.AddedAt.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
             var state = Resource.IndexState switch
             {
