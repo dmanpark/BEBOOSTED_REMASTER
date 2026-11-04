@@ -11,7 +11,11 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 /// <summary>
 /// A File linked to a Google Drive folder: a read-only mirror that syncs when it opens and
 /// on Sync now, and says how its last sync went on a status line of its own.
+///
+/// In <see cref="GlobalLoggerCollection"/> because one test here swaps the process-wide
+/// Serilog logger to see what was logged; nothing else may run while it does.
 /// </summary>
+[Collection(GlobalLoggerCollection.Name)]
 public sealed class LinkedFileDetailTests
 {
     private const string FolderId = "folder123";
@@ -218,6 +222,67 @@ public sealed class LinkedFileDetailTests
         Assert.Equal("Synced just now", reopened.DriveStatus);
     }
 
+    /// <summary>
+    /// Ruling 15. Leaving a linked File and coming back while its sync still runs opens a
+    /// new screen on the same File. That screen says the sync is running and holds Sync now
+    /// back, and when the earlier sync lands it is the screen that catches up.
+    /// </summary>
+    [Fact]
+    public async Task ReopeningDuringItsOwnSync_ShowsSyncingThenCatchesUp()
+    {
+        var fixture = Connected();
+        fixture.Project.NewFileTitle = "Plain";
+        Assert.True(fixture.Project.TryCreateFile());
+        fixture.Projects.CloseFile();
+
+        fixture.Drive.Client.SetChildren(FolderId, FakeDriveClient.Doc("d1", "Draft"));
+        var gate = HoldTheList(fixture.Drive.Client);
+        var first = Link(fixture);
+        var firstSync = first.SyncOnOpenAsync();
+
+        fixture.Projects.CloseFile();
+        fixture.Project.Files.Single(card => card.Title == "Plain").OpenCommand.Execute(null);
+        fixture.Projects.CloseFile();
+        fixture.Project.Files.Single(card => card.Title == "Essays").OpenCommand.Execute(null);
+        var reopened = fixture.Projects.FileDetail!;
+        Assert.NotSame(first, reopened);
+        var changes = 0;
+        reopened.SyncNowCommand.CanExecuteChanged += (_, _) => Interlocked.Increment(ref changes);
+
+        Assert.Equal("Syncing…", reopened.DriveStatus);
+        Assert.False(reopened.SyncNowCommand.CanExecute(null));
+        Assert.Empty(reopened.Resources);
+        Assert.Equal([FolderId], fixture.Drive.Client.ListCalls); // the reopen did not start a second sync
+
+        fixture.Drive.Client.ListGate = null;
+        gate.SetResult();
+        await Bounded(firstSync);
+
+        Assert.Same(reopened, fixture.Projects.FileDetail);
+        Assert.Equal(["Draft"], reopened.Resources.Select(r => r.Title));
+        Assert.Equal("Synced just now", reopened.DriveStatus);
+        Assert.True(reopened.SyncNowCommand.CanExecute(null));
+        Assert.True(Volatile.Read(ref changes) >= 1, "Sync now must hear that it can be pressed again");
+        Assert.Empty(first.Resources); // the screen the user left is still not rebuilt
+    }
+
+    [Fact]
+    public async Task LinkedFileEmptyState_SaysWhetherItHasSyncedYet()
+    {
+        var fixture = Connected();
+        var gate = HoldTheList(fixture.Drive.Client); // the folder itself is empty
+        var file = Link(fixture);
+
+        Assert.True(file.ShowEmptyState);
+        Assert.Equal("What's in the Drive folder appears here after a sync.", file.EmptyStateHint);
+
+        gate.SetResult();
+        await Bounded(file.SyncOnOpenAsync());
+
+        Assert.True(file.ShowEmptyState);
+        Assert.Equal("This Drive folder is empty.", file.EmptyStateHint);
+    }
+
     [Fact]
     public async Task UnexpectedSyncException_IsLoggedAndShown_NotThrown()
     {
@@ -229,7 +294,8 @@ public sealed class LinkedFileDetailTests
         fixture.Drive.Client.SetChildren(FolderId, FakeDriveClient.Doc("d1", "Draft"));
         var sink = new CapturingSink();
         var previous = Log.Logger;
-        Log.Logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+        var capturing = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+        Log.Logger = capturing;
         try
         {
             // The sync on open fails inside OpenFile's fire-and-forget — and must not throw.
@@ -252,6 +318,7 @@ public sealed class LinkedFileDetailTests
         finally
         {
             Log.Logger = previous;
+            capturing.Dispose();
         }
     }
 
@@ -291,6 +358,7 @@ public sealed class LinkedFileDetailTests
         fixture.Project.NewFileTitle = "Plain";
         Assert.True(fixture.Project.TryCreateFile());
         var file = fixture.Projects.FileDetail!;
+        Assert.Equal("Add documents, links, notes, or images with the actions above.", file.EmptyStateHint);
         file.NewLinkUrl = "https://example.com/brief";
         Assert.True(file.TryAddLink());
         file.NewGroupTitle = "Sources";
@@ -316,4 +384,14 @@ public sealed class LinkedFileDetailTests
 
         public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
     }
+}
+
+/// <summary>
+/// Tests that replace the process-wide <see cref="Log.Logger"/>. Parallelization is off, so
+/// no other test logs into the replacement or runs while the default is gone.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class GlobalLoggerCollection
+{
+    public const string Name = "Global Serilog logger";
 }

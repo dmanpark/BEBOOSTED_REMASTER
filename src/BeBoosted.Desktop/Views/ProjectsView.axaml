@@ -700,11 +700,9 @@
                 <StackPanel DockPanel.Dock="Top" IsVisible="{Binding ShowEmptyState}"
                             Margin="26,20" Spacing="6">
                   <TextBlock Text="Nothing collected yet." FontWeight="Medium" />
-                  <!-- A linked File has no actions above to point at. -->
-                  <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding IsEditable}"
-                             Text="Add documents, links, notes, or images with the actions above." />
-                  <TextBlock Classes="secondary" TextWrapping="Wrap" IsVisible="{Binding IsLinked}"
-                             Text="What's in the Drive folder appears here after a sync." />
+                  <!-- A linked File has no actions above to point at: EmptyStateHint says
+                       instead whether it has synced yet or its folder is empty. -->
+                  <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding EmptyStateHint}" />
                 </StackPanel>
                 <!-- One ScrollViewer for the whole File, wrapping the groups and the loose
                      list together. This is deliberate and replaces the single filling

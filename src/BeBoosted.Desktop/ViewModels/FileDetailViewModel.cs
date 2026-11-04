@@ -124,6 +124,18 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     public bool IsEditable => !IsLinked;
 
     /// <summary>
+    /// The line under "Nothing collected yet." An ordinary File points at the actions above;
+    /// a linked File has none, so it says either that nothing has synced yet or that the
+    /// folder really is empty.
+    /// </summary>
+    public string EmptyStateHint => File.Drive switch
+    {
+        null => "Add documents, links, notes, or images with the actions above.",
+        { LastSyncedAt: null } => "What's in the Drive folder appears here after a sync.",
+        _ => "This Drive folder is empty.",
+    };
+
+    /// <summary>
     /// The linked File's status line ("Syncing…", "Synced 3 min ago", or the current
     /// problem); empty for an ordinary File. Kept apart from <see cref="GroupNotice"/>, which
     /// <see cref="Refresh"/> clears: this one describes the last sync, not the last edit.
@@ -131,10 +143,21 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     [ObservableProperty]
     public partial string DriveStatus { get; private set; } = string.Empty;
 
-    /// <summary>True while a sync this view model started is running.</summary>
+    /// <summary>
+    /// True while a sync this view model started is running. The status line and Sync now
+    /// also honour a sync of this File that another screen started (see
+    /// <see cref="IsFileSyncing"/>).
+    /// </summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SyncNowCommand))]
     public partial bool IsSyncing { get; private set; }
+
+    /// <summary>
+    /// This File is syncing, whoever started it. Leaving a linked File and coming back while
+    /// its sync runs opens a new view model whose own request is refused as already running;
+    /// it still has to say "Syncing…" and hold Sync now back until that sync lands.
+    /// </summary>
+    private bool IsFileSyncing => IsSyncing || (_driveSync?.IsSyncing(File.Id) ?? false);
 
     /// <summary>
     /// The sync opening a linked File starts: non-forced, so the open throttle applies.
@@ -147,7 +170,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanSyncNow))]
     private Task SyncNowAsync() => StartSync(force: true);
 
-    private bool CanSyncNow() => IsLinked && !IsSyncing && _driveSync is not null;
+    private bool CanSyncNow() => IsLinked && _driveSync is not null && !IsFileSyncing;
 
     private Task StartSync(bool force)
     {
@@ -174,26 +197,22 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// because the open path does not await this.
     ///
     /// Navigating away does not cancel the sync, and its result still lands in the library.
-    /// What it must not do is rebuild a screen the user has left: it reloads and refreshes
-    /// only while this view model is still the open File. A File that was deleted or
-    /// relinked meanwhile (FileGone) is left as it is — the owner's own refresh deals with
-    /// a File that has gone.
+    /// The screen that hears about it is whichever one now shows this File (Ruling 15):
+    /// this view model if it is still open, or a newer one the user opened on the same File
+    /// while the sync ran. A screen showing a different File is never touched, and neither
+    /// is one the user has left. A File deleted or relinked meanwhile (FileGone) is not
+    /// reloaded — the owner's own refresh deals with a File that has gone.
     /// </summary>
     private async Task SyncAsync(DriveSyncService driveSync, bool force)
     {
+        var fileId = File.Id;
         IsSyncing = true;
         DriveStatus = ComputeDriveStatus();
+        DriveSyncOutcome? outcome = null;
         string? unexpected = null;
         try
         {
-            var outcome = await driveSync.SyncAsync(File.Id, force, CancellationToken.None);
-            if (outcome != DriveSyncOutcome.FileGone && ReferenceEquals(_owner.FileDetail, this))
-            {
-                File = _service.GetFile(File.Id) ?? File;
-                OnPropertyChanged(nameof(Title));
-                OnPropertyChanged(nameof(Description));
-                RefreshOrNotice();
-            }
+            outcome = await driveSync.SyncAsync(fileId, force, CancellationToken.None);
         }
         catch (Exception error)
         {
@@ -205,11 +224,50 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             IsSyncing = false;
         }
 
+        var reload = outcome is { } landed && landed != DriveSyncOutcome.FileGone;
+        var current = _owner.FileDetail;
+
+        // A newer screen on the same File that is running a sync of its own is left to it:
+        // that sync's result is the newer one and will arrive the same way.
+        if (current is not null && !ReferenceEquals(current, this)
+            && current.File.Id == fileId && !current.IsSyncing)
+        {
+            current.ShowSyncResult(reload, unexpected);
+        }
+
+        ShowSyncResult(reload && ReferenceEquals(current, this), unexpected);
+    }
+
+    /// <summary>
+    /// Brings this screen up to date with a sync of its File that has just ended: the File
+    /// and its list reloaded when the sync left something to read, and the status line and
+    /// Sync now re-read. Never throws — a failed reload is logged, and a failed rebuild
+    /// leaves the previous list with <see cref="RefreshOrNotice"/>'s notice.
+    /// </summary>
+    private void ShowSyncResult(bool reload, string? unexpected)
+    {
+        if (reload)
+        {
+            try
+            {
+                File = _service.GetFile(File.Id) ?? File;
+                OnPropertyChanged(nameof(Title));
+                OnPropertyChanged(nameof(Description));
+            }
+            catch (Exception error)
+            {
+                Log.Error(error, "A linked File could not be reloaded after its sync");
+            }
+
+            RefreshOrNotice();
+        }
+
         DriveStatus = unexpected ?? ComputeDriveStatus();
+        SyncNowCommand.NotifyCanExecuteChanged();
     }
 
     private string ComputeDriveStatus() => File.Drive is { } link
-        ? DriveStatusText.For(link, IsSyncing, _clock?.Now ?? DateTimeOffset.Now)
+        ? DriveStatusText.For(link, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now)
         : string.Empty;
 
     /// <summary>
@@ -649,6 +707,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasGroups));
         OnPropertyChanged(nameof(HasLooseResources));
         OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(EmptyStateHint)); // a linked File's changes once it has synced
         OnPropertyChanged(nameof(ShowLooseHeader));
 
         // Explicitly, not only through OnSelectedChanged: when the selected value stayed
