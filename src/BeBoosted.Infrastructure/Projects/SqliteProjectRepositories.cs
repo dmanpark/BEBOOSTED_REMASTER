@@ -219,7 +219,8 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
             reader.IsDBNull(3) ? null : reader.GetString(3),
             DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture),
-            reader.GetString(4));
+            reader.GetString(4),
+            null);
 }
 
 public sealed class SqliteResourceRepository : IResourceRepository
@@ -401,7 +402,8 @@ public sealed class SqliteResourceRepository : IResourceRepository
             DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture),
             (ResourceIndexState)reader.GetInt64(9),
             DateTimeOffset.Parse(reader.GetString(10), CultureInfo.InvariantCulture),
-            reader.IsDBNull(11) ? null : ResourceGroupId.Parse(reader.GetString(11)));
+            reader.IsDBNull(11) ? null : ResourceGroupId.Parse(reader.GetString(11)),
+            null);
 }
 
 /// <summary>
@@ -540,5 +542,6 @@ public sealed class SqliteResourceGroupRepository : IResourceGroupRepository
             (int)reader.GetInt64(4),
             DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture),
-            reader.GetString(3));
+            reader.GetString(3),
+            null);
 }

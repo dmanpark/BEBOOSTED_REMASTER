@@ -319,7 +319,7 @@ public sealed class InMemoryProjectFileRepository : IProjectFileRepository
     private static ProjectFile Clone(ProjectFile file)
         => ProjectFile.Rehydrate(
             file.Id, file.ProjectId, file.Title, file.Description,
-            file.CreatedAt, file.ModifiedAt, file.FolderSegment);
+            file.CreatedAt, file.ModifiedAt, file.FolderSegment, file.Drive);
 
     public void Delete(ProjectFileId id)
     {
@@ -450,7 +450,7 @@ public sealed class InMemoryResourceGroupRepository : IResourceGroupRepository
     private static ResourceGroup Clone(ResourceGroup group)
         => ResourceGroup.Rehydrate(
             group.Id, group.FileId, group.Title, group.SortOrder,
-            group.CreatedAt, group.ModifiedAt, group.FolderSegment);
+            group.CreatedAt, group.ModifiedAt, group.FolderSegment, group.DriveFolderId);
 }
 
 public sealed class InMemoryResourceRepository : IResourceRepository
@@ -502,7 +502,7 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => Resource.Rehydrate(
             resource.Id, resource.FileId, resource.Kind, resource.Title, resource.Url,
             resource.Content, resource.OriginalFileName, resource.StoredPath, resource.AddedAt,
-            resource.IndexState, resource.ModifiedAt, resource.GroupId);
+            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive);
 }
 
 public sealed class FakeResourceStorage : IResourceStorage

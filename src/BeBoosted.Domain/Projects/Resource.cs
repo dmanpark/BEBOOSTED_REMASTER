@@ -34,7 +34,8 @@ public sealed class Resource
         DateTimeOffset addedAt,
         ResourceIndexState indexState,
         DateTimeOffset modifiedAt,
-        ResourceGroupId? groupId)
+        ResourceGroupId? groupId,
+        DriveItem? drive)
     {
         Id = id;
         FileId = fileId;
@@ -48,6 +49,7 @@ public sealed class Resource
         IndexState = indexState;
         ModifiedAt = modifiedAt;
         GroupId = groupId;
+        Drive = drive;
     }
 
     public ResourceId Id { get; }
@@ -79,23 +81,29 @@ public sealed class Resource
     /// <summary>The group this resource belongs to, or null when it is loose.</summary>
     public ResourceGroupId? GroupId { get; private set; }
 
-    public static Resource CreateLink(ProjectFileId fileId, string title, string url, DateTimeOffset now)
-    {
-        var trimmedUrl = url?.Trim() ?? string.Empty;
-        if (trimmedUrl.Length == 0)
-        {
-            throw new DomainException("A link needs a URL.");
-        }
+    /// <summary>Set when this resource mirrors a Google Drive file.</summary>
+    public DriveItem? Drive { get; private set; }
 
-        return new Resource(
+    public static Resource CreateLink(ProjectFileId fileId, string title, string url, DateTimeOffset now)
+        => new(
             ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
-            trimmedUrl, null, null, null, now, ResourceIndexState.Pending, now, null);
-    }
+            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, null, null);
+
+    public static Resource CreateFromDrive(
+        ProjectFileId fileId,
+        string title,
+        string url,
+        DriveItem drive,
+        ResourceGroupId? groupId,
+        DateTimeOffset now)
+        => new(
+            ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
+            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, groupId, drive);
 
     public static Resource CreateNote(ProjectFileId fileId, string title, string content, DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Note, ValidateTitle(title),
-            null, content ?? string.Empty, null, null, now, ResourceIndexState.Pending, now, null);
+            null, content ?? string.Empty, null, null, now, ResourceIndexState.Pending, now, null, null);
 
     public static Resource CreateStored(
         ProjectFileId fileId,
@@ -112,7 +120,7 @@ public sealed class Resource
 
         return new Resource(
             ResourceId.New(), fileId, kind, ValidateTitle(title),
-            null, null, originalFileName, storedPath, now, ResourceIndexState.Pending, now, null);
+            null, null, originalFileName, storedPath, now, ResourceIndexState.Pending, now, null, null);
     }
 
     public static Resource Rehydrate(
@@ -130,8 +138,25 @@ public sealed class Resource
         // Deliberately not defaulted. A mapper that forgets this argument would compile
         // and silently unfile the resource — the read/write mismatch this feature is
         // most exposed to, and one no test near the mapper would catch.
-        ResourceGroupId? groupId)
-        => new(id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt, groupId);
+        ResourceGroupId? groupId,
+        // Not defaulted either, for the same reason as groupId.
+        DriveItem? drive)
+        => new(id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt, groupId, drive);
+
+    /// <summary>Refreshes a Drive-mirrored resource in place, keeping its id.</summary>
+    public void UpdateFromDrive(string title, string url, DriveItem drive, ResourceGroupId? groupId, DateTimeOffset now)
+    {
+        if (Drive is null)
+        {
+            throw new DomainException("Only a resource mirrored from Drive can be updated from Drive.");
+        }
+
+        Title = ValidateTitle(title);
+        Url = ValidateUrl(url);
+        Drive = drive;
+        GroupId = groupId;
+        Touch(now);
+    }
 
     public void Rename(string title, DateTimeOffset now)
     {
@@ -189,6 +214,12 @@ public sealed class Resource
     {
         GroupId = groupId;
         Touch(now);
+    }
+
+    private static string ValidateUrl(string url)
+    {
+        var trimmed = url?.Trim() ?? string.Empty;
+        return trimmed.Length == 0 ? throw new DomainException("A link needs a URL.") : trimmed;
     }
 
     private static string ValidateTitle(string title)

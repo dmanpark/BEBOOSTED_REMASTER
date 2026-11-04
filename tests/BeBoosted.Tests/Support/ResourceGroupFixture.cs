@@ -165,7 +165,7 @@ public sealed class ResourceGroupFixture : IDisposable, IAppDataPaths, IClock
             ResourceLayout.ClaimedFolders(Project, File, Groups.GetForFile(File.Id)));
         var resource = Resource.Rehydrate(
             id, File.Id, ResourceKind.Document, name, null, null, name, stored,
-            Now, ResourceIndexState.Pending, Now, null);
+            Now, ResourceIndexState.Pending, Now, null, null);
         resource.MarkIndexed(Now);
         Resources.Add(resource);
         Resources.SetIndexText(resource.Id, content);

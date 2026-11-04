@@ -64,7 +64,7 @@ public sealed class SqliteResourceGroupRepositoryTests : IDisposable
         var modified = _fixture.Now.AddHours(3);
         var edit = ResourceGroup.Rehydrate(
             group.Id, group.FileId, "Unit 3 — Federalism", 7,
-            created.AddYears(-1), modified, "Unit 3 (2)");
+            created.AddYears(-1), modified, "Unit 3 (2)", null);
 
         _fixture.Groups.Update(edit);
 
@@ -124,7 +124,7 @@ public sealed class SqliteResourceGroupRepositoryTests : IDisposable
         _fixture.Group();
         var unreserved = ResourceGroup.Rehydrate(
             ResourceGroupId.New(), _fixture.File.Id, "Notes", 0,
-            _fixture.Now, _fixture.Now, string.Empty);
+            _fixture.Now, _fixture.Now, string.Empty, null);
 
         var error = Assert.Throws<DomainException>(() => _fixture.Groups.Update(unreserved));
         Assert.Equal("A group needs a claimed folder segment.", error.Message);

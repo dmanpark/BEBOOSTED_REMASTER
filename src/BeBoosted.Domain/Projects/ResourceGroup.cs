@@ -13,7 +13,8 @@ public sealed class ResourceGroup
         int sortOrder,
         string folderSegment,
         DateTimeOffset createdAt,
-        DateTimeOffset modifiedAt)
+        DateTimeOffset modifiedAt,
+        string? driveFolderId)
     {
         Id = id;
         FileId = fileId;
@@ -22,6 +23,7 @@ public sealed class ResourceGroup
         FolderSegment = folderSegment;
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
+        DriveFolderId = driveFolderId;
     }
 
     public ResourceGroupId Id { get; }
@@ -44,8 +46,24 @@ public sealed class ResourceGroup
 
     public DateTimeOffset ModifiedAt { get; private set; }
 
+    /// <summary>The Drive subfolder this group mirrors, or null for an ordinary group.</summary>
+    public string? DriveFolderId { get; }
+
     public static ResourceGroup Create(ProjectFileId fileId, string title, int sortOrder, DateTimeOffset now)
-        => new(ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now);
+        => new(ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, null);
+
+    public static ResourceGroup CreateForDrive(
+        ProjectFileId fileId, string title, int sortOrder, string driveFolderId, DateTimeOffset now)
+    {
+        var folderId = driveFolderId?.Trim() ?? string.Empty;
+        if (folderId.Length == 0)
+        {
+            throw new DomainException("A Drive group needs a Drive folder.");
+        }
+
+        return new ResourceGroup(
+            ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, folderId);
+    }
 
     public static ResourceGroup Rehydrate(
         ResourceGroupId id,
@@ -54,8 +72,9 @@ public sealed class ResourceGroup
         int sortOrder,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt,
-        string folderSegment)
-        => new(id, fileId, title, sortOrder, folderSegment, createdAt, modifiedAt);
+        string folderSegment,
+        string? driveFolderId)
+        => new(id, fileId, title, sortOrder, folderSegment, createdAt, modifiedAt, driveFolderId);
 
     public void Rename(string title, DateTimeOffset now)
     {
