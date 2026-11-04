@@ -788,7 +788,7 @@ public static class TestShell
                 calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
-                new ReversibleTestProtector(), failureNotice),
+                new ReversibleTestProtector(), failureNotice, TestDrive.Settings(settingsStore)),
             new ChatViewModel(aiService, aiPermissions, clock, failureNotice),
             prioritySort,
             aiPermissions,

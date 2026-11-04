@@ -186,6 +186,7 @@ public partial class App : Avalonia.Application
         services.AddSingleton<InboxViewModel>();
         services.AddSingleton<ChatViewModel>();
         services.AddSingleton<ProjectsViewModel>();
+        services.AddSingleton<DriveSettingsViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<ShellViewModel>();
     }
