@@ -7,6 +7,17 @@ using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Infrastructure.Projects;
 
+internal static class DriveColumns
+{
+    internal static string? Iso(DateTimeOffset? value)
+        => value?.ToString("O", CultureInfo.InvariantCulture);
+
+    internal static DateTimeOffset? ReadTime(SqliteDataReader reader, int ordinal)
+        => reader.IsDBNull(ordinal)
+            ? null
+            : DateTimeOffset.Parse(reader.GetString(ordinal), CultureInfo.InvariantCulture);
+}
+
 public sealed class SqliteProjectRepository : IProjectRepository
 {
     private readonly SqliteConnectionFactory? _connectionFactory;
@@ -119,7 +130,8 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
     private readonly SqliteConnection? _sharedConnection;
     private readonly SqliteTransaction? _transaction;
 
-    private const string Columns = "id, project_id, title, description, folder_segment, created_at, modified_at";
+    private const string Columns = "id, project_id, title, description, folder_segment, created_at, modified_at, " +
+        "drive_folder_id, drive_last_synced_at, drive_sync_problem, drive_problem_at";
 
     public SqliteProjectFileRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
@@ -142,7 +154,8 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
         command.CommandText =
             $"""
             INSERT INTO project_files ({Columns})
-            VALUES ($id, $projectId, $title, $description, $folderSegment, $createdAt, $modifiedAt);
+            VALUES ($id, $projectId, $title, $description, $folderSegment, $createdAt, $modifiedAt,
+                    $driveFolderId, $driveLastSyncedAt, $driveSyncProblem, $driveProblemAt);
             """;
         Bind(command, file);
         command.ExecuteNonQuery();
@@ -155,7 +168,9 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
         command.CommandText =
             """
             UPDATE project_files SET title = $title, description = $description,
-                folder_segment = $folderSegment, modified_at = $modifiedAt
+                folder_segment = $folderSegment, modified_at = $modifiedAt,
+                drive_folder_id = $driveFolderId, drive_last_synced_at = $driveLastSyncedAt,
+                drive_sync_problem = $driveSyncProblem, drive_problem_at = $driveProblemAt
             WHERE id = $id;
             """;
         Bind(command, file);
@@ -209,6 +224,10 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
         command.Parameters.AddWithValue("$folderSegment", file.FolderSegment);
         command.Parameters.AddWithValue("$createdAt", file.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$modifiedAt", file.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$driveFolderId", (object?)file.Drive?.FolderId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$driveLastSyncedAt", (object?)DriveColumns.Iso(file.Drive?.LastSyncedAt) ?? DBNull.Value);
+        command.Parameters.AddWithValue("$driveSyncProblem", (long)(file.Drive?.Problem ?? DriveSyncProblem.None));
+        command.Parameters.AddWithValue("$driveProblemAt", (object?)DriveColumns.Iso(file.Drive?.ProblemAt) ?? DBNull.Value);
     }
 
     private static ProjectFile Map(SqliteDataReader reader)
@@ -220,7 +239,13 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
             DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture),
             reader.GetString(4),
-            null);
+            reader.IsDBNull(7)
+                ? null
+                : new DriveLink(
+                    reader.GetString(7),
+                    DriveColumns.ReadTime(reader, 8),
+                    (DriveSyncProblem)reader.GetInt64(9),
+                    DriveColumns.ReadTime(reader, 10)));
 }
 
 public sealed class SqliteResourceRepository : IResourceRepository
@@ -234,7 +259,7 @@ public sealed class SqliteResourceRepository : IResourceRepository
     // another is a silent read/write mismatch, not a compile error.
     private const string Columns =
         "id, file_id, kind, title, url, content, original_file_name, stored_path, added_at, index_state, " +
-        "modified_at, group_id";
+        "modified_at, group_id, drive_file_id, drive_mime_type, drive_modified_time, drive_path";
 
     public SqliteResourceRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
@@ -258,7 +283,8 @@ public sealed class SqliteResourceRepository : IResourceRepository
             $"""
             INSERT INTO resources ({Columns})
             VALUES ($id, $fileId, $kind, $title, $url, $content, $originalFileName, $storedPath,
-                    $addedAt, $indexState, $modifiedAt, $groupId);
+                    $addedAt, $indexState, $modifiedAt, $groupId,
+                    $driveFileId, $driveMimeType, $driveModifiedTime, $drivePath);
             """;
         Bind(command, resource);
         command.ExecuteNonQuery();
@@ -272,7 +298,9 @@ public sealed class SqliteResourceRepository : IResourceRepository
             """
             UPDATE resources SET
                 title = $title, url = $url, content = $content, stored_path = $storedPath,
-                index_state = $indexState, modified_at = $modifiedAt, group_id = $groupId
+                index_state = $indexState, modified_at = $modifiedAt, group_id = $groupId,
+                drive_file_id = $driveFileId, drive_mime_type = $driveMimeType,
+                drive_modified_time = $driveModifiedTime, drive_path = $drivePath
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$id", resource.Id.ToString());
@@ -284,6 +312,7 @@ public sealed class SqliteResourceRepository : IResourceRepository
         command.Parameters.AddWithValue("$indexState", (long)resource.IndexState);
         command.Parameters.AddWithValue("$modifiedAt", resource.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$groupId", (object?)resource.GroupId?.ToString() ?? DBNull.Value);
+        BindDrive(command, resource);
         // index_text stays out of this statement on purpose. Moving a resource between
         // groups is not a content change, so the text the indexer already extracted has
         // to survive the write — only SetIndexText may touch it.
@@ -354,7 +383,8 @@ public sealed class SqliteResourceRepository : IResourceRepository
         command.CommandText =
             """
             SELECT r.id, r.file_id, r.kind, r.title, r.url, r.content, r.original_file_name,
-                   r.stored_path, r.added_at, r.index_state, r.modified_at, r.group_id
+                   r.stored_path, r.added_at, r.index_state, r.modified_at, r.group_id,
+                   r.drive_file_id, r.drive_mime_type, r.drive_modified_time, r.drive_path
             FROM resources r
             JOIN project_files f ON f.id = r.file_id
             WHERE f.project_id = $projectId
@@ -387,6 +417,15 @@ public sealed class SqliteResourceRepository : IResourceRepository
         command.Parameters.AddWithValue("$indexState", (long)resource.IndexState);
         command.Parameters.AddWithValue("$modifiedAt", resource.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$groupId", (object?)resource.GroupId?.ToString() ?? DBNull.Value);
+        BindDrive(command, resource);
+    }
+
+    private static void BindDrive(SqliteCommand command, Resource resource)
+    {
+        command.Parameters.AddWithValue("$driveFileId", (object?)resource.Drive?.FileId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$driveMimeType", (object?)resource.Drive?.MimeType ?? DBNull.Value);
+        command.Parameters.AddWithValue("$driveModifiedTime", (object?)DriveColumns.Iso(resource.Drive?.ModifiedTime) ?? DBNull.Value);
+        command.Parameters.AddWithValue("$drivePath", (object?)resource.Drive?.Path ?? DBNull.Value);
     }
 
     private static Resource Map(SqliteDataReader reader)
@@ -403,7 +442,13 @@ public sealed class SqliteResourceRepository : IResourceRepository
             (ResourceIndexState)reader.GetInt64(9),
             DateTimeOffset.Parse(reader.GetString(10), CultureInfo.InvariantCulture),
             reader.IsDBNull(11) ? null : ResourceGroupId.Parse(reader.GetString(11)),
-            null);
+            reader.IsDBNull(12)
+                ? null
+                : new DriveItem(
+                    reader.GetString(12),
+                    reader.GetString(13),
+                    DriveColumns.ReadTime(reader, 14),
+                    reader.IsDBNull(15) ? null : reader.GetString(15)));
 }
 
 /// <summary>
@@ -417,7 +462,7 @@ public sealed class SqliteResourceGroupRepository : IResourceGroupRepository
     private readonly SqliteConnection? _sharedConnection;
     private readonly SqliteTransaction? _transaction;
 
-    private const string Columns = "id, file_id, title, folder_segment, sort_order, created_at, modified_at";
+    private const string Columns = "id, file_id, title, folder_segment, sort_order, created_at, modified_at, drive_folder_id";
 
     public SqliteResourceGroupRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
@@ -441,7 +486,7 @@ public sealed class SqliteResourceGroupRepository : IResourceGroupRepository
         command.CommandText =
             $"""
             INSERT INTO resource_groups ({Columns})
-            VALUES ($id, $fileId, $title, $folderSegment, $sortOrder, $createdAt, $modifiedAt);
+            VALUES ($id, $fileId, $title, $folderSegment, $sortOrder, $createdAt, $modifiedAt, $driveFolderId);
             """;
         Bind(command, group);
         command.ExecuteNonQuery();
@@ -455,7 +500,7 @@ public sealed class SqliteResourceGroupRepository : IResourceGroupRepository
         command.CommandText =
             """
             UPDATE resource_groups SET title = $title, folder_segment = $folderSegment,
-                sort_order = $sortOrder, modified_at = $modifiedAt
+                sort_order = $sortOrder, modified_at = $modifiedAt, drive_folder_id = $driveFolderId
             WHERE id = $id;
             """;
         Bind(command, group);
@@ -532,6 +577,7 @@ public sealed class SqliteResourceGroupRepository : IResourceGroupRepository
         command.Parameters.AddWithValue("$sortOrder", (long)group.SortOrder);
         command.Parameters.AddWithValue("$createdAt", group.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$modifiedAt", group.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$driveFolderId", (object?)group.DriveFolderId ?? DBNull.Value);
     }
 
     private static ResourceGroup Map(SqliteDataReader reader)
@@ -543,5 +589,5 @@ public sealed class SqliteResourceGroupRepository : IResourceGroupRepository
             DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture),
             reader.GetString(3),
-            null);
+            reader.IsDBNull(7) ? null : reader.GetString(7));
 }
