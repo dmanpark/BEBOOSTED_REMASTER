@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
 using BeBoosted.Application.Projects;
-using BeBoosted.Desktop.Services;
 using BeBoosted.Desktop.Platform;
+using BeBoosted.Desktop.Services;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
 using CommunityToolkit.Mvvm.ComponentModel;
