@@ -181,6 +181,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // to the next section would misattribute it, so navigation clears it.
         Failures.Clear();
         RefreshChatScope();
+
+        if (section == AppSection.Projects)
+        {
+            Projects.OnShown();
+        }
     }
 
     [RelayCommand]

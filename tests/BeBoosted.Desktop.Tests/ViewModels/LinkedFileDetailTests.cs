@@ -266,6 +266,54 @@ public sealed class LinkedFileDetailTests
         Assert.Empty(first.Resources); // the screen the user left is still not rebuilt
     }
 
+    /// <summary>
+    /// Ruling 18. The shell keeps the open File across sections, so disconnecting in Settings
+    /// and coming back must re-ask the sync — which says so at once, throttle or not — rather
+    /// than leave the old "Synced" line standing.
+    /// </summary>
+    [Fact]
+    public void ReturningToProjects_ResyncsTheOpenLinkedFile()
+    {
+        var fixture = Connected();
+        fixture.Drive.Client.SetChildren(FolderId, FakeDriveClient.Doc("d1", "Draft"));
+        fixture.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var file = Link(fixture);
+        Assert.Equal("Synced just now", file.DriveStatus);
+
+        fixture.Shell.NavigateCommand.Execute(AppSection.Settings);
+        fixture.Drive.Connection.Clear(signInExpired: false); // Disconnect, as Settings does
+        fixture.Shell.NavigateCommand.Execute(AppSection.Projects);
+
+        // The fake Drive answers synchronously, so the resync has already landed.
+        Assert.Same(file, fixture.Projects.FileDetail);
+        Assert.Equal("Not connected to Google Drive — connect in Settings.", file.DriveStatus);
+        Assert.Equal(["Draft"], file.Resources.Select(r => r.Title)); // the last good list stays
+    }
+
+    /// <summary>Ruling 18: reconnecting is the remedy the line asked for, so coming back syncs at once.</summary>
+    [Fact]
+    public async Task ReturningToProjects_AfterReconnecting_SyncsAtOnce()
+    {
+        var fixture = Connected();
+        fixture.Drive.Client.SetChildren(FolderId, FakeDriveClient.Doc("d1", "Draft"));
+        fixture.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var file = Link(fixture);
+
+        fixture.Drive.Client.ListFailure = DriveSyncProblem.SignInExpired;
+        await Bounded(file.SyncNowCommand.ExecuteAsync(null));
+        Assert.Equal("Drive sign-in expired — reconnect in Settings.", file.DriveStatus);
+
+        fixture.Shell.NavigateCommand.Execute(AppSection.Settings);
+        fixture.Drive.Connection.ProtectedRefreshToken = "reconnected";
+        fixture.Drive.Client.ListFailure = null;
+        fixture.Drive.Client.SetChildren(FolderId, FakeDriveClient.Doc("d1", "Draft"), FakeDriveClient.Doc("d2", "Outline"));
+        fixture.Shell.NavigateCommand.Execute(AppSection.Projects);
+
+        // TestShell's clock stands still, so only skipping the throttle can have synced this.
+        Assert.Equal("Synced just now", file.DriveStatus);
+        Assert.Equal(["Draft", "Outline"], file.Resources.Select(r => r.Title).Order());
+    }
+
     [Fact]
     public async Task LinkedFileEmptyState_SaysWhetherItHasSyncedYet()
     {

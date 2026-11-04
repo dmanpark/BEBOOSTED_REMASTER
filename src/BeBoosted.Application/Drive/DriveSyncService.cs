@@ -54,7 +54,8 @@ public sealed class DriveSyncService(
 {
     /// <summary>
     /// Opening a File does not sync it again within this long of the last attempt,
-    /// successful or not. Sync now passes <c>force</c> and ignores it.
+    /// successful or not — unless that attempt failed for want of a connection that is now
+    /// back. Sync now passes <c>force</c> and ignores it.
     /// </summary>
     public static readonly TimeSpan OpenThrottle = TimeSpan.FromMinutes(2);
 
@@ -78,14 +79,16 @@ public sealed class DriveSyncService(
 
         try
         {
-            if (!force && IsThrottled(link))
-            {
-                return DriveSyncOutcome.Throttled;
-            }
-
+            // Before the throttle (Ruling 18): a disconnect costs no network, and a File
+            // opened within two minutes of its last sync must still say it is not connected.
             if (!connection.IsConnected)
             {
                 return RecordFailure(fileId, link.FolderId, DriveSyncProblem.NotConnected);
+            }
+
+            if (!force && !IsReconnected(link) && IsThrottled(link))
+            {
+                return DriveSyncOutcome.Throttled;
             }
 
             DriveTree tree;
@@ -150,6 +153,13 @@ public sealed class DriveSyncService(
         };
         return last is { } at && clock.Now - at < OpenThrottle;
     }
+
+    /// <summary>
+    /// The last attempt failed for want of a connection, and there is one now: the user has
+    /// done what the status line asked, so the next open syncs at once (Ruling 18).
+    /// </summary>
+    private static bool IsReconnected(DriveLink link)
+        => link.Problem is DriveSyncProblem.NotConnected or DriveSyncProblem.SignInExpired;
 
     /// <summary>
     /// Exports the text of every Google-native item that is new or changed. One item's

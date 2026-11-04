@@ -185,6 +185,21 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         }
     }
 
+    /// <summary>
+    /// The shell has brought this section back on screen. The open File survives a visit to
+    /// another section, and Settings may have connected or disconnected Drive meanwhile, so
+    /// a linked File asks for its sync on open again (Ruling 18): throttled as usual, but a
+    /// changed connection is told at once.
+    /// </summary>
+    public void OnShown()
+    {
+        if (FileDetail is { IsLinked: true } file)
+        {
+            // Not awaited, like OpenFile's: SyncOnOpenAsync catches everything it meets.
+            _ = file.SyncOnOpenAsync();
+        }
+    }
+
     [RelayCommand]
     internal void CloseFile()
     {

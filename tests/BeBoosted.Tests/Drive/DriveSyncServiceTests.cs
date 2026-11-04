@@ -292,6 +292,60 @@ public sealed class DriveSyncServiceTests : IDisposable
         Assert.Empty(_f.Resources.GetForFile(_fileId));
     }
 
+    /// <summary>Ruling 18: a disconnect is told at once, not hidden behind the open throttle.</summary>
+    [Fact]
+    public async Task Disconnected_RecordsNotConnectedEvenWithinTheThrottle()
+    {
+        _drive.SetChildren("root", Doc("d1", "Track Ideas", T0));
+        Assert.Equal(DriveSyncOutcome.Synced, await Sync(force: false));
+        var syncedAt = _f.Now;
+        var lists = _drive.ListCalls.Count;
+
+        _connection.Clear(signInExpired: false);
+        _f.Now = _f.Now.AddSeconds(30);
+
+        Assert.Equal(DriveSyncOutcome.Failed, await Sync(force: false));
+
+        Assert.Equal(new DriveLink("root", syncedAt, DriveSyncProblem.NotConnected, _f.Now), LinkedFile().Drive);
+        Assert.Equal(lists, _drive.ListCalls.Count);
+        Assert.Single(_f.Resources.GetForFile(_fileId));
+    }
+
+    /// <summary>
+    /// Ruling 18: reconnecting is the remedy the sign-in line asks for, so the first open
+    /// afterwards syncs at once instead of repeating the old line for two minutes. An
+    /// ordinary failure stays throttled.
+    /// </summary>
+    [Theory]
+    [InlineData(DriveSyncProblem.SignInExpired)]
+    [InlineData(DriveSyncProblem.NotConnected)]
+    public async Task Reconnected_AfterSignInExpired_SkipsTheThrottle(DriveSyncProblem problem)
+    {
+        _drive.SetChildren("root", Doc("d1", "Track Ideas", T0));
+        _drive.ListFailure = problem;
+        Assert.Equal(DriveSyncOutcome.Failed, await Sync(force: false));
+        Assert.Equal(problem, LinkedFile().Drive!.Problem);
+
+        // The real client clears the connection when Google refuses the sign-in.
+        _connection.Clear(signInExpired: problem == DriveSyncProblem.SignInExpired);
+        _connection.ProtectedRefreshToken = "reconnected";
+        _drive.ListFailure = null;
+        _f.Now = _f.Now.AddMinutes(1);
+
+        Assert.Equal(DriveSyncOutcome.Synced, await Sync(force: false));
+
+        Assert.Equal(new DriveLink("root", _f.Now, DriveSyncProblem.None, null), LinkedFile().Drive);
+        Assert.Single(_f.Resources.GetForFile(_fileId));
+
+        // Unreachable is not something reconnecting fixes: that one stays throttled.
+        _drive.ListFailure = DriveSyncProblem.Unreachable;
+        _f.Now = _f.Now.AddMinutes(5);
+        Assert.Equal(DriveSyncOutcome.Failed, await Sync(force: false));
+        _drive.ListFailure = null;
+        _f.Now = _f.Now.AddMinutes(1);
+        Assert.Equal(DriveSyncOutcome.Throttled, await Sync(force: false));
+    }
+
     [Fact]
     public async Task Throttle_CountsFailedAttempts_AndForceBypassesIt()
     {
