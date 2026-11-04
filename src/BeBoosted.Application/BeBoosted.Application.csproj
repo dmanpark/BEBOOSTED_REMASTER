@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BeBoosted.Domain\BeBoosted.Domain.csproj" />
+    <InternalsVisibleTo Include="BeBoosted.Tests" />
   </ItemGroup>
 
 </Project>
