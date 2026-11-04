@@ -35,7 +35,7 @@ public sealed class FakeDriveClient : IDriveClient
     public async Task<IReadOnlyList<DriveEntry>> ListChildrenAsync(string folderId, CancellationToken ct)
     {
         ListCalls.Add(folderId);
-        if (ListGate is { } gate) await gate.Task;
+        if (ListGate is { } gate) await gate.Task.WaitAsync(ct); // a cancelled test cannot hang on a held gate
         if (ListFailure is { } problem) throw new DriveClientException(problem, "List failed.");
         return _children.GetValueOrDefault(folderId) ?? [];
     }
