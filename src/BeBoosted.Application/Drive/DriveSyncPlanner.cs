@@ -49,7 +49,7 @@ public static class DriveSyncPlanner
         var groupsToChange = new List<GroupChange>();
         var order = tree.TopFolders
             .GroupBy(f => f.FolderId).Select(x => x.First())
-            .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(f => NormalizeTitle(f.Name), StringComparer.OrdinalIgnoreCase)
             .ThenBy(f => f.FolderId, StringComparer.Ordinal)
             .ToList();
         for (var i = 0; i < order.Count; i++)
@@ -93,7 +93,8 @@ public static class DriveSyncPlanner
             var old = current.Drive!;
             var metaChanged = current.Title != title || old.Path != item.Path;
             var exportNeeded = native && NeedsExportCore(item, current);
-            var newModified = exportNeeded && !hasText ? old.ModifiedTime : entry.ModifiedTime;
+            // A failed export of an existing item stores the null retry marker, like a new item, so NeedsExport tries again.
+            var newModified = exportNeeded && !hasText ? null : entry.ModifiedTime;
             string? newIndex;
             if (native)
             {

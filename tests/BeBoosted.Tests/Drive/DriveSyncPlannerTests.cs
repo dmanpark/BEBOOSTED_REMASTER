@@ -24,13 +24,30 @@ public sealed class DriveSyncPlannerTests
 
     // Builds the stored state a plan describes, as the sync service would.
     private static (List<ResourceGroup> Groups, List<Resource> Resources) Apply(DriveSyncPlan plan)
+        => Apply(plan, [], []);
+
+    private static (List<ResourceGroup> Groups, List<Resource> Resources) Apply(
+        DriveSyncPlan plan, IEnumerable<ResourceGroup> groups0, IEnumerable<Resource> resources0)
     {
-        var groups = plan.GroupsToAdd
-            .Select(g => ResourceGroup.CreateForDrive(File, g.Title, g.SortOrder, g.DriveFolderId, Now)).ToList();
-        var resources = plan.ItemsToAdd
-            .Select(i => Resource.CreateFromDrive(
-                File, i.Title, i.Url, i.Drive,
-                i.TopFolderId is null ? null : groups.Single(g => g.DriveFolderId == i.TopFolderId).Id, Now)).ToList();
+        var groups = groups0.Where(g => !plan.GroupsToRemove.Contains(g.Id)).ToList();
+        foreach (var c in plan.GroupsToChange)
+        {
+            c.Group.Rename(c.Title, Now);
+            c.Group.Reorder(c.SortOrder, Now);
+        }
+
+        groups.AddRange(plan.GroupsToAdd
+            .Select(g => ResourceGroup.CreateForDrive(File, g.Title, g.SortOrder, g.DriveFolderId, Now)));
+        ResourceGroupId? GroupFor(string? top) => top is null ? null : groups.Single(g => g.DriveFolderId == top).Id;
+
+        var resources = resources0.Where(r => !plan.ItemsToRemove.Contains(r.Id)).ToList();
+        foreach (var c in plan.ItemsToChange)
+        {
+            c.Resource.UpdateFromDrive(c.Title, c.Url, c.Drive, GroupFor(c.TopFolderId), Now);
+        }
+
+        resources.AddRange(plan.ItemsToAdd
+            .Select(i => Resource.CreateFromDrive(File, i.Title, i.Url, i.Drive, GroupFor(i.TopFolderId), Now)));
         return (groups, resources);
     }
 
@@ -147,16 +164,69 @@ public sealed class DriveSyncPlannerTests
     }
 
     [Fact]
-    public void ChangedDocWhoseExportFailed_KeepsItsModifiedTimeAndText()
+    public void ChangedDocWhoseExportFailed_KeepsItsTextAndMarksARetry()
     {
         var (groups, resources) = Mirror(Tree([], Item("a", "Doc", mod: T1)), Texts(("a", "t")));
-        // Only the modified time moved and the export failed: nothing stored would differ, so the retry waits for next sync.
-        Assert.True(DriveSyncPlanner.Plan(groups, resources, Tree([], Item("a", "Doc", mod: T2)), NoTexts).IsEmpty);
+        // Only the modified time moved and the export failed: keep the text, mark for retry.
+        var onlyTime = DriveSyncPlanner.Plan(groups, resources, Tree([], Item("a", "Doc", mod: T2)), NoTexts);
+        var t = Assert.Single(onlyTime.ItemsToChange);
+        Assert.Null(t.IndexText);
+        Assert.Null(t.Drive.ModifiedTime);
         var plan = DriveSyncPlanner.Plan(groups, resources, Tree([], Item("a", "Doc2", mod: T2)), NoTexts);
         var c = Assert.Single(plan.ItemsToChange);
         Assert.Equal("Doc2", c.Title);
         Assert.Null(c.IndexText);
-        Assert.Equal(T1, c.Drive.ModifiedTime);
+        Assert.Null(c.Drive.ModifiedTime);
+    }
+
+    [Fact]
+    public void PathChangedExportFailed_IsRetriedNextSync()
+    {
+        var before = Tree([Folder("f1", "One")], Item("a", "Doc", top: "f1", path: "One", mod: T1));
+        var (g0, r0) = Mirror(before, Texts(("a", "t")));
+        var after = Tree([Folder("f1", "One")], Item("a", "Doc", top: "f1", path: "One/Sub", mod: T1));
+        var failed = DriveSyncPlanner.Plan(g0, r0, after, NoTexts);
+        var (g1, r1) = Apply(failed, g0, r0);
+        Assert.Equal("a", Assert.Single(DriveSyncPlanner.NeedsExport(r1, after)).Entry.Id);
+        var retry = DriveSyncPlanner.Plan(g1, r1, after, Texts(("a", "t")));
+        Assert.Equal(DriveIndexText.Build("Doc", "One/Sub", "t"), Assert.Single(retry.ItemsToChange).IndexText);
+        var (g2, r2) = Apply(retry, g1, r1);
+        Assert.True(DriveSyncPlanner.Plan(g2, r2, after, Texts(("a", "t"))).IsEmpty);
+    }
+
+    [Fact]
+    public void MoveIntoANewGroup_PointsAtThePlannedGroup()
+    {
+        var (groups, resources) = Mirror(Tree([], Item("a", "A")), Texts(("a", "t")));
+        var after = Tree([Folder("f9", "Fresh")], Item("a", "A", top: "f9", path: "Fresh"));
+        var plan = DriveSyncPlanner.Plan(groups, resources, after, Texts(("a", "t")));
+        var g = Assert.Single(plan.GroupsToAdd);
+        var c = Assert.Single(plan.ItemsToChange);
+        Assert.Equal(g.DriveFolderId, c.TopFolderId);
+        Assert.Equal(resources[0].Id, c.Resource.Id);
+        Assert.Empty(plan.ItemsToAdd);
+        Assert.Empty(plan.ItemsToRemove);
+    }
+
+    [Fact]
+    public void NonDriveRows_AreNeverRemoved()
+    {
+        var (groups, resources) = Mirror(Tree([Folder("f1", "One")], Item("a", "A", top: "f1", path: "One")));
+        var plain = ResourceGroup.Create(File, "Plain", 5, Now);
+        var note = Resource.CreateNote(File, "Note", "body", Now);
+        var plan = DriveSyncPlanner.Plan([.. groups, plain], [.. resources, note], Tree([]), NoTexts);
+        Assert.Equal(resources[0].Id, Assert.Single(plan.ItemsToRemove));
+        Assert.Equal(groups[0].Id, Assert.Single(plan.GroupsToRemove));
+        Assert.Empty(plan.GroupsToChange);
+        Assert.Empty(plan.ItemsToChange);
+    }
+
+    [Fact]
+    public void GroupsSortByNormalizedTitle()
+    {
+        var tree = Tree([Folder("1", "  Zeta"), Folder("2", "Alpha"), Folder("3", " ")]);
+        var plan = DriveSyncPlanner.Plan([], [], tree, NoTexts);
+        Assert.Equal(["Alpha", "Untitled", "Zeta"], plan.GroupsToAdd.OrderBy(g => g.SortOrder).Select(g => g.Title));
     }
 
     [Fact]
