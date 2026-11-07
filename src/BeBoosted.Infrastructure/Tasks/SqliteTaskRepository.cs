@@ -29,7 +29,8 @@ public sealed class SqliteTaskRepository : ITaskRepository
         : new SqliteSession(_connectionFactory!.Open(), null, ownsConnection: true);
 
     private const string Columns =
-        "id, title, estimated_minutes, deadline, project_id, not_before, earliest_time, latest_time, " +
+        "id, title, estimated_minutes, original_estimate_minutes, deadline, project_id, " +
+        "not_before, earliest_time, latest_time, " +
         "recurrence, origin, provenance_id, is_completed, completed_at, created_at, modified_at";
 
     public void Add(TaskItem task)
@@ -39,9 +40,9 @@ public sealed class SqliteTaskRepository : ITaskRepository
         command.CommandText =
             $"""
             INSERT INTO tasks ({Columns})
-            VALUES ($id, $title, $estimatedMinutes, $deadline, $projectId, $notBefore, $earliestTime,
-                    $latestTime, $recurrence, $origin, $provenanceId, $isCompleted, $completedAt,
-                    $createdAt, $modifiedAt);
+            VALUES ($id, $title, $estimatedMinutes, $originalEstimateMinutes, $deadline, $projectId,
+                    $notBefore, $earliestTime, $latestTime, $recurrence, $origin, $provenanceId,
+                    $isCompleted, $completedAt, $createdAt, $modifiedAt);
             """;
         BindParameters(command, task);
         command.ExecuteNonQuery();
@@ -54,7 +55,8 @@ public sealed class SqliteTaskRepository : ITaskRepository
         command.CommandText =
             """
             UPDATE tasks SET
-                title = $title, estimated_minutes = $estimatedMinutes, deadline = $deadline,
+                title = $title, estimated_minutes = $estimatedMinutes,
+                original_estimate_minutes = $originalEstimateMinutes, deadline = $deadline,
                 project_id = $projectId, not_before = $notBefore, earliest_time = $earliestTime,
                 latest_time = $latestTime, recurrence = $recurrence, origin = $origin,
                 provenance_id = $provenanceId, is_completed = $isCompleted,
@@ -116,6 +118,9 @@ public sealed class SqliteTaskRepository : ITaskRepository
             "$estimatedMinutes",
             task.EstimatedDuration is { } duration ? (object)(long)duration.TotalMinutes : DBNull.Value);
         command.Parameters.AddWithValue(
+            "$originalEstimateMinutes",
+            task.OriginalEstimate is { } original ? (object)(long)original.TotalMinutes : DBNull.Value);
+        command.Parameters.AddWithValue(
             "$deadline",
             task.Deadline is { } deadline ? deadline.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value);
         command.Parameters.AddWithValue(
@@ -155,15 +160,21 @@ public sealed class SqliteTaskRepository : ITaskRepository
 
     private static TaskItem Map(SqliteDataReader reader)
     {
-        var earliestTime = reader.IsDBNull(6)
-            ? (TimeOnly?)null
-            : TimeOnly.Parse(reader.GetString(6), CultureInfo.InvariantCulture);
-        var latestTime = reader.IsDBNull(7)
+        var estimatedDuration = reader.IsDBNull(2)
+            ? (TimeSpan?)null
+            : TimeSpan.FromMinutes(reader.GetInt64(2));
+        var originalEstimate = reader.IsDBNull(3)
+            ? estimatedDuration
+            : TimeSpan.FromMinutes(reader.GetInt64(3));
+        var earliestTime = reader.IsDBNull(7)
             ? (TimeOnly?)null
             : TimeOnly.Parse(reader.GetString(7), CultureInfo.InvariantCulture);
-        var notBefore = reader.IsDBNull(5)
+        var latestTime = reader.IsDBNull(8)
+            ? (TimeOnly?)null
+            : TimeOnly.Parse(reader.GetString(8), CultureInfo.InvariantCulture);
+        var notBefore = reader.IsDBNull(6)
             ? (DateOnly?)null
-            : DateOnly.Parse(reader.GetString(5), CultureInfo.InvariantCulture);
+            : DateOnly.Parse(reader.GetString(6), CultureInfo.InvariantCulture);
         var constraints = notBefore is null && earliestTime is null && latestTime is null
             ? null
             : new SchedulingConstraints(notBefore, earliestTime, latestTime);
@@ -171,16 +182,17 @@ public sealed class SqliteTaskRepository : ITaskRepository
         return TaskItem.Rehydrate(
             TaskId.Parse(reader.GetString(0)),
             reader.GetString(1),
-            reader.IsDBNull(2) ? null : TimeSpan.FromMinutes(reader.GetInt64(2)),
-            reader.IsDBNull(3) ? null : DateOnly.Parse(reader.GetString(3), CultureInfo.InvariantCulture),
-            reader.IsDBNull(4) ? null : ProjectId.Parse(reader.GetString(4)),
+            estimatedDuration,
+            originalEstimate,
+            reader.IsDBNull(4) ? null : DateOnly.Parse(reader.GetString(4), CultureInfo.InvariantCulture),
+            reader.IsDBNull(5) ? null : ProjectId.Parse(reader.GetString(5)),
             constraints,
-            reader.IsDBNull(8) ? null : RecurrenceSerializer.Deserialize(reader.GetString(8)),
-            (TaskOrigin)reader.GetInt64(9),
-            reader.IsDBNull(10) ? null : AiProvenanceId.Parse(reader.GetString(10)),
-            reader.GetInt64(11) == 1,
-            reader.IsDBNull(12) ? null : DateTimeOffset.Parse(reader.GetString(12), CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(reader.GetString(13), CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(reader.GetString(14), CultureInfo.InvariantCulture));
+            reader.IsDBNull(9) ? null : RecurrenceSerializer.Deserialize(reader.GetString(9)),
+            (TaskOrigin)reader.GetInt64(10),
+            reader.IsDBNull(11) ? null : AiProvenanceId.Parse(reader.GetString(11)),
+            reader.GetInt64(12) == 1,
+            reader.IsDBNull(13) ? null : DateTimeOffset.Parse(reader.GetString(13), CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(reader.GetString(14), CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(reader.GetString(15), CultureInfo.InvariantCulture));
     }
 }

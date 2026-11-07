@@ -59,8 +59,21 @@ public sealed class TaskItemTests
         task.RecordNeedsMoreTime(TimeSpan.FromMinutes(30), Now.AddHours(3));
 
         Assert.Equal(TimeSpan.FromMinutes(30), task.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(90), task.OriginalEstimate);
         Assert.False(task.IsCompleted);
         Assert.Equal(Now.AddHours(3), task.ModifiedAt);
+    }
+
+    [Fact]
+    public void SetEstimatedDuration_KeepsTheFirstEstimateAsTheOriginal()
+    {
+        var task = TaskItem.Create("Task", Now);
+
+        task.SetEstimatedDuration(TimeSpan.FromMinutes(40), Now.AddMinutes(1));
+        task.SetEstimatedDuration(TimeSpan.FromMinutes(60), Now.AddMinutes(2));
+
+        Assert.Equal(TimeSpan.FromMinutes(60), task.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(40), task.OriginalEstimate);
     }
 
     [Fact]

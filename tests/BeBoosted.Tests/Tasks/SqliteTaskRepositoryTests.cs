@@ -47,6 +47,7 @@ public sealed class SqliteTaskRepositoryTests : IDisposable
         Assert.NotNull(loaded);
         Assert.Equal(task.Title, loaded.Title);
         Assert.Equal(TimeSpan.FromMinutes(90), loaded.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(90), loaded.OriginalEstimate);
         Assert.Equal(new DateOnly(2026, 8, 14), loaded.Deadline);
         Assert.Equal(projectId, loaded.ProjectId);
         Assert.Equal(new DateOnly(2026, 8, 12), loaded.Constraints!.NotBefore);
@@ -77,6 +78,46 @@ public sealed class SqliteTaskRepositoryTests : IDisposable
         Assert.Equal("Draft college essay outline", loaded!.Title);
         Assert.True(loaded.IsCompleted);
         Assert.Equal(Now.AddMinutes(2), loaded.CompletedAt);
+    }
+
+    [Fact]
+    public void Update_PreservesTheOriginalEstimateWhenTheWorkingEstimateChanges()
+    {
+        var task = TaskItem.Create("Draft essay outline", Now, estimatedDuration: TimeSpan.FromMinutes(90));
+        _repository.Add(task);
+        task.RecordNeedsMoreTime(TimeSpan.FromMinutes(30), Now.AddMinutes(1));
+
+        _repository.Update(task);
+
+        var loaded = _repository.GetById(task.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(TimeSpan.FromMinutes(30), loaded.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(90), loaded.OriginalEstimate);
+    }
+
+    [Fact]
+    public void GetById_FallsBackToTheWorkingEstimateForALegacyNullOriginal()
+    {
+        var id = TaskId.New();
+        using (var connection = _database.Factory.Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                """
+                INSERT INTO tasks (
+                    id, title, estimated_minutes, original_estimate_minutes, created_at, modified_at)
+                VALUES ($id, 'Legacy task', 45, NULL, $now, $now);
+                """;
+            command.Parameters.AddWithValue("$id", id.ToString());
+            command.Parameters.AddWithValue("$now", Now.ToString("O"));
+            command.ExecuteNonQuery();
+        }
+
+        var loaded = _repository.GetById(id);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(TimeSpan.FromMinutes(45), loaded.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(45), loaded.OriginalEstimate);
     }
 
     [Fact]
