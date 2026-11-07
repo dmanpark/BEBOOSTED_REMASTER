@@ -99,12 +99,17 @@ public sealed class CalendarService(
             ? ApplyAggregateCompletion(task, sessions, request.Completed, now, out _)
             : [];
 
-        mutations.Execute((blockRepo, _, taskRepo) =>
+        mutations.Execute((blockRepo, _, taskRepo, _, ledger) =>
         {
             taskRepo.Update(task);
             foreach (var session in touched)
             {
                 blockRepo.Update(session);
+            }
+
+            if (completion is { } request)
+            {
+                PersistAggregateOutcomes(ledger, task, touched, request.Completed, now);
             }
         });
         return task;
@@ -142,6 +147,8 @@ public sealed class CalendarService(
         }
 
         var now = clock.Now;
+        var previousDate = session.Date;
+        var clearedOneOffOutcome = false;
         session.Reschedule(schedule.Date, schedule.StartTime, schedule.EndTime, now);
         session.SetRecurrence(schedule.Recurrence, now);
         session.Retitle(schedule.Title, now);
@@ -160,10 +167,11 @@ public sealed class CalendarService(
             if (session.Outcome != BlockOutcome.None)
             {
                 session.ClearOutcome(now);
+                clearedOneOffOutcome = true;
             }
         }
 
-        mutations.Execute((blockRepo, completionRepo, taskRepo) =>
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger) =>
         {
             if (taskTouched)
             {
@@ -171,12 +179,18 @@ public sealed class CalendarService(
             }
 
             blockRepo.Update(session);
-            RemoveObsoleteCompletions(completionRepo, session);
+            if (clearedOneOffOutcome)
+            {
+                ledger.Remove(session.Id, previousDate);
+            }
+
+            RemoveObsoleteCompletions(completionRepo, ledger, session);
             if (occurrenceCompletion is { } request && session.Recurrence is not null
                 && session.OccursOn(request.OpenedOccurrence))
             {
                 ApplyOccurrenceCompletion(
-                    completionRepo, session, request.OpenedOccurrence, request.Completed);
+                    completionRepo, ledger, task, session,
+                    request.OpenedOccurrence, request.Completed);
             }
         });
         return session;
@@ -266,19 +280,24 @@ public sealed class CalendarService(
 
     /// <summary>No completion row may outlive its occurrence after a schedule edit.</summary>
     private static void RemoveObsoleteCompletions(
-        IOccurrenceCompletionRepository completionRepo, CalendarBlock session)
+        IOccurrenceCompletionRepository completionRepo,
+        ISessionOutcomeLedger ledger,
+        CalendarBlock session)
     {
         foreach (var completion in completionRepo.GetForBlock(session.Id))
         {
             if (session.Recurrence is null || !session.OccursOn(completion.OccurrenceDate))
             {
                 completionRepo.Remove(session.Id, completion.OccurrenceDate);
+                ledger.Remove(session.Id, completion.OccurrenceDate);
             }
         }
     }
 
     private void ApplyOccurrenceCompletion(
         IOccurrenceCompletionRepository completionRepo,
+        ISessionOutcomeLedger ledger,
+        TaskItem task,
         CalendarBlock session,
         DateOnly occurrenceDate,
         bool completed)
@@ -287,10 +306,13 @@ public sealed class CalendarService(
         if (completed && existing is null)
         {
             completionRepo.Add(OccurrenceCompletion.Create(session, occurrenceDate, clock.Now));
+            ledger.Upsert(BuildOutcomeRecord(
+                session, task, occurrenceDate, BlockOutcome.Done, null, clock.Now));
         }
         else if (!completed && existing is not null)
         {
             completionRepo.Remove(session.Id, occurrenceDate);
+            ledger.Remove(session.Id, occurrenceDate);
         }
     }
 
@@ -320,7 +342,8 @@ public sealed class CalendarService(
             throw new DomainException("A repeating task completes per occurrence, not as a whole.");
         }
 
-        var touched = ApplyAggregateCompletion(task, sessions, completed, clock.Now, out var taskChanged);
+        var now = clock.Now;
+        var touched = ApplyAggregateCompletion(task, sessions, completed, now, out var taskChanged);
 
         // "Already there" is an aggregate statement: only when neither the Task nor
         // any one-off session needs a change is the request a quiet no-op.
@@ -329,13 +352,15 @@ public sealed class CalendarService(
             return false;
         }
 
-        mutations.Execute((blockRepo, _, taskRepo) =>
+        mutations.Execute((blockRepo, _, taskRepo, _, ledger) =>
         {
             taskRepo.Update(task);
             foreach (var session in touched)
             {
                 blockRepo.Update(session);
             }
+
+            PersistAggregateOutcomes(ledger, task, touched, completed, now);
         });
         return true;
     }
@@ -384,6 +409,44 @@ public sealed class CalendarService(
         return touched;
     }
 
+    private static void PersistAggregateOutcomes(
+        ISessionOutcomeLedger ledger,
+        TaskItem task,
+        IEnumerable<CalendarBlock> sessions,
+        bool completed,
+        DateTimeOffset recordedAt)
+    {
+        foreach (var session in sessions)
+        {
+            if (completed)
+            {
+                ledger.Upsert(BuildOutcomeRecord(
+                    session, task, session.Date, BlockOutcome.Done, null, recordedAt));
+            }
+            else
+            {
+                ledger.Remove(session.Id, session.Date);
+            }
+        }
+    }
+
+    private static SessionOutcomeRecord BuildOutcomeRecord(
+        CalendarBlock block,
+        TaskItem task,
+        DateOnly occurrenceDate,
+        BlockOutcome outcome,
+        int? remainingMinutes,
+        DateTimeOffset recordedAt)
+        => new(
+            block.Id,
+            occurrenceDate,
+            task.Id,
+            task.ProjectId,
+            outcome,
+            checked((int)block.Duration.TotalMinutes),
+            remainingMinutes,
+            recordedAt);
+
     // ---- Per-occurrence completion (repeating sessions) ----
 
     /// <summary>
@@ -399,7 +462,17 @@ public sealed class CalendarService(
             return false;
         }
 
-        completions.Add(OccurrenceCompletion.Create(block, occurrenceDate, clock.Now));
+        var task = RequireTask(
+            block.TaskId ?? throw new DomainException("That session's task no longer exists."));
+        var now = clock.Now;
+        var completion = OccurrenceCompletion.Create(block, occurrenceDate, now);
+        var outcome = BuildOutcomeRecord(
+            block, task, occurrenceDate, BlockOutcome.Done, null, now);
+        mutations.Execute((_, completionRepo, _, _, ledger) =>
+        {
+            completionRepo.Add(completion);
+            ledger.Upsert(outcome);
+        });
         return true;
     }
 
@@ -413,7 +486,11 @@ public sealed class CalendarService(
             return false;
         }
 
-        completions.Remove(id, occurrenceDate);
+        mutations.Execute((_, completionRepo, _, _, ledger) =>
+        {
+            completionRepo.Remove(id, occurrenceDate);
+            ledger.Remove(id, occurrenceDate);
+        });
         return true;
     }
 
@@ -540,7 +617,12 @@ public sealed class CalendarService(
             }
         }
 
-        block.RecordOutcome(outcome, clock.Now); // local one-off validation in the domain
+        var now = clock.Now;
+        block.RecordOutcome(outcome, now); // local one-off validation in the domain
+        var outcomeTask = task
+            ?? throw new DomainException("That session's task no longer exists.");
+
+        int? remainingMinutes = null;
 
         switch (outcome)
         {
@@ -549,21 +631,27 @@ public sealed class CalendarService(
                 // stays with CompleteTask / UpdateTaskDetails.
                 break;
             case BlockOutcome.NeedsMoreTime:
-                task!.RecordNeedsMoreTime(
-                    remaining ?? task.EstimatedDuration ?? DefaultTaskBlockDuration,
-                    clock.Now);
+                var remainingDuration = remaining
+                    ?? outcomeTask.EstimatedDuration
+                    ?? DefaultTaskBlockDuration;
+                outcomeTask.RecordNeedsMoreTime(remainingDuration, now);
+                remainingMinutes = checked((int)remainingDuration.TotalMinutes);
                 break;
             case BlockOutcome.DidntHappen:
                 break;
         }
 
-        mutations.Execute((blockRepo, _, taskRepo) =>
+        var record = BuildOutcomeRecord(
+            block, outcomeTask, block.Date, outcome, remainingMinutes, now);
+        mutations.Execute((blockRepo, _, taskRepo, _, ledger) =>
         {
             blockRepo.Update(block);
             if (outcome == BlockOutcome.NeedsMoreTime)
             {
-                taskRepo.Update(task!);
+                taskRepo.Update(outcomeTask);
             }
+
+            ledger.Upsert(record);
         });
     }
 
@@ -581,7 +669,11 @@ public sealed class CalendarService(
         }
 
         block.ClearOutcome(clock.Now); // rejects external events in the domain
-        mutations.Execute((blockRepo, _, _) => blockRepo.Update(block));
+        mutations.Execute((blockRepo, _, _, _, ledger) =>
+        {
+            blockRepo.Update(block);
+            ledger.Remove(block.Id, block.Date);
+        });
         return true;
     }
 

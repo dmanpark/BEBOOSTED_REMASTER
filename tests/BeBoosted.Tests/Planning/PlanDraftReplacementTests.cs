@@ -187,7 +187,7 @@ public sealed class PlanDraftReplacementTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -196,7 +196,8 @@ public sealed class PlanDraftReplacementTests : IDisposable
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new SqliteTaskRepository(connection, transaction),
                 new NthFailingSaveProposals(
-                    new SqlitePlanningProposalRepository(connection, transaction), failOnSave));
+                    new SqlitePlanningProposalRepository(connection, transaction), failOnSave),
+                new SqliteSessionOutcomeLedger(connection, transaction));
             transaction.Commit();
         }
     }

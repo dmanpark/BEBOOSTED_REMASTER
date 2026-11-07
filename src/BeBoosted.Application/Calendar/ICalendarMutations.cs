@@ -13,10 +13,17 @@ public interface ICalendarMutations
 {
     void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-            IPlanningProposalRepository> mutation);
+            IPlanningProposalRepository, ISessionOutcomeLedger> mutation);
+
+    /// <summary>Convenience overload for mutations that never touch the outcome ledger.</summary>
+    void Execute(
+        Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
+            IPlanningProposalRepository> mutation)
+        => Execute((blocks, completions, tasks, proposals, _) =>
+            mutation(blocks, completions, tasks, proposals));
 
     /// <summary>Convenience overload for mutations that never touch planning proposals.</summary>
     void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository> mutation)
-        => Execute((blocks, completions, tasks, _) => mutation(blocks, completions, tasks));
+        => Execute((blocks, completions, tasks, _, _) => mutation(blocks, completions, tasks));
 }

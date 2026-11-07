@@ -18,7 +18,7 @@ public sealed class SqliteCalendarMutations(SqliteConnectionFactory connectionFa
 {
     public void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-            IPlanningProposalRepository> mutation)
+            IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
     {
         using var connection = connectionFactory.Open();
         using var transaction = connection.BeginTransaction();
@@ -26,7 +26,8 @@ public sealed class SqliteCalendarMutations(SqliteConnectionFactory connectionFa
             new SqliteCalendarBlockRepository(connection, transaction),
             new SqliteOccurrenceCompletionRepository(connection, transaction),
             new SqliteTaskRepository(connection, transaction),
-            new SqlitePlanningProposalRepository(connection, transaction));
+            new SqlitePlanningProposalRepository(connection, transaction),
+            new SqliteSessionOutcomeLedger(connection, transaction));
         transaction.Commit();
     }
 }

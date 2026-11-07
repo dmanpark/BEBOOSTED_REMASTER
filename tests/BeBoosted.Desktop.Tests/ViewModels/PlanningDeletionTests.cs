@@ -202,7 +202,8 @@ public sealed class PlanningDeletionTests
             Action<BeBoosted.Application.Calendar.ICalendarBlockRepository,
                 BeBoosted.Application.Calendar.IOccurrenceCompletionRepository,
                 BeBoosted.Application.Tasks.ITaskRepository,
-                BeBoosted.Application.Planning.IPlanningProposalRepository> mutation)
+                BeBoosted.Application.Planning.IPlanningProposalRepository,
+                BeBoosted.Application.Calendar.ISessionOutcomeLedger> mutation)
         {
             trip.Trip();
             inner.Execute(mutation);

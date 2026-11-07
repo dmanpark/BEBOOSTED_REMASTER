@@ -190,7 +190,8 @@ public sealed class InboxViewModelTests
         public void Execute(
             Action<Application.Calendar.ICalendarBlockRepository,
                 IOccurrenceCompletionRepository, ITaskRepository,
-                Application.Planning.IPlanningProposalRepository> mutation)
+                Application.Planning.IPlanningProposalRepository,
+                ISessionOutcomeLedger> mutation)
             => throw new InvalidOperationException("injected failure");
     }
 

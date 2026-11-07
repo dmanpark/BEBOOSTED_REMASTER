@@ -63,7 +63,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     public void SqliteCalendarMutations_CommitsEverything_OnSuccess()
     {
         var (task, session) = AddRepeatingTaskWithCompletion();
-        var mutations = new SqliteCalendarMutations(_database.Factory);
+        ICalendarMutations mutations = new SqliteCalendarMutations(_database.Factory);
 
         mutations.Execute((blocks, completions, tasks, _) =>
         {
@@ -84,7 +84,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     public void SqliteCalendarMutations_RollsBackEverything_WhenTheMutationThrows()
     {
         var (task, session) = AddRepeatingTaskWithCompletion();
-        var mutations = new SqliteCalendarMutations(_database.Factory);
+        ICalendarMutations mutations = new SqliteCalendarMutations(_database.Factory);
 
         Assert.Throws<InvalidOperationException>(() => mutations.Execute((blocks, completions, tasks, _) =>
         {
@@ -253,7 +253,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -261,7 +261,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
                 new SqliteCalendarBlockRepository(connection, transaction),
                 new FailingWrites(new SqliteOccurrenceCompletionRepository(connection, transaction)),
                 new SqliteTaskRepository(connection, transaction),
-                new SqlitePlanningProposalRepository(connection, transaction));
+                new SqlitePlanningProposalRepository(connection, transaction),
+                new SqliteSessionOutcomeLedger(connection, transaction));
             transaction.Commit();
         }
     }
@@ -275,7 +276,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -283,7 +284,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
                 new SqliteCalendarBlockRepository(connection, transaction),
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new FailingTaskWrites(new SqliteTaskRepository(connection, transaction)),
-                new SqlitePlanningProposalRepository(connection, transaction));
+                new SqlitePlanningProposalRepository(connection, transaction),
+                new SqliteSessionOutcomeLedger(connection, transaction));
             transaction.Commit();
         }
     }
@@ -293,7 +295,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -301,7 +303,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
                 new FailingBlockWrites(new SqliteCalendarBlockRepository(connection, transaction)),
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new SqliteTaskRepository(connection, transaction),
-                new SqlitePlanningProposalRepository(connection, transaction));
+                new SqlitePlanningProposalRepository(connection, transaction),
+                new SqliteSessionOutcomeLedger(connection, transaction));
             transaction.Commit();
         }
     }

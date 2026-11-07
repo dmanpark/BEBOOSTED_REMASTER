@@ -192,7 +192,7 @@ public sealed class TaskDeletionPlanningTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -200,7 +200,8 @@ public sealed class TaskDeletionPlanningTests : IDisposable
                 new SqliteCalendarBlockRepository(connection, transaction),
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new FailingTaskDeletes(new SqliteTaskRepository(connection, transaction)),
-                new SqlitePlanningProposalRepository(connection, transaction));
+                new SqlitePlanningProposalRepository(connection, transaction),
+                new SqliteSessionOutcomeLedger(connection, transaction));
             transaction.Commit();
         }
     }

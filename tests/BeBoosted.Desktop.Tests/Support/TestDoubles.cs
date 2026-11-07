@@ -152,6 +152,35 @@ public sealed class InMemoryOccurrenceCompletionRepository : IOccurrenceCompleti
             .ToList();
 }
 
+public sealed class InMemorySessionOutcomeLedger : ISessionOutcomeLedger
+{
+    private readonly Dictionary<(CalendarBlockId, DateOnly), SessionOutcomeRecord> _records = [];
+
+    public void Upsert(SessionOutcomeRecord record)
+        => _records[(record.BlockId, record.OccurrenceDate)] = record;
+
+    public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => _records.Remove((blockId, occurrenceDate));
+
+    public IReadOnlyList<SessionOutcomeRecord> GetForTask(TaskId taskId)
+        => _records.Values
+            .Where(record => record.TaskId == taskId)
+            .OrderBy(record => record.OccurrenceDate)
+            .ToList();
+
+    public IReadOnlyList<SessionOutcomeRecord> GetForProject(ProjectId? projectId)
+        => _records.Values
+            .Where(record => record.ProjectId == projectId)
+            .OrderBy(record => record.OccurrenceDate)
+            .ToList();
+
+    public IReadOnlyList<SessionOutcomeRecord> GetBetween(DateOnly from, DateOnly to)
+        => _records.Values
+            .Where(record => record.OccurrenceDate >= from && record.OccurrenceDate <= to)
+            .OrderBy(record => record.OccurrenceDate)
+            .ToList();
+}
+
 /// <summary>
 /// Passes the shared in-memory repositories straight through — no rollback, so
 /// atomicity itself is proven against real SQLite in BeBoosted.Tests.
@@ -160,15 +189,17 @@ public sealed class InMemoryCalendarMutations(
     ICalendarBlockRepository blocks,
     IOccurrenceCompletionRepository completions,
     ITaskRepository tasks,
-    IPlanningProposalRepository? proposals = null) : ICalendarMutations
+    IPlanningProposalRepository? proposals = null,
+    ISessionOutcomeLedger? ledger = null) : ICalendarMutations
 {
     private readonly IPlanningProposalRepository _proposals =
         proposals ?? new InMemoryPlanningProposalRepository();
+    private readonly ISessionOutcomeLedger _ledger = ledger ?? new InMemorySessionOutcomeLedger();
 
     public void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-            IPlanningProposalRepository> mutation)
-        => mutation(blocks, completions, tasks, _proposals);
+            IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
+        => mutation(blocks, completions, tasks, _proposals, _ledger);
 }
 
 /// <summary>
