@@ -35,6 +35,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<TaskService>();
         services.AddSingleton<ICalendarBlockRepository, SqliteCalendarBlockRepository>();
         services.AddSingleton<IOccurrenceCompletionRepository, SqliteOccurrenceCompletionRepository>();
+        services.AddSingleton<ISessionOutcomeLedger, SqliteSessionOutcomeLedger>();
         services.AddSingleton<ICalendarMutations, SqliteCalendarMutations>();
         services.AddSingleton<CalendarService>();
         services.AddSingleton<InboxQueryService>();
