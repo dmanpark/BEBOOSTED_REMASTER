@@ -263,7 +263,7 @@ public static class DeterministicScheduler
         var estimate = task.EstimatedDuration ?? DefaultDuration;
         if (calibration is null
             || !calibration.TryGetValue(task.ProjectId, out var ratio)
-            || (ratio > 0.85 && ratio < 1.15))
+            || (ratio >= 0.85 && ratio <= 1.15))
         {
             return new DurationSizing(estimate, estimate, null);
         }

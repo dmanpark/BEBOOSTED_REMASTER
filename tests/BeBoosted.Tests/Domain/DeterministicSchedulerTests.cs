@@ -195,6 +195,20 @@ public sealed class DeterministicSchedulerTests
         Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
     }
 
+    [Theory]
+    [InlineData(0.85)]
+    [InlineData(1.15)]
+    public void Plan_LeavesDurationsAtTheInclusiveCalibrationBandEndpointsUnchanged(double ratio)
+    {
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 90, projectId);
+
+        var result = Plan([task], calibration: new CalibrationLookup((projectId, ratio)));
+
+        Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+    }
+
     [Fact]
     public void Plan_CapsCalibrationAtThreeTimesTheEstimate()
     {
