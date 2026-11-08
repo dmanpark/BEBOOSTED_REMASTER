@@ -32,7 +32,9 @@ public static class DeterministicScheduler
         DateOnly periodStart,
         DateOnly periodEnd,
         DateOnly today,
-        TimeOnly now)
+        TimeOnly now,
+        IReadOnlyDictionary<ProjectId?, double>? calibration = null,
+        Func<TaskId, string?>? projectNameFor = null)
     {
         // Rank first (subjective priority), then deadline, then capture order — deterministic.
         var ordered = candidates
@@ -58,7 +60,8 @@ public static class DeterministicScheduler
 
         foreach (var task in ordered)
         {
-            var sessions = SplitIntoSessions(task.EstimatedDuration ?? DefaultDuration);
+            var sizing = SizeFor(task, calibration);
+            var sessions = SplitIntoSessions(sizing.Planned);
             var placed = new List<ProposedBlock>();
             var fits = true;
 
@@ -78,7 +81,7 @@ public static class DeterministicScheduler
                     found.Date,
                     found.Start,
                     found.Start.Add(session),
-                    BuildWhy(task, sessions.Count, ranks, titleByRank),
+                    BuildWhy(task, sizing, sessions.Count, ranks, titleByRank, projectNameFor),
                     sessions.Count > 1
                         ? string.Create(CultureInfo.InvariantCulture, $"Session {placed.Count + 1} of {sessions.Count}")
                         : null));
@@ -96,7 +99,7 @@ public static class DeterministicScheduler
                     Busy(busy, partial.Date).Remove((partial.StartTime, partial.EndTime));
                 }
 
-                unplaced.Add(new UnplacedTask(task.Id, task.Title, UnplacedReason(task)));
+                unplaced.Add(new UnplacedTask(task.Id, task.Title, UnplacedReason(task, sizing.Planned)));
             }
         }
 
@@ -220,16 +223,21 @@ public static class DeterministicScheduler
 
     private static WhyEvidence BuildWhy(
         TaskItem task,
+        DurationSizing sizing,
         int sessionCount,
         IReadOnlyDictionary<TaskId, PriorityRank> ranks,
-        IReadOnlyDictionary<int, string> titleByRank)
+        IReadOnlyDictionary<int, string> titleByRank,
+        Func<TaskId, string?>? projectNameFor)
     {
-        var duration = task.EstimatedDuration ?? DefaultDuration;
-        var durationText = sessionCount > 1
-            ? string.Create(
-                CultureInfo.InvariantCulture,
-                $"{sessionCount} sessions · {(int)duration.TotalMinutes} min total")
-            : string.Create(CultureInfo.InvariantCulture, $"{(int)duration.TotalMinutes} min");
+        var durationText = sizing.Ratio is { } ratio
+            ? CalibratedWhy(task, sizing, ratio, projectNameFor)
+            : sessionCount > 1
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{sessionCount} sessions · {(int)sizing.Planned.TotalMinutes} min total")
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{(int)sizing.Planned.TotalMinutes} min");
 
         string? priorityText = null;
         if (ranks.TryGetValue(task.Id, out var rank))
@@ -248,13 +256,67 @@ public static class DeterministicScheduler
             Source: null);
     }
 
-    private static string UnplacedReason(TaskItem task)
+    private static DurationSizing SizeFor(
+        TaskItem task,
+        IReadOnlyDictionary<ProjectId?, double>? calibration)
     {
-        var minutes = (int)(task.EstimatedDuration ?? DefaultDuration).TotalMinutes;
+        var estimate = task.EstimatedDuration ?? DefaultDuration;
+        if (calibration is null
+            || !calibration.TryGetValue(task.ProjectId, out var ratio)
+            || (ratio > 0.85 && ratio < 1.15))
+        {
+            return new DurationSizing(estimate, estimate, null);
+        }
+
+        var roundedMinutes = Math.Round(
+            estimate.TotalMinutes * ratio / SnapMinutes,
+            MidpointRounding.AwayFromZero) * SnapMinutes;
+        var cappedMinutes = Math.Min(roundedMinutes, estimate.TotalMinutes * 3);
+        var plannedMinutes = Math.Max(cappedMinutes, MinSession.TotalMinutes);
+        return new DurationSizing(
+            estimate,
+            TimeSpan.FromMinutes(plannedMinutes),
+            ratio);
+    }
+
+    private static string CalibratedWhy(
+        TaskItem task,
+        DurationSizing sizing,
+        double ratio,
+        Func<TaskId, string?>? projectNameFor)
+    {
+        var projectName = task.ProjectId is null ? null : projectNameFor?.Invoke(task.Id);
+        var owner = projectName is { Length: > 0 }
+            ? string.Create(CultureInfo.InvariantCulture, $"your {projectName} sessions")
+            : "your sessions";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Planned {FormatDuration(sizing.Planned)} for a {FormatDuration(sizing.Estimate)} estimate · "
+            + $"{owner} run about {ratio:0.0}× estimate");
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        var minutes = checked((int)duration.TotalMinutes);
+        return minutes switch
+        {
+            < 60 => string.Create(CultureInfo.InvariantCulture, $"{minutes} min"),
+            _ when minutes % 60 == 0 => string.Create(
+                CultureInfo.InvariantCulture, $"{minutes / 60} h"),
+            _ => string.Create(
+                CultureInfo.InvariantCulture, $"{minutes / 60} h {minutes % 60}"),
+        };
+    }
+
+    private static string UnplacedReason(TaskItem task, TimeSpan plannedDuration)
+    {
+        var minutes = (int)plannedDuration.TotalMinutes;
         return task.Deadline is { } deadline
             ? string.Create(
                 CultureInfo.CurrentCulture,
                 $"no open slot before {deadline:ddd} fits {minutes} min")
             : string.Create(CultureInfo.CurrentCulture, $"no open slot fits {minutes} min");
     }
+
+    private sealed record DurationSizing(TimeSpan Estimate, TimeSpan Planned, double? Ratio);
 }

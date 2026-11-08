@@ -1,3 +1,4 @@
+using System.Collections;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
@@ -16,12 +17,18 @@ public sealed class DeterministicSchedulerTests
     private static TaskItem Task(string title, int minutes, DateOnly? deadline = null, SchedulingConstraints? constraints = null)
         => TaskItem.Create(title, Now, estimatedDuration: TimeSpan.FromMinutes(minutes), deadline: deadline, constraints: constraints);
 
+    private static TaskItem ProjectTask(string title, int minutes, ProjectId? projectId)
+        => TaskItem.Create(
+            title, Now, estimatedDuration: TimeSpan.FromMinutes(minutes), projectId: projectId);
+
     private static SchedulerResult Plan(
         IReadOnlyList<TaskItem> tasks,
         IReadOnlyList<BlockOccurrence>? existing = null,
         IReadOnlyDictionary<TaskId, PriorityRank>? ranks = null,
         DateOnly? start = null,
-        DateOnly? end = null)
+        DateOnly? end = null,
+        IReadOnlyDictionary<ProjectId?, double>? calibration = null,
+        Func<TaskId, string?>? projectNameFor = null)
         => DeterministicScheduler.Plan(
             tasks,
             existing ?? [],
@@ -29,7 +36,9 @@ public sealed class DeterministicSchedulerTests
             start ?? Today,
             end ?? Today.AddDays(5),
             Today,
-            NowTime);
+            NowTime,
+            calibration,
+            projectNameFor);
 
     private static BlockOccurrence Fixed(DateOnly date, int fromHour, int fromMin, int toHour, int toMin)
     {
@@ -158,6 +167,85 @@ public sealed class DeterministicSchedulerTests
     }
 
     [Fact]
+    public void Plan_UsesProjectCalibrationAndExplainsTheAdjustedDuration()
+    {
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 90, projectId);
+        var calibration = new CalibrationLookup((projectId, 1.3));
+
+        var result = Plan(
+            [task], calibration: calibration,
+            projectNameFor: id => id == task.Id ? "Schoolwork" : null);
+
+        Assert.Equal(120, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.All(result.Blocks, block => Assert.Equal(
+            "Planned 2 h for a 1 h 30 estimate · your Schoolwork sessions run about 1.3× estimate",
+            block.Why.Duration));
+    }
+
+    [Fact]
+    public void Plan_LeavesDurationsInsideTheCalibrationBandUnchanged()
+    {
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 90, projectId);
+
+        var result = Plan([task], calibration: new CalibrationLookup((projectId, 1.1)));
+
+        Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+    }
+
+    [Fact]
+    public void Plan_CapsCalibrationAtThreeTimesTheEstimate()
+    {
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 90, projectId);
+
+        var result = Plan([task], calibration: new CalibrationLookup((projectId, 4.0)));
+
+        Assert.Equal(270, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
+    }
+
+    [Fact]
+    public void Plan_UsesTheNullBucketOnlyForTasksWithoutAProject()
+    {
+        var projectTask = ProjectTask("Project task", 90, ProjectId.New());
+        var unassigned = ProjectTask("Unassigned task", 90, null);
+        var calibration = new CalibrationLookup(((ProjectId?)null, 1.3));
+
+        var result = Plan([projectTask, unassigned], calibration: calibration);
+
+        Assert.Equal(
+            90,
+            result.Blocks.Where(block => block.TaskId == projectTask.Id)
+                .Sum(block => (int)block.Duration.TotalMinutes));
+        var unassignedBlocks = result.Blocks.Where(block => block.TaskId == unassigned.Id).ToList();
+        Assert.Equal(120, unassignedBlocks.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.All(unassignedBlocks, block => Assert.Equal(
+            "Planned 2 h for a 1 h 30 estimate · your sessions run about 1.3× estimate",
+            block.Why.Duration));
+    }
+
+    [Fact]
+    public void Plan_RemainsDeterministicWithCalibration()
+    {
+        var projectId = ProjectId.New();
+        var tasks = new[]
+        {
+            ProjectTask("A", 45, projectId),
+            ProjectTask("B", 90, projectId),
+        };
+        var calibration = new CalibrationLookup((projectId, 1.3));
+
+        var first = Plan(tasks, calibration: calibration);
+        var second = Plan(tasks, calibration: calibration);
+
+        Assert.Equal(
+            first.Blocks.Select(block => (block.TaskId, block.Date, block.StartTime, block.EndTime)),
+            second.Blocks.Select(block => (block.TaskId, block.Date, block.StartTime, block.EndTime)));
+    }
+
+    [Fact]
     public void Plan_ProposalsNeverOverlapEachOther()
     {
         var tasks = Enumerable.Range(0, 6).Select(i => Task($"T{i}", 90)).ToList();
@@ -176,4 +264,41 @@ public sealed class DeterministicSchedulerTests
 
     private static string TitleOf(SchedulerResult result, int index, IReadOnlyList<TaskItem> tasks)
         => tasks.First(t => t.Id == result.Blocks[index].TaskId).Title;
+
+    private sealed class CalibrationLookup(params (ProjectId? ProjectId, double Ratio)[] items)
+        : IReadOnlyDictionary<ProjectId?, double>
+    {
+        public double this[ProjectId? key]
+            => items.Single(item => item.ProjectId == key).Ratio;
+
+        public IEnumerable<ProjectId?> Keys => items.Select(item => item.ProjectId);
+
+        public IEnumerable<double> Values => items.Select(item => item.Ratio);
+
+        public int Count => items.Length;
+
+        public bool ContainsKey(ProjectId? key)
+            => items.Any(item => item.ProjectId == key);
+
+        public bool TryGetValue(ProjectId? key, out double value)
+        {
+            foreach (var item in items)
+            {
+                if (item.ProjectId == key)
+                {
+                    value = item.Ratio;
+                    return true;
+                }
+            }
+
+            value = default;
+            return false;
+        }
+
+        public IEnumerator<KeyValuePair<ProjectId?, double>> GetEnumerator()
+            => items.Select(item => new KeyValuePair<ProjectId?, double>(item.ProjectId, item.Ratio))
+                .GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 }

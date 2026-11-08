@@ -1,6 +1,7 @@
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Prioritization;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
@@ -22,7 +23,9 @@ public sealed class PlanningService(
     IPrioritizationRepository prioritization,
     CalendarService calendar,
     ICalendarMutations mutations,
-    IClock clock)
+    IClock clock,
+    CalibrationService? calibration = null,
+    IProjectRepository? projects = null)
 {
     /// <summary>
     /// Creates a fresh draft for the period, replacing any existing draft. The
@@ -41,6 +44,13 @@ public sealed class PlanningService(
         var ranks = prioritization.GetRanks(period.Key).ToDictionary(r => r.TaskId);
         var occurrences = calendar.GetOccurrences(from, to);
         var now = clock.Now;
+        var projectNameByTask = candidates
+            .Where(task => task.ProjectId is not null)
+            .ToDictionary(
+                task => task.Id,
+                task => task.ProjectId is { } projectId
+                    ? projects?.GetById(projectId)?.Name
+                    : null);
 
         var result = DeterministicScheduler.Plan(
             candidates,
@@ -49,7 +59,9 @@ public sealed class PlanningService(
             from,
             to,
             DateOnly.FromDateTime(now.LocalDateTime),
-            TimeOnly.FromDateTime(now.LocalDateTime));
+            TimeOnly.FromDateTime(now.LocalDateTime),
+            calibration?.RatioLookup(),
+            taskId => projectNameByTask.GetValueOrDefault(taskId));
 
         var proposal = PlanningProposal.CreateDraft(period, result.Blocks, now);
         if (result.Blocks.Count > 0)

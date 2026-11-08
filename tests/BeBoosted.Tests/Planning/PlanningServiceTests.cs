@@ -1,15 +1,19 @@
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Planning;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
 using BeBoosted.Infrastructure.Calendar;
 using BeBoosted.Infrastructure.Persistence;
 using BeBoosted.Infrastructure.Planning;
 using BeBoosted.Infrastructure.Prioritization;
+using BeBoosted.Infrastructure.Projects;
 using BeBoosted.Infrastructure.Tasks;
 using BeBoosted.Tests.Support;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -31,7 +35,10 @@ public sealed class PlanningServiceTests : IDisposable
     private readonly FixedClock _clock = new();
     private readonly SqliteTaskRepository _tasks;
     private readonly SqliteCalendarBlockRepository _blocks;
+    private readonly SqliteOccurrenceCompletionRepository _completions;
+    private readonly SqliteSessionOutcomeLedger _ledger;
     private readonly SqlitePlanningProposalRepository _proposals;
+    private readonly SqliteProjectRepository _projects;
     private readonly PlanningService _service;
     private readonly InboxQueryService _inbox;
 
@@ -41,21 +48,61 @@ public sealed class PlanningServiceTests : IDisposable
             .Apply(EmbeddedMigrations.Load());
         _tasks = new SqliteTaskRepository(_database.Factory);
         _blocks = new SqliteCalendarBlockRepository(_database.Factory);
+        _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
+        _ledger = new SqliteSessionOutcomeLedger(_database.Factory);
         _proposals = new SqlitePlanningProposalRepository(_database.Factory);
+        _projects = new SqliteProjectRepository(_database.Factory);
         _inbox = new InboxQueryService(_tasks, _blocks);
-        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        var calendar = new CalendarService(
+            _blocks, _completions,
+            new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        var calibration = new CalibrationService(
+            _ledger, _blocks, _completions, _clock);
         _service = new PlanningService(
             _proposals, _inbox,
             new SqlitePrioritizationRepository(_database.Factory), calendar,
-            new SqliteCalendarMutations(_database.Factory), _clock);
+            new SqliteCalendarMutations(_database.Factory), _clock,
+            calibration, _projects);
     }
 
-    private TaskItem AddTask(string title, int minutes, DateOnly? deadline = null)
+    private TaskItem AddTask(
+        string title,
+        int minutes,
+        DateOnly? deadline = null,
+        ProjectId? projectId = null)
     {
         var task = TaskItem.Create(
-            title, _clock.Now, estimatedDuration: TimeSpan.FromMinutes(minutes), deadline: deadline);
+            title, _clock.Now, estimatedDuration: TimeSpan.FromMinutes(minutes),
+            deadline: deadline, projectId: projectId);
         _tasks.Add(task);
         return task;
+    }
+
+    [Fact]
+    public void CreateDraft_UsesPersistedProjectCalibrationOnRealSqlite()
+    {
+        var project = Project.Create("Schoolwork", ProjectPalette.ColorFor(0), _clock.Now);
+        _projects.Add(project);
+        var task = AddTask("Research notes", 90, projectId: project.Id);
+        for (var index = 0; index < 3; index++)
+        {
+            var date = Week.Anchor.AddDays(-7 - index);
+            var block = CalendarBlock.CreateTaskSession(
+                task.Id, date, new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now);
+            block.RecordOutcome(BlockOutcome.NeedsMoreTime, _clock.Now);
+            _blocks.Add(block);
+            _ledger.Upsert(new SessionOutcomeRecord(
+                block.Id, date, task.Id, project.Id, BlockOutcome.NeedsMoreTime,
+                PlannedMinutes: 60, RemainingMinutes: 18, RecordedAt: _clock.Now));
+        }
+
+        var result = _service.CreateDraft(Week);
+
+        var planned = result.Proposal.Blocks.Where(block => block.TaskId == task.Id).ToList();
+        Assert.Equal(120, planned.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.All(planned, block => Assert.Equal(
+            "Planned 2 h for a 1 h 30 estimate · your Schoolwork sessions run about 1.3× estimate",
+            block.Why.Duration));
     }
 
     [Fact]
