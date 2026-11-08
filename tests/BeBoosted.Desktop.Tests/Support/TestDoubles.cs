@@ -736,7 +736,8 @@ public static class TestShell
         CalendarService service,
         PlanningService planning,
         InMemoryPrioritizationRepository? ranks = null,
-        INoticeSink? notices = null)
+        INoticeSink? notices = null,
+        CalibrationService? calibration = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -747,7 +748,8 @@ public static class TestShell
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
-            notices ?? new StrictNoticeSink());
+            notices ?? new StrictNoticeSink(),
+            calibration);
     }
 
     public static ShellViewModel Create(
@@ -762,7 +764,8 @@ public static class TestShell
         IResourceStorage? resourceStorage = null,
         IProjectMutations? projectMutations = null,
         IAiProvider? aiProvider = null,
-        TestDriveHost? drive = null)
+        TestDriveHost? drive = null,
+        InMemorySessionOutcomeLedger? outcomeLedger = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -771,19 +774,23 @@ public static class TestShell
         var blockRepository = blocks ?? new InMemoryCalendarBlockRepository();
         blockRepository.Tasks = repository;
         var completionRepository = completions ?? new InMemoryOccurrenceCompletionRepository();
+        var ledgerRepository = outcomeLedger ?? new InMemorySessionOutcomeLedger();
         var taskService = new TaskService(repository, clock);
         var proposalRepository = new InMemoryPlanningProposalRepository();
         var calendarMutations = new InMemoryCalendarMutations(
-            blockRepository, completionRepository, repository, proposalRepository);
+            blockRepository, completionRepository, repository, proposalRepository, ledgerRepository);
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();
         var prioritySort = new PrioritySortService(prioritization, clock);
+        var projectRepo = projects ?? new InMemoryProjectRepository();
+        var calibration = new CalibrationService(
+            ledgerRepository, blockRepository, completionRepository, clock);
         var planning = new PlanningService(
             proposalRepository,
-            inboxQuery, prioritization, calendarService, calendarMutations, clock);
-        var projectRepo = projects ?? new InMemoryProjectRepository();
+            inboxQuery, prioritization, calendarService, calendarMutations, clock,
+            calibration, projectRepo);
         var fileRepo = new InMemoryProjectFileRepository();
         var resourceRepo = new InMemoryResourceRepository();
         var groupRepo = new InMemoryResourceGroupRepository();
@@ -819,7 +826,7 @@ public static class TestShell
         return new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
-                inboxQuery, prioritySort, aiService, failureNotice),
+                inboxQuery, prioritySort, aiService, failureNotice, calibration),
             new InboxViewModel(
                 taskService, calendarService, inboxQuery, projectRepo, aiService, clock, failureNotice),
             new ProjectsViewModel(

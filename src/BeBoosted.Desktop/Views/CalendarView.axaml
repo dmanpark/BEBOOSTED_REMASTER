@@ -121,6 +121,18 @@
                      FontWeight="SemiBold" />
           <TextBlock Text="{Binding DraftSummaryText}" FontSize="{StaticResource TextSizeSmall}"
                      TextWrapping="Wrap" LineHeight="19" />
+          <StackPanel Spacing="6" IsVisible="{Binding HasDraftRealityNote}">
+            <Line Name="DraftRealityRule" Height="1"
+                  StartPoint="0,0" EndPoint="1,0"
+                  Stroke="{StaticResource BrushRuleMedium}" StrokeThickness="1"
+                  StrokeDashArray="3,3" Stretch="Fill" IsHitTestVisible="False" />
+            <TextBlock Name="DraftRealityNoteText"
+                       Classes="meta mono"
+                       Foreground="{StaticResource BrushPencilGray}"
+                       Text="{Binding DraftRealityNote}"
+                       TextWrapping="Wrap"
+                       AutomationProperties.Name="Planning reality note" />
+          </StackPanel>
           <TextBlock Classes="meta" Text="{Binding DraftLeftoverNote}"
                      IsVisible="{Binding HasDraftLeftoverNote}" TextWrapping="Wrap" />
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">

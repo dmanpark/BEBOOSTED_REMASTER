@@ -488,10 +488,22 @@
             <Button Height="28" Content="Discard draft"
                     Command="{Binding Owner.DiscardDraftCommand}" />
           </StackPanel>
-          <StackPanel Spacing="2" VerticalAlignment="Center">
+          <StackPanel Spacing="4" VerticalAlignment="Center">
             <TextBlock Text="{Binding DraftTitle}" FontWeight="SemiBold"
                        FontSize="{StaticResource TextSizeBody}" />
             <TextBlock Classes="meta" Text="{Binding DraftSummaryText}" TextWrapping="Wrap" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasDraftRealityNote}">
+              <Line Name="DailyDraftRealityRule" Height="1"
+                    StartPoint="0,0" EndPoint="1,0"
+                    Stroke="{StaticResource BrushRuleMedium}" StrokeThickness="1"
+                    StrokeDashArray="3,3" Stretch="Fill" IsHitTestVisible="False" />
+              <TextBlock Name="DailyDraftRealityNoteText"
+                         Classes="meta mono"
+                         Foreground="{StaticResource BrushPencilGray}"
+                         Text="{Binding DraftRealityNote}"
+                         TextWrapping="Wrap"
+                         AutomationProperties.Name="Planning reality note" />
+            </StackPanel>
           </StackPanel>
         </DockPanel>
       </Border>

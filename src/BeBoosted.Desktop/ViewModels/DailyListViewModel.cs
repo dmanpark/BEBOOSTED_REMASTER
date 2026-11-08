@@ -111,6 +111,10 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
 
     public string DraftSummaryText => _owner.DraftSummaryText;
 
+    public string? DraftRealityNote => _owner.DraftRealityNote;
+
+    public bool HasDraftRealityNote => _owner.HasDraftRealityNote;
+
     // ---- Rebuild ----
 
     /// <summary>
@@ -296,6 +300,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(ShowDraftBanner));
         OnPropertyChanged(nameof(DraftTitle));
         OnPropertyChanged(nameof(DraftSummaryText));
+        OnPropertyChanged(nameof(DraftRealityNote));
+        OnPropertyChanged(nameof(HasDraftRealityNote));
     }
 
     private DailyRowViewModel BuildOccurrenceRow(

@@ -1,5 +1,8 @@
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
 
@@ -8,6 +11,32 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 /// <summary>Plan-draft behavior through the calendar ViewModel (shell-level wiring included).</summary>
 public sealed class PlanDraftViewModelTests
 {
+    private static void SeedWeekdayHistory(
+        InMemoryTaskRepository tasks,
+        InMemoryCalendarBlockRepository blocks,
+        InMemorySessionOutcomeLedger ledger,
+        DayOfWeek day,
+        int minutes,
+        int weeks)
+    {
+        var offset = ((int)day - (int)TestShell.DesignDate.DayOfWeek + 7) % 7;
+        for (var index = 1; index <= weeks; index++)
+        {
+            var date = TestShell.DesignDate.AddDays(offset - (index * 7));
+            var task = TaskItem.Create($"History {day} {index}", new DateTimeOffset(date.ToDateTime(new TimeOnly(8, 0))));
+            task.Complete(new DateTimeOffset(date.ToDateTime(new TimeOnly(10, 0))));
+            tasks.Add(task);
+            var start = new TimeOnly(9, 0);
+            var block = CalendarBlock.CreateTaskSession(
+                task.Id, date, start, start.AddMinutes(minutes), task.CreatedAt);
+            block.RecordOutcome(BlockOutcome.Done, task.ModifiedAt);
+            blocks.Add(block);
+            ledger.Upsert(new SessionOutcomeRecord(
+                block.Id, date, task.Id, null, BlockOutcome.Done,
+                minutes, null, task.ModifiedAt));
+        }
+    }
+
     private static (Desktop.ViewModels.ShellViewModel Shell, InMemoryTaskRepository Tasks,
         InMemoryCalendarBlockRepository Blocks) CreateShell()
     {
@@ -37,6 +66,84 @@ public sealed class PlanDraftViewModelTests
         Assert.Contains("4 blocks proposed", shell.Calendar.DraftSummaryText);
         Assert.Contains("4 tasks scheduled", shell.Calendar.DraftSummaryText);
         Assert.NotNull(proposals[0].Why);
+    }
+
+    [Fact]
+    public void TodayDraft_ShowsTheWeekdaysRealizedWorkAfterThreeSampledWeeks()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 3);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+
+        Assert.True(shell.Calendar.HasDraftRealityNote);
+        Assert.Equal(
+            "Your Tuesdays have realized about 1 h of planned work (last 8 weeks).",
+            shell.Calendar.DraftRealityNote);
+    }
+
+    [Fact]
+    public void TodayDraft_HidesTheRealityNoteBelowThreeSampledWeeks()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 2);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+
+        Assert.False(shell.Calendar.HasDraftRealityNote);
+        Assert.Null(shell.Calendar.DraftRealityNote);
+    }
+
+    [Fact]
+    public void ChangingTheVisibleDate_RecomputesTheActiveTodayDraftsWeekdayNote()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 3);
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Wednesday, minutes: 30, weeks: 3);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+
+        shell.Calendar.VisibleDate = TestShell.DesignDate.AddDays(1);
+
+        Assert.Equal(
+            "Your Wednesdays have realized about 30 min of planned work (last 8 weeks).",
+            shell.Calendar.DraftRealityNote);
+    }
+
+    [Fact]
+    public void WeekDraft_ShowsAverageRealizedAndPlannedWork()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 3);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+
+        Assert.Equal(
+            "Your weeks have realized about 1 h of 1 h planned (last 8 weeks).",
+            shell.Calendar.DraftRealityNote);
     }
 
     /// <summary>Leftover tasks are described in Task language — never as "flexible".</summary>

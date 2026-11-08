@@ -48,6 +48,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private readonly ITaskRepository _tasks;
     private readonly PlanningService _planning;
     private readonly IProjectRepository _projects;
+    private readonly CalibrationService? _calibration;
     private readonly bool _initialized;
 
     private PlanningProposal? _activeDraft;
@@ -68,7 +69,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         InboxQueryService inboxQuery,
         PrioritySortService prioritySort,
         AiService ai,
-        INoticeSink notices)
+        INoticeSink notices,
+        CalibrationService? calibration = null)
         : base(notices)
     {
         _settings = settings;
@@ -77,6 +79,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         _tasks = tasks;
         _planning = planning;
         _projects = projects;
+        _calibration = calibration;
         Daily = new DailyListViewModel(
             this, inboxQuery, prioritySort, ai, calendar, tasks, projects, clock, notices);
         VisibleDate = clock.Today;
@@ -98,6 +101,30 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     public event Action<TaskId>? RerankRequested;
 
     internal void RequestRerank(TaskId taskId) => RerankRequested?.Invoke(taskId);
+
+    internal string? EstimateMarginNoteFor(TaskItem task)
+    {
+        if (_calibration?.ForTask(task.Id) is { } history)
+        {
+            return $"Past sessions of this task: {FormatRealityDuration(history.DemandedMinutes)} "
+                + $"of {FormatRealityDuration(history.PlannedMinutes)} planned";
+        }
+
+        if (_calibration?.ForProject(task.ProjectId) is not { } projectCalibration)
+        {
+            return null;
+        }
+
+        var projectName = task.ProjectId is { } projectId
+            ? _projects.GetById(projectId)?.Name
+            : null;
+        var owner = projectName is { Length: > 0 }
+            ? string.Create(CultureInfo.InvariantCulture, $"Your {projectName} sessions")
+            : "Your sessions";
+        var ratio = projectCalibration.Ratio.ToString("0.0", CultureInfo.InvariantCulture);
+        return $"{owner} run about {ratio}× estimate "
+            + $"({projectCalibration.SampleSize} sessions)";
+    }
 
     public ObservableCollection<DayColumnViewModel> Days { get; } = [];
 
@@ -843,6 +870,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     public bool HasDraftLeftoverNote => DraftLeftoverNote is not null;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDraftRealityNote))]
+    public partial string? DraftRealityNote { get; private set; }
+
+    public bool HasDraftRealityNote => DraftRealityNote is not null;
+
     /// <summary>
     /// Creates a fresh draft for the period and shows it on the matching view. Its only
     /// realistic exposure is the transaction's own save (SQLite only); <c>refresh</c>
@@ -1323,6 +1356,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         var occurrences = _calendar.GetOccurrences(from, to);
         _activeDraft = _planning.GetActiveDraft();
+        RefreshDraftRealityNote();
         var pendingProposals = _activeDraft?.PendingBlocks.ToList() ?? [];
 
         // Conflicts consider both approved occurrences and pending proposals.
@@ -1377,6 +1411,40 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(DraftLeftoverNote));
         OnPropertyChanged(nameof(HasDraftLeftoverNote));
     }
+
+    private void RefreshDraftRealityNote()
+    {
+        if (!HasDraft || _calibration is null)
+        {
+            DraftRealityNote = null;
+            return;
+        }
+
+        if (ViewKind == CalendarViewKind.Today)
+        {
+            DraftRealityNote = _calibration.ForWeekday(VisibleDate.DayOfWeek) is { } weekday
+                ? $"Your {weekday.Day}s have realized about "
+                    + $"{FormatRealityDuration(weekday.AverageRealizedMinutes)} "
+                    + "of planned work (last 8 weeks)."
+                : null;
+            return;
+        }
+
+        DraftRealityNote = _calibration.ForWeeks() is { } weeks
+            ? $"Your weeks have realized about {FormatRealityDuration(weeks.RealizedMinutes)} "
+                + $"of {FormatRealityDuration(weeks.PlannedMinutes)} planned (last 8 weeks)."
+            : null;
+    }
+
+    internal static string FormatRealityDuration(int minutes)
+        => minutes switch
+        {
+            < 60 => string.Create(CultureInfo.InvariantCulture, $"{minutes} min"),
+            _ when minutes % 60 == 0 => string.Create(
+                CultureInfo.InvariantCulture, $"{minutes / 60} h"),
+            _ => string.Create(
+                CultureInfo.InvariantCulture, $"{minutes / 60} h {minutes % 60}"),
+        };
 
     /// <summary>
     /// One announcement per user action: reloads the calendar (and Daily list) and tells
