@@ -118,11 +118,11 @@ public sealed class CalendarServiceLedgerTests : IDisposable
     }
 
     [Fact]
-    public void CompleteAndReopenTask_WriteAndRemoveEveryNewDoneSession()
+    public void CompleteAndReopenTask_WriteAndRemoveEveryNewlyDoneSessionThatHasEnded()
     {
         var (task, first) = AddOneOffSession();
         var second = CalendarBlock.CreateTaskSession(
-            task.Id, Date.AddDays(1), new TimeOnly(13, 0), new TimeOnly(13, 45), _clock.Now);
+            task.Id, Date.AddDays(-1), new TimeOnly(13, 0), new TimeOnly(13, 45), _clock.Now);
         _blocks.Add(second);
 
         Assert.True(_service.CompleteTask(task.Id));
@@ -376,6 +376,101 @@ public sealed class CalendarServiceLedgerTests : IDisposable
 
         Assert.Empty(_completions.GetForBlock(block.Id));
         Assert.Empty(_ledger.GetForTask(task.Id));
+    }
+
+    // ---- Whole-task completion ledgers only sessions that have ended ----
+
+    [Fact]
+    public void CompleteTask_LedgersOnlyTheSessionThatHasEnded_WhileResolvingBoth()
+    {
+        var (task, ended, upcoming) = AddEndedAndUpcomingSessions();
+
+        Assert.True(_service.CompleteTask(task.Id));
+
+        var record = Assert.Single(_ledger.GetForTask(task.Id));
+        Assert.Equal(ended.Id, record.BlockId);
+        Assert.Equal(BlockOutcome.Done, record.Outcome);
+        Assert.Equal(BlockOutcome.Done, _blocks.GetById(ended.Id)!.Outcome);
+        Assert.Equal(BlockOutcome.Done, _blocks.GetById(upcoming.Id)!.Outcome);
+    }
+
+    [Fact]
+    public void CompleteTask_LeavesTheUpcomingSessionsWeekdayRealizationUnchanged()
+    {
+        // Three earlier Fridays were done. The task has a session that ended yesterday
+        // (Thursday) and one this Friday afternoon, which has not ended at completion time.
+        foreach (var weeksBack in new[] { 1, 2, 3 })
+        {
+            var historyTask = AddTask("Friday reading");
+            var history = AddSession(
+                historyTask, Date.AddDays(-7 * weeksBack), new TimeOnly(13, 0), new TimeOnly(14, 0));
+            _service.RecordOutcome(history.Id, BlockOutcome.Done);
+        }
+
+        var task = AddTask("Lab report");
+        AddSession(task, Date.AddDays(-1), new TimeOnly(9, 0), new TimeOnly(10, 0));
+        var upcoming = AddSession(task, Date, new TimeOnly(13, 0), new TimeOnly(14, 0));
+        var calibration = new CalibrationService(_ledger, _blocks, _completions, _clock);
+
+        // A week on, this Friday sits inside the weekday window.
+        SetLocalNow(Date.AddDays(8), new TimeOnly(12, 0));
+        var before = calibration.ForWeekday(DayOfWeek.Friday);
+
+        SetLocalNow(Date, new TimeOnly(12, 0));
+        Assert.True(_service.CompleteTask(task.Id));
+
+        SetLocalNow(Date.AddDays(8), new TimeOnly(12, 0));
+        var after = calibration.ForWeekday(DayOfWeek.Friday);
+
+        Assert.NotNull(before);
+        Assert.Equal(4, before.WeeksSampled);
+        Assert.Equal(45, before.AverageRealizedMinutes);
+        Assert.Equal(before, after);
+        Assert.DoesNotContain(_ledger.GetForTask(task.Id), record => record.BlockId == upcoming.Id);
+    }
+
+    [Fact]
+    public void ReopenTask_RemovesTheEndedSessionsRow_AndClearsBothOutcomes()
+    {
+        var (task, ended, upcoming) = AddEndedAndUpcomingSessions();
+        Assert.True(_service.CompleteTask(task.Id));
+
+        Assert.True(_service.ReopenTask(task.Id));
+
+        Assert.Empty(_ledger.GetForTask(task.Id));
+        Assert.Equal(BlockOutcome.None, _blocks.GetById(ended.Id)!.Outcome);
+        Assert.Equal(BlockOutcome.None, _blocks.GetById(upcoming.Id)!.Outcome);
+    }
+
+    /// <summary>
+    /// One task with a session that ended at 10:00 and one that ends at 14:00 the same
+    /// day, with the clock pinned at noon between them.
+    /// </summary>
+    private (TaskItem Task, CalendarBlock Ended, CalendarBlock Upcoming) AddEndedAndUpcomingSessions()
+    {
+        SetLocalNow(Date, new TimeOnly(12, 0));
+        var task = AddTask("Lab report");
+        var ended = AddSession(task, Date, new TimeOnly(9, 0), new TimeOnly(10, 0));
+        var upcoming = AddSession(task, Date, new TimeOnly(13, 0), new TimeOnly(14, 0));
+        return (task, ended, upcoming);
+    }
+
+    /// <summary>Pins the clock to a local wall-clock time, so Today is that date in any zone.</summary>
+    private void SetLocalNow(DateOnly date, TimeOnly time)
+        => _clock.Now = new DateTimeOffset(date.ToDateTime(time));
+
+    private TaskItem AddTask(string title)
+    {
+        var task = TaskItem.Create(title, _clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        _tasks.Add(task);
+        return task;
+    }
+
+    private CalendarBlock AddSession(TaskItem task, DateOnly date, TimeOnly start, TimeOnly end)
+    {
+        var block = CalendarBlock.CreateTaskSession(task.Id, date, start, end, _clock.Now);
+        _blocks.Add(block);
+        return block;
     }
 
     private Project AddProject()

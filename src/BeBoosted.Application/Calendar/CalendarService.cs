@@ -325,9 +325,10 @@ public sealed class CalendarService(
     /// <summary>
     /// The product's one authoritative task-completion path (Inbox, Daily, and
     /// Project rows): completes the Task and resolves every still-pending one-off
-    /// session as Done in the same transaction. Sessions resolved another way keep
-    /// their history; repeating tasks complete per occurrence, never here. Returns
-    /// false when the task was already complete (a quiet no-op).
+    /// session as Done in the same transaction, ledgering only the sessions that have
+    /// already ended. Sessions resolved another way keep their history; repeating
+    /// tasks complete per occurrence, never here. Returns false when the task was
+    /// already complete (a quiet no-op).
     /// </summary>
     public bool CompleteTask(TaskId taskId) => SetTaskCompletion(taskId, completed: true);
 
@@ -413,25 +414,43 @@ public sealed class CalendarService(
         return touched;
     }
 
+    /// <summary>
+    /// The ledger half of the aggregate transition. Completing ledgers only the sessions
+    /// that have already ended: one still ahead is resolved Done on the block, but it has
+    /// not run, so it is no evidence of how long work takes. Reopening removes whatever
+    /// rows exist.
+    /// </summary>
     private static void PersistAggregateOutcomes(
         ISessionOutcomeLedger ledger,
         TaskItem task,
         IEnumerable<CalendarBlock> sessions,
         bool completed,
-        DateTimeOffset recordedAt)
+        DateTimeOffset now)
     {
         foreach (var session in sessions)
         {
-            if (completed)
-            {
-                ledger.Upsert(BuildOutcomeRecord(
-                    session, task, session.Date, BlockOutcome.Done, null, recordedAt));
-            }
-            else
+            if (!completed)
             {
                 ledger.Remove(session.Id, session.Date);
             }
+            else if (HasEnded(session, now))
+            {
+                ledger.Upsert(BuildOutcomeRecord(
+                    session, task, session.Date, BlockOutcome.Done, null, now));
+            }
         }
+    }
+
+    /// <summary>
+    /// Whether a session's date and end time, in local wall-clock time, are at or before
+    /// <paramref name="now"/> — the comparison <see cref="GetBlocksNeedingOutcome"/> makes.
+    /// </summary>
+    private static bool HasEnded(CalendarBlock session, DateTimeOffset now)
+    {
+        var local = now.LocalDateTime;
+        var today = DateOnly.FromDateTime(local);
+        return session.Date < today
+            || (session.Date == today && session.EndTime <= TimeOnly.FromDateTime(local));
     }
 
     private static SessionOutcomeRecord BuildOutcomeRecord(
