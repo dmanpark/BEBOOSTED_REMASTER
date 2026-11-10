@@ -154,6 +154,7 @@ public sealed class CalibrationServiceTests : IDisposable
     {
         // Three past Fridays scheduled; the first two done (the first recorded in both
         // stores), the third not. Today's Friday occurrence is outside the window.
+        _clock.SetToday(Friday);
         var task = AddTask();
         var block = CalendarBlock.CreateTaskSession(
             task.Id, Friday.AddDays(-21), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now,
@@ -186,6 +187,7 @@ public sealed class CalibrationServiceTests : IDisposable
     public void ForWeeks_ReturnsAveragePlannedAndRealizedMinutesAcrossSampledWeeks()
     {
         // Three past weeks scheduled, two of them done; the current week is outside the window.
+        _clock.SetToday(Friday);
         var task = AddTask();
         var block = CalendarBlock.CreateTaskSession(
             task.Id, Friday.AddDays(-21), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now,
