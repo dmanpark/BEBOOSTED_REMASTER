@@ -255,6 +255,43 @@ public sealed class DeterministicSchedulerTests
     }
 
     [Fact]
+    public void Plan_WhenRoundingWouldCutTheEstimate_PlansExactlyAsIfUncalibrated()
+    {
+        // 31 min × 1.16 = 35.96, which rounds down to 30 on the 15-minute grid.
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 31, projectId);
+        var uncalibrated = Assert.Single(Plan([task]).Blocks);
+
+        var result = Plan(
+            [task], calibration: new CalibrationLookup((projectId, 1.16)),
+            projectNameFor: id => id == task.Id ? "Schoolwork" : null);
+
+        var block = Assert.Single(result.Blocks);
+        Assert.Equal(uncalibrated.Duration, block.Duration);
+        Assert.Equal(31, (int)block.Duration.TotalMinutes);
+        Assert.Equal(uncalibrated.Why.Duration, block.Why.Duration);
+        Assert.Equal("31 min", block.Why.Duration);
+    }
+
+    [Fact]
+    public void Plan_StillLengthensWhenRoundingLandsAboveTheEstimate()
+    {
+        // 40 min × 1.2 = 48, which rounds to 45: still longer than the estimate.
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 40, projectId);
+
+        var result = Plan(
+            [task], calibration: new CalibrationLookup((projectId, 1.2)),
+            projectNameFor: id => id == task.Id ? "Schoolwork" : null);
+
+        var block = Assert.Single(result.Blocks);
+        Assert.Equal(45, (int)block.Duration.TotalMinutes);
+        Assert.Equal(
+            "Planned 45 min for a 40 min estimate · your Schoolwork sessions run about 1.2× estimate",
+            block.Why.Duration);
+    }
+
+    [Fact]
     public void Plan_CapsCalibrationAtThreeTimesTheEstimate()
     {
         var projectId = ProjectId.New();

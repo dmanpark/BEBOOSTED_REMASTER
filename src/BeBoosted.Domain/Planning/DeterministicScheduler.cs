@@ -282,9 +282,10 @@ public static class DeterministicScheduler
         var plannedMinutes = Math.Max(cappedMinutes, MinSession.TotalMinutes);
         var planned = TimeSpan.FromMinutes(plannedMinutes);
 
-        // Rounding to the 15-minute grid can absorb the adjustment entirely; then the
-        // calibration changed nothing, and the Why line must not claim it did.
-        return planned == estimate
+        // Calibration only ever lengthens. Rounding to the 15-minute grid can absorb the
+        // adjustment, or even land below an estimate that is not a multiple of 15; then
+        // the task is planned exactly as if uncalibrated, with the plain Why line.
+        return planned <= estimate
             ? new DurationSizing(estimate, estimate, null)
             : new DurationSizing(estimate, planned, ratio);
     }
