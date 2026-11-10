@@ -183,6 +183,10 @@ public sealed class CalendarService(
             {
                 ledger.Remove(session.Id, previousDate);
             }
+            else
+            {
+                MoveOutcomeRowWithBlock(ledger, session, previousDate);
+            }
 
             RemoveObsoleteCompletions(completionRepo, ledger, session);
             if (occurrenceCompletion is { } request && session.Recurrence is not null
@@ -553,15 +557,17 @@ public sealed class CalendarService(
     public CalendarBlock MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly startTime)
     {
         var block = Require(id);
+        var previousDate = block.Date;
         var endTime = ClampEnd(startTime, block.Duration);
         block.Reschedule(date, startTime, endTime, clock.Now);
-        blocks.Update(block);
+        PersistMove(block, previousDate);
         return block;
     }
 
     /// <summary>
     /// Reschedules a session's date, start, and duration together — one validated
-    /// repository write, so a failure can never leave a torn half-reschedule.
+    /// unit of work with the session's ledger row, so a failure can never leave a
+    /// torn half-reschedule.
     /// </summary>
     public CalendarBlock RescheduleSession(
         CalendarBlockId id, DateOnly date, TimeOnly startTime, TimeSpan duration)
@@ -572,9 +578,10 @@ public sealed class CalendarService(
             throw new DomainException("A block needs a positive duration.");
         }
 
+        var previousDate = block.Date;
         var endTime = ClampEnd(startTime, duration);
         block.Reschedule(date, startTime, endTime, clock.Now);
-        blocks.Update(block);
+        PersistMove(block, previousDate);
         return block;
     }
 
@@ -584,6 +591,55 @@ public sealed class CalendarService(
         block.Reschedule(block.Date, block.StartTime, endTime, clock.Now);
         blocks.Update(block);
         return block;
+    }
+
+    /// <summary>Writes a moved block and its ledger row in one transaction.</summary>
+    private void PersistMove(CalendarBlock block, DateOnly previousDate)
+        => mutations.Execute((blockRepo, _, _, _, ledger) =>
+        {
+            blockRepo.Update(block);
+            MoveOutcomeRowWithBlock(ledger, block, previousDate);
+        });
+
+    /// <summary>
+    /// A resolved one-off session's ledger row is keyed by the session's date, so it
+    /// follows the session to a new date: every row the block has is replaced by one on
+    /// its current date. Everything else stays exactly as recorded, planned minutes
+    /// included — a resize after the outcome edits history, not the plan, and clearing
+    /// and recording again is what re-measures it. The latest recording wins over an
+    /// older duplicate. A move never creates a row (a resolved session may have none),
+    /// and unresolved or repeating sessions own no such row.
+    /// </summary>
+    private static void MoveOutcomeRowWithBlock(
+        ISessionOutcomeLedger ledger, CalendarBlock block, DateOnly previousDate)
+    {
+        if (block.Date == previousDate
+            || block is not
+            {
+                Recurrence: null,
+                Outcome: not BlockOutcome.None,
+                IsExternal: false,
+                TaskId: { } taskId,
+            })
+        {
+            return;
+        }
+
+        var recorded = ledger.GetForTask(taskId)
+            .Where(record => record.BlockId == block.Id)
+            .OrderByDescending(record => record.RecordedAt)
+            .ToList();
+        if (recorded.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var record in recorded)
+        {
+            ledger.Remove(record.BlockId, record.OccurrenceDate);
+        }
+
+        ledger.Upsert(recorded[0] with { OccurrenceDate = block.Date });
     }
 
     public CalendarBlock? GetBlock(CalendarBlockId id) => blocks.GetById(id);

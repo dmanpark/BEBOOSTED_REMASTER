@@ -21,7 +21,7 @@ public sealed class CalendarServiceLedgerTests : IDisposable
 {
     private sealed class FixedClock : IClock
     {
-        public DateTimeOffset Now { get; } = new(2026, 11, 6, 14, 10, 0, TimeSpan.FromHours(-8));
+        public DateTimeOffset Now { get; set; } = new(2026, 11, 6, 14, 10, 0, TimeSpan.FromHours(-8));
 
         public DateOnly Today => DateOnly.FromDateTime(Now.LocalDateTime);
     }
@@ -181,6 +181,183 @@ public sealed class CalendarServiceLedgerTests : IDisposable
             () => service.RecordOutcome(block.Id, BlockOutcome.Done));
 
         Assert.Equal(BlockOutcome.None, _blocks.GetById(block.Id)!.Outcome);
+    }
+
+    // ---- A resolved one-off session's ledger row follows the block ----
+
+    [Fact]
+    public void MovingAResolvedSession_ThenClearingItsOutcome_LeavesNoLedgerRow()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+        _service.MoveBlock(block.Id, Date.AddDays(2), new TimeOnly(13, 0));
+
+        Assert.True(_service.ClearSessionOutcome(block.Id));
+
+        Assert.Empty(_ledger.GetForTask(task.Id));
+    }
+
+    [Fact]
+    public void MovingAResolvedSession_ThenRecordingAgain_LeavesExactlyOneRowOnTheNewDate()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+        _service.MoveBlock(block.Id, Date.AddDays(1), new TimeOnly(9, 0));
+
+        _service.RecordOutcome(
+            block.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(30));
+
+        var record = Assert.Single(_ledger.GetForTask(task.Id));
+        Assert.Equal(Date.AddDays(1), record.OccurrenceDate);
+        Assert.Equal(BlockOutcome.NeedsMoreTime, record.Outcome);
+        Assert.Equal(30, record.RemainingMinutes);
+    }
+
+    [Fact]
+    public void ReschedulingAResolvedSession_MovesItsRowToTheNewDate_KeepingItsPlannedMinutesAndRecordingTime()
+    {
+        var project = AddProject();
+        var (task, block) = AddOneOffSession(project.Id);
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+        var recordedAt = _clock.Now;
+        _clock.Now = _clock.Now.AddHours(3);
+
+        _service.RescheduleSession(
+            block.Id, Date.AddDays(3), new TimeOnly(15, 0), TimeSpan.FromMinutes(90));
+
+        var record = Assert.Single(_ledger.GetForTask(task.Id));
+        Assert.Equal(block.Id, record.BlockId);
+        Assert.Equal(Date.AddDays(3), record.OccurrenceDate);
+        Assert.Equal(60, record.PlannedMinutes);
+        Assert.Equal(recordedAt, record.RecordedAt);
+        Assert.Equal(BlockOutcome.Done, record.Outcome);
+        Assert.Equal(task.Id, record.TaskId);
+        Assert.Equal(project.Id, record.ProjectId);
+        Assert.Null(record.RemainingMinutes);
+    }
+
+    [Fact]
+    public void MovingANeedsMoreTimeSession_KeepsItsOutcomeAndRemainingMinutes()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(
+            block.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(25));
+
+        _service.MoveBlock(block.Id, Date.AddDays(1), new TimeOnly(11, 0));
+
+        var record = Assert.Single(_ledger.GetForTask(task.Id));
+        Assert.Equal(Date.AddDays(1), record.OccurrenceDate);
+        Assert.Equal(BlockOutcome.NeedsMoreTime, record.Outcome);
+        Assert.Equal(25, record.RemainingMinutes);
+    }
+
+    [Fact]
+    public void ResizingAResolvedSession_LeavesItsPlannedMinutesAsRecorded_UntilTheOutcomeIsRecordedAgain()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+
+        _service.ResizeBlock(block.Id, new TimeOnly(10, 30));
+
+        Assert.Equal(60, Assert.Single(_ledger.GetForTask(task.Id)).PlannedMinutes);
+
+        Assert.True(_service.ClearSessionOutcome(block.Id));
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+
+        var record = Assert.Single(_ledger.GetForTask(task.Id));
+        Assert.Equal(Date, record.OccurrenceDate);
+        Assert.Equal(90, record.PlannedMinutes);
+    }
+
+    [Fact]
+    public void EditingAResolvedOneOffsSchedule_MovesItsRowToTheNewDate()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+
+        _service.UpdateSessionSchedule(
+            task.Id, block.Id,
+            new TaskScheduleRequest(Date.AddDays(2), new TimeOnly(9, 0), new TimeOnly(10, 30), null));
+
+        var record = Assert.Single(_ledger.GetForTask(task.Id));
+        Assert.Equal(Date.AddDays(2), record.OccurrenceDate);
+        Assert.Equal(60, record.PlannedMinutes);
+    }
+
+    [Fact]
+    public void MovingAResolvedSession_ThenReopeningTheCompletedTask_LeavesNoStaleRow()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+        _service.MoveBlock(block.Id, Date.AddDays(1), new TimeOnly(9, 0));
+        Assert.True(_service.CompleteTask(task.Id));
+
+        Assert.True(_service.ReopenTask(task.Id));
+
+        Assert.Empty(_ledger.GetForTask(task.Id));
+        Assert.Equal(BlockOutcome.None, _blocks.GetById(block.Id)!.Outcome);
+    }
+
+    [Fact]
+    public void MovingAResolvedSession_WhenTheLedgerWriteFails_KeepsTheBlockWhereItWas()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+        var service = CreateService(new FailingLedgerMutations(_database.Factory));
+
+        Assert.Throws<InvalidOperationException>(
+            () => service.MoveBlock(block.Id, Date.AddDays(1), new TimeOnly(11, 0)));
+
+        var stored = _blocks.GetById(block.Id)!;
+        Assert.Equal(Date, stored.Date);
+        Assert.Equal(new TimeOnly(9, 0), stored.StartTime);
+        Assert.Equal(Date, Assert.Single(_ledger.GetForTask(task.Id)).OccurrenceDate);
+    }
+
+    [Fact]
+    public void MovingASessionWithNoOutcome_WritesNoLedgerRow()
+    {
+        var (task, block) = AddOneOffSession();
+
+        _service.MoveBlock(block.Id, Date.AddDays(1), new TimeOnly(11, 0));
+
+        Assert.Empty(_ledger.GetForTask(task.Id));
+        Assert.Equal(Date.AddDays(1), _blocks.GetById(block.Id)!.Date);
+    }
+
+    [Fact]
+    public void ConvertingAResolvedOneOffToRepeating_RemovesItsLedgerRow()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+
+        // A new anchor date too, so the row must be found under the date it was recorded on.
+        _service.UpdateSessionSchedule(
+            task.Id, block.Id,
+            new TaskScheduleRequest(
+                Date.AddDays(7), new TimeOnly(9, 0), new TimeOnly(10, 0),
+                RecurrenceRule.Weekly(1, DayOfWeek.Friday)));
+
+        Assert.Empty(_ledger.GetForTask(task.Id));
+        Assert.Equal(BlockOutcome.None, _blocks.GetById(block.Id)!.Outcome);
+    }
+
+    [Fact]
+    public void ARepeatingScheduleEdit_RemovesTheLedgerRowsOfOccurrencesThatNoLongerExist()
+    {
+        var (task, block) = AddRepeatingSession();
+        Assert.True(_service.CompleteOccurrence(block.Id, Date));
+        Assert.Single(_ledger.GetForTask(task.Id));
+
+        // Fridays become Mondays: the completed Friday occurrence no longer exists.
+        _service.UpdateSessionSchedule(
+            task.Id, block.Id,
+            new TaskScheduleRequest(
+                Date.AddDays(-4), new TimeOnly(9, 0), new TimeOnly(10, 0),
+                RecurrenceRule.Weekly(1, DayOfWeek.Monday)));
+
+        Assert.Empty(_completions.GetForBlock(block.Id));
+        Assert.Empty(_ledger.GetForTask(task.Id));
     }
 
     private Project AddProject()
