@@ -315,6 +315,24 @@ public sealed class CalendarServiceLedgerTests : IDisposable
     }
 
     [Fact]
+    public void ReschedulingAResolvedSession_WhenTheLedgerWriteFails_KeepsTheBlockWhereItWas()
+    {
+        var (task, block) = AddOneOffSession();
+        _service.RecordOutcome(block.Id, BlockOutcome.Done);
+        var service = CreateService(new FailingLedgerMutations(_database.Factory));
+
+        Assert.Throws<InvalidOperationException>(
+            () => service.RescheduleSession(
+                block.Id, Date.AddDays(3), new TimeOnly(15, 0), TimeSpan.FromMinutes(90)));
+
+        var stored = _blocks.GetById(block.Id)!;
+        Assert.Equal(Date, stored.Date);
+        Assert.Equal(new TimeOnly(9, 0), stored.StartTime);
+        Assert.Equal(new TimeOnly(10, 0), stored.EndTime);
+        Assert.Equal(Date, Assert.Single(_ledger.GetForTask(task.Id)).OccurrenceDate);
+    }
+
+    [Fact]
     public void MovingASessionWithNoOutcome_WritesNoLedgerRow()
     {
         var (task, block) = AddOneOffSession();
