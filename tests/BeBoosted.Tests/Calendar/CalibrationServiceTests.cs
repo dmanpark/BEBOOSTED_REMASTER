@@ -18,12 +18,18 @@ public sealed class CalibrationServiceTests : IDisposable
 {
     private sealed class FixedClock : IClock
     {
-        public DateTimeOffset Now { get; } = new(2026, 11, 6, 14, 10, 0, TimeSpan.FromHours(-8));
+        public DateTimeOffset Now { get; set; } = new(2026, 11, 6, 14, 10, 0, TimeSpan.FromHours(-8));
 
         public DateOnly Today => DateOnly.FromDateTime(Now.LocalDateTime);
+
+        /// <summary>Midday on the given local date, so Today is that date in any time zone.</summary>
+        public void SetToday(DateOnly date) => Now = new DateTimeOffset(date.ToDateTime(new TimeOnly(12, 0)));
     }
 
     private static readonly DateOnly Friday = new(2026, 11, 6);
+
+    /// <summary>The Wednesday of the week that starts Monday, November 2, 2026.</summary>
+    private static readonly DateOnly Wednesday = new(2026, 11, 4);
 
     private readonly TempDatabase _database = new();
     private readonly FixedClock _clock = new();
@@ -129,15 +135,17 @@ public sealed class CalibrationServiceTests : IDisposable
     [Fact]
     public void ForWeekday_AveragesOnlyScheduledWeeksAndDeduplicatesCompletionEvidence()
     {
+        // Three past Fridays scheduled; the first two done (the first recorded in both
+        // stores), the third not. Today's Friday occurrence is outside the window.
         var task = AddTask();
         var block = CalendarBlock.CreateTaskSession(
-            task.Id, Friday.AddDays(-14), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now,
+            task.Id, Friday.AddDays(-21), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now,
             RecurrenceRule.Weekly(1, DayOfWeek.Friday));
         _blocks.Add(block);
+        _completions.Add(new OccurrenceCompletion(block.Id, Friday.AddDays(-21), _clock.Now));
         _completions.Add(new OccurrenceCompletion(block.Id, Friday.AddDays(-14), _clock.Now));
-        _completions.Add(new OccurrenceCompletion(block.Id, Friday.AddDays(-7), _clock.Now));
         _ledger.Upsert(new SessionOutcomeRecord(
-            block.Id, Friday.AddDays(-14), task.Id, null, BlockOutcome.Done,
+            block.Id, Friday.AddDays(-21), task.Id, null, BlockOutcome.Done,
             60, null, _clock.Now));
 
         var realization = _service.ForWeekday(DayOfWeek.Friday);
@@ -160,13 +168,14 @@ public sealed class CalibrationServiceTests : IDisposable
     [Fact]
     public void ForWeeks_ReturnsAveragePlannedAndRealizedMinutesAcrossSampledWeeks()
     {
+        // Three past weeks scheduled, two of them done; the current week is outside the window.
         var task = AddTask();
         var block = CalendarBlock.CreateTaskSession(
-            task.Id, Friday.AddDays(-14), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now,
+            task.Id, Friday.AddDays(-21), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now,
             RecurrenceRule.Weekly(1, DayOfWeek.Friday));
         _blocks.Add(block);
+        _completions.Add(new OccurrenceCompletion(block.Id, Friday.AddDays(-21), _clock.Now));
         _completions.Add(new OccurrenceCompletion(block.Id, Friday.AddDays(-14), _clock.Now));
-        _completions.Add(new OccurrenceCompletion(block.Id, Friday.AddDays(-7), _clock.Now));
 
         var realization = _service.ForWeeks();
 
@@ -174,6 +183,90 @@ public sealed class CalibrationServiceTests : IDisposable
         Assert.Equal(60, realization.Value.PlannedMinutes);
         Assert.Equal(40, realization.Value.RealizedMinutes);
         Assert.Equal(3, realization.Value.Weeks);
+    }
+
+    [Fact]
+    public void ForWeeks_OnAWednesday_AveragesTheEightPreviousFullWeeks()
+    {
+        _clock.SetToday(Wednesday);
+
+        // Two hours every weekday — a steady 10 h a week — since well before the window,
+        // and done in each of the eight full weeks before this one.
+        var task = AddTask();
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, new DateOnly(2026, 8, 3), new TimeOnly(10, 0), new TimeOnly(12, 0), _clock.Now,
+            RecurrenceRule.Weekly(
+                1, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday,
+                DayOfWeek.Thursday, DayOfWeek.Friday));
+        _blocks.Add(block);
+        var firstMonday = new DateOnly(2026, 9, 7);
+        for (var date = firstMonday; date < firstMonday.AddDays(56); date = date.AddDays(1))
+        {
+            if (block.OccursOn(date))
+            {
+                _completions.Add(new OccurrenceCompletion(block.Id, date, _clock.Now));
+            }
+        }
+
+        var realization = _service.ForWeeks();
+
+        Assert.NotNull(realization);
+        Assert.Equal(600, realization.Value.PlannedMinutes);
+        Assert.Equal(600, realization.Value.RealizedMinutes);
+        Assert.Equal(8, realization.Value.Weeks);
+    }
+
+    [Fact]
+    public void ForWeeks_IsUnchangedBySessionsInTheCurrentWeek()
+    {
+        _clock.SetToday(Wednesday);
+        foreach (var weeksBack in new[] { 1, 2, 3 })
+        {
+            AddDoneSession(Wednesday.AddDays(-7 * weeksBack), 60);
+        }
+
+        var before = _service.ForWeeks();
+
+        AddDoneSession(Wednesday.AddDays(-2), 90); // Monday of this week, done
+        AddOneOffSession(Wednesday, 45);           // today, not yet resolved
+        AddOneOffSession(Wednesday.AddDays(2), 30); // Friday of this week, ahead
+
+        Assert.NotNull(before);
+        Assert.Equal(before, _service.ForWeeks());
+    }
+
+    [Fact]
+    public void ForWeekday_IsNotLoweredByASessionScheduledTodayThatIsNotYetResolved()
+    {
+        _clock.SetToday(Wednesday);
+
+        // Nine past Wednesdays done; only the eight inside the 56 days before today count.
+        for (var weeksBack = 1; weeksBack <= 9; weeksBack++)
+        {
+            AddDoneSession(Wednesday.AddDays(-7 * weeksBack), 60);
+        }
+
+        AddOneOffSession(Wednesday, 60);
+
+        var realization = _service.ForWeekday(DayOfWeek.Wednesday);
+
+        Assert.NotNull(realization);
+        Assert.Equal(60, realization.AveragePlannedMinutes);
+        Assert.Equal(60, realization.AverageRealizedMinutes);
+        Assert.Equal(8, realization.WeeksSampled);
+    }
+
+    [Fact]
+    public void ForWeeks_ReturnsNothingWhenFewerThanThreeFullWeeksHadScheduledWork()
+    {
+        _clock.SetToday(Wednesday);
+        AddDoneSession(Wednesday.AddDays(-7), 60);
+        AddDoneSession(Wednesday.AddDays(-14), 60);
+
+        // The current week is never a sampled week, so it cannot make up the third.
+        AddDoneSession(Wednesday.AddDays(-2), 60);
+
+        Assert.Null(_service.ForWeeks());
     }
 
     private Project AddProject(string name)
@@ -222,6 +315,19 @@ public sealed class CalibrationServiceTests : IDisposable
         var start = new TimeOnly(9, 0);
         _blocks.Add(CalendarBlock.CreateTaskSession(
             task.Id, date, start, start.AddMinutes(minutes), _clock.Now));
+    }
+
+    /// <summary>A one-off session on the given date, resolved Done with its ledger row.</summary>
+    private void AddDoneSession(DateOnly date, int minutes)
+    {
+        var task = AddTask();
+        var start = new TimeOnly(9, 0);
+        var block = CalendarBlock.CreateTaskSession(
+            task.Id, date, start, start.AddMinutes(minutes), _clock.Now);
+        block.RecordOutcome(BlockOutcome.Done, _clock.Now);
+        _blocks.Add(block);
+        _ledger.Upsert(new SessionOutcomeRecord(
+            block.Id, date, task.Id, null, BlockOutcome.Done, minutes, null, _clock.Now));
     }
 
     public void Dispose() => _database.Dispose();

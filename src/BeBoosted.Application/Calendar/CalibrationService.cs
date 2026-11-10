@@ -26,6 +26,23 @@ public sealed class CalibrationService(
     public const int TrailingWeeks = 8;
     public const int MinimumWeeks = 3;
 
+    private const int DaysPerWeek = 7;
+
+    /// <summary>
+    /// The span of <see cref="ForWeeks"/>: the last <see cref="TrailingWeeks"/> (8) complete
+    /// Monday–Sunday weeks. The window ends on the Sunday before the current week and starts
+    /// this many days earlier, on a Monday. The current week is never included, on any
+    /// weekday, so today's sessions are never in it.
+    /// </summary>
+    public const int CompleteWeeksWindowDays = TrailingWeeks * DaysPerWeek;
+
+    /// <summary>
+    /// The span of <see cref="ForWeekday"/>: the <see cref="TrailingWeeks"/> × 7 (56) days
+    /// ending yesterday, which holds exactly <see cref="TrailingWeeks"/> of each weekday.
+    /// Today is never included, so today's sessions are never in it.
+    /// </summary>
+    public const int WeekdayWindowDays = TrailingWeeks * DaysPerWeek;
+
     public Calibration? ForProject(ProjectId? projectId)
         => CreateCalibration(ledger.GetForProject(projectId));
 
@@ -57,9 +74,14 @@ public sealed class CalibrationService(
         return new ProjectRatioLookup(calibrated);
     }
 
+    /// <summary>
+    /// Average planned and realized minutes on one weekday across the
+    /// <see cref="WeekdayWindowDays"/> days ending yesterday, over the weeks that had that
+    /// weekday scheduled; null under <see cref="MinimumWeeks"/>.
+    /// </summary>
     public WeekdayRealization? ForWeekday(DayOfWeek day)
     {
-        var window = TrailingWindow();
+        var window = WeekdayWindow();
         var occurrences = ScheduledOccurrences(window.From, window.To)
             .Where(occurrence => occurrence.Date.DayOfWeek == day)
             .ToList();
@@ -83,9 +105,14 @@ public sealed class CalibrationService(
             sampledWeeks.Count);
     }
 
+    /// <summary>
+    /// Average planned and realized minutes per week across the last
+    /// <see cref="TrailingWeeks"/> complete weeks (<see cref="CompleteWeeksWindowDays"/>),
+    /// over the weeks that had anything scheduled; null under <see cref="MinimumWeeks"/>.
+    /// </summary>
     public (int PlannedMinutes, int RealizedMinutes, int Weeks)? ForWeeks()
     {
-        var window = TrailingWindow();
+        var window = CompleteWeeksWindow();
         var occurrences = ScheduledOccurrences(window.From, window.To).ToList();
         var sampledWeeks = occurrences
             .Select(occurrence => WeekStart(occurrence.Date))
@@ -169,12 +196,22 @@ public sealed class CalibrationService(
         return realized;
     }
 
-    private (DateOnly From, DateOnly To) TrailingWindow()
-        => (clock.Today.AddDays(1 - (TrailingWeeks * 7)), clock.Today);
+    /// <summary>The <see cref="CompleteWeeksWindowDays"/> ending the Sunday before this week.</summary>
+    private (DateOnly From, DateOnly To) CompleteWeeksWindow()
+    {
+        var currentWeek = WeekStart(clock.Today);
+        return (currentWeek.AddDays(-CompleteWeeksWindowDays), currentWeek.AddDays(-1));
+    }
 
+    /// <summary>The <see cref="WeekdayWindowDays"/> ending yesterday.</summary>
+    private (DateOnly From, DateOnly To) WeekdayWindow()
+        => (clock.Today.AddDays(-WeekdayWindowDays), clock.Today.AddDays(-1));
+
+    /// <summary>The Monday that starts the date's week.</summary>
     private static DateOnly WeekStart(DateOnly date)
     {
-        var daysSinceMonday = ((int)date.DayOfWeek + 6) % 7;
+        var daysSinceMonday =
+            ((int)date.DayOfWeek - (int)DayOfWeek.Monday + DaysPerWeek) % DaysPerWeek;
         return date.AddDays(-daysSinceMonday);
     }
 
