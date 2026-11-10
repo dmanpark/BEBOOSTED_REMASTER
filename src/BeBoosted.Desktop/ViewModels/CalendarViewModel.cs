@@ -106,8 +106,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     {
         if (_calibration?.ForTask(task.Id) is { } history)
         {
-            return $"Past sessions of this task: {FormatRealityDuration(history.DemandedMinutes)} "
-                + $"of {FormatRealityDuration(history.PlannedMinutes)} planned";
+            return $"Past sessions of this task: {DurationText.Format(history.DemandedMinutes)} "
+                + $"of {DurationText.Format(history.PlannedMinutes)} planned";
         }
 
         if (_calibration?.ForProject(task.ProjectId) is not { } projectCalibration)
@@ -1424,27 +1424,17 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         {
             DraftRealityNote = _calibration.ForWeekday(VisibleDate.DayOfWeek) is { } weekday
                 ? $"Your {weekday.Day}s have realized about "
-                    + $"{FormatRealityDuration(weekday.AverageRealizedMinutes)} "
+                    + $"{DurationText.Format(weekday.AverageRealizedMinutes)} "
                     + "of planned work (last 8 weeks)."
                 : null;
             return;
         }
 
         DraftRealityNote = _calibration.ForWeeks() is { } weeks
-            ? $"Your weeks have realized about {FormatRealityDuration(weeks.RealizedMinutes)} "
-                + $"of {FormatRealityDuration(weeks.PlannedMinutes)} planned (last 8 weeks)."
+            ? $"Your weeks have realized about {DurationText.Format(weeks.RealizedMinutes)} "
+                + $"of {DurationText.Format(weeks.PlannedMinutes)} planned (last 8 weeks)."
             : null;
     }
-
-    internal static string FormatRealityDuration(int minutes)
-        => minutes switch
-        {
-            < 60 => string.Create(CultureInfo.InvariantCulture, $"{minutes} min"),
-            _ when minutes % 60 == 0 => string.Create(
-                CultureInfo.InvariantCulture, $"{minutes / 60} h"),
-            _ => string.Create(
-                CultureInfo.InvariantCulture, $"{minutes / 60} h {minutes % 60}"),
-        };
 
     /// <summary>
     /// One announcement per user action: reloads the calendar (and Daily list) and tells

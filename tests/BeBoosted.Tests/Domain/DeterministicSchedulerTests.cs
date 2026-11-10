@@ -210,6 +210,22 @@ public sealed class DeterministicSchedulerTests
     }
 
     [Fact]
+    public void Plan_WhenRoundingAbsorbsTheCalibration_GivesThePlainWhyLine()
+    {
+        // 45 min × 1.16 = 52.2, which rounds to 45 on the 15-minute grid: nothing changed.
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 45, projectId);
+
+        var result = Plan(
+            [task], calibration: new CalibrationLookup((projectId, 1.16)),
+            projectNameFor: id => id == task.Id ? "Schoolwork" : null);
+
+        var block = Assert.Single(result.Blocks);
+        Assert.Equal(45, (int)block.Duration.TotalMinutes);
+        Assert.Equal("45 min", block.Why.Duration);
+    }
+
+    [Fact]
     public void Plan_CapsCalibrationAtThreeTimesTheEstimate()
     {
         var projectId = ProjectId.New();

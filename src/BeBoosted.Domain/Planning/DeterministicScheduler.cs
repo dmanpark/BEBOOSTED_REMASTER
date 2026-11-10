@@ -273,10 +273,13 @@ public static class DeterministicScheduler
             MidpointRounding.AwayFromZero) * SnapMinutes;
         var cappedMinutes = Math.Min(roundedMinutes, estimate.TotalMinutes * 3);
         var plannedMinutes = Math.Max(cappedMinutes, MinSession.TotalMinutes);
-        return new DurationSizing(
-            estimate,
-            TimeSpan.FromMinutes(plannedMinutes),
-            ratio);
+        var planned = TimeSpan.FromMinutes(plannedMinutes);
+
+        // Rounding to the 15-minute grid can absorb the adjustment entirely; then the
+        // calibration changed nothing, and the Why line must not claim it did.
+        return planned == estimate
+            ? new DurationSizing(estimate, estimate, null)
+            : new DurationSizing(estimate, planned, ratio);
     }
 
     private static string CalibratedWhy(
@@ -291,21 +294,8 @@ public static class DeterministicScheduler
             : "your sessions";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"Planned {FormatDuration(sizing.Planned)} for a {FormatDuration(sizing.Estimate)} estimate · "
+            $"Planned {DurationText.Format(sizing.Planned)} for a {DurationText.Format(sizing.Estimate)} estimate · "
             + $"{owner} run about {ratio:0.0}× estimate");
-    }
-
-    private static string FormatDuration(TimeSpan duration)
-    {
-        var minutes = checked((int)duration.TotalMinutes);
-        return minutes switch
-        {
-            < 60 => string.Create(CultureInfo.InvariantCulture, $"{minutes} min"),
-            _ when minutes % 60 == 0 => string.Create(
-                CultureInfo.InvariantCulture, $"{minutes / 60} h"),
-            _ => string.Create(
-                CultureInfo.InvariantCulture, $"{minutes / 60} h {minutes % 60}"),
-        };
     }
 
     private static string UnplacedReason(TaskItem task, TimeSpan plannedDuration)

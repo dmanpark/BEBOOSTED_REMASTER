@@ -35,6 +35,11 @@ public sealed class CalibrationRenderTests
             draftShell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
             Capture(draftWindow, directory!, $"plan-draft-reality-{width}x{height}.png");
             draftWindow.Close();
+
+            var (weekWindow, weekShell) = CreateDraftScenario(width, height);
+            weekShell.Calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+            Capture(weekWindow, directory!, $"plan-draft-reality-week-{width}x{height}.png");
+            weekWindow.Close();
         }
     }
 
@@ -105,6 +110,26 @@ public sealed class CalibrationRenderTests
         window.Close();
     }
 
+    [AvaloniaFact]
+    public void WeekDraft_RendersTheExactAccessiblePlanningRealityNoteOnTheFloatingCard()
+    {
+        var (window, shell) = CreateDraftScenario(1440, 960);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+        window.CaptureRenderedFrame();
+
+        var note = window.GetVisualDescendants().OfType<TextBlock>()
+            .Single(block => block.Name == "DraftRealityNoteText");
+        Assert.True(note.IsEffectivelyVisible);
+        Assert.Equal(
+            "Your weeks have realized about 1 h of 1 h 30 planned (last 8 weeks).",
+            note.Text);
+        Assert.Equal("Planning reality note", AutomationProperties.GetName(note));
+        Assert.Contains("meta", note.Classes);
+        Assert.Contains("mono", note.Classes);
+        window.Close();
+    }
+
     private static (MainWindow Window, ShellViewModel Shell, TaskItem Task)
         CreateEditorScenario(int width, int height)
     {
@@ -141,6 +166,17 @@ public sealed class CalibrationRenderTests
             ledger.Upsert(new SessionOutcomeRecord(
                 block.Id, date, historyTaskId, null, BlockOutcome.Done, 60, null, now));
         }
+
+        // Last week's Wednesday also planned two hours that did not happen, so a week
+        // averages 1 h 30 planned against 1 h realized; Tuesdays are unaffected.
+        var missedDate = TestShell.DesignDate.AddDays(-6);
+        var missedTaskId = TaskId.New();
+        var missed = CalendarBlock.CreateTaskSession(
+            missedTaskId, missedDate, new TimeOnly(13, 0), new TimeOnly(15, 0), now);
+        missed.RecordOutcome(BlockOutcome.DidntHappen, now);
+        blocks.Add(missed);
+        ledger.Upsert(new SessionOutcomeRecord(
+            missed.Id, missedDate, missedTaskId, null, BlockOutcome.DidntHappen, 120, null, now));
 
         tasks.Add(TaskItem.Create("Plan me", now, estimatedDuration: TimeSpan.FromMinutes(30)));
         var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
