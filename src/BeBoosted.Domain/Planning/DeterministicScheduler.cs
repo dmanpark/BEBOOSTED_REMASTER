@@ -25,6 +25,13 @@ public static class DeterministicScheduler
     public static readonly TimeSpan DefaultDuration = TimeSpan.FromMinutes(30);
     private const int SnapMinutes = 15;
 
+    /// <summary>
+    /// A calibration ratio is an overrun factor: a Done session only says its planned time
+    /// sufficed, never that it was too much. The planner only ever lengthens, and only when
+    /// a task's ratio is strictly above this.
+    /// </summary>
+    private const double CalibrationThreshold = 1.15;
+
     public static SchedulerResult Plan(
         IReadOnlyList<TaskItem> candidates,
         IReadOnlyList<BlockOccurrence> existing,
@@ -263,7 +270,7 @@ public static class DeterministicScheduler
         var estimate = task.EstimatedDuration ?? DefaultDuration;
         if (calibration is null
             || !calibration.TryGetValue(task.ProjectId, out var ratio)
-            || (ratio >= 0.85 && ratio <= 1.15))
+            || ratio <= CalibrationThreshold)
         {
             return new DurationSizing(estimate, estimate, null);
         }

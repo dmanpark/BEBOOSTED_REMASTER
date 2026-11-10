@@ -5,6 +5,10 @@ using BeBoosted.Domain.Calendar;
 
 namespace BeBoosted.Application.Calendar;
 
+/// <summary>
+/// An overrun factor over resolved sessions: demanded ÷ planned minutes, never below 1.0.
+/// A Done session only says its planned time sufficed, never that it was too much.
+/// </summary>
 public sealed record Calibration(double Ratio, int SampleSize);
 
 public sealed record TaskHistory(int PlannedMinutes, int DemandedMinutes, int Sessions);
@@ -43,6 +47,11 @@ public sealed class CalibrationService(
     /// </summary>
     public const int WeekdayWindowDays = TrailingWeeks * DaysPerWeek;
 
+    /// <summary>
+    /// The project's overrun factor (null selects tasks with no project): demanded ÷ planned
+    /// minutes over its Done and Needs-more-time sessions, floored at 1.0. Null below
+    /// <see cref="MinimumSample"/> sessions.
+    /// </summary>
     public Calibration? ForProject(ProjectId? projectId)
         => CreateCalibration(ledger.GetForProject(projectId));
 
@@ -144,7 +153,7 @@ public sealed class CalibrationService(
         return planned <= 0
             ? null
             : new Calibration(
-                records.Sum(DemandedMinutes) / (double)planned,
+                Math.Max(1d, records.Sum(DemandedMinutes) / (double)planned),
                 records.Count);
     }
 

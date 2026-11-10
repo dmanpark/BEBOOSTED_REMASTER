@@ -68,6 +68,23 @@ public sealed class CalibrationServiceTests : IDisposable
     }
 
     [Fact]
+    public void ForProject_NeverReportsARatioBelowOne()
+    {
+        // No app path records a negative remaining time; it is the only row shape whose
+        // demand falls short of its plan, so it is what proves the floor.
+        var project = AddProject("Schoolwork");
+        AddOutcome(project.Id, BlockOutcome.Done, 60);
+        AddOutcome(project.Id, BlockOutcome.Done, 60, dateOffset: -1);
+        AddOutcome(project.Id, BlockOutcome.NeedsMoreTime, 60, remainingMinutes: -90, dateOffset: -2);
+
+        var calibration = _service.ForProject(project.Id);
+
+        Assert.NotNull(calibration);
+        Assert.Equal(1d, calibration.Ratio);
+        Assert.Equal(3, calibration.SampleSize);
+    }
+
+    [Fact]
     public void ForProject_ReturnsNothingBelowTheMinimumSample()
     {
         var project = AddProject("DECA");

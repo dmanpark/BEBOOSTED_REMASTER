@@ -184,7 +184,7 @@ public sealed class DeterministicSchedulerTests
     }
 
     [Fact]
-    public void Plan_LeavesDurationsInsideTheCalibrationBandUnchanged()
+    public void Plan_LeavesDurationsBelowTheCalibrationThresholdUnchanged()
     {
         var projectId = ProjectId.New();
         var task = ProjectTask("Research notes", 90, projectId);
@@ -195,18 +195,47 @@ public sealed class DeterministicSchedulerTests
         Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
     }
 
-    [Theory]
-    [InlineData(0.85)]
-    [InlineData(1.15)]
-    public void Plan_LeavesDurationsAtTheInclusiveCalibrationBandEndpointsUnchanged(double ratio)
+    [Fact]
+    public void Plan_LeavesTheEstimateAtExactlyTheCalibrationThreshold()
     {
         var projectId = ProjectId.New();
         var task = ProjectTask("Research notes", 90, projectId);
 
-        var result = Plan([task], calibration: new CalibrationLookup((projectId, ratio)));
+        var result = Plan([task], calibration: new CalibrationLookup((projectId, 1.15)));
 
         Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
         Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+    }
+
+    [Fact]
+    public void Plan_NeverShortensAnEstimate_EvenForARatioBelowOne()
+    {
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 90, projectId);
+
+        var result = Plan(
+            [task], calibration: new CalibrationLookup((projectId, 0.5)),
+            projectNameFor: id => id == task.Id ? "Schoolwork" : null);
+
+        Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+    }
+
+    [Fact]
+    public void Plan_LengthensJustAboveTheCalibrationThreshold()
+    {
+        // 90 min × 1.16 = 104.4, which rounds to 105 on the 15-minute grid.
+        var projectId = ProjectId.New();
+        var task = ProjectTask("Research notes", 90, projectId);
+
+        var result = Plan(
+            [task], calibration: new CalibrationLookup((projectId, 1.16)),
+            projectNameFor: id => id == task.Id ? "Schoolwork" : null);
+
+        Assert.Equal(105, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
+        Assert.All(result.Blocks, block => Assert.Equal(
+            "Planned 1 h 45 for a 1 h 30 estimate · your Schoolwork sessions run about 1.2× estimate",
+            block.Why.Duration));
     }
 
     [Fact]
