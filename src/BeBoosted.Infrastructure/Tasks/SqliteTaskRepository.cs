@@ -164,7 +164,7 @@ public sealed class SqliteTaskRepository : ITaskRepository
             ? (TimeSpan?)null
             : TimeSpan.FromMinutes(reader.GetInt64(2));
         var originalEstimate = reader.IsDBNull(3)
-            ? estimatedDuration
+            ? (TimeSpan?)null
             : TimeSpan.FromMinutes(reader.GetInt64(3));
         var earliestTime = reader.IsDBNull(7)
             ? (TimeOnly?)null

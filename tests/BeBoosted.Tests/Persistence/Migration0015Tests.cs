@@ -29,7 +29,7 @@ public sealed class Migration0015Tests : IDisposable
 
         _runner.Apply(EmbeddedMigrations.Load());
 
-        Assert.Equal(15L, Scalar<long>("SELECT MAX(version) FROM schema_migrations;"));
+        Assert.Equal(1L, Scalar<long>("SELECT COUNT(*) FROM schema_migrations WHERE version = 15;"));
         Assert.Equal(90L, Scalar<long>(
             $"SELECT original_estimate_minutes FROM tasks WHERE id = '{EstimatedTaskId}';"));
         Assert.Null(Scalar<object?>(
