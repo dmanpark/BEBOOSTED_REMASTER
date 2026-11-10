@@ -395,7 +395,7 @@ public sealed class CalendarServiceLedgerTests : IDisposable
     }
 
     [Fact]
-    public void CompleteTask_LeavesTheUpcomingSessionsWeekdayRealizationUnchanged()
+    public void CompleteTask_LeavesTheUpcomingSessionOutOfItsWeekdayRealization()
     {
         // Three earlier Fridays were done. The task has a session that ended yesterday
         // (Thursday) and one this Friday afternoon, which has not ended at completion time.
@@ -412,21 +412,20 @@ public sealed class CalendarServiceLedgerTests : IDisposable
         var upcoming = AddSession(task, Date, new TimeOnly(13, 0), new TimeOnly(14, 0));
         var calibration = new CalibrationService(_ledger, _blocks, _completions, _clock);
 
-        // A week on, this Friday sits inside the weekday window.
-        SetLocalNow(Date.AddDays(8), new TimeOnly(12, 0));
-        var before = calibration.ForWeekday(DayOfWeek.Friday);
-
         SetLocalNow(Date, new TimeOnly(12, 0));
         Assert.True(_service.CompleteTask(task.Id));
+        Assert.DoesNotContain(_ledger.GetForTask(task.Id), record => record.BlockId == upcoming.Id);
 
+        // A week on, this Friday sits inside the weekday window. The session completed
+        // ahead of time counts on neither side: the figure is what it would be without it.
         SetLocalNow(Date.AddDays(8), new TimeOnly(12, 0));
         var after = calibration.ForWeekday(DayOfWeek.Friday);
+        _blocks.Delete(upcoming.Id);
 
-        Assert.NotNull(before);
-        Assert.Equal(4, before.WeeksSampled);
-        Assert.Equal(45, before.AverageRealizedMinutes);
-        Assert.Equal(before, after);
-        Assert.DoesNotContain(_ledger.GetForTask(task.Id), record => record.BlockId == upcoming.Id);
+        Assert.NotNull(after);
+        Assert.Equal(3, after.WeeksSampled);
+        Assert.Equal(60, after.AverageRealizedMinutes);
+        Assert.Equal(calibration.ForWeekday(DayOfWeek.Friday), after);
     }
 
     [Fact]

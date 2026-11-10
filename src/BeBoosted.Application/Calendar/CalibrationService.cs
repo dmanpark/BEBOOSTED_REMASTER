@@ -91,7 +91,8 @@ public sealed class CalibrationService(
     public WeekdayRealization? ForWeekday(DayOfWeek day)
     {
         var window = WeekdayWindow();
-        var occurrences = ScheduledOccurrences(window.From, window.To)
+        var recorded = ledger.GetBetween(window.From, window.To);
+        var occurrences = ScheduledOccurrences(window.From, window.To, recorded)
             .Where(occurrence => occurrence.Date.DayOfWeek == day)
             .ToList();
         var sampledWeeks = occurrences
@@ -103,7 +104,7 @@ public sealed class CalibrationService(
             return null;
         }
 
-        var realized = RealizedMinutes(window.From, window.To)
+        var realized = RealizedMinutes(window.From, window.To, recorded)
             .Where(item => item.Key.Date.DayOfWeek == day
                 && sampledWeeks.Contains(WeekStart(item.Key.Date)))
             .Sum(item => item.Value);
@@ -122,7 +123,8 @@ public sealed class CalibrationService(
     public (int PlannedMinutes, int RealizedMinutes, int Weeks)? ForWeeks()
     {
         var window = CompleteWeeksWindow();
-        var occurrences = ScheduledOccurrences(window.From, window.To).ToList();
+        var recorded = ledger.GetBetween(window.From, window.To);
+        var occurrences = ScheduledOccurrences(window.From, window.To, recorded).ToList();
         var sampledWeeks = occurrences
             .Select(occurrence => WeekStart(occurrence.Date))
             .Distinct()
@@ -132,7 +134,7 @@ public sealed class CalibrationService(
             return null;
         }
 
-        var realized = RealizedMinutes(window.From, window.To)
+        var realized = RealizedMinutes(window.From, window.To, recorded)
             .Where(item => sampledWeeks.Contains(WeekStart(item.Key.Date)))
             .Sum(item => item.Value);
         return (
@@ -166,14 +168,26 @@ public sealed class CalibrationService(
             ? checked(record.PlannedMinutes + (record.RemainingMinutes ?? 0))
             : record.PlannedMinutes;
 
-    private IEnumerable<ScheduledOccurrence> ScheduledOccurrences(DateOnly from, DateOnly to)
+    /// <summary>
+    /// Every occurrence of a local session in the window that counts as planned work. A
+    /// one-off session resolved Done with no ledger row is left out: whole-task completion
+    /// resolved it before it ran, so it is neither planned nor realized. Pending,
+    /// Didn't-happen, and Needs-more-time sessions, and Done sessions with a row, all count.
+    /// </summary>
+    private IEnumerable<ScheduledOccurrence> ScheduledOccurrences(
+        DateOnly from,
+        DateOnly to,
+        IReadOnlyList<SessionOutcomeRecord> recorded)
     {
+        var withEvidence = recorded
+            .Select(record => (record.BlockId, record.OccurrenceDate))
+            .ToHashSet();
         foreach (var block in blocks.GetCandidatesBetween(from, to)
                      .Where(block => block is { Kind: BlockKind.TaskSession, IsExternal: false }))
         {
             for (var date = from; date <= to; date = date.AddDays(1))
             {
-                if (block.OccursOn(date))
+                if (block.OccursOn(date) && !CompletedAheadOfTime(block, date, withEvidence))
                 {
                     yield return new ScheduledOccurrence(
                         block.Id, date, checked((int)block.Duration.TotalMinutes));
@@ -182,11 +196,20 @@ public sealed class CalibrationService(
         }
     }
 
+    /// <summary>A one-off session resolved Done that has no ledger row for its date.</summary>
+    private static bool CompletedAheadOfTime(
+        CalendarBlock block,
+        DateOnly date,
+        HashSet<(CalendarBlockId BlockId, DateOnly OccurrenceDate)> withEvidence)
+        => block is { Recurrence: null, Outcome: BlockOutcome.Done }
+            && !withEvidence.Contains((block.Id, date));
+
     private IReadOnlyDictionary<(CalendarBlockId BlockId, DateOnly Date), int> RealizedMinutes(
         DateOnly from,
-        DateOnly to)
+        DateOnly to,
+        IReadOnlyList<SessionOutcomeRecord> recorded)
     {
-        var realized = ledger.GetBetween(from, to)
+        var realized = recorded
             .Where(record => record.Outcome == BlockOutcome.Done)
             .ToDictionary(
                 record => (record.BlockId, record.OccurrenceDate),

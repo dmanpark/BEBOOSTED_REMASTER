@@ -288,6 +288,66 @@ public sealed class CalibrationServiceTests : IDisposable
         Assert.Null(_service.ForWeeks());
     }
 
+    [Fact]
+    public void ASessionCompletedAheadOfTime_CountsAsIfItNeverExisted()
+    {
+        _clock.SetToday(Wednesday);
+
+        // Earlier Thursdays: three done with evidence, and one planned but never resolved.
+        foreach (var weeksBack in new[] { 1, 2, 3 })
+        {
+            AddDoneSession(Wednesday.AddDays(1 - (7 * weeksBack)), 60);
+        }
+
+        AddOneOffSession(Wednesday.AddDays(1 - 28), 30);
+
+        // A task with a session that ended yesterday and one tomorrow, completed whole today.
+        var task = AddTask();
+        _blocks.Add(CalendarBlock.CreateTaskSession(
+            task.Id, Wednesday.AddDays(-1), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now));
+        var ahead = CalendarBlock.CreateTaskSession(
+            task.Id, Wednesday.AddDays(1), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now);
+        _blocks.Add(ahead);
+        var calendar = new CalendarService(
+            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        Assert.True(calendar.CompleteTask(task.Id));
+
+        // Next Monday: that Thursday, and its whole week, are inside both windows.
+        _clock.SetToday(Wednesday.AddDays(5));
+        var weekday = _service.ForWeekday(DayOfWeek.Thursday);
+        var weeks = _service.ForWeeks();
+
+        _blocks.Delete(ahead.Id);
+
+        Assert.Equal(_service.ForWeekday(DayOfWeek.Thursday), weekday);
+        Assert.Equal(_service.ForWeeks(), weeks);
+        Assert.NotNull(weekday);
+        Assert.Equal(4, weekday.WeeksSampled);
+        Assert.NotNull(weeks);
+        Assert.Equal(5, weeks.Value.Weeks);
+    }
+
+    [Fact]
+    public void PendingDidntHappenAndNeedsMoreTimeSessions_StillCountAsPlanned()
+    {
+        _clock.SetToday(Wednesday);
+        AddResolvedSession(Wednesday.AddDays(-7), 60, BlockOutcome.Done);
+        AddResolvedSession(Wednesday.AddDays(-14), 60, BlockOutcome.Done);
+        AddResolvedSession(Wednesday.AddDays(-21), 60, BlockOutcome.DidntHappen);
+        AddResolvedSession(Wednesday.AddDays(-28), 60, BlockOutcome.NeedsMoreTime, remainingMinutes: 30);
+        AddOneOffSession(Wednesday.AddDays(-35), 60); // past, never resolved
+
+        var weekday = _service.ForWeekday(DayOfWeek.Wednesday);
+        var weeks = _service.ForWeeks();
+
+        Assert.NotNull(weekday);
+        Assert.Equal(5, weekday.WeeksSampled);
+        Assert.Equal(60, weekday.AveragePlannedMinutes);
+        Assert.Equal(24, weekday.AverageRealizedMinutes);
+        Assert.NotNull(weeks);
+        Assert.Equal((60, 24, 5), weeks.Value);
+    }
+
     private Project AddProject(string name)
     {
         var project = Project.Create(name, ProjectPalette.ColorFor(_projects.GetAll().Count), _clock.Now);
@@ -338,15 +398,20 @@ public sealed class CalibrationServiceTests : IDisposable
 
     /// <summary>A one-off session on the given date, resolved Done with its ledger row.</summary>
     private void AddDoneSession(DateOnly date, int minutes)
+        => AddResolvedSession(date, minutes, BlockOutcome.Done);
+
+    /// <summary>A one-off session on the given date, resolved with its ledger row.</summary>
+    private void AddResolvedSession(
+        DateOnly date, int minutes, BlockOutcome outcome, int? remainingMinutes = null)
     {
         var task = AddTask();
         var start = new TimeOnly(9, 0);
         var block = CalendarBlock.CreateTaskSession(
             task.Id, date, start, start.AddMinutes(minutes), _clock.Now);
-        block.RecordOutcome(BlockOutcome.Done, _clock.Now);
+        block.RecordOutcome(outcome, _clock.Now);
         _blocks.Add(block);
         _ledger.Upsert(new SessionOutcomeRecord(
-            block.Id, date, task.Id, null, BlockOutcome.Done, minutes, null, _clock.Now));
+            block.Id, date, task.Id, null, outcome, minutes, remainingMinutes, _clock.Now));
     }
 
     public void Dispose() => _database.Dispose();
