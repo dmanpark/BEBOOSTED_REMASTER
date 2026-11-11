@@ -309,7 +309,8 @@ public sealed class CalibrationServiceTests : IDisposable
             task.Id, Wednesday.AddDays(1), new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now);
         _blocks.Add(ahead);
         var calendar = new CalendarService(
-            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory));
         Assert.True(calendar.CompleteTask(task.Id));
 
         // Next Monday: that Thursday, and its whole week, are inside both windows.

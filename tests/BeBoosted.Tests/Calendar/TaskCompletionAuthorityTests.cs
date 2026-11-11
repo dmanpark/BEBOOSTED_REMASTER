@@ -52,7 +52,7 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     private CalendarService CreateService(ICalendarMutations mutations)
         => new(
             _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
-            mutations, _tasks, _clock);
+            mutations, _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory));
 
     private TaskItem AddTask(string title = "Evening workout")
     {
@@ -416,7 +416,7 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -425,7 +425,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new FailingTaskWrites(new SqliteTaskRepository(connection, transaction)),
                 new SqlitePlanningProposalRepository(connection, transaction),
-                new SqliteSessionOutcomeLedger(connection, transaction));
+                new SqliteSessionOutcomeLedger(connection, transaction),
+                new SqliteSessionNoteRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -525,7 +526,7 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -535,7 +536,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
-                new SqliteSessionOutcomeLedger(connection, transaction));
+                new SqliteSessionOutcomeLedger(connection, transaction),
+                new SqliteSessionNoteRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -580,7 +582,7 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -589,7 +591,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
-                new SqliteSessionOutcomeLedger(connection, transaction));
+                new SqliteSessionOutcomeLedger(connection, transaction),
+                new SqliteSessionNoteRepository(connection, transaction));
             transaction.Commit();
         }
     }

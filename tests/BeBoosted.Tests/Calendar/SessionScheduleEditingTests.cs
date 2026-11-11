@@ -44,7 +44,8 @@ public sealed class SessionScheduleEditingTests : IDisposable
         _blocks = new SqliteCalendarBlockRepository(_database.Factory);
         _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
         _service = new CalendarService(
-            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory));
     }
 
     private TaskItem AddTask(string title)

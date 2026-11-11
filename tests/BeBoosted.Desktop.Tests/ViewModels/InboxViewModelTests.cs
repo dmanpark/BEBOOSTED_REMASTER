@@ -27,7 +27,7 @@ public sealed class InboxViewModelTests
         var calendar = new CalendarService(
             blocks, completions,
             mutations ?? new InMemoryCalendarMutations(blocks, completions, repo),
-            repo, clock);
+            repo, clock, new InMemorySessionNoteRepository(blocks));
         var projectRepo = new InMemoryProjectRepository();
         var ai = new BeBoosted.Application.Ai.AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projectRepo),
@@ -193,7 +193,7 @@ public sealed class InboxViewModelTests
             Action<Application.Calendar.ICalendarBlockRepository,
                 IOccurrenceCompletionRepository, ITaskRepository,
                 Application.Planning.IPlanningProposalRepository,
-                ISessionOutcomeLedger> mutation)
+                ISessionOutcomeLedger, ISessionNoteRepository> mutation)
             => throw new InvalidOperationException("injected failure");
     }
 

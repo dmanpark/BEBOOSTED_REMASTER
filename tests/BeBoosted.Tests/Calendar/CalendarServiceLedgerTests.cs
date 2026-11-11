@@ -503,13 +503,15 @@ public sealed class CalendarServiceLedgerTests : IDisposable
     }
 
     private CalendarService CreateService(ICalendarMutations mutations)
-        => new(_blocks, _completions, mutations, _tasks, _clock);
+        => new(
+            _blocks, _completions, mutations, _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory));
 
     private sealed class FailingLedgerMutations(SqliteConnectionFactory factory) : ICalendarMutations
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -518,7 +520,8 @@ public sealed class CalendarServiceLedgerTests : IDisposable
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
-                new ThrowingLedger(new SqliteSessionOutcomeLedger(connection, transaction)));
+                new ThrowingLedger(new SqliteSessionOutcomeLedger(connection, transaction)),
+                new SqliteSessionNoteRepository(connection, transaction));
             transaction.Commit();
         }
     }

@@ -147,7 +147,7 @@ public sealed class PlanningDeletionTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
-        var service = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes);
         var trip = new FailureSwitch();
         var planning = new BeBoosted.Application.Planning.PlanningService(
             proposals,
@@ -203,7 +203,8 @@ public sealed class PlanningDeletionTests
                 BeBoosted.Application.Calendar.IOccurrenceCompletionRepository,
                 BeBoosted.Application.Tasks.ITaskRepository,
                 BeBoosted.Application.Planning.IPlanningProposalRepository,
-                BeBoosted.Application.Calendar.ISessionOutcomeLedger> mutation)
+                BeBoosted.Application.Calendar.ISessionOutcomeLedger,
+                BeBoosted.Application.Calendar.ISessionNoteRepository> mutation)
         {
             trip.Trip();
             inner.Execute(mutation);

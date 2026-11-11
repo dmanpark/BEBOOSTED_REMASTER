@@ -35,7 +35,8 @@ public sealed class CalendarService(
     IOccurrenceCompletionRepository completions,
     ICalendarMutations mutations,
     ITaskRepository tasks,
-    IClock clock)
+    IClock clock,
+    ISessionNoteRepository notes)
 {
     /// <summary>Default length for scheduling a task without an estimate.</summary>
     public static readonly TimeSpan DefaultTaskBlockDuration = TimeSpan.FromMinutes(30);
@@ -99,7 +100,7 @@ public sealed class CalendarService(
             ? ApplyAggregateCompletion(task, sessions, request.Completed, now, out _)
             : [];
 
-        mutations.Execute((blockRepo, _, taskRepo, _, ledger) =>
+        mutations.Execute((blockRepo, _, taskRepo, _, ledger, noteRepo) =>
         {
             taskRepo.Update(task);
             foreach (var session in touched)
@@ -109,7 +110,7 @@ public sealed class CalendarService(
 
             if (completion is { } request)
             {
-                PersistAggregateOutcomes(ledger, task, touched, request.Completed, now);
+                PersistAggregateOutcomes(ledger, noteRepo, task, touched, request.Completed, now);
             }
         });
         return task;
@@ -171,7 +172,7 @@ public sealed class CalendarService(
             }
         }
 
-        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger) =>
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo) =>
         {
             if (taskTouched)
             {
@@ -182,18 +183,19 @@ public sealed class CalendarService(
             if (clearedOneOffOutcome)
             {
                 ledger.Remove(session.Id, previousDate);
+                noteRepo.Remove(session.Id, previousDate);
             }
             else
             {
-                MoveOutcomeRowWithBlock(ledger, session, previousDate);
+                MoveOutcomeRowWithBlock(ledger, noteRepo, session, previousDate);
             }
 
-            RemoveObsoleteCompletions(completionRepo, ledger, session);
+            RemoveObsoleteCompletions(completionRepo, ledger, noteRepo, session);
             if (occurrenceCompletion is { } request && session.Recurrence is not null
                 && session.OccursOn(request.OpenedOccurrence))
             {
                 ApplyOccurrenceCompletion(
-                    completionRepo, ledger, task, session,
+                    completionRepo, ledger, noteRepo, task, session,
                     request.OpenedOccurrence, request.Completed);
             }
         });
@@ -282,10 +284,14 @@ public sealed class CalendarService(
         blockRepo.Delete(session.Id);
     }
 
-    /// <summary>No completion row may outlive its occurrence after a schedule edit.</summary>
+    /// <summary>
+    /// No completion row may outlive its occurrence after a schedule edit, and neither
+    /// may that occurrence's ledger row or handoff note.
+    /// </summary>
     private static void RemoveObsoleteCompletions(
         IOccurrenceCompletionRepository completionRepo,
         ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
         CalendarBlock session)
     {
         foreach (var completion in completionRepo.GetForBlock(session.Id))
@@ -294,6 +300,7 @@ public sealed class CalendarService(
             {
                 completionRepo.Remove(session.Id, completion.OccurrenceDate);
                 ledger.Remove(session.Id, completion.OccurrenceDate);
+                noteRepo.Remove(session.Id, completion.OccurrenceDate);
             }
         }
     }
@@ -301,6 +308,7 @@ public sealed class CalendarService(
     private void ApplyOccurrenceCompletion(
         IOccurrenceCompletionRepository completionRepo,
         ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
         TaskItem task,
         CalendarBlock session,
         DateOnly occurrenceDate,
@@ -317,6 +325,7 @@ public sealed class CalendarService(
         {
             completionRepo.Remove(session.Id, occurrenceDate);
             ledger.Remove(session.Id, occurrenceDate);
+            noteRepo.Remove(session.Id, occurrenceDate);
         }
     }
 
@@ -357,7 +366,7 @@ public sealed class CalendarService(
             return false;
         }
 
-        mutations.Execute((blockRepo, _, taskRepo, _, ledger) =>
+        mutations.Execute((blockRepo, _, taskRepo, _, ledger, noteRepo) =>
         {
             taskRepo.Update(task);
             foreach (var session in touched)
@@ -365,7 +374,7 @@ public sealed class CalendarService(
                 blockRepo.Update(session);
             }
 
-            PersistAggregateOutcomes(ledger, task, touched, completed, now);
+            PersistAggregateOutcomes(ledger, noteRepo, task, touched, completed, now);
         });
         return true;
     }
@@ -418,10 +427,11 @@ public sealed class CalendarService(
     /// The ledger half of the aggregate transition. Completing ledgers only the sessions
     /// that have already ended: one still ahead is resolved Done on the block, but it has
     /// not run, so it is no evidence of how long work takes. Reopening removes whatever
-    /// rows exist.
+    /// rows exist, and the handoff notes of the sessions it reopens with them.
     /// </summary>
     private static void PersistAggregateOutcomes(
         ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
         TaskItem task,
         IEnumerable<CalendarBlock> sessions,
         bool completed,
@@ -432,6 +442,7 @@ public sealed class CalendarService(
             if (!completed)
             {
                 ledger.Remove(session.Id, session.Date);
+                noteRepo.Remove(session.Id, session.Date);
             }
             else if (HasEnded(session, now))
             {
@@ -477,6 +488,15 @@ public sealed class CalendarService(
     /// occurrence was already complete (a quiet no-op, so callers announce no change).
     /// </summary>
     public bool CompleteOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
+        => CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote: null);
+
+    /// <summary>
+    /// Checks off one occurrence and writes its handoff note in the same transaction.
+    /// An occurrence that is already complete stays a quiet no-op: nothing is written,
+    /// the note included.
+    /// </summary>
+    private bool CompleteOccurrenceWithNote(
+        CalendarBlockId id, DateOnly occurrenceDate, string? handoffNote)
     {
         var block = Require(id);
         block.EnsureOccurrenceCompletable(occurrenceDate);
@@ -491,10 +511,15 @@ public sealed class CalendarService(
         var completion = OccurrenceCompletion.Create(block, occurrenceDate, now);
         var outcome = BuildOutcomeRecord(
             block, task, occurrenceDate, BlockOutcome.Done, null, now);
-        mutations.Execute((_, completionRepo, _, _, ledger) =>
+        var note = BuildHandoffNote(id, occurrenceDate, handoffNote, now);
+        mutations.Execute((_, completionRepo, _, _, ledger, noteRepo) =>
         {
             completionRepo.Add(completion);
             ledger.Upsert(outcome);
+            if (note is not null)
+            {
+                noteRepo.Upsert(note);
+            }
         });
         return true;
     }
@@ -509,18 +534,24 @@ public sealed class CalendarService(
             return false;
         }
 
-        mutations.Execute((_, completionRepo, _, _, ledger) =>
+        mutations.Execute((_, completionRepo, _, _, ledger, noteRepo) =>
         {
             completionRepo.Remove(id, occurrenceDate);
             ledger.Remove(id, occurrenceDate);
+            noteRepo.Remove(id, occurrenceDate);
         });
         return true;
     }
 
-    /// <summary>Applies a requested completion state; returns whether anything changed.</summary>
-    public bool SetOccurrenceCompletion(CalendarBlockId id, DateOnly occurrenceDate, bool completed)
+    /// <summary>
+    /// Applies a requested completion state; returns whether anything changed. Completing
+    /// writes <paramref name="handoffNote"/> with the completion (blank writes nothing);
+    /// reopening ignores it.
+    /// </summary>
+    public bool SetOccurrenceCompletion(
+        CalendarBlockId id, DateOnly occurrenceDate, bool completed, string? handoffNote = null)
         => completed
-            ? CompleteOccurrence(id, occurrenceDate)
+            ? CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote)
             : ReopenOccurrence(id, occurrenceDate);
 
     public bool IsOccurrenceCompleted(CalendarBlockId id, DateOnly occurrenceDate)
@@ -612,12 +643,12 @@ public sealed class CalendarService(
         return block;
     }
 
-    /// <summary>Writes a moved block and its ledger row in one transaction.</summary>
+    /// <summary>Writes a moved block, its ledger row, and its handoff note in one transaction.</summary>
     private void PersistMove(CalendarBlock block, DateOnly previousDate)
-        => mutations.Execute((blockRepo, _, _, _, ledger) =>
+        => mutations.Execute((blockRepo, _, _, _, ledger, noteRepo) =>
         {
             blockRepo.Update(block);
-            MoveOutcomeRowWithBlock(ledger, block, previousDate);
+            MoveOutcomeRowWithBlock(ledger, noteRepo, block, previousDate);
         });
 
     /// <summary>
@@ -627,10 +658,14 @@ public sealed class CalendarService(
     /// included — a resize after the outcome edits history, not the plan, and clearing
     /// and recording again is what re-measures it. The latest recording wins over an
     /// older duplicate. A move never creates a row (a resolved session may have none),
-    /// and unresolved or repeating sessions own no such row.
+    /// and unresolved or repeating sessions own no such row. The session's handoff note
+    /// is keyed the same way and moves with it, as written.
     /// </summary>
     private static void MoveOutcomeRowWithBlock(
-        ISessionOutcomeLedger ledger, CalendarBlock block, DateOnly previousDate)
+        ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
+        CalendarBlock block,
+        DateOnly previousDate)
     {
         if (block.Date == previousDate
             || block is not
@@ -643,6 +678,8 @@ public sealed class CalendarService(
         {
             return;
         }
+
+        MoveNoteWithBlock(noteRepo, block);
 
         var recorded = ledger.GetForTask(taskId)
             .Where(record => record.BlockId == block.Id)
@@ -661,6 +698,29 @@ public sealed class CalendarService(
         ledger.Upsert(recorded[0] with { OccurrenceDate = block.Date });
     }
 
+    /// <summary>
+    /// Re-keys a moved one-off session's handoff note to its current date, keeping the
+    /// text and when it was written. The latest-written note wins over an older duplicate;
+    /// a move never creates a note.
+    /// </summary>
+    private static void MoveNoteWithBlock(ISessionNoteRepository noteRepo, CalendarBlock block)
+    {
+        var written = noteRepo.GetForBlock(block.Id)
+            .OrderByDescending(note => note.WrittenAt)
+            .ToList();
+        if (written.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var note in written)
+        {
+            noteRepo.Remove(note.BlockId, note.OccurrenceDate);
+        }
+
+        noteRepo.Upsert(new SessionNote(block.Id, block.Date, written[0].Note, written[0].WrittenAt));
+    }
+
     public CalendarBlock? GetBlock(CalendarBlockId id) => blocks.GetById(id);
 
     /// <summary>The task's schedule sessions, earliest first.</summary>
@@ -675,9 +735,12 @@ public sealed class CalendarService(
     /// sibling sessions stay pending, so a Task with several sessions is finished
     /// one sitting at a time. Needs more time updates the remaining estimate and
     /// sends the task back to the Inbox; Didn't happen leaves the task open for
-    /// replanning. Everything validates before anything persists.
+    /// replanning. A non-blank <paramref name="handoffNote"/> is written for this session
+    /// in the same transaction, replacing any it had. Everything validates before
+    /// anything persists.
     /// </summary>
-    public void RecordOutcome(CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining = null)
+    public void RecordOutcome(
+        CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining = null, string? handoffNote = null)
     {
         var block = Require(id);
 
@@ -718,7 +781,8 @@ public sealed class CalendarService(
 
         var record = BuildOutcomeRecord(
             block, outcomeTask, block.Date, outcome, remainingMinutes, now);
-        mutations.Execute((blockRepo, _, taskRepo, _, ledger) =>
+        var note = BuildHandoffNote(block.Id, block.Date, handoffNote, now);
+        mutations.Execute((blockRepo, _, taskRepo, _, ledger, noteRepo) =>
         {
             blockRepo.Update(block);
             if (outcome == BlockOutcome.NeedsMoreTime)
@@ -727,8 +791,23 @@ public sealed class CalendarService(
             }
 
             ledger.Upsert(record);
+            if (note is not null)
+            {
+                noteRepo.Upsert(note);
+            }
         });
     }
+
+    /// <summary>
+    /// The handoff note a resolution writes: none for a blank note (null, empty, or
+    /// whitespace), which leaves any stored note untouched; otherwise a validated note,
+    /// so an over-length one throws before anything persists.
+    /// </summary>
+    private static SessionNote? BuildHandoffNote(
+        CalendarBlockId blockId, DateOnly occurrenceDate, string? handoffNote, DateTimeOffset writtenAt)
+        => string.IsNullOrWhiteSpace(handoffNote)
+            ? null
+            : new SessionNote(blockId, occurrenceDate, handoffNote, writtenAt);
 
     /// <summary>
     /// Takes back one session's outcome, leaving its siblings and its Task alone —
@@ -744,10 +823,11 @@ public sealed class CalendarService(
         }
 
         block.ClearOutcome(clock.Now); // rejects external events in the domain
-        mutations.Execute((blockRepo, _, _, _, ledger) =>
+        mutations.Execute((blockRepo, _, _, _, ledger, noteRepo) =>
         {
             blockRepo.Update(block);
             ledger.Remove(block.Id, block.Date);
+            noteRepo.Remove(block.Id, block.Date);
         });
         return true;
     }
@@ -775,6 +855,72 @@ public sealed class CalendarService(
             .OrderBy(o => o.Date)
             .ThenBy(o => o.StartTime)
             .ToList();
+    }
+
+    // ---- Handoff notes ----
+
+    /// <summary>
+    /// The handoff waiting for one session or occurrence: the note of the latest earlier
+    /// session or occurrence of the same Task. Earlier is calendar time — (date, then the
+    /// block's start time) strictly before this one's — never when a note was written, so
+    /// the asked-for session's own note is never returned. Null when the block is gone,
+    /// has no Task, or nothing earlier left a note.
+    /// </summary>
+    public SessionNote? GetHandoffFor(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => blocks.GetById(blockId) is { TaskId: { } taskId } block
+            ? FindHandoff(taskId, occurrenceDate, block.StartTime)
+            : null;
+
+    /// <summary>
+    /// Tasks with a handoff waiting in [from, to]: of each task's pending occurrences in
+    /// the range (no outcome, not completed — as <see cref="GetOccurrences"/> reports
+    /// them), only the earliest is asked, by <see cref="GetHandoffFor"/>'s rule.
+    /// </summary>
+    public IReadOnlySet<TaskId> GetTaskIdsWithHandoff(DateOnly from, DateOnly to)
+    {
+        var asked = new HashSet<TaskId>();
+        var withHandoff = new HashSet<TaskId>();
+        foreach (var occurrence in GetOccurrences(from, to))
+        {
+            // Occurrences come earliest first, so a task's first pending one is its next.
+            if (occurrence.IsCompleted
+                || occurrence.Block is not
+                {
+                    IsExternal: false,
+                    Outcome: BlockOutcome.None,
+                    TaskId: { } taskId,
+                }
+                || !asked.Add(taskId))
+            {
+                continue;
+            }
+
+            if (FindHandoff(taskId, occurrence.Date, occurrence.StartTime) is not null)
+            {
+                withHandoff.Add(taskId);
+            }
+        }
+
+        return withHandoff;
+    }
+
+    private SessionNote? FindHandoff(TaskId taskId, DateOnly date, TimeOnly startTime)
+    {
+        var taskNotes = notes.GetForTask(taskId);
+        if (taskNotes.Count == 0)
+        {
+            return null;
+        }
+
+        var startTimes = blocks.GetForTask(taskId)
+            .ToDictionary(session => session.Id, session => session.StartTime);
+        return taskNotes
+            .Where(note => startTimes.ContainsKey(note.BlockId))
+            .Where(note => note.OccurrenceDate < date
+                || (note.OccurrenceDate == date && startTimes[note.BlockId] < startTime))
+            .OrderByDescending(note => note.OccurrenceDate)
+            .ThenByDescending(note => startTimes[note.BlockId])
+            .FirstOrDefault();
     }
 
     /// <summary>Elapsed one-off sessions that still need an outcome (the quiet review notice).</summary>

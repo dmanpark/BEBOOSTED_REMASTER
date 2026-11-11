@@ -182,6 +182,35 @@ public sealed class InMemorySessionOutcomeLedger : ISessionOutcomeLedger
 }
 
 /// <summary>
+/// One handoff note per (block, occurrence date). <see cref="GetForTask"/> joins through
+/// the block repository it is given, as the SQL joins through calendar_blocks.
+/// </summary>
+public sealed class InMemorySessionNoteRepository(ICalendarBlockRepository blocks) : ISessionNoteRepository
+{
+    private readonly Dictionary<(CalendarBlockId, DateOnly), SessionNote> _notes = [];
+
+    public void Upsert(SessionNote note) => _notes[(note.BlockId, note.OccurrenceDate)] = note;
+
+    public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => _notes.Remove((blockId, occurrenceDate));
+
+    public SessionNote? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => _notes.GetValueOrDefault((blockId, occurrenceDate));
+
+    public IReadOnlyList<SessionNote> GetForBlock(CalendarBlockId blockId)
+        => _notes.Values
+            .Where(note => note.BlockId == blockId)
+            .OrderBy(note => note.OccurrenceDate)
+            .ToList();
+
+    public IReadOnlyList<SessionNote> GetForTask(TaskId taskId)
+        => _notes.Values
+            .Where(note => blocks.GetById(note.BlockId)?.TaskId == taskId)
+            .OrderBy(note => note.OccurrenceDate)
+            .ToList();
+}
+
+/// <summary>
 /// Passes the shared in-memory repositories straight through — no rollback, so
 /// atomicity itself is proven against real SQLite in BeBoosted.Tests.
 /// </summary>
@@ -190,16 +219,21 @@ public sealed class InMemoryCalendarMutations(
     IOccurrenceCompletionRepository completions,
     ITaskRepository tasks,
     IPlanningProposalRepository? proposals = null,
-    ISessionOutcomeLedger? ledger = null) : ICalendarMutations
+    ISessionOutcomeLedger? ledger = null,
+    ISessionNoteRepository? notes = null) : ICalendarMutations
 {
     private readonly IPlanningProposalRepository _proposals =
         proposals ?? new InMemoryPlanningProposalRepository();
     private readonly ISessionOutcomeLedger _ledger = ledger ?? new InMemorySessionOutcomeLedger();
+    private ISessionNoteRepository? _notes = notes;
+
+    /// <summary>The note store handed to every mutation; give it to the service for reads.</summary>
+    public ISessionNoteRepository Notes => _notes ??= new InMemorySessionNoteRepository(blocks);
 
     public void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-            IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
-        => mutation(blocks, completions, tasks, _proposals, _ledger);
+            IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+        => mutation(blocks, completions, tasks, _proposals, _ledger, Notes);
 }
 
 /// <summary>
@@ -717,10 +751,9 @@ public static class TestShell
     {
         blocks.Tasks = tasks;
         var completions = new InMemoryOccurrenceCompletionRepository();
+        var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
         return new CalendarService(
-            blocks, completions,
-            new InMemoryCalendarMutations(blocks, completions, tasks, proposals),
-            tasks, clock);
+            blocks, completions, mutations, tasks, clock, mutations.Notes);
     }
 
     /// <summary>
@@ -782,7 +815,8 @@ public static class TestShell
         var calendarMutations = new InMemoryCalendarMutations(
             blockRepository, completionRepository, repository, proposalRepository, ledgerRepository);
         var calendarService = new CalendarService(
-            blockRepository, completionRepository, calendarMutations, repository, clock);
+            blockRepository, completionRepository, calendarMutations, repository, clock,
+            calendarMutations.Notes);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
         var coverage = new CoverageService(blockRepository, completionRepository, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();

@@ -59,7 +59,8 @@ public sealed class PlanningServiceTests : IDisposable
         _inbox = new InboxQueryService(_tasks, _blocks);
         _calendar = new CalendarService(
             _blocks, _completions,
-            new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+            new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory));
         var calibration = new CalibrationService(
             _ledger, _blocks, _completions, _clock);
         _service = new PlanningService(
@@ -249,7 +250,7 @@ public sealed class PlanningServiceTests : IDisposable
     public void CreateDraft_ReportsUnplacedTasks()
     {
         // A scheduled task fills the whole planning window today; deadline today → unplaceable.
-        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory));
         calendar.CreateTask(
             new TaskDetailsRequest("All-day", null, null, null),
             new TaskScheduleRequest(
@@ -270,7 +271,7 @@ public sealed class PlanningServiceTests : IDisposable
     [Fact]
     public void CreateDraft_WithNothingPlaceable_LeavesNoActiveDraft()
     {
-        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory));
         calendar.CreateTask(
             new TaskDetailsRequest("All-day", null, null, null),
             new TaskScheduleRequest(
@@ -294,7 +295,7 @@ public sealed class PlanningServiceTests : IDisposable
         Assert.NotEmpty(good.Blocks);
 
         // The calendar fills up after that draft was proposed; a re-plan now fits nothing.
-        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory));
         calendar.CreateTask(
             new TaskDetailsRequest("All-day", null, null, null),
             new TaskScheduleRequest(

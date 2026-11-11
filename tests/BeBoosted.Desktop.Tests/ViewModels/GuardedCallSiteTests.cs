@@ -341,7 +341,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes);
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -424,7 +425,8 @@ public sealed class GuardedCallSiteTests
         var proposals = new InMemoryPlanningProposalRepository();
         var failingProposals = new FailingProposalRepository(proposals) { FailNextSave = failNextSave };
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, failingProposals);
-        var calendarService = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            blocks, completions, mutations, tasks, clock, mutations.Notes);
         var ranks = new InMemoryPrioritizationRepository();
         var inboxQuery = new InboxQueryService(tasks, blocks);
         var planning = new PlanningService(failingProposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -801,7 +803,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, innerTasks, proposals);
-        var calendarService = new CalendarService(blocks, completions, mutations, innerTasks, clock);
+        var calendarService = new CalendarService(
+            blocks, completions, mutations, innerTasks, clock, mutations.Notes);
         var inboxQuery = new InboxQueryService(innerTasks, blocks);
         var projects = new InMemoryProjectRepository();
         var aiPermissions = new AiPermissionSettings(new InMemorySettingsStore());
@@ -1174,7 +1177,8 @@ public sealed class GuardedCallSiteTests
         var proposals = new InMemoryPlanningProposalRepository();
         var failingProposals = new FailingProposalRepository(proposals);
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, failingProposals);
-        var calendarService = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            blocks, completions, mutations, tasks, clock, mutations.Notes);
         var ranks = new InMemoryPrioritizationRepository();
         var inboxQuery = new InboxQueryService(tasks, blocks);
         var planning = new PlanningService(failingProposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -1294,7 +1298,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes);
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -1335,7 +1340,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes);
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -1378,7 +1384,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes);
         var ranks = new InMemoryPrioritizationRepository();
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);

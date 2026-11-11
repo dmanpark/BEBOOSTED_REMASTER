@@ -62,7 +62,8 @@ public sealed class PlanDraftReplacementTests : IDisposable
     {
         var calendar = new CalendarService(
             _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
-            new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+            new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory));
         return new PlanningService(
             proposals ?? _proposals, new InboxQueryService(_tasks, _blocks),
             prioritization ?? new SqlitePrioritizationRepository(_database.Factory), calendar,
@@ -187,7 +188,7 @@ public sealed class PlanDraftReplacementTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -197,7 +198,8 @@ public sealed class PlanDraftReplacementTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new NthFailingSaveProposals(
                     new SqlitePlanningProposalRepository(connection, transaction), failOnSave),
-                new SqliteSessionOutcomeLedger(connection, transaction));
+                new SqliteSessionOutcomeLedger(connection, transaction),
+                new SqliteSessionNoteRepository(connection, transaction));
             transaction.Commit();
         }
     }

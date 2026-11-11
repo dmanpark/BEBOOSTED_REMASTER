@@ -54,7 +54,8 @@ public sealed class EmptyDraftNormalizationTests : IDisposable
         new SqlitePrioritizationRepository(_database.Factory),
         new CalendarService(
             _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
-            new SqliteCalendarMutations(_database.Factory), _tasks, _clock),
+            new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory)),
         new SqliteCalendarMutations(_database.Factory), _clock);
 
     private TaskItem AddTask(string title)
