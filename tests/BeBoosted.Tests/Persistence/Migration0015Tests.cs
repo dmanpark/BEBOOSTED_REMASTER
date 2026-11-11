@@ -77,6 +77,60 @@ public sealed class Migration0015Tests : IDisposable
         Assert.Equal(recordedAt, Scalar<string>("SELECT recorded_at FROM session_outcomes;"));
     }
 
+    [Fact]
+    public void Migration15_BackfillKeepsTheRowWithANullProject_WhenTheTaskPointsAtADeletedProjectOrNone()
+    {
+        const string danglingTaskId = "71111111-2222-3333-4444-555555555555";
+        const string projectlessTaskId = "72222222-3333-4444-5555-666666666666";
+        const string danglingBlockId = "73333333-4444-5555-6666-777777777777";
+        const string projectlessBlockId = "74444444-5555-6666-7777-888888888888";
+        _runner.Apply(EmbeddedMigrations.Load().Where(migration => migration.Version <= 14).ToList());
+        Execute(
+            $"""
+            INSERT INTO tasks (id, title, project_id, estimated_minutes, created_at, modified_at)
+            VALUES ('{danglingTaskId}', 'Dangling', '99999999-0000-0000-0000-000000000000', 60, '{Stamp}', '{Stamp}'),
+                   ('{projectlessTaskId}', 'Projectless', NULL, 60, '{Stamp}', '{Stamp}');
+            INSERT INTO calendar_blocks
+                (id, task_id, date, start_time, end_time, kind, recurrence, provider,
+                 outcome, outcome_recorded_at, created_at, modified_at)
+            VALUES
+                ('{danglingBlockId}', '{danglingTaskId}', '2020-03-02', '09:00:00.0000000',
+                 '10:00:00.0000000', 1, NULL, 'local', 1, '{Stamp}', '{Stamp}', '{Stamp}'),
+                ('{projectlessBlockId}', '{projectlessTaskId}', '2020-03-02', '09:00:00.0000000',
+                 '10:00:00.0000000', 1, NULL, 'local', 1, '{Stamp}', '{Stamp}', '{Stamp}');
+            """);
+
+        _runner.Apply(EmbeddedMigrations.Load());
+
+        Assert.Equal(2L, Scalar<long>("SELECT COUNT(*) FROM session_outcomes;"));
+        Assert.Null(Scalar<object?>(
+            $"SELECT project_id FROM session_outcomes WHERE block_id = '{danglingBlockId}';"));
+        Assert.Null(Scalar<object?>(
+            $"SELECT project_id FROM session_outcomes WHERE block_id = '{projectlessBlockId}';"));
+    }
+
+    [Fact]
+    public void Migration15_BackfillFallsBackToModifiedAt_WhenTheDoneBlockHasNoOutcomeTimestamp()
+    {
+        const string blockId = "75555555-6666-7777-8888-999999999999";
+        const string modifiedAt = "2020-03-02T12:30:00.0000000-08:00";
+        _runner.Apply(EmbeddedMigrations.Load().Where(migration => migration.Version <= 14).ToList());
+        Execute(
+            $"""
+            INSERT INTO tasks (id, title, estimated_minutes, created_at, modified_at)
+            VALUES ('{EstimatedTaskId}', 'Estimated', 60, '{Stamp}', '{Stamp}');
+            INSERT INTO calendar_blocks
+                (id, task_id, date, start_time, end_time, kind, recurrence, provider,
+                 outcome, outcome_recorded_at, created_at, modified_at)
+            VALUES ('{blockId}', '{EstimatedTaskId}', '2020-03-02', '09:00:00.0000000',
+                    '10:00:00.0000000', 1, NULL, 'local', 1, NULL, '{Stamp}', '{modifiedAt}');
+            """);
+
+        _runner.Apply(EmbeddedMigrations.Load());
+
+        Assert.Equal(modifiedAt, Scalar<string>("SELECT recorded_at FROM session_outcomes;"));
+    }
+
     private void Execute(string sql)
     {
         using var connection = _database.Factory.Open();
