@@ -62,7 +62,8 @@ public sealed class PlanningServiceTests : IDisposable
             _proposals, _inbox,
             new SqlitePrioritizationRepository(_database.Factory), calendar,
             new SqliteCalendarMutations(_database.Factory), _clock,
-            calibration, _projects);
+            calibration, _projects,
+            new CoverageService(_blocks, _completions, _clock));
     }
 
     private TaskItem AddTask(
@@ -103,6 +104,22 @@ public sealed class PlanningServiceTests : IDisposable
         Assert.All(planned, block => Assert.Equal(
             "Planned 2\u00A0h for a 1\u00A0h\u00A030 estimate · your Schoolwork sessions run about 1.3× estimate",
             block.Why.Duration));
+    }
+
+    [Fact]
+    public void CreateDraft_ProposesTheLargerShortfallFirstAmongUnrankedTasksSharingADeadline()
+    {
+        var deadline = new DateOnly(2026, 8, 14);
+        var small = AddTask("Small", 30, deadline);
+        var large = AddTask("Large", 180, deadline);
+
+        var result = _service.CreateDraft(Week);
+
+        var first = result.Proposal.Blocks
+            .OrderBy(block => block.Date).ThenBy(block => block.StartTime)
+            .First();
+        Assert.Equal(large.Id, first.TaskId);
+        Assert.Contains(result.Proposal.Blocks, block => block.TaskId == small.Id);
     }
 
     [Fact]

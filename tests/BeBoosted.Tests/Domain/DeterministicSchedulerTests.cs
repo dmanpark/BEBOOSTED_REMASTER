@@ -361,6 +361,148 @@ public sealed class DeterministicSchedulerTests
     private static string TitleOf(SchedulerResult result, int index, IReadOnlyList<TaskItem> tasks)
         => tasks.First(t => t.Id == result.Blocks[index].TaskId).Title;
 
+    private static readonly DateOnly Friday = Today.AddDays(3);
+
+    private static Coverage Short(int shortfallMinutes, DateOnly deadline)
+        => new(PendingMinutes: 0, RemainingMinutes: shortfallMinutes, Deadline: deadline);
+
+    private static List<string> PlannedOrder(SchedulerResult result, IReadOnlyList<TaskItem> tasks)
+        => result.Blocks
+            .Select(block => tasks.First(task => task.Id == block.TaskId).Title)
+            .ToList();
+
+    private static SchedulerResult PlanOneAtATime(
+        IReadOnlyList<TaskItem> tasks,
+        IReadOnlyDictionary<TaskId, PriorityRank>? ranks = null,
+        IReadOnlyDictionary<TaskId, Coverage>? coverage = null)
+        => DeterministicScheduler.Plan(
+            tasks, [], ranks ?? new Dictionary<TaskId, PriorityRank>(),
+            Today, Today.AddDays(5), Today, NowTime,
+            coverage: coverage);
+
+    [Fact]
+    public void Plan_OrdersUnrankedTasksWithEqualDeadlinesByLargerShortfallFirst()
+    {
+        var small = Task("Small shortfall", 60, Friday);
+        var large = Task("Large shortfall", 60, Friday);
+        var coverage = new Dictionary<TaskId, Coverage>
+        {
+            [small.Id] = Short(30, Friday),
+            [large.Id] = Short(240, Friday),
+        };
+
+        var result = PlanOneAtATime([small, large], coverage: coverage);
+
+        Assert.Equal(["Large shortfall", "Small shortfall"], PlannedOrder(result, [small, large]));
+    }
+
+    [Fact]
+    public void Plan_KeepsARankedTaskAheadOfAnUnrankedTaskWithALargerShortfall()
+    {
+        var ranked = Task("Ranked", 60, Friday);
+        var unranked = Task("Unranked", 60, Friday);
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [ranked.Id] = new(ranked.Id, 1, PlanningTier.ProtectNow),
+        };
+        var coverage = new Dictionary<TaskId, Coverage>
+        {
+            [ranked.Id] = Short(15, Friday),
+            [unranked.Id] = Short(600, Friday),
+        };
+
+        var result = PlanOneAtATime([unranked, ranked], ranks, coverage);
+
+        Assert.Equal(["Ranked", "Unranked"], PlannedOrder(result, [ranked, unranked]));
+    }
+
+    [Fact]
+    public void Plan_KeepsAnUnrankedTaskDueSoonerAheadOfOneDueLaterWithALargerShortfall()
+    {
+        var soon = Task("Due tomorrow", 30, Today.AddDays(1));
+        var later = Task("Due in three weeks", 600, Today.AddDays(21));
+        var coverage = new Dictionary<TaskId, Coverage>
+        {
+            [soon.Id] = Short(30, Today.AddDays(1)),
+            [later.Id] = Short(600, Today.AddDays(21)),
+        };
+
+        var result = PlanOneAtATime([later, soon], coverage: coverage);
+
+        Assert.Equal("Due tomorrow", PlannedOrder(result, [soon, later])[0]);
+    }
+
+    [Fact]
+    public void Plan_DoesNotReorderTasksThatShareARankByCoverage()
+    {
+        var first = Task("First", 60, Friday);
+        var second = Task("Second", 60, Friday);
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [first.Id] = new(first.Id, 1, PlanningTier.ProtectNow),
+            [second.Id] = new(second.Id, 1, PlanningTier.ProtectNow),
+        };
+        var coverage = new Dictionary<TaskId, Coverage>
+        {
+            [first.Id] = Short(15, Friday),
+            [second.Id] = Short(900, Friday),
+        };
+
+        var without = PlannedOrder(PlanOneAtATime([first, second], ranks), [first, second]);
+        var with = PlannedOrder(PlanOneAtATime([first, second], ranks, coverage), [first, second]);
+
+        Assert.Equal(["First", "Second"], without);
+        Assert.Equal(without, with);
+    }
+
+    [Fact]
+    public void Plan_WithNullOrEmptyCoverageIsIdenticalToPlanningWithoutIt()
+    {
+        var rankedLate = Task("Ranked late", 45, Friday.AddDays(1));
+        var rankedEarly = Task("Ranked early", 90, Friday);
+        var unrankedSoon = Task("Unranked soon", 30, Today.AddDays(1));
+        var unrankedNone = Task("Unranked none", 120);
+        var unrankedLater = Task("Unranked later", 60, Friday);
+        var tasks = new[] { unrankedNone, rankedLate, unrankedLater, unrankedSoon, rankedEarly };
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [rankedLate.Id] = new(rankedLate.Id, 2, PlanningTier.AdvanceNext),
+            [rankedEarly.Id] = new(rankedEarly.Id, 1, PlanningTier.ProtectNow),
+        };
+
+        var today = PlanOneAtATime(tasks, ranks);
+        var withNull = PlanOneAtATime(tasks, ranks, coverage: null);
+        var withEmpty = PlanOneAtATime(tasks, ranks, new Dictionary<TaskId, Coverage>());
+
+        static IEnumerable<(TaskId, DateOnly, TimeOnly, TimeOnly)> Shape(SchedulerResult result)
+            => result.Blocks.Select(block => (block.TaskId, block.Date, block.StartTime, block.EndTime));
+
+        Assert.Equal(
+            ["Ranked early", "Ranked late", "Unranked soon", "Unranked later", "Unranked none"],
+            PlannedOrder(today, tasks).Distinct().ToList());
+        Assert.Equal(Shape(today), Shape(withNull));
+        Assert.Equal(Shape(today), Shape(withEmpty));
+    }
+
+    [Fact]
+    public void Plan_TreatsAnUnrankedTaskMissingFromTheLookupAsShortfallZero()
+    {
+        var missing = Task("Missing", 60, Friday);
+        var covered = Task("Small shortfall", 60, Friday);
+        var large = Task("Large shortfall", 60, Friday);
+        var coverage = new Dictionary<TaskId, Coverage>
+        {
+            [covered.Id] = Short(15, Friday),
+            [large.Id] = Short(240, Friday),
+        };
+
+        var result = PlanOneAtATime([missing, covered, large], coverage: coverage);
+
+        Assert.Equal(
+            ["Large shortfall", "Small shortfall", "Missing"],
+            PlannedOrder(result, [missing, covered, large]));
+    }
+
     private sealed class CalibrationLookup(params (ProjectId? ProjectId, double Ratio)[] items)
         : IReadOnlyDictionary<ProjectId?, double>
     {

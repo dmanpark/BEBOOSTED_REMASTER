@@ -25,7 +25,8 @@ public sealed class PlanningService(
     ICalendarMutations mutations,
     IClock clock,
     CalibrationService? calibration = null,
-    IProjectRepository? projects = null)
+    IProjectRepository? projects = null,
+    CoverageService? coverage = null)
 {
     /// <summary>
     /// Creates a fresh draft for the period, replacing any existing draft. The
@@ -61,7 +62,8 @@ public sealed class PlanningService(
             DateOnly.FromDateTime(now.LocalDateTime),
             TimeOnly.FromDateTime(now.LocalDateTime),
             calibration?.RatioLookup(),
-            taskId => projectNameByTask.GetValueOrDefault(taskId));
+            taskId => projectNameByTask.GetValueOrDefault(taskId),
+            coverage?.ForAll(candidates));
 
         var proposal = PlanningProposal.CreateDraft(period, result.Blocks, now);
         if (result.Blocks.Count > 0)

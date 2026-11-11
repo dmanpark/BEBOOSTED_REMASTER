@@ -41,12 +41,16 @@ public static class DeterministicScheduler
         DateOnly today,
         TimeOnly now,
         IReadOnlyDictionary<ProjectId?, double>? calibration = null,
-        Func<TaskId, string?>? projectNameFor = null)
+        Func<TaskId, string?>? projectNameFor = null,
+        IReadOnlyDictionary<TaskId, Coverage>? coverage = null)
     {
         // Rank first (subjective priority), then deadline, then capture order — deterministic.
+        // Coverage only breaks ties among unranked tasks that share a deadline: the one with the
+        // larger shortfall goes first. A task with a rank is never reordered by coverage.
         var ordered = candidates
             .OrderBy(t => ranks.TryGetValue(t.Id, out var rank) ? rank.Rank : int.MaxValue)
             .ThenBy(t => t.Deadline ?? DateOnly.MaxValue)
+            .ThenBy(t => ranks.ContainsKey(t.Id) ? 0 : -ShortfallMinutes(coverage, t.Id))
             .ThenBy(t => t.CreatedAt)
             .ToList();
 
@@ -112,6 +116,11 @@ public static class DeterministicScheduler
 
         return new SchedulerResult(blocks, unplaced);
     }
+
+    private static int ShortfallMinutes(IReadOnlyDictionary<TaskId, Coverage>? coverage, TaskId taskId)
+        => coverage is not null && coverage.TryGetValue(taskId, out var found)
+            ? found.ShortfallMinutes
+            : 0;
 
     private static List<(TimeOnly Start, TimeOnly End)> Busy(
         Dictionary<DateOnly, List<(TimeOnly, TimeOnly)>> busy, DateOnly date)
