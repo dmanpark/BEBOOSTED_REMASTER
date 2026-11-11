@@ -69,7 +69,7 @@
 
     <!-- ============ Bottom bar: where in the slot, the outcome, where I stopped ============ -->
     <Border DockPanel.Dock="Bottom" Classes="deskCard" Margin="0,16,0,0" Padding="22,12">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,1.2*" ColumnSpacing="14">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,1.2*" RowDefinitions="Auto,Auto" ColumnSpacing="14">
 
         <!-- The session's hour range as a 2px rule, its ends named; the lime dot is now,
              drawn only while now is inside the session. No countdown, no figure. -->
@@ -145,6 +145,14 @@
                  MaxLength="{x:Static calendar:SessionNote.MaxLength}"
                  AcceptsReturn="False" TextWrapping="NoWrap"
                  AutomationProperties.Name="Where I stopped (optional)" />
+
+        <!-- The calendar's notice (a refused outcome), whose own toast is under the Desk:
+             the same words, in the File view's notice style. -->
+        <TextBlock Grid.Row="1" Grid.ColumnSpan="6" Name="DeskCalendarNotice" Margin="0,8,0,0"
+                   Foreground="{StaticResource BrushInkHover}"
+                   FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
+                   Text="{Binding CalendarNotice}" IsVisible="{Binding HasCalendarNotice}"
+                   AutomationProperties.LiveSetting="Polite" />
       </Grid>
     </Border>
 

@@ -121,7 +121,7 @@
     <!-- Main column -->
     <Grid Grid.Column="1" Grid.Row="1" RowDefinitions="*,Auto">
 
-      <ContentControl Grid.Row="0" Content="{Binding CurrentSection}" />
+      <ContentControl Grid.Row="0" Name="SectionHost" Content="{Binding CurrentSection}" />
 
       <!-- Recedes the surface behind the open drawer so the duplicate list stops
            competing with it. Deliberately light and non-blocking: the drawer is

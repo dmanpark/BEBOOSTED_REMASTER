@@ -246,7 +246,13 @@ public partial class MainWindow : Window
 
         var container = this.GetVisualDescendants().OfType<ScrollViewer>()
             .FirstOrDefault(scroller => scroller.Name is "DailyScroller" or "Scroller" && scroller.IsEffectivelyVisible);
-        return container is not null && (container.Focus() || FirstFocusable(container)?.Focus() == true);
+        if (container is not null && (container.Focus() || FirstFocusable(container)?.Focus() == true))
+        {
+            return true;
+        }
+
+        // The Desk left for another section (Open in Projects): its first control, not nowhere.
+        return FirstFocusable(SectionHost)?.Focus() == true;
     }
 
     private static Control? FirstFocusable(Visual within)

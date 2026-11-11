@@ -520,6 +520,7 @@ public sealed class DeskViewModelTests
 
         Assert.True(rig.Shell.Calendar.IsUndoToastVisible);
         Assert.Equal("That session's task no longer exists.", rig.Shell.Calendar.UndoToastText);
+        Assert.Equal("That session's task no longer exists.", desk.CalendarNotice); // the toast is under the Desk
         Assert.Equal(BlockOutcome.None, rig.Blocks.GetById(session.Id)?.Outcome);
         Assert.Equal(Stopped, desk.HandoffDraft);
         Assert.False(desk.IsDone);
@@ -544,6 +545,81 @@ public sealed class DeskViewModelTests
         Assert.Equal(overLong, desk.HandoffDraft);
         Assert.False(desk.IsDone);
         Assert.Same(desk, rig.Shell.ActiveDesk);
+    }
+
+    [Fact]
+    public void TheCalendarNotice_FollowsTheToast_ThenStopsWhenTheDeskCloses()
+    {
+        var rig = new Rig();
+        var task = rig.AddTask("Read");
+        var session = rig.AddSession(task, Today, Nine, HalfTen);
+        var desk = rig.Open(session, Today);
+        Assert.Null(desk.CalendarNotice);
+        rig.Tasks.Delete(task.Id);
+
+        desk.ToggleDoneCommand.Execute(null);
+        Assert.Equal("That session's task no longer exists.", desk.CalendarNotice);
+
+        rig.Shell.Calendar.ExpireUndoToast();
+        Assert.Null(desk.CalendarNotice);
+
+        rig.Shell.CloseDesk();
+        rig.Shell.Calendar.RecordOutcome(session.Id, BlockOutcome.Done, null); // refused the same way, Desk closed
+        Assert.True(rig.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(desk.CalendarNotice);
+    }
+
+    [Fact]
+    public void AnApprovalsUndoOffer_IsNotMirroredOnTheDesk()
+    {
+        var rig = new Rig();
+        var session = rig.AddSession(rig.AddTask("Read"), Today, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        rig.AddTask("Unscheduled essay");
+        var desk = rig.Open(session, Today);
+        rig.Shell.Calendar.CreateDraft(BeBoosted.Domain.Prioritization.PlanningPeriod.ForToday(Today));
+        Assert.True(rig.Shell.Calendar.HasDraft);
+
+        rig.Shell.Calendar.ApproveDraftCommand.Execute(null);
+
+        Assert.True(rig.Shell.Calendar.IsUndoToastVisible);
+        Assert.True(rig.Shell.Calendar.IsUndoAvailable);
+        Assert.Null(desk.CalendarNotice);
+    }
+
+    // ---- Nothing under the Desk takes focus ----
+
+    [Fact]
+    public void OpeningTheInbox_WithTheDeskOpen_ClosesTheDesk_AndOpensTheDrawer()
+    {
+        var rig = new Rig();
+        var session = rig.AddSession(rig.AddTask("Read"), Today, Nine, HalfTen);
+        rig.Open(session, Today);
+
+        rig.Shell.ToggleInboxCommand.Execute(null);
+
+        Assert.Null(rig.Shell.ActiveDesk);
+        Assert.True(rig.Shell.IsInboxOpen);
+
+        rig.Shell.IsInboxOpen = false;
+        rig.Open(session, Today);
+        rig.Shell.IsInboxOpen = true; // the rail's toggle binds IsInboxOpen directly
+
+        Assert.Null(rig.Shell.ActiveDesk);
+    }
+
+    [Fact]
+    public void FocusComposer_WithTheDeskOpen_ClosesTheDesk_AndStillAsksForTheComposer()
+    {
+        var rig = new Rig();
+        var session = rig.AddSession(rig.AddTask("Read"), Today, Nine, HalfTen);
+        rig.Open(session, Today);
+        var asked = 0;
+        rig.Shell.ComposerFocusRequested += () => asked++;
+
+        rig.Shell.FocusComposerCommand.Execute(null);
+
+        Assert.Null(rig.Shell.ActiveDesk);
+        Assert.Equal(1, asked);
     }
 
     // ---- What opens it, and what closes it ----

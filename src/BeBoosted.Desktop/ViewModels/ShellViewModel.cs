@@ -158,7 +158,17 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [ObservableProperty]
     public partial bool IsInboxOpen { get; set; }
 
-    partial void OnIsInboxOpenChanged(bool value) => OnPropertyChanged(nameof(ShowDragHint));
+    partial void OnIsInboxOpenChanged(bool value)
+    {
+        // The drawer opens under the Desk and takes focus into its capture box, so opening
+        // it — from the rail, which binds this directly, or the command — leaves the Desk.
+        if (value)
+        {
+            CloseDesk();
+        }
+
+        OnPropertyChanged(nameof(ShowDragHint));
+    }
 
     /// <summary>
     /// "Drag onto the calendar" is only true when a calendar grid is actually behind
@@ -323,6 +333,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public bool IsDeskActive => ActiveDesk is not null;
 
+    /// <summary>A Desk that leaves stops following the calendar.</summary>
+    partial void OnActiveDeskChanged(DeskViewModel? oldValue, DeskViewModel? newValue) => oldValue?.Detach();
+
     /// <summary>
     /// Opens the Desk for one local task session on a day it occurs — a one-off or one
     /// occurrence of a series, pending or resolved. Anything else (a proposal, an external
@@ -401,7 +414,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     public event Action? ComposerFocusRequested;
 
     [RelayCommand]
-    private void FocusComposer() => ComposerFocusRequested?.Invoke();
+    private void FocusComposer()
+    {
+        // The composer is under the Desk; focusing it there would type into a field no one sees.
+        CloseDesk();
+        ComposerFocusRequested?.Invoke();
+    }
 
     /// <summary>"Ask BeBoosted about this project": expands the composer scoped to it.</summary>
     private void OpenProjectChat()

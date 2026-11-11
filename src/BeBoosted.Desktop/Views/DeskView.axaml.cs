@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
 
@@ -56,13 +57,26 @@ public partial class DeskView : UserControl
         Canvas.SetLeft(NowLabel, Math.Clamp(x - (labelWidth / 2), 0, Math.Max(0, width - labelWidth)));
     }
 
-    /// <summary>Closes the hosting flyout after an outcome, as the rows' flyouts do.</summary>
+    /// <summary>
+    /// Closes the hosting flyout after an outcome and moves focus to the note field: the
+    /// outcome hides the "…" button the flyout would hand focus back to. Click is raised
+    /// before the button runs its command, so both are posted to land after it. Closing
+    /// here, synchronously, detached the button first and its command never ran.
+    /// </summary>
     private void OnFlyoutActionClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Control control
-            && control.FindAncestorOfType<FlyoutPresenter>() is { Parent: Popup popup })
+        var popup = sender is Control control
+            && control.FindAncestorOfType<FlyoutPresenter>() is { Parent: Popup open }
+                ? open
+                : null;
+        Dispatcher.UIThread.Post(() =>
         {
-            popup.IsOpen = false;
-        }
+            if (popup is not null)
+            {
+                popup.IsOpen = false;
+            }
+
+            DeskHandoffField.Focus();
+        });
     }
 }

@@ -65,7 +65,23 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
         _openInProjects = openInProjects;
         BlockId = block.Id;
         OccurrenceDate = occurrenceDate;
+        _calendar.PropertyChanged += OnCalendarPropertyChanged;
         Refresh();
+    }
+
+    /// <summary>Stops following the calendar's notice; the shell calls it when the Desk leaves.</summary>
+    internal void Detach() => _calendar.PropertyChanged -= OnCalendarPropertyChanged;
+
+    private void OnCalendarPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CalendarViewModel.UndoToastText)
+            or nameof(CalendarViewModel.IsUndoToastVisible)
+            or nameof(CalendarViewModel.IsUndoAvailable))
+        {
+            CalendarNotice = _calendar is { IsUndoToastVisible: true, IsUndoAvailable: false }
+                ? _calendar.UndoToastText
+                : null;
+        }
     }
 
     public CalendarBlockId BlockId { get; }
@@ -147,6 +163,18 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
     public partial DeskFileViewModel? OpenFile { get; private set; }
 
     public bool HasOpenFile => OpenFile is not null;
+
+    /// <summary>
+    /// The calendar's own notice — a refused one-off outcome, worded exactly as its toast
+    /// words it — shown on the Desk, because that toast lives in the calendar under the Desk.
+    /// Only plain notices are mirrored: an Undo offer belongs to a plan approval, which the
+    /// Desk cannot make, and its Undo button is not here. Null while the toast is hidden.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCalendarNotice))]
+    public partial string? CalendarNotice { get; private set; }
+
+    public bool HasCalendarNotice => CalendarNotice is not null;
 
     // ---- The ruled strip ----
 

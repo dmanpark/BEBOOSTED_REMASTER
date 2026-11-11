@@ -41,7 +41,8 @@ public sealed class DeskUiTests
         public void Dispose() => CultureInfo.CurrentCulture = _previous;
     }
 
-    private sealed record Scene(MainWindow Window, ShellViewModel Shell, CalendarBlock Session, CalendarBlock Other);
+    private sealed record Scene(
+        MainWindow Window, ShellViewModel Shell, CalendarBlock Session, CalendarBlock Other, InMemoryTaskRepository Tasks);
 
     /// <summary>
     /// "Jane Eyre 11–20" this afternoon in Schoolwork, after Monday's session left a note; two
@@ -108,7 +109,7 @@ public sealed class DeskUiTests
             Render(window);
         }
 
-        return new Scene(window, shell, session, other);
+        return new Scene(window, shell, session, other, tasks);
     }
 
     private static void Render(Window window)
@@ -318,6 +319,120 @@ public sealed class DeskUiTests
                 $"Shift+Tab {i} left the Desk for {(Focused(scene.Window) as Control)?.Name ?? Focused(scene.Window)?.GetType().Name}");
         }
 
+        scene.Window.Close();
+    }
+
+    // ---- Fix round 1: what the Desk shows of a refusal, and where focus goes ----
+
+    [AvaloniaFact]
+    public void ARefusedRecordOnTheDesk_ShowsTheCalendarsNoticeOnTheDesk_UntilTheToastExpires()
+    {
+        var scene = Show(CalendarViewKind.Today);
+        scene.Shell.OpenDesk(scene.Session.Id, Today);
+        Render(scene.Window);
+        var desk = scene.Shell.ActiveDesk!;
+        scene.Tasks.Delete(scene.Session.TaskId!.Value); // gone behind the Desk's back
+
+        desk.ToggleDoneCommand.Execute(null);
+        Render(scene.Window);
+
+        var notice = DeskView(scene.Window).GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => text.Name == "DeskCalendarNotice");
+        Assert.True(notice.IsEffectivelyVisible, "the refusal must be visible on the Desk");
+        Assert.Equal("That session's task no longer exists.", notice.Text);
+
+        scene.Shell.Calendar.ExpireUndoToast(); // the calendar's 10-second window ends
+        Render(scene.Window);
+
+        Assert.False(notice.IsEffectivelyVisible);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ClickingTheInboxRailButton_WithTheDeskOpen_ClosesTheDesk()
+    {
+        var scene = Show(CalendarViewKind.Today);
+        scene.Shell.OpenDesk(scene.Session.Id, Today);
+        Render(scene.Window);
+        var toggle = scene.Window.FindControl<Control>("InboxRailToggle")!;
+        var centre = toggle.TranslatePoint(new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2), scene.Window)!.Value;
+
+        scene.Window.MouseDown(centre, MouseButton.Left);
+        scene.Window.MouseUp(centre, MouseButton.Left);
+        Render(scene.Window);
+
+        Assert.False(scene.Shell.IsDeskActive);
+        Assert.True(scene.Shell.IsInboxOpen);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void OpenInProjects_LeavesFocusOnALiveControlInProjects()
+    {
+        var scene = Show(CalendarViewKind.Today, openFile: true);
+        var button = DeskView(scene.Window).GetVisualDescendants().OfType<Button>()
+            .Single(b => b.Content as string == "Open in Projects");
+        button.Focus();
+        Render(scene.Window);
+
+        button.Command!.Execute(null);
+        Render(scene.Window);
+
+        Assert.True(scene.Shell.IsProjectsActive);
+        var focused = Assert.IsAssignableFrom<Control>(Focused(scene.Window));
+        Assert.True(focused.IsEffectivelyVisible && focused.IsAttachedToVisualTree());
+        Assert.NotNull(focused.FindAncestorOfType<ProjectsView>(includeSelf: true));
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void RecordingFromTheOutcomeFlyout_MovesFocusToTheWhereIStoppedField()
+    {
+        var scene = Show(CalendarViewKind.Today);
+        scene.Shell.OpenDesk(scene.Session.Id, Today);
+        Render(scene.Window);
+        var more = DeskView(scene.Window).GetVisualDescendants().OfType<Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Record outcome for Jane Eyre 11–20");
+        more.Focus();
+        more.Flyout!.ShowAt(more);
+        Render(scene.Window);
+        var didntHappen = scene.Window.GetVisualDescendants().OfType<Button>()
+            .Single(b => b.Content as string == "Didn't happen" && b.IsEffectivelyVisible);
+        var centre = didntHappen.TranslatePoint(
+            new Point(didntHappen.Bounds.Width / 2, didntHappen.Bounds.Height / 2), scene.Window)!.Value;
+
+        scene.Window.MouseDown(centre, MouseButton.Left);
+        scene.Window.MouseUp(centre, MouseButton.Left);
+        Render(scene.Window);
+
+        Assert.Equal(BlockOutcome.DidntHappen, scene.Shell.ActiveDesk?.Outcome);
+        Assert.False(more.IsEffectivelyVisible);
+        Assert.Equal("DeskHandoffField", (Focused(scene.Window) as Control)?.Name);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void EscapeAfterARecordOnTheDesk_FocusesTheRebuiltRowForTheSameSession()
+    {
+        var scene = Show(CalendarViewKind.Today);
+        var original = RowView(scene.Window, scene.Session);
+        var originalRow = (DailyRowViewModel)original.DataContext!;
+        original.Focus();
+        Render(scene.Window);
+        Press(scene.Window, Key.D);
+        scene.Shell.ActiveDesk!.ToggleDoneCommand.Execute(null); // the list rebuilds; the row is done
+        scene.Shell.Calendar.Daily.IsCompletedExpanded = true;   // ...and still on screen, under Completed
+        Render(scene.Window);
+
+        Press(scene.Window, Key.Escape);
+
+        var focused = Assert.IsAssignableFrom<Border>(Focused(scene.Window));
+        var row = Assert.IsType<DailyRowViewModel>(focused.DataContext);
+        Assert.Contains("dailyRow", focused.Classes);
+        Assert.NotSame(originalRow, row);
+        Assert.Equal(scene.Session.Id, row.BlockId);
+        Assert.Equal(Today, row.Date);
+        Assert.True(row.IsDone);
         scene.Window.Close();
     }
 
