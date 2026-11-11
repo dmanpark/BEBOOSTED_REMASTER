@@ -69,6 +69,11 @@ public partial class MainWindow : Window
         // D on a focused session row or block opens its Desk.
         AddHandler(KeyDownEvent, OnDeskKeyDown, RoutingStrategies.Bubble);
 
+        // A chip's × takes focus on press and then disappears with its chip; the typing
+        // goes on in the input of the state it was pressed in.
+        ComposerHints.AddHandler(Button.ClickEvent, (_, _) => ReturnFocusAfterDismiss(ComposerInput));
+        ChatHints.AddHandler(Button.ClickEvent, (_, _) => ReturnFocusAfterDismiss(ChatInput));
+
         DataContextChanged += (_, _) =>
         {
             if (DataContext is not ShellViewModel shell)
@@ -159,6 +164,14 @@ public partial class MainWindow : Window
             };
         };
     }
+
+    /// <summary>
+    /// Button raises Click before it runs its Command, so the focus move is posted: the
+    /// dismissal (which removes the chip and its button) runs first, then the input gets
+    /// focus back with its text untouched.
+    /// </summary>
+    private static void ReturnFocusAfterDismiss(TextBox input)
+        => Dispatcher.UIThread.Post(() => input.Focus());
 
     // ---- The Desk ----
 

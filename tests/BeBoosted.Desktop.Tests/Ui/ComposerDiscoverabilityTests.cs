@@ -38,7 +38,7 @@ public sealed class ComposerDiscoverabilityTests
 
         var sendButtons = window.GetVisualDescendants()
             .OfType<Button>()
-            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Send")
+            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Send message")
             .ToList();
 
         var send = Assert.Single(sendButtons);
