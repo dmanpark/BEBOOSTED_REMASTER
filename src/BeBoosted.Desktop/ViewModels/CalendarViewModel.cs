@@ -48,6 +48,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private readonly ITaskRepository _tasks;
     private readonly PlanningService _planning;
     private readonly IProjectRepository _projects;
+    private readonly InboxQueryService _inboxQuery;
     private readonly CalibrationService? _calibration;
     private readonly bool _initialized;
 
@@ -80,6 +81,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         _tasks = tasks;
         _planning = planning;
         _projects = projects;
+        _inboxQuery = inboxQuery;
         _calibration = calibration;
         Daily = new DailyListViewModel(
             this, inboxQuery, prioritySort, ai, calendar, coverage, tasks, projects, clock, notices);
@@ -1268,6 +1270,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private void ProposeRemainder(CalendarBlockId sessionId, TimeSpan? remaining)
     {
         if (_calendar.GetBlock(sessionId) is not { TaskId: { } taskId } session)
+        {
+            return;
+        }
+
+        // The re-slot stands in for the task's return to the Inbox, so it only runs when
+        // the task really is back there — by the Inbox's own rule, not a second one. A
+        // task with a session still ahead stays out of the Inbox: that session is the
+        // answer (coverage shows whether it is enough), so propose nothing, say nothing.
+        if (!_inboxQuery.GetInboxTasks().Any(task => task.Id == taskId))
         {
             return;
         }

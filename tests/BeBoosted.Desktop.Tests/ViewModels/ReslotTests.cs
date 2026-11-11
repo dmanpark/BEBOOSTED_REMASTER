@@ -202,6 +202,65 @@ public sealed class ReslotTests
         Assert.Single(rig.Calendar.Daily.UnscheduledRows, row => row.TaskId == session.TaskId);
     }
 
+    /// <summary>
+    /// The re-slot stands in for the task's return to the Inbox. A task with a session
+    /// still ahead never goes back to the Inbox — that session is the answer — so Needs
+    /// more time on the elapsed one proposes nothing and says nothing.
+    /// </summary>
+    [Fact]
+    public void NeedsMoreTimeOnOneOfTwoSessions_ProposesNothing_AndSaysNothing()
+    {
+        var rig = Create();
+        var elapsed = AddSession(rig);
+        rig.Blocks.Add(CalendarBlock.CreateTaskSession(
+            elapsed.TaskId!.Value, Today.AddDays(2), new TimeOnly(9, 0), new TimeOnly(10, 0), rig.Clock.Now));
+        rig.Calendar.Reload();
+        var reloads = 0;
+        var announced = 0;
+        rig.Calendar.Days.CollectionChanged += (_, args) =>
+        {
+            if (args.Action == NotifyCollectionChangedAction.Reset)
+            {
+                reloads++;
+            }
+        };
+        rig.Calendar.DataChanged += () => announced++;
+
+        RecordNeedsMoreTime(rig, elapsed);
+
+        Assert.Equal(BlockOutcome.NeedsMoreTime, rig.Blocks.GetById(elapsed.Id)?.Outcome);
+        Assert.Empty(rig.Proposals.GetAll());
+        Assert.False(rig.Calendar.HasDraft);
+        Assert.False(rig.Notices.HasMessage);
+        Assert.Equal(1, reloads);
+        Assert.Equal(1, announced);
+    }
+
+    /// <summary>
+    /// The mirror case: a sibling session that is already resolved is not a session
+    /// ahead, so once the last open one needs more time the task does go back to the
+    /// Inbox, and its remainder is proposed.
+    /// </summary>
+    [Fact]
+    public void NeedsMoreTimeOnTheLastOpenSession_StillProposesTheRemainder_WhenTheOtherIsDone()
+    {
+        var rig = Create();
+        var done = AddSession(rig, startHour: 9);
+        var second = CalendarBlock.CreateTaskSession(
+            done.TaskId!.Value, Today, new TimeOnly(11, 0), new TimeOnly(12, 30), rig.Clock.Now);
+        rig.Blocks.Add(second);
+        rig.Calendar.Reload();
+        SessionRow(rig, done).RecordDoneCommand.Execute(null);
+
+        RecordNeedsMoreTime(rig, second);
+
+        var proposal = Assert.Single(
+            rig.Calendar.Daily.ScheduledRows, row => row.Kind == DailyRowKind.Proposal);
+        Assert.Equal(done.TaskId, proposal.TaskId);
+        Assert.Equal(Label, proposal.SessionLabel);
+        Assert.False(rig.Notices.HasMessage);
+    }
+
     [Fact]
     public void DoneAndDidntHappen_ProposeNothing_AndSayNothing()
     {
@@ -276,7 +335,10 @@ public sealed class ReslotTests
 
         Assert.Equal(2, reloads);
         Assert.Equal(2, announced);
-        Assert.True(rig.Notices.HasMessage); // the second was skipped: the first is open
+        // The second was skipped because the first is open, not for any other reason.
+        Assert.Equal(
+            "A plan draft is open, so the remaining 40 min stays in your Inbox.",
+            rig.Notices.Message);
     }
 
     /// <summary>
@@ -301,7 +363,11 @@ public sealed class ReslotTests
         Assert.Single(rig.Calendar.Daily.UnscheduledRows, row => row.TaskId == session.TaskId);
         Assert.Empty(rig.Proposals.GetAll());
         Assert.Equal(1, announced);
-        Assert.True(rig.Notices.HasMessage);
+        // The guard's own sentence for a storage failure, never the exception's text.
+        Assert.Equal(
+            "That didn't save, and what's on screen may be out of date. "
+                + "Settings → About shows your data folder; the log is in its logs subfolder.",
+            rig.Notices.Message);
         Assert.DoesNotContain("database is locked", rig.Notices.Message, StringComparison.OrdinalIgnoreCase);
     }
 }

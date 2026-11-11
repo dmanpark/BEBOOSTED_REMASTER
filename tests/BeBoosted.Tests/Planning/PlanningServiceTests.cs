@@ -324,6 +324,16 @@ public sealed class PlanningServiceTests : IDisposable
         return session;
     }
 
+    /// <summary>
+    /// Pins the clock to 14:10 wall time on the pinned day, the way the Desktop
+    /// <c>FakeClock</c> does: the instant takes the machine's own offset for that moment,
+    /// so <c>Now.LocalDateTime</c> — what the planner reads — is 14:10 in any time zone.
+    /// Only the tests that depend on the time of day call this; the rest of the class
+    /// keeps its fixed −07:00 instant.
+    /// </summary>
+    private void PinTheClockToLocalWallTime()
+        => _clock.Now = new DateTimeOffset(Today.ToDateTime(new TimeOnly(14, 10)));
+
     /// <summary>Busy from noon today and all day Wednesday through Sunday.</summary>
     private void FillTheRestOfTheWeek()
     {
@@ -399,6 +409,7 @@ public sealed class PlanningServiceTests : IDisposable
     [Fact]
     public void CreateRemainderDraft_WhenTheRestOfTheWeekIsFull_ReportsNoOpenTimeAndWritesNothing()
     {
+        PinTheClockToLocalWallTime();
         var task = AddTask("Read 1 paper", 90);
         RecordNeedsMoreTime(task, 40);
         FillTheRestOfTheWeek();
@@ -439,6 +450,7 @@ public sealed class PlanningServiceTests : IDisposable
     [Fact]
     public void CreateRemainderDraft_PlacesNothingBeforeNow()
     {
+        PinTheClockToLocalWallTime();
         var task = AddTask("Read 1 paper", 90);
         RecordNeedsMoreTime(task, 40);
 
@@ -501,6 +513,25 @@ public sealed class PlanningServiceTests : IDisposable
             Assert.Equal("Re-slot · 2 h 30 left", block.SessionLabel);
             Assert.Equal("Needs more time on Tue · 2 h 30 left", block.Why.Source);
         });
+    }
+
+    /// <summary>
+    /// The method is public and takes any task id, so its one refusal is reachable: a task
+    /// deleted between the outcome and the re-slot is refused in the domain's own words,
+    /// and nothing is written.
+    /// </summary>
+    [Fact]
+    public void CreateRemainderDraft_ForATaskThatNoLongerExists_RefusesAndWritesNothing()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        RecordNeedsMoreTime(task, 40);
+        _calendar.DeleteTask(task.Id);
+
+        var refusal = Assert.Throws<DomainException>(
+            () => _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today));
+
+        Assert.Equal("That session's task no longer exists.", refusal.Message);
+        Assert.Empty(_proposals.GetAll());
     }
 
     public void Dispose() => _database.Dispose();
