@@ -9,10 +9,14 @@
   <!-- A 2px rule: graphite for the scheduled share of the remaining work, hatched for the
        shortfall; a covered task is one plain full-width graphite rule. The label sits
        beneath, and only an underfunded task carries it. -->
-  <StackPanel Spacing="4" Margin="0,5,0,0"
-              AutomationProperties.Name="{Binding CoverageAccessibleText}">
-    <Panel Name="RuleHost" Height="2" HorizontalAlignment="Stretch">
+  <!-- Announced once: the rule host carries the accessible sentence as its name; the
+       decorative segments and the visible duplicate label are raw-view only. -->
+  <StackPanel Spacing="4" Margin="0,5,0,0">
+    <Panel Name="RuleHost" Height="2" HorizontalAlignment="Stretch"
+           AutomationProperties.AccessibilityView="Content"
+           AutomationProperties.Name="{Binding CoverageAccessibleText}">
       <Border Name="CoveredShare" Height="2" HorizontalAlignment="Left"
+              AutomationProperties.AccessibilityView="Raw"
               Background="{StaticResource BrushGraphite}">
         <Border.Width>
           <MultiBinding Converter="{x:Static views:CoverageWidthConverter.Left}">
@@ -22,6 +26,7 @@
         </Border.Width>
       </Border>
       <Border Name="Shortfall" Height="2" HorizontalAlignment="Right"
+              AutomationProperties.AccessibilityView="Raw"
               Background="{StaticResource BrushHatchGraphite}"
               IsVisible="{Binding ShowCoverageShortfall}">
         <Border.Width>
@@ -33,6 +38,7 @@
       </Border>
     </Panel>
     <TextBlock Name="CoverageLabel" Classes="meta"
+               AutomationProperties.AccessibilityView="Raw"
                Foreground="{StaticResource BrushPencilGray}"
                Text="{Binding CoverageText}"
                IsVisible="{Binding ShowCoverageLabel}"

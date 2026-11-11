@@ -17,12 +17,15 @@ public sealed class CoverageWidthConverter(bool leftShare) : IMultiValueConverte
 
     public object? Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (values is not [double width, double fraction] || double.IsNaN(width) || double.IsNaN(fraction))
+        // A width or fraction that is not a finite, non-negative number would otherwise
+        // leak NaN or infinity into layout; it draws nothing instead.
+        if (values is not [double width, double fraction]
+            || !double.IsFinite(width) || width < 0 || !double.IsFinite(fraction))
         {
             return 0d;
         }
 
-        var left = Math.Round(Math.Max(0, width) * Math.Clamp(fraction, 0, 1));
-        return leftShare ? left : Math.Max(0, width) - left;
+        var left = Math.Round(width * Math.Clamp(fraction, 0, 1));
+        return leftShare ? left : width - left;
     }
 }

@@ -73,8 +73,11 @@ public sealed class CoverageRenderTests
         => window.GetVisualDescendants().OfType<CoverageRuleView>()
             .Where(view => view.IsEffectivelyVisible).ToList();
 
-    private static Border Part(CoverageRuleView view, string name)
-        => view.GetVisualDescendants().OfType<Border>().Single(border => border.Name == name);
+    private static Border Part(CoverageRuleView view, string name) => Part<Border>(view, name);
+
+    private static T Part<T>(CoverageRuleView view, string name)
+        where T : Control
+        => view.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
 
     private static TextBlock Label(CoverageRuleView view)
         => view.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Name == "CoverageLabel");
@@ -164,9 +167,36 @@ public sealed class CoverageRenderTests
         var total = share.Bounds.Width + shortfall.Bounds.Width;
         Assert.Equal(0.4, share.Bounds.Width / total, 2);
         Assert.Equal(2, share.Bounds.Height);
-        Assert.Equal(
-            "2 hours of 5 hours scheduled before Friday",
-            AutomationProperties.GetName(view.GetVisualDescendants().OfType<StackPanel>().First()));
+        scenario.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheAccessibleSentenceIsTheRulesNameAndNothingElseInTheViewIsExposed()
+    {
+        var scenario = CreateScenario(1280, 800, scheduleToday: false);
+        scenario.Shell.ToggleInboxCommand.Execute(null);
+        scenario.Window.CaptureRenderedFrame();
+
+        // An underfunded row (label shown), a covered row and a far-deadline row (no label):
+        // each exposes its sentence exactly once, as the name of the rule host.
+        foreach (var title in new[] { "Draft §2.1", "Morning run — 5 km", "Thesis chapter" })
+        {
+            var view = scenario.Window.GetVisualDescendants().OfType<CoverageRuleView>()
+                .Single(v => v.DataContext is TaskRowViewModel row && row.Title == title);
+            var row = Assert.IsType<TaskRowViewModel>(view.DataContext);
+            var host = Part<Panel>(view, "RuleHost");
+
+            Assert.False(string.IsNullOrEmpty(row.CoverageAccessibleText));
+            Assert.Equal(row.CoverageAccessibleText, AutomationProperties.GetName(host));
+            Assert.Equal(AccessibilityView.Content, AutomationProperties.GetAccessibilityView(host));
+
+            // Nothing else carries the name, and the decorative parts are raw-view only.
+            Assert.Null(AutomationProperties.GetName(view.GetVisualDescendants().OfType<StackPanel>().First()));
+            Assert.Equal(AccessibilityView.Raw, AutomationProperties.GetAccessibilityView(Label(view)));
+            Assert.Equal(AccessibilityView.Raw, AutomationProperties.GetAccessibilityView(Part(view, "CoveredShare")));
+            Assert.Equal(AccessibilityView.Raw, AutomationProperties.GetAccessibilityView(Part(view, "Shortfall")));
+        }
+
         scenario.Window.Close();
     }
 
