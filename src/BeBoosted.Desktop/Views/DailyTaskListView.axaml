@@ -413,6 +413,16 @@
                     StrokeThickness="1.4" Stroke="{StaticResource BrushIconStroke}" />
             </Button>
 
+            <!-- The session's Desk: quiet like the rest; D on the focused row opens it too -->
+            <Button Classes="icon" Width="26" Height="26"
+                    IsVisible="{Binding CanOpenDesk}"
+                    Command="{Binding OpenDeskCommand}"
+                    AutomationProperties.Name="{Binding OpenDeskActionName}"
+                    ToolTip.Tip="Open desk">
+              <Path Classes="icon" Data="{StaticResource IconProjects}" Width="12" Height="12"
+                    StrokeThickness="1.3" Stroke="{StaticResource BrushIconStroke}" />
+            </Button>
+
             <!-- The other outcomes: quiet, never competing with the checkbox -->
             <Button Classes="icon" Width="26" Height="26"
                     IsVisible="{Binding ShowSessionOutcomeAction}"

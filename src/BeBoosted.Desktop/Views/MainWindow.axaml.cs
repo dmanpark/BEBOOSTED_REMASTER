@@ -1,10 +1,13 @@
 using System.Collections.Specialized;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Domain;
 
 namespace BeBoosted.Desktop.Views;
 
@@ -12,6 +15,7 @@ public partial class MainWindow : Window
 {
     private IInputElement? _taskEditorReturnFocus;
     private IInputElement? _drawerReturnFocus;
+    private (CalendarBlockId Id, DateOnly Date)? _deskInvoker;
     private readonly DispatcherTimer _failureBarTimer;
 
     /// <summary>Whether the failure bar's fade timer is currently running.</summary>
@@ -62,12 +66,24 @@ public partial class MainWindow : Window
             });
         };
 
+        // D on a focused session row or block opens its Desk.
+        AddHandler(KeyDownEvent, OnDeskKeyDown, RoutingStrategies.Bubble);
+
         DataContextChanged += (_, _) =>
         {
             if (DataContext is not ShellViewModel shell)
             {
                 return;
             }
+
+            // The Desk takes focus on open and gives it back to its session on close.
+            shell.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(ShellViewModel.ActiveDesk))
+                {
+                    OnDeskChanged(shell);
+                }
+            };
 
             // Initial focus per editor type; closing returns focus to the invoker.
             shell.Calendar.PropertyChanged += (_, args) =>
@@ -143,6 +159,116 @@ public partial class MainWindow : Window
             };
         };
     }
+
+    // ---- The Desk ----
+
+    /// <summary>
+    /// D opens the Desk for the session row or block that itself holds focus — never for a
+    /// text box, a numeric field, a flyout or a button inside the row (those are the event's
+    /// source instead), and never with a modifier held.
+    /// </summary>
+    private void OnDeskKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || e.Key != Key.D || e.KeyModifiers != KeyModifiers.None
+            || DataContext is not ShellViewModel { ActiveSort: null } shell
+            || shell.Calendar.ActiveTaskEditor is not null)
+        {
+            return;
+        }
+
+        switch (e.Source)
+        {
+            case CalendarBlockView { DataContext: CalendarBlockViewModel { CanOpenDesk: true } block }:
+                block.OpenDeskCommand.Execute(null);
+                e.Handled = true;
+                return;
+            case Border border when border.Classes.Contains("dailyRow")
+                && border.DataContext is DailyRowViewModel { CanOpenDesk: true } row:
+                row.OpenDeskCommand.Execute(null);
+                e.Handled = true;
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Opening (or replacing) a Desk moves focus to its checkbox, the bottom bar's first stop.
+    /// Closing gives focus back to the session's row or block — found by its identity, since
+    /// an outcome recorded on the Desk rebuilds it — or, when it is no longer on screen, to
+    /// the list or timeline it lived in.
+    /// </summary>
+    private void OnDeskChanged(ShellViewModel shell)
+    {
+        if (shell.ActiveDesk is { } desk)
+        {
+            _deskInvoker = (desk.BlockId, desk.OccurrenceDate);
+            PostFocus(FocusIntoDesk);
+            return;
+        }
+
+        if (_deskInvoker is not { } invoker)
+        {
+            return;
+        }
+
+        _deskInvoker = null;
+        PostFocus(() => RestoreDeskFocus(invoker.Id, invoker.Date));
+    }
+
+    private bool FocusIntoDesk()
+    {
+        if (this.GetVisualDescendants().OfType<DeskView>().FirstOrDefault() is not { IsEffectivelyVisible: true } desk)
+        {
+            return false;
+        }
+
+        var first = desk.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(control => control.Name == "DeskDoneButton" && control.IsEffectivelyVisible)
+            ?? FirstFocusable(desk);
+        return first?.Focus() == true;
+    }
+
+    private bool RestoreDeskFocus(CalendarBlockId id, DateOnly date)
+    {
+        var session = this.GetVisualDescendants().OfType<Control>().FirstOrDefault(control =>
+            control.IsEffectivelyVisible
+            && control switch
+            {
+                CalendarBlockView { DataContext: CalendarBlockViewModel { IsProposal: false } block }
+                    => block.Id == id && block.Date == date,
+                Border border when border.Classes.Contains("dailyRow")
+                    => border.DataContext is DailyRowViewModel row && row.BlockId == id && row.Date == date,
+                _ => false,
+            });
+        if (session?.Focus() == true)
+        {
+            return true;
+        }
+
+        var container = this.GetVisualDescendants().OfType<ScrollViewer>()
+            .FirstOrDefault(scroller => scroller.Name is "DailyScroller" or "Scroller" && scroller.IsEffectivelyVisible);
+        return container is not null && (container.Focus() || FirstFocusable(container)?.Focus() == true);
+    }
+
+    private static Control? FirstFocusable(Visual within)
+        => within.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(control => control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled);
+
+    /// <summary>Focus a control the change has not laid out yet: now, else once more after layout.</summary>
+    private void PostFocus(Func<bool> attempt) => Dispatcher.UIThread.Post(() =>
+    {
+        if (attempt())
+        {
+            return;
+        }
+
+        EventHandler? onLayout = null;
+        onLayout = (_, _) =>
+        {
+            LayoutUpdated -= onLayout;
+            attempt();
+        };
+        LayoutUpdated += onLayout;
+    });
 
     /// <summary>Escape steps out one level: prompt, then a pushed editor, then close.</summary>
     private void OnTaskModalKeyDown(object? sender, KeyEventArgs e)

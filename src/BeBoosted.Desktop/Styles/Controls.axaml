@@ -122,6 +122,18 @@
     <Setter Property="Padding" Value="2" />
   </Style>
 
+  <!-- ======================= Folio ======================= -->
+
+  <!-- The tactile folio: the product's one physical motif. Shared by the Projects shelf
+       and the Desk's materials shelf. -->
+  <Style Selector="Button.folio">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Height" Value="NaN" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+
   <!-- ======================= Icon rail ======================= -->
 
   <Style Selector=":is(ToggleButton).rail">

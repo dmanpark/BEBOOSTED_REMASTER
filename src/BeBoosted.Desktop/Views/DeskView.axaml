@@ -1,0 +1,334 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             xmlns:calendar="using:BeBoosted.Domain.Calendar"
+             x:Class="BeBoosted.Desktop.Views.DeskView"
+             x:DataType="vm:DeskViewModel"
+             Background="{StaticResource BrushWorkbenchCream}"
+             KeyboardNavigation.TabNavigation="Cycle"
+             AutomationProperties.Name="{Binding AccessibleName}">
+
+  <UserControl.Styles>
+    <!-- The rows' own checkbox: square, lime with a graphite edge once checked. The
+         values are the Today list's dailyCheck, a little larger for a bottom bar. -->
+    <Style Selector="Button.deskCheck">
+      <Setter Property="Width" Value="22" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderStrong}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="Button.deskCheck:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="Button.deskCheck.checked">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+
+    <!-- The Desk's two columns are paper cards on the cream workbench. -->
+    <Style Selector="Border.deskCard">
+      <Setter Property="Background" Value="{DynamicResource BrushPaperWhite}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushRuleLight}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusPanel}" />
+      <Setter Property="BoxShadow" Value="{DynamicResource ShadowPanel}" />
+    </Style>
+
+    <Style Selector="Button.citedRow">
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="Padding" Value="14,10" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderDefault}" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="24,22,24,22">
+
+    <!-- ============ Scope, title, parent and project ============ -->
+    <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="8,0,8,18">
+      <TextBlock Classes="metaLabel" FontSize="{StaticResource TextSizeSmall}"
+                 Text="{Binding ScopeLine}" TextTrimming="CharacterEllipsis" />
+      <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeDisplay}"
+                 FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <TextBlock Classes="secondary" Text="{Binding ParentTitle}" IsVisible="{Binding HasParentTitle}"
+                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <!-- The project, as the editor's project picker draws one: accent square and name. -->
+        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasProject}">
+          <Border Width="10" Height="10" CornerRadius="3" VerticalAlignment="Center"
+                  Background="{Binding ProjectAccentBrush}" />
+          <TextBlock Classes="secondary" Text="{Binding ProjectName}" VerticalAlignment="Center" />
+        </StackPanel>
+      </StackPanel>
+    </StackPanel>
+
+    <!-- ============ Bottom bar: where in the slot, the outcome, where I stopped ============ -->
+    <Border DockPanel.Dock="Bottom" Classes="deskCard" Margin="0,16,0,0" Padding="22,12">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,1.2*" ColumnSpacing="14">
+
+        <!-- The session's hour range as a 2px rule, its ends named; the lime dot is now,
+             drawn only while now is inside the session. No countdown, no figure. -->
+        <Panel Grid.Column="0" Name="Strip" Height="48" MinWidth="160" VerticalAlignment="Center">
+          <Border Height="2" VerticalAlignment="Top" Margin="0,10,0,0"
+                  Background="{StaticResource BrushBorderStrong}" />
+          <TextBlock Classes="meta" Text="{Binding StartText}" Margin="0,16,0,0"
+                     HorizontalAlignment="Left" VerticalAlignment="Top" />
+          <TextBlock Classes="meta" Text="{Binding EndText}" Margin="0,16,0,0"
+                     HorizontalAlignment="Right" VerticalAlignment="Top" />
+          <Canvas Name="NowLayer" IsVisible="{Binding IsNowInSession}" ClipToBounds="False">
+            <Ellipse Name="NowDot" Width="9" Height="9" Canvas.Top="6.5"
+                     Fill="{StaticResource BrushHighlighterLime}"
+                     Stroke="{StaticResource BrushGraphite}" StrokeThickness="1.5" />
+            <TextBlock Name="NowLabel" Classes="meta" Text="{Binding NowText}" Canvas.Top="31"
+                       Foreground="{StaticResource BrushGraphite}" />
+          </Canvas>
+        </Panel>
+
+        <Border Grid.Column="1" Width="1" Height="30" VerticalAlignment="Center"
+                Background="{StaticResource BrushRuleMedium}" />
+
+        <Button Grid.Column="2" Name="DeskDoneButton" Classes="deskCheck" Classes.checked="{Binding IsDone}"
+                VerticalAlignment="Center"
+                IsVisible="{Binding ShowCheck}"
+                Command="{Binding ToggleDoneCommand}"
+                AutomationProperties.Name="{Binding CompletionControlName}"
+                ToolTip.Tip="{Binding CompletionControlName}">
+          <Path Classes="icon" Data="{StaticResource IconCheck}" Width="10" Height="10"
+                StrokeThickness="1.8" IsVisible="{Binding IsDone}" />
+        </Button>
+
+        <TextBlock Grid.Column="3" Classes="meta" Text="{Binding OutcomeText}"
+                   IsVisible="{Binding HasOutcomeText}" VerticalAlignment="Center" />
+
+        <!-- The other outcomes, as the rows offer them: quiet, never competing with the checkbox. -->
+        <Button Grid.Column="4" Classes="outlineIcon" Width="32" Height="32" VerticalAlignment="Center"
+                IsVisible="{Binding ShowOutcomeAction}"
+                AutomationProperties.Name="{Binding Title, StringFormat='Record outcome for {0}'}"
+                ToolTip.Tip="Needs more time, or didn't happen">
+          <Path Classes="icon" Data="{StaticResource IconMore}" Width="12" Height="12"
+                StrokeThickness="1.3" Stroke="{StaticResource BrushIconStroke}" />
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Standard">
+              <StackPanel Width="228" Spacing="6" Margin="2">
+                <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusControl}" Padding="8,7">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="Needs more time" FontWeight="Medium" />
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Content="Save" Margin="6,0,0,0"
+                              Command="{Binding RecordNeedsMoreTimeCommand}"
+                              CommandParameter="{Binding RemainingMinutesValue}"
+                              Click="OnFlyoutActionClick" />
+                      <NumericUpDown Value="{Binding RemainingMinutes}" Minimum="5" Maximum="720"
+                                     Increment="5" FormatString="0"
+                                     AutomationProperties.Name="Remaining minutes" />
+                    </DockPanel>
+                    <TextBlock Classes="meta" Text="returns to Inbox with the time left" />
+                  </StackPanel>
+                </Border>
+                <Button HorizontalAlignment="Stretch" Content="Didn't happen"
+                        Command="{Binding RecordDidntHappenCommand}" Click="OnFlyoutActionClick" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <!-- Where I stopped: the C3 field's settings. Ticking the checkbox carries it. -->
+        <TextBox Grid.Column="5" Name="DeskHandoffField" VerticalAlignment="Center"
+                 Text="{Binding HandoffDraft}"
+                 PlaceholderText="Where I stopped (optional)"
+                 MaxLength="{x:Static calendar:SessionNote.MaxLength}"
+                 AcceptsReturn="False" TextWrapping="NoWrap"
+                 AutomationProperties.Name="Where I stopped (optional)" />
+      </Grid>
+    </Border>
+
+    <!-- ============ Two columns: the note and materials; the File being read ============ -->
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="5*" MinWidth="380" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="7*" />
+      </Grid.ColumnDefinitions>
+
+      <Border Grid.Column="0" Name="DeskLeftColumn" Classes="deskCard" ClipToBounds="True">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="26,24,26,24">
+
+            <!-- The previous session's note: quoted quietly on a light rule, in the UI font. Absent when none. -->
+            <StackPanel IsVisible="{Binding HasPreviousNote}">
+              <Border BorderBrush="{StaticResource BrushRuleLight}" BorderThickness="2,0,0,0"
+                      Padding="16,2,0,2">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="metaLabel" Text="{Binding PreviousNoteFromText}" />
+                  <TextBlock Text="{Binding PreviousNoteText}" TextWrapping="Wrap"
+                             FontSize="{StaticResource TextSizeBodyLarge}" LineHeight="21" />
+                </StackPanel>
+              </Border>
+              <Border Height="1" Margin="0,22" Background="{StaticResource BrushRuleMedium}" />
+            </StackPanel>
+
+            <TextBlock Classes="metaLabel" FontSize="{StaticResource TextSizeSmall}" Text="MATERIALS"
+                       Margin="0,0,0,14" />
+
+            <!-- Cited first: the resources this task was made from. -->
+            <ItemsControl ItemsSource="{Binding Cited}" IsVisible="{Binding HasCited}" Margin="0,0,0,20">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="8" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:DeskCitedViewModel">
+                  <Button Classes="citedRow" Command="{Binding OpenCommand}" CommandParameter="{Binding}"
+                          AutomationProperties.Name="{Binding Title}">
+                    <DockPanel>
+                      <Border DockPanel.Dock="Right" Margin="10,0,0,0" Padding="7,2" VerticalAlignment="Center"
+                              Background="{StaticResource BrushLimeWash}"
+                              CornerRadius="{StaticResource RadiusSmall}">
+                        <TextBlock Classes="mono" Text="cited" FontSize="{StaticResource TextSizeMeta}" />
+                      </Border>
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                 FontSize="{StaticResource TextSizeBodyLarge}" VerticalAlignment="Center" />
+                    </DockPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- The project's Files, in the Projects folio's visual language. -->
+            <ItemsControl ItemsSource="{Binding Materials}" IsVisible="{Binding HasMaterials}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:DeskFolioViewModel">
+                  <Button Classes="folio" Command="{Binding OpenCommand}" CommandParameter="{Binding}"
+                          Margin="0,0,18,18" VerticalAlignment="Top" VerticalContentAlignment="Top"
+                          AutomationProperties.Name="{Binding OpenActionName}">
+                    <Panel Width="146">
+                      <!-- layered underlay -->
+                      <Border Background="{StaticResource BrushFolioUnderlay}"
+                              BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                              CornerRadius="{StaticResource RadiusControl}"
+                              Margin="5,30,-5,-6" />
+                      <StackPanel>
+                        <!-- tab -->
+                        <Border Width="64" Height="22" HorizontalAlignment="Left" Margin="10,0,0,0"
+                                Background="{StaticResource BrushPaperWhite}"
+                                BorderBrush="{StaticResource BrushBorderDefault}"
+                                BorderThickness="1,1,1,0" CornerRadius="6,6,0,0">
+                          <StackPanel Orientation="Horizontal" Spacing="6" Margin="9,0"
+                                      VerticalAlignment="Center">
+                            <Border Width="8" Height="8" CornerRadius="2"
+                                    Background="{Binding AccentBrush}" />
+                            <TextBlock Classes="metaLabel" Text="FILE" />
+                          </StackPanel>
+                        </Border>
+                        <!-- folio body -->
+                        <Border Background="{StaticResource BrushPaperWhite}"
+                                BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                                CornerRadius="{StaticResource RadiusControl}"
+                                BoxShadow="{StaticResource ShadowFolio}"
+                                Padding="14,14,14,12" MinHeight="92">
+                          <StackPanel Spacing="8">
+                            <TextBlock Classes="serif" Text="{Binding Title}" FontSize="19"
+                                       FontWeight="Medium" LineHeight="22" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock Classes="meta" Text="{Binding CountText}" />
+                              <TextBlock Classes="metaLabel" Text="DRIVE" IsVisible="{Binding IsLinked}"
+                                         AutomationProperties.Name="Linked to Google Drive" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
+                    </Panel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding MaterialsEmptyText}"
+                       IsVisible="{Binding HasMaterialsEmptyText}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- The File being read. With none open it is a plain paper surface, no words. -->
+      <Border Grid.Column="2" Name="DeskReadingColumn" Classes="deskCard" ClipToBounds="True">
+        <ContentControl Content="{Binding OpenFile}" IsVisible="{Binding HasOpenFile}">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:DeskFileViewModel">
+              <DockPanel Margin="32,26,32,0">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Open in Projects" Height="28" Padding="12,0"
+                            Margin="12,0,0,0" VerticalAlignment="Center"
+                            FontSize="{StaticResource TextSizeSmall}"
+                            Command="{Binding OpenInProjectsCommand}" />
+                    <Border DockPanel.Dock="Right" Margin="10,0,0,0" Padding="6,2"
+                            VerticalAlignment="Center" IsVisible="{Binding IsLinked}"
+                            BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
+                            CornerRadius="3">
+                      <TextBlock Classes="metaLabel" Text="DRIVE"
+                                 AutomationProperties.Name="Linked to Google Drive" />
+                    </Border>
+                    <TextBlock Classes="serif" Text="{Binding Title}" FontSize="26" FontWeight="Medium"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Border Height="1" Margin="0,12,0,0" Background="{StaticResource BrushGraphite}" />
+                </StackPanel>
+
+                <TextBlock DockPanel.Dock="Top" Classes="secondary" Margin="0,20,0,0"
+                           Text="{Binding EmptyText}" IsVisible="{Binding !HasResources}" />
+
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding Resources}" Margin="0,20,0,24">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Spacing="20" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:DeskResourceViewModel">
+                        <StackPanel Spacing="8">
+                          <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Open" Height="26" Padding="10,0"
+                                    Margin="10,0,0,0" FontSize="{StaticResource TextSizeSmall}"
+                                    IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}"
+                                    AutomationProperties.Name="{Binding OpenActionName}" />
+                            <Border DockPanel.Dock="Left" Width="40" Padding="0,2"
+                                    BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
+                                    CornerRadius="3" VerticalAlignment="Center">
+                              <TextBlock Classes="mono" Text="{Binding KindChip}"
+                                         FontSize="{StaticResource TextSizeMeta}" HorizontalAlignment="Center" />
+                            </Border>
+                            <TextBlock Margin="12,0,0,0" Text="{Binding Title}" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          </DockPanel>
+                          <TextBlock Classes="serif" Text="{Binding NoteContent}" TextWrapping="Wrap"
+                                     IsVisible="{Binding HasNoteContent}"
+                                     FontSize="{StaticResource TextSizeHeading}" LineHeight="23" />
+                          <TextBlock Foreground="{StaticResource BrushInkHover}"
+                                     FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
+                                     Text="{Binding OpenNotice}" IsVisible="{Binding HasOpenNotice}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+            </DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
+      </Border>
+    </Grid>
+  </DockPanel>
+</UserControl>

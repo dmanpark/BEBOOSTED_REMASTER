@@ -806,11 +806,16 @@ public static class TestShell
         IProjectMutations? projectMutations = null,
         IAiProvider? aiProvider = null,
         TestDriveHost? drive = null,
-        InMemorySessionOutcomeLedger? outcomeLedger = null)
+        InMemorySessionOutcomeLedger? outcomeLedger = null,
+        InMemoryProjectFileRepository? files = null,
+        InMemoryResourceRepository? resources = null,
+        InMemoryAiProvenanceRepository? provenance = null,
+        ISessionNoteRepository? notes = null,
+        IClock? clock = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
-        var clock = new FakeClock(today ?? DesignDate);
+        clock ??= new FakeClock(today ?? DesignDate);
         var repository = tasks ?? new InMemoryTaskRepository();
         var blockRepository = blocks ?? new InMemoryCalendarBlockRepository();
         blockRepository.Tasks = repository;
@@ -819,7 +824,7 @@ public static class TestShell
         var taskService = new TaskService(repository, clock);
         var proposalRepository = new InMemoryPlanningProposalRepository();
         var calendarMutations = new InMemoryCalendarMutations(
-            blockRepository, completionRepository, repository, proposalRepository, ledgerRepository);
+            blockRepository, completionRepository, repository, proposalRepository, ledgerRepository, notes);
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock,
             calendarMutations.Notes);
@@ -834,8 +839,8 @@ public static class TestShell
             proposalRepository,
             inboxQuery, prioritization, calendarService, calendarMutations, clock,
             calibration, projectRepo);
-        var fileRepo = new InMemoryProjectFileRepository();
-        var resourceRepo = new InMemoryResourceRepository();
+        var fileRepo = files ?? new InMemoryProjectFileRepository();
+        var resourceRepo = resources ?? new InMemoryResourceRepository();
         var groupRepo = new InMemoryResourceGroupRepository();
 
         // The service now leaves child rows to the database's ON DELETE CASCADE, so the
@@ -847,8 +852,9 @@ public static class TestShell
         var storage = resourceStorage ?? new FakeResourceStorage();
         var aiPermissions = new AiPermissionSettings(settingsStore);
         var provider = aiProvider ?? new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(resourceRepo, projectRepo);
+        var provenanceRepo = provenance ?? new InMemoryAiProvenanceRepository();
         var aiService = new AiService(
-            provider, new InMemoryAiProvenanceRepository(), repository, aiPermissions, clock);
+            provider, provenanceRepo, repository, aiPermissions, clock);
         var projectService = new ProjectService(
             projectRepo, fileRepo, resourceRepo, storage,
             projectMutations
@@ -866,6 +872,7 @@ public static class TestShell
                 driveHost.Client, driveHost.Connection, projectRepo, fileRepo, resourceRepo, groupRepo,
                 projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
                 storage, clock));
+        var opener = reveal ?? new FakeFileReveal();
         return new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
@@ -874,7 +881,7 @@ public static class TestShell
                 taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, clock, failureNotice),
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
-                calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice,
+                calendarService, opener, aiService, clock, failureNotice,
                 driveServices),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
@@ -885,7 +892,10 @@ public static class TestShell
             new BeBoosted.Desktop.Platform.DefaultKeymapService(),
             clock,
             failureNotice,
-            failureNotice);
+            failureNotice,
+            new DeskSources(
+                calendarService, repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
+                projectService, opener));
     }
 
     /// <summary>

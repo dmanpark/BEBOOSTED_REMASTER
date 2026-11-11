@@ -390,6 +390,13 @@
 
     </Grid>
 
+  <!-- The Desk: one session, focused, over the section and the composer but beside the
+       rail. Declared before the editor's scrim so an editor opened over it draws above it
+       (Escape closes the editor first), and a sibling of the sort's overlay. -->
+  <Panel Grid.Row="1" Grid.Column="1" Name="DeskHost" IsVisible="{Binding IsDeskActive}">
+    <views:DeskView DataContext="{Binding ActiveDesk}" />
+  </Panel>
+
   <!-- Task editing, centered over every surface; the scrim blocks background
        interaction. The scope-led editors (whole task / session) are the only
        editing surfaces. Row 1, both columns: over the rail and the section, under

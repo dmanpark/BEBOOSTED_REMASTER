@@ -3,8 +3,11 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using BeBoosted.Application.Abstractions;
+using BeBoosted.Application.Ai;
+using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Drive;
 using BeBoosted.Application.Projects;
+using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Services;
 using BeBoosted.Desktop.ViewModels;
@@ -191,6 +194,15 @@ public partial class App : Avalonia.Application
             sp.GetRequiredService<IDriveClient>(),
             sp.GetRequiredService<DriveSyncService>()));
         services.AddSingleton<ProjectsViewModel>();
+        services.AddSingleton(sp => new DeskSources(
+            sp.GetRequiredService<CalendarService>(),
+            sp.GetRequiredService<ITaskRepository>(),
+            sp.GetRequiredService<IProjectRepository>(),
+            sp.GetRequiredService<IProjectFileRepository>(),
+            sp.GetRequiredService<IResourceRepository>(),
+            sp.GetRequiredService<IAiProvenanceRepository>(),
+            sp.GetRequiredService<ProjectService>(),
+            sp.GetRequiredService<IFileRevealService>()));
         services.AddSingleton<DriveSettingsViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<ShellViewModel>();

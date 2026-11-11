@@ -80,6 +80,19 @@
     </Style>
   </UserControl.Styles>
 
+  <UserControl.Resources>
+    <!-- The session's Desk, on the block's context flyout (right-click, or the menu key).
+         Attached in code only to a block that has a Desk: a proposal or a synced event
+         would otherwise open an empty flyout. D on the focused block opens it too. -->
+    <Flyout x:Key="DeskFlyout" Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+      <Button Content="Open desk" HorizontalAlignment="Stretch"
+              x:DataType="vm:CalendarBlockViewModel"
+              Command="{Binding OpenDeskCommand}"
+              AutomationProperties.Name="{Binding OpenDeskActionName}"
+              Click="OnFlyoutActionClick" />
+    </Flyout>
+  </UserControl.Resources>
+
   <Border Name="BlockBorder"
           Classes="calendarBlock"
           Classes.external="{Binding IsExternal}"

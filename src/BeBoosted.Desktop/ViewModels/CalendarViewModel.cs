@@ -105,6 +105,17 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     internal void RequestRerank(TaskId taskId) => RerankRequested?.Invoke(taskId);
 
+    /// <summary>A session row or block asks for its Desk: the session and the occurrence date.</summary>
+    public event Action<CalendarBlockId, DateOnly>? DeskRequested;
+
+    internal void RequestDesk(CalendarBlockId id, DateOnly occurrenceDate) => DeskRequested?.Invoke(id, occurrenceDate);
+
+    /// <summary>
+    /// Raised after every <see cref="RefreshNow"/> — the view's 60-second tick — so a surface
+    /// that draws "now" outside the timeline (the Desk's ruled strip) moves with it.
+    /// </summary>
+    public event Action? NowRefreshed;
+
     internal string? EstimateMarginNoteFor(TaskItem task)
     {
         if (_calibration?.ForTask(task.Id) is { } history)
@@ -1574,6 +1585,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         {
             day.NowMinutes = day.Date == today ? nowMinutes : -1;
         }
+
+        NowRefreshed?.Invoke();
     }
 
     private CalendarBlockViewModel CreateBlockViewModel(

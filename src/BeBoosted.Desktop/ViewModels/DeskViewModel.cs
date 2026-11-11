@@ -1,0 +1,557 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Media;
+using BeBoosted.Application.Abstractions;
+using BeBoosted.Application.Ai;
+using BeBoosted.Application.Calendar;
+using BeBoosted.Application.Projects;
+using BeBoosted.Application.Tasks;
+using BeBoosted.Desktop.Platform;
+using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BeBoosted.Desktop.ViewModels;
+
+/// <summary>What the Desk reads, bundled so the shell takes one constructor parameter for it.</summary>
+public sealed record DeskSources(
+    CalendarService Calendar,
+    ITaskRepository Tasks,
+    IProjectRepository Projects,
+    IProjectFileRepository Files,
+    IResourceRepository Resources,
+    IAiProvenanceRepository Provenance,
+    ProjectService ProjectService,
+    IFileRevealService Opener);
+
+/// <summary>
+/// The Desk: a focused overlay for one session — one-off, or one occurrence of a series. It
+/// reads the session, the note the last session left, and the task's materials, and records
+/// outcomes only through <see cref="CalendarViewModel"/>'s own funnels, so the guarded write,
+/// the re-slot, the one reload and the one announcement are the rows' own. It never closes
+/// itself on an outcome: only Escape, <see cref="CloseCommand"/>, or the session ceasing to
+/// exist close it.
+/// </summary>
+public sealed partial class DeskViewModel : GuardedViewModelBase
+{
+    private readonly CalendarViewModel _calendar;
+    private readonly DeskSources _sources;
+    private readonly IClock _clock;
+    private readonly Action<DeskViewModel> _onClosed;
+    private readonly Action<ProjectId, ProjectFileId> _openInProjects;
+
+    private CalendarBlock _block;
+    private TaskItem? _task;
+
+    internal DeskViewModel(
+        CalendarBlock block,
+        DateOnly occurrenceDate,
+        CalendarViewModel calendar,
+        DeskSources sources,
+        IClock clock,
+        INoticeSink notices,
+        Action<DeskViewModel> onClosed,
+        Action<ProjectId, ProjectFileId> openInProjects)
+        : base(notices)
+    {
+        _block = block;
+        _calendar = calendar;
+        _sources = sources;
+        _clock = clock;
+        _onClosed = onClosed;
+        _openInProjects = openInProjects;
+        BlockId = block.Id;
+        OccurrenceDate = occurrenceDate;
+        Refresh();
+    }
+
+    public CalendarBlockId BlockId { get; }
+
+    public DateOnly OccurrenceDate { get; }
+
+    public bool IsRepeating => _block.Recurrence is not null;
+
+    // ---- Header ----
+
+    /// <summary>"DESK · Thu, Nov 6 · 9:00 – 10:30 AM" — the range as the Today list words it.</summary>
+    [ObservableProperty]
+    public partial string ScopeLine { get; private set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccessibleName))]
+    [NotifyPropertyChangedFor(nameof(CompletionControlName))]
+    public partial string Title { get; private set; } = string.Empty;
+
+    /// <summary>The task's title when the session carries a title of its own; null otherwise.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasParentTitle))]
+    public partial string? ParentTitle { get; private set; }
+
+    public bool HasParentTitle => ParentTitle is not null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProject))]
+    public partial string? ProjectName { get; private set; }
+
+    public bool HasProject => ProjectName is not null;
+
+    private string? _projectAccent;
+
+    /// <summary>Lazy: brushes are composition resources and must be created on the UI thread.</summary>
+    public IBrush? ProjectAccentBrush => _projectAccent is { } accent ? ProjectsViewModel.BrushFor(accent) : null;
+
+    /// <summary>The overlay's accessible name: "Desk — {title}".</summary>
+    public string AccessibleName => $"Desk — {Title}";
+
+    // ---- The previous session's note ----
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreviousNote))]
+    [NotifyPropertyChangedFor(nameof(PreviousNoteFromText))]
+    [NotifyPropertyChangedFor(nameof(PreviousNoteText))]
+    public partial SessionNote? PreviousNote { get; private set; }
+
+    public bool HasPreviousNote => PreviousNote is not null;
+
+    /// <summary>"FROM Tue, Nov 4", formatted by the NOTE tab's own <see cref="WaitingHandoff"/>.</summary>
+    public string? PreviousNoteFromText => PreviousNote is { } note ? WaitingHandoff.For(note).FromText : null;
+
+    public string? PreviousNoteText => PreviousNote is { } note ? WaitingHandoff.For(note).Text : null;
+
+    // ---- Materials ----
+
+    /// <summary>The task's project Files, in the order Projects lists them.</summary>
+    public ObservableCollection<DeskFolioViewModel> Materials { get; } = [];
+
+    /// <summary>The resources the task's AI provenance names that still exist, File and all.</summary>
+    public ObservableCollection<DeskCitedViewModel> Cited { get; } = [];
+
+    [ObservableProperty]
+    public partial bool HasCited { get; private set; }
+
+    [ObservableProperty]
+    public partial bool HasMaterials { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMaterialsEmptyText))]
+    public partial string? MaterialsEmptyText { get; private set; }
+
+    public bool HasMaterialsEmptyText => MaterialsEmptyText is not null;
+
+    /// <summary>The File read in the right column; null leaves a plain paper surface.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOpenFile))]
+    public partial DeskFileViewModel? OpenFile { get; private set; }
+
+    public bool HasOpenFile => OpenFile is not null;
+
+    // ---- The ruled strip ----
+
+    public string StartText => DailyRowViewModel.FormatTime(_block.StartTime);
+
+    public string EndText => DailyRowViewModel.FormatTime(_block.EndTime);
+
+    /// <summary>Where now falls in the session's range, clamped to 0..1.</summary>
+    [ObservableProperty]
+    public partial double NowFraction { get; private set; }
+
+    /// <summary>Whether now is inside the session's range on the session's date: the dot shows only then.</summary>
+    [ObservableProperty]
+    public partial bool IsNowInSession { get; private set; }
+
+    [ObservableProperty]
+    public partial string NowText { get; private set; } = string.Empty;
+
+    // ---- The bottom bar ----
+
+    /// <summary>Mirrors the row: a ticked occurrence, or a one-off done by itself or with its task.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompletionControlName))]
+    [NotifyPropertyChangedFor(nameof(ShowCheck))]
+    [NotifyPropertyChangedFor(nameof(ShowOutcomeAction))]
+    [NotifyPropertyChangedFor(nameof(OutcomeText))]
+    [NotifyPropertyChangedFor(nameof(HasOutcomeText))]
+    public partial bool IsDone { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowCheck))]
+    [NotifyPropertyChangedFor(nameof(ShowOutcomeAction))]
+    [NotifyPropertyChangedFor(nameof(OutcomeText))]
+    [NotifyPropertyChangedFor(nameof(HasOutcomeText))]
+    public partial BlockOutcome Outcome { get; private set; }
+
+    /// <summary>The rows' rule: a session settled by another outcome keeps no checkbox.</summary>
+    public bool ShowCheck => IsRepeating || IsDone || Outcome == BlockOutcome.None;
+
+    /// <summary>Needs more time and Didn't happen: a pending one-off session only.</summary>
+    public bool ShowOutcomeAction => !IsRepeating && !IsDone && Outcome == BlockOutcome.None;
+
+    /// <summary>The settled outcome, worded as the Today row's status chip words it.</summary>
+    public string? OutcomeText => IsDone ? null : Outcome switch
+    {
+        BlockOutcome.NeedsMoreTime => "Needs more time",
+        BlockOutcome.DidntHappen => "Didn't happen",
+        _ => null,
+    };
+
+    public bool HasOutcomeText => OutcomeText is not null;
+
+    public string CompletionControlName => IsDone ? $"Reopen {Title}" : $"Complete {Title}";
+
+    /// <summary>"Where I stopped": the Desk's own draft, cleared after a record and kept after a refusal.</summary>
+    [ObservableProperty]
+    public partial string HandoffDraft { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemainingMinutesValue))]
+    public partial decimal RemainingMinutes { get; set; } = 30;
+
+    /// <summary>The minutes field as the command's parameter, never under 5 (the rows' floor).</summary>
+    public int RemainingMinutesValue => (int)Math.Max(5, RemainingMinutes);
+
+    // ---- Commands ----
+
+    /// <summary>
+    /// The checkbox: ticks an occurrence (with the draft) or unticks it; records a one-off
+    /// Done (with the draft) or takes it back the way the row's checkbox does.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleDone()
+    {
+        if (IsRepeating)
+        {
+            var done = IsDone;
+            _calendar.SetOccurrenceDone(BlockId, OccurrenceDate, !done, done ? null : HandoffDraft);
+            AfterCall(recording: !done);
+        }
+        else if (IsDone)
+        {
+            _calendar.ReopenSession(BlockId);
+            AfterCall(recording: false);
+        }
+        else if (Outcome == BlockOutcome.None)
+        {
+            _calendar.RecordOutcome(BlockId, BlockOutcome.Done, null, HandoffDraft);
+            AfterCall(recording: true);
+        }
+    }
+
+    [RelayCommand]
+    private void RecordNeedsMoreTime(int minutes)
+    {
+        if (!ShowOutcomeAction)
+        {
+            return;
+        }
+
+        _calendar.RecordOutcome(
+            BlockId, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(Math.Max(5, minutes)), HandoffDraft);
+        AfterCall(recording: true);
+    }
+
+    [RelayCommand]
+    private void RecordDidntHappen()
+    {
+        if (!ShowOutcomeAction)
+        {
+            return;
+        }
+
+        _calendar.RecordOutcome(BlockId, BlockOutcome.DidntHappen, null, HandoffDraft);
+        AfterCall(recording: true);
+    }
+
+    [RelayCommand]
+    private void OpenMaterial(DeskFolioViewModel? card)
+    {
+        if (card is not null)
+        {
+            ShowFile(card.File.Id);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenCited(DeskCitedViewModel? cited)
+    {
+        if (cited is not null)
+        {
+            ShowFile(cited.File.Id);
+        }
+    }
+
+    [RelayCommand]
+    private void Close() => _onClosed(this);
+
+    // ---- Refresh ----
+
+    /// <summary>
+    /// The funnels report a refusal and return without telling the caller, so the Desk reads
+    /// the result back: a record that left the session resolved succeeded, and only then does
+    /// the draft go. A refused one keeps it, on both paths.
+    /// </summary>
+    private void AfterCall(bool recording)
+    {
+        Refresh();
+        if (recording && (IsDone || Outcome != BlockOutcome.None))
+        {
+            HandoffDraft = string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Re-reads the session and everything shown with it. A session that no longer exists
+    /// closes the Desk quietly; an open File that no longer exists leaves the right column.
+    /// </summary>
+    public void Refresh()
+    {
+        if (_sources.Calendar.GetBlock(BlockId) is not
+            { Kind: BlockKind.TaskSession, IsExternal: false, TaskId: { } taskId } block
+            || !block.OccursOn(OccurrenceDate))
+        {
+            _onClosed(this);
+            return;
+        }
+
+        _block = block;
+        _task = _sources.Tasks.GetById(taskId);
+        var project = _task?.ProjectId is { } projectId ? _sources.Projects.GetById(projectId) : null;
+
+        ScopeLine = $"DESK · {OccurrenceDate.ToString("ddd, MMM d", CultureInfo.CurrentCulture)} · "
+            + DailyRowViewModel.FormatRange(block.StartTime, block.EndTime);
+        Title = block.Title ?? _task?.Title ?? "(deleted task)";
+        ParentTitle = block.Title is not null && _task is { } task && task.Title != Title ? task.Title : null;
+        ProjectName = project?.Name;
+        _projectAccent = project?.AccentColor;
+        OnPropertyChanged(nameof(ProjectAccentBrush));
+        PreviousNote = _sources.Calendar.GetHandoffFor(BlockId, OccurrenceDate);
+
+        Outcome = IsRepeating ? BlockOutcome.None : block.Outcome;
+        IsDone = IsRepeating
+            ? _sources.Calendar.IsOccurrenceCompleted(BlockId, OccurrenceDate)
+            : block.Outcome == BlockOutcome.Done || _task?.IsCompleted == true;
+
+        RefreshMaterials(project);
+        OnPropertyChanged(nameof(StartText));
+        OnPropertyChanged(nameof(EndText));
+        OnPropertyChanged(nameof(ShowCheck));
+        OnPropertyChanged(nameof(ShowOutcomeAction));
+        RefreshNow();
+    }
+
+    /// <summary>Moves the now-dot; called on open, on refresh, and by the calendar's tick.</summary>
+    public void RefreshNow()
+    {
+        var now = _clock.Now.LocalDateTime;
+        var start = OccurrenceDate.ToDateTime(_block.StartTime);
+        var end = OccurrenceDate.ToDateTime(_block.EndTime);
+        var span = (end - start).TotalMinutes;
+        NowFraction = span <= 0 ? 0 : Math.Clamp((now - start).TotalMinutes / span, 0, 1);
+        IsNowInSession = now >= start && now <= end;
+        NowText = DailyRowViewModel.FormatTime(TimeOnly.FromDateTime(now));
+    }
+
+    private void RefreshMaterials(Project? project)
+    {
+        Materials.Clear();
+        if (project is not null)
+        {
+            foreach (var file in _sources.Files.GetForProject(project.Id))
+            {
+                Materials.Add(new DeskFolioViewModel(
+                    file, _sources.ProjectService.CountResources(file.Id), project.AccentColor, OpenMaterialCommand));
+            }
+        }
+
+        Cited.Clear();
+        var provenance = _task?.ProvenanceId is { } provenanceId ? _sources.Provenance.GetById(provenanceId) : null;
+        foreach (var resourceId in provenance?.SourceResourceIds.Distinct() ?? [])
+        {
+            if (_sources.Resources.GetById(resourceId) is { } resource
+                && _sources.Files.GetById(resource.FileId) is { } file)
+            {
+                Cited.Add(new DeskCitedViewModel(resource, file, OpenCitedCommand));
+            }
+        }
+
+        HasCited = Cited.Count > 0;
+        HasMaterials = Materials.Count > 0;
+        MaterialsEmptyText = (project, HasCited, HasMaterials) switch
+        {
+            (null, false, _) => "This task has no project, so there are no materials to show.",
+            ({ } named, false, false) => $"No Files in {named.Name} yet.",
+            _ => null,
+        };
+
+        if (OpenFile is { } open && _sources.Files.GetById(open.File.Id) is null)
+        {
+            OpenFile = null;
+        }
+    }
+
+    private void ShowFile(ProjectFileId fileId)
+    {
+        if (_sources.ProjectService.GetFile(fileId) is not { } file)
+        {
+            return;
+        }
+
+        var rows = _sources.ProjectService.GetResources(fileId)
+            .Select(resource => new DeskResourceViewModel(resource, StoredPathOf(resource), _sources.Opener))
+            .ToList();
+        OpenFile = new DeskFileViewModel(file, rows, () => OpenInProjects(file));
+    }
+
+    /// <summary>A tampered stored path resolves to nothing rather than breaking the view, as in Projects.</summary>
+    private string? StoredPathOf(Resource resource)
+    {
+        try
+        {
+            return _sources.ProjectService.ResolveStoredPath(resource);
+        }
+        catch (DomainException)
+        {
+            return null;
+        }
+    }
+
+    private void OpenInProjects(ProjectFile file) => _openInProjects(file.ProjectId, file.Id);
+}
+
+/// <summary>One of the task's project Files on the Desk's shelf, worded as the Projects card words it.</summary>
+public sealed class DeskFolioViewModel(
+    ProjectFile file, int resourceCount, string accentColor, IRelayCommand<DeskFolioViewModel> open) : ViewModelBase
+{
+    public ProjectFile File { get; } = file;
+
+    public string Title => File.Title;
+
+    public string? Description => File.Description;
+
+    public bool HasDescription => File.Description is not null;
+
+    /// <summary>Lazy: brushes are composition resources and must be created on the UI thread.</summary>
+    public IBrush AccentBrush => ProjectsViewModel.BrushFor(accentColor);
+
+    public string CountText => $"{resourceCount} resource{(resourceCount == 1 ? string.Empty : "s")}";
+
+    public bool IsLinked => File.IsLinked;
+
+    public string OpenActionName => $"Open File {Title}";
+
+    public IRelayCommand<DeskFolioViewModel> OpenCommand { get; } = open;
+}
+
+/// <summary>A resource the task's provenance cites, listed above the folios with the lime-wash chip.</summary>
+public sealed class DeskCitedViewModel(
+    Resource resource, ProjectFile file, IRelayCommand<DeskCitedViewModel> open) : ViewModelBase
+{
+    public Resource Resource { get; } = resource;
+
+    public ProjectFile File { get; } = file;
+
+    public string Title => Resource.Title;
+
+    public IRelayCommand<DeskCitedViewModel> OpenCommand { get; } = open;
+}
+
+/// <summary>
+/// One File read on the Desk: its resources flat, notes readable in place, and nothing that
+/// edits or syncs. Editing lives in Projects, one button away.
+/// </summary>
+public sealed partial class DeskFileViewModel(
+    ProjectFile file, IReadOnlyList<DeskResourceViewModel> resources, Action openInProjects) : ViewModelBase
+{
+    public ProjectFile File { get; } = file;
+
+    public string Title => File.Title;
+
+    public bool IsLinked => File.IsLinked;
+
+    public IReadOnlyList<DeskResourceViewModel> Resources { get; } = resources;
+
+    public bool HasResources => Resources.Count > 0;
+
+    public string EmptyText => "No resources in this File yet.";
+
+    [RelayCommand]
+    private void OpenInProjects() => openInProjects();
+}
+
+/// <summary>
+/// One resource on the Desk's reading surface. <see cref="Open"/> is a copy of the File view's
+/// launch logic (<see cref="ResourceRowViewModel"/>'s OpenExternally), wording and all.
+/// </summary>
+public sealed partial class DeskResourceViewModel(
+    Resource resource, string? storedAbsolutePath, IFileRevealService opener) : ViewModelBase
+{
+    public Resource Resource { get; } = resource;
+
+    public string Title => Resource.Title;
+
+    /// <summary>Type chip: PDF / DOC / URL / NOTE / IMG, worded as the File view's.</summary>
+    public string KindChip => Resource.Kind switch
+    {
+        ResourceKind.Link => "URL",
+        ResourceKind.Note => "NOTE",
+        ResourceKind.Image => "IMG",
+        _ => Path.GetExtension(Resource.OriginalFileName ?? string.Empty).TrimStart('.').ToUpperInvariant()
+            is { Length: > 0 and <= 4 } extension ? extension : "DOC",
+    };
+
+    public bool IsNote => Resource.Kind == ResourceKind.Note;
+
+    public string? NoteContent => IsNote ? Resource.Content : null;
+
+    public bool HasNoteContent => !string.IsNullOrWhiteSpace(NoteContent);
+
+    /// <summary>A link, a document or an image opens outside BeBoosted; a note is read here.</summary>
+    public bool CanOpen => !IsNote;
+
+    public string OpenActionName => $"Open {Title}";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOpenNotice))]
+    public partial string? OpenNotice { get; private set; }
+
+    public bool HasOpenNotice => OpenNotice is not null;
+
+    [RelayCommand]
+    private void Open()
+    {
+        if (Resource.Kind == ResourceKind.Link && Resource.Url is { } url)
+        {
+            opener.OpenUrl(url);
+        }
+        else if (storedAbsolutePath is { } path)
+        {
+            LaunchStored(path, () => opener.OpenFile(path));
+        }
+    }
+
+    /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
+    private void LaunchStored(string path, Action launch)
+    {
+        if (!System.IO.File.Exists(path))
+        {
+            OpenNotice = $"The stored file for '{Title}' is missing from disk.";
+            return;
+        }
+
+        try
+        {
+            launch();
+            OpenNotice = null;
+        }
+        catch (Exception exception) when (exception
+            is System.ComponentModel.Win32Exception
+            or IOException
+            or InvalidOperationException
+            or PlatformNotSupportedException)
+        {
+            OpenNotice = $"Couldn't open '{Title}': {exception.Message}";
+        }
+    }
+}

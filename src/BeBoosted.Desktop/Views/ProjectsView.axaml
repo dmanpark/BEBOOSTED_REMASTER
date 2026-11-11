@@ -156,15 +156,6 @@
       <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
     </Style>
-
-    <!-- The tactile folio: the product's one physical motif -->
-    <Style Selector="Button.folio">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Height" Value="NaN" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    </Style>
   </UserControl.Styles>
 
   <Panel>

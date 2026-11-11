@@ -317,6 +317,22 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         }
     }
 
+    // ---- The Desk ----
+
+    /// <summary>A local task session — one-off or one occurrence of a series, pending or resolved.</summary>
+    public bool CanOpenDesk => IsLocalSession && _block?.TaskId is not null;
+
+    public string OpenDeskActionName => $"Open desk for {Title}";
+
+    [RelayCommand]
+    private void OpenDesk()
+    {
+        if (CanOpenDesk)
+        {
+            _owner.RequestDesk(Id, Date);
+        }
+    }
+
     // ---- Draft proposal actions ----
 
     [RelayCommand]

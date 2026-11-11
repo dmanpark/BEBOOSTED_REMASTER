@@ -96,6 +96,8 @@ public partial class CalendarBlockView : UserControl
         AddHandler(PointerCaptureLostEvent, OnPointerCaptureLostHandler);
         AddHandler(KeyDownEvent, OnKeyDownHandler);
         SizeChanged += OnSizeChangedHandler;
+        DataContextChanged += (_, _) => BlockBorder.ContextFlyout =
+            Vm is { CanOpenDesk: true } && Resources["DeskFlyout"] is FlyoutBase desk ? desk : null;
     }
 
     /// <summary>

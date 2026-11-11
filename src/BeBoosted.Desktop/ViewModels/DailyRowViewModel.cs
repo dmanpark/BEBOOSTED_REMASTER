@@ -516,6 +516,27 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
     private void RecordDidntHappen()
         => _owner.RecordOutcome(this, BlockOutcome.DidntHappen, null, HandoffDraft);
 
+    // ---- The Desk ----
+
+    /// <summary>
+    /// A local task session's row — a one-off session or a repeating occurrence, pending or
+    /// resolved. Never a proposal, an external event, or a bare task row.
+    /// </summary>
+    public bool CanOpenDesk
+        => BlockId is not null && TaskId is not null
+            && (Kind == DailyRowKind.Session || (Kind == DailyRowKind.Obligation && !IsExternal));
+
+    public string OpenDeskActionName => $"Open desk for {Title}";
+
+    [RelayCommand]
+    private void OpenDesk()
+    {
+        if (CanOpenDesk && BlockId is { } id)
+        {
+            _owner.Owner.RequestDesk(id, Date);
+        }
+    }
+
     [RelayCommand]
     private void ApproveProposal() => _owner.ApproveProposal(this);
 

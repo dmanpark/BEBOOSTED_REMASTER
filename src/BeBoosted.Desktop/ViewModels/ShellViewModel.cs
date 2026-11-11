@@ -3,6 +3,7 @@ using BeBoosted.Application.Ai;
 using BeBoosted.Application.Prioritization;
 using BeBoosted.Application.Settings;
 using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Prioritization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -14,6 +15,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     private readonly PrioritySortService _prioritySort;
     private readonly AiPermissionSettings _aiPermissions;
     private readonly IClock _clock;
+    private readonly DeskSources _desk;
 
     public ShellViewModel(
         CalendarViewModel calendar,
@@ -26,9 +28,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         Platform.IKeymapService keymap,
         IClock clock,
         INoticeSink notices,
-        FailureNotice failures)
+        FailureNotice failures,
+        DeskSources desk)
         : base(notices)
     {
+        _desk = desk;
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
         Calendar = calendar;
         Inbox = inbox;
@@ -116,6 +120,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             StartPrioritySortCommand.NotifyCanExecuteChanged();
             PlanCommand.NotifyCanExecuteChanged();
         };
+        // The Desk: opened from a session row or block, kept current by the calendar's
+        // one announcement and its 60-second "now" tick.
+        Calendar.DeskRequested += OpenDesk;
+        Calendar.DataChanged += () => ActiveDesk?.Refresh();
+        Calendar.NowRefreshed += () => ActiveDesk?.RefreshNow();
         RefreshInboxRanks();
     }
 
@@ -170,6 +179,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [RelayCommand]
     private void Navigate(AppSection section)
     {
+        // The Desk sits over the section; going anywhere from the rail leaves it.
+        CloseDesk();
         ActiveSection = section;
         CurrentSection = section switch
         {
@@ -303,7 +314,56 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         });
     }
 
-    /// <summary>Escape closes the topmost temporary surface: modal, sort, expanded chat, then drawer.</summary>
+    // ---- The Desk ----
+
+    /// <summary>The open Desk, or null. Opening another replaces it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDeskActive))]
+    public partial DeskViewModel? ActiveDesk { get; private set; }
+
+    public bool IsDeskActive => ActiveDesk is not null;
+
+    /// <summary>
+    /// Opens the Desk for one local task session on a day it occurs — a one-off or one
+    /// occurrence of a series, pending or resolved. Anything else (a proposal, an external
+    /// event, a session that has gone) opens nothing.
+    /// </summary>
+    public void OpenDesk(CalendarBlockId blockId, DateOnly occurrenceDate)
+    {
+        if (_desk.Calendar.GetBlock(blockId) is not
+            { Kind: BlockKind.TaskSession, IsExternal: false, TaskId: not null } block
+            || !block.OccursOn(occurrenceDate))
+        {
+            return;
+        }
+
+        ActiveDesk = new DeskViewModel(
+            block, occurrenceDate, Calendar, _desk, _clock, _notices,
+            onClosed: desk =>
+            {
+                // A replaced Desk closing late must not close the one that replaced it.
+                if (ReferenceEquals(ActiveDesk, desk))
+                {
+                    ActiveDesk = null;
+                }
+            },
+            openInProjects: OpenFileInProjects);
+    }
+
+    public void CloseDesk() => ActiveDesk = null;
+
+    /// <summary>The Desk's "Open in Projects": leave the Desk, and open that File where it is edited.</summary>
+    private void OpenFileInProjects(ProjectId projectId, ProjectFileId fileId)
+    {
+        Navigate(AppSection.Projects);
+        Projects.OpenProject(projectId);
+        Projects.OpenFile(fileId);
+    }
+
+    /// <summary>
+    /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
+    /// expanded chat, then the drawer. A File open on the Desk does not get a step of its own.
+    /// </summary>
     [RelayCommand]
     private void EscapePressed()
     {
@@ -317,6 +377,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         if (ActiveSort is { } sort)
         {
             sort.CloseCommand.Execute(null);
+            return;
+        }
+
+        if (ActiveDesk is { } desk)
+        {
+            desk.CloseCommand.Execute(null);
             return;
         }
 
