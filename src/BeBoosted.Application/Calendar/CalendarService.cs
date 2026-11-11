@@ -870,26 +870,27 @@ public sealed class CalendarService(
     /// The handoff waiting for one session or occurrence: the note of the latest earlier
     /// session or occurrence of the same Task. Earlier is calendar time — (date, then the
     /// block's start time) strictly before this one's — never when a note was written, so
-    /// the asked-for session's own note is never returned. Null when the block is gone,
-    /// has no Task, or nothing earlier left a note.
+    /// the asked-for session's own note is never returned. Only an exact tie on date and
+    /// start time between two earlier sessions goes to the note written last. Null when
+    /// the block is gone, has no Task, or nothing earlier left a note.
     /// </summary>
     public SessionNote? GetHandoffFor(CalendarBlockId blockId, DateOnly occurrenceDate)
         => blocks.GetById(blockId) is { TaskId: { } taskId } block
-            ? FindHandoff(taskId, occurrenceDate, block.StartTime)
+            ? LatestEarlierNote(LoadTaskNotes(taskId), occurrenceDate, block.StartTime)
             : null;
 
     /// <summary>
-    /// Tasks with a handoff waiting in [from, to]: of each task's pending occurrences in
-    /// the range (no outcome, not completed — as <see cref="GetOccurrences"/> reports
-    /// them), only the earliest is asked, by <see cref="GetHandoffFor"/>'s rule.
+    /// Tasks with a handoff waiting in [from, to]: a task is in the set when any of its
+    /// pending occurrences in the range (no outcome, not completed — as
+    /// <see cref="GetOccurrences"/> reports them) has a handoff by
+    /// <see cref="GetHandoffFor"/>'s rule. Each task's notes are read once per call.
     /// </summary>
     public IReadOnlySet<TaskId> GetTaskIdsWithHandoff(DateOnly from, DateOnly to)
     {
-        var asked = new HashSet<TaskId>();
         var withHandoff = new HashSet<TaskId>();
+        var notesByTask = new Dictionary<TaskId, IReadOnlyList<TaskNote>>();
         foreach (var occurrence in GetOccurrences(from, to))
         {
-            // Occurrences come earliest first, so a task's first pending one is its next.
             if (occurrence.IsCompleted
                 || occurrence.Block is not
                 {
@@ -897,12 +898,18 @@ public sealed class CalendarService(
                     Outcome: BlockOutcome.None,
                     TaskId: { } taskId,
                 }
-                || !asked.Add(taskId))
+                || withHandoff.Contains(taskId))
             {
                 continue;
             }
 
-            if (FindHandoff(taskId, occurrence.Date, occurrence.StartTime) is not null)
+            if (!notesByTask.TryGetValue(taskId, out var taskNotes))
+            {
+                taskNotes = LoadTaskNotes(taskId);
+                notesByTask[taskId] = taskNotes;
+            }
+
+            if (LatestEarlierNote(taskNotes, occurrence.Date, occurrence.StartTime) is not null)
             {
                 withHandoff.Add(taskId);
             }
@@ -911,24 +918,36 @@ public sealed class CalendarService(
         return withHandoff;
     }
 
-    private SessionNote? FindHandoff(TaskId taskId, DateOnly date, TimeOnly startTime)
+    /// <summary>A handoff note with the current start time of the session it was written on.</summary>
+    private readonly record struct TaskNote(SessionNote Note, TimeOnly StartTime);
+
+    /// <summary>Every note on the task's sessions; the sessions are read only when there is one.</summary>
+    private IReadOnlyList<TaskNote> LoadTaskNotes(TaskId taskId)
     {
         var taskNotes = notes.GetForTask(taskId);
         if (taskNotes.Count == 0)
         {
-            return null;
+            return [];
         }
 
         var startTimes = blocks.GetForTask(taskId)
             .ToDictionary(session => session.Id, session => session.StartTime);
         return taskNotes
             .Where(note => startTimes.ContainsKey(note.BlockId))
-            .Where(note => note.OccurrenceDate < date
-                || (note.OccurrenceDate == date && startTimes[note.BlockId] < startTime))
-            .OrderByDescending(note => note.OccurrenceDate)
-            .ThenByDescending(note => startTimes[note.BlockId])
-            .FirstOrDefault();
+            .Select(note => new TaskNote(note, startTimes[note.BlockId]))
+            .ToList();
     }
+
+    private static SessionNote? LatestEarlierNote(
+        IReadOnlyList<TaskNote> taskNotes, DateOnly date, TimeOnly startTime)
+        => taskNotes
+            .Where(candidate => candidate.Note.OccurrenceDate < date
+                || (candidate.Note.OccurrenceDate == date && candidate.StartTime < startTime))
+            .OrderByDescending(candidate => candidate.Note.OccurrenceDate)
+            .ThenByDescending(candidate => candidate.StartTime)
+            .ThenByDescending(candidate => candidate.Note.WrittenAt)
+            .Select(candidate => candidate.Note)
+            .FirstOrDefault();
 
     /// <summary>Elapsed one-off sessions that still need an outcome (the quiet review notice).</summary>
     public IReadOnlyList<CalendarBlock> GetBlocksNeedingOutcome()

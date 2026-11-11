@@ -182,8 +182,10 @@ public sealed class InMemorySessionOutcomeLedger : ISessionOutcomeLedger
 }
 
 /// <summary>
-/// One handoff note per (block, occurrence date). <see cref="GetForTask"/> joins through
-/// the block repository it is given, as the SQL joins through calendar_blocks.
+/// One handoff note per (block, occurrence date). Reads go through the block repository
+/// it is given: <see cref="GetForTask"/> joins through it as the SQL joins through
+/// calendar_blocks, and a note whose block is gone is never returned, as the
+/// ON DELETE CASCADE guarantees in SQLite.
 /// </summary>
 public sealed class InMemorySessionNoteRepository(ICalendarBlockRepository blocks) : ISessionNoteRepository
 {
@@ -195,13 +197,17 @@ public sealed class InMemorySessionNoteRepository(ICalendarBlockRepository block
         => _notes.Remove((blockId, occurrenceDate));
 
     public SessionNote? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
-        => _notes.GetValueOrDefault((blockId, occurrenceDate));
+        => blocks.GetById(blockId) is null
+            ? null
+            : _notes.GetValueOrDefault((blockId, occurrenceDate));
 
     public IReadOnlyList<SessionNote> GetForBlock(CalendarBlockId blockId)
-        => _notes.Values
-            .Where(note => note.BlockId == blockId)
-            .OrderBy(note => note.OccurrenceDate)
-            .ToList();
+        => blocks.GetById(blockId) is null
+            ? []
+            : _notes.Values
+                .Where(note => note.BlockId == blockId)
+                .OrderBy(note => note.OccurrenceDate)
+                .ToList();
 
     public IReadOnlyList<SessionNote> GetForTask(TaskId taskId)
         => _notes.Values

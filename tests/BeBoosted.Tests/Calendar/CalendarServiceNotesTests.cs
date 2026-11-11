@@ -482,7 +482,9 @@ public sealed class CalendarServiceNotesTests : IDisposable
     public void GetHandoffFor_IsNull_ForAMissingBlock_ABlockWithoutATask_OrNoEarlierNote()
     {
         var task = AddTask("Proof set");
-        var lone = AddSession(task, Date, Nine);
+        var asked = AddSession(task, Date, Nine);
+        var later = AddSession(task, Date.AddDays(3), Nine);
+        _service.RecordOutcome(later.Id, BlockOutcome.Done, handoffNote: "finished early");
         var orphan = CalendarBlock.Rehydrate(
             CalendarBlockId.New(), taskId: null, title: null, Date,
             Nine, new TimeOnly(10, 0), BlockKind.TaskSession, null,
@@ -491,13 +493,35 @@ public sealed class CalendarServiceNotesTests : IDisposable
 
         Assert.Null(_service.GetHandoffFor(CalendarBlockId.New(), Date));
         Assert.Null(_service.GetHandoffFor(orphan.Id, Date));
-        Assert.Null(_service.GetHandoffFor(lone.Id, Date));
+
+        // The task has a note, but only on a later session.
+        Assert.Null(_service.GetHandoffFor(asked.Id, Date));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetHandoffFor_AnExactTieOnDateAndStart_GoesToTheNoteWrittenLast(bool lastWrittenSortsLast)
+    {
+        // Two sessions of one task at the same date and start. Their ids are fixed so the
+        // note written last sorts first in one case and last in the other: the pick must
+        // not depend on the repository's order.
+        var task = AddTask("Proof set");
+        var low = AddSessionWithId(task, "00000000-0000-0000-0000-000000000001", Date.AddDays(-2), Nine);
+        var high = AddSessionWithId(task, "00000000-0000-0000-0000-000000000002", Date.AddDays(-2), Nine);
+        var asked = AddSession(task, Date, Nine);
+        var (first, last) = lastWrittenSortsLast ? (low, high) : (high, low);
+        _service.RecordOutcome(first.Id, BlockOutcome.Done, handoffNote: "written first");
+        _clock.Now = _clock.Now.AddMinutes(30);
+        _service.RecordOutcome(last.Id, BlockOutcome.Done, handoffNote: "written last");
+
+        Assert.Equal("written last", _service.GetHandoffFor(asked.Id, Date)?.Note);
     }
 
     // ---- Which tasks have a note waiting ----
 
     [Fact]
-    public void GetTaskIdsWithHandoff_IncludesATaskWhoseNextPendingSessionHasAnEarlierNote_AndExcludesOneWhoseOnlyNoteIsLater()
+    public void GetTaskIdsWithHandoff_IncludesATaskWhosePendingSessionHasAnEarlierNote_AndExcludesOneWhoseOnlyNoteIsLater()
     {
         var waiting = AddTask("Proof set");
         var waitingDone = AddSession(waiting, Date.AddDays(-2), Nine);
@@ -518,36 +542,47 @@ public sealed class CalendarServiceNotesTests : IDisposable
     }
 
     [Fact]
-    public void GetTaskIdsWithHandoff_AsksOnlyAboutEachTasksNextPendingSession()
+    public void GetTaskIdsWithHandoff_IncludesATask_WhenAnyPendingSessionInRangeHasAnEarlierNote()
     {
-        // Resolved today, pending Monday: the note waits for Monday's session.
-        var resolvedFirst = AddTask("Proof set");
-        var today = AddSession(resolvedFirst, Date, Nine);
-        AddSession(resolvedFirst, Date.AddDays(3), Nine);
-        _service.RecordOutcome(today.Id, BlockOutcome.Done, handoffNote: "stopped at §2.3");
+        // Monday was never resolved and has nothing before it; Tuesday is Done with a
+        // note; Wednesday is pending, and Tuesday's note waits for it.
+        var monday = Date.AddDays(-4);
+        var task = AddTask("Proof set");
+        AddSession(task, monday, Nine);
+        var tuesday = AddSession(task, monday.AddDays(1), Nine);
+        AddSession(task, monday.AddDays(2), Nine);
+        _service.RecordOutcome(tuesday.Id, BlockOutcome.Done, handoffNote: "stopped at §2.3");
 
-        // Pending today with nothing before it: a note between today and Monday is not
-        // waiting for the next session, which is today's.
-        var pendingFirst = AddTask("Lab report");
-        AddSession(pendingFirst, Date, Nine);
-        var between = AddSession(pendingFirst, Date.AddDays(1), Nine);
-        AddSession(pendingFirst, Date.AddDays(3), Nine);
-        _service.RecordOutcome(between.Id, BlockOutcome.Done, handoffNote: "did part 1 early");
+        var withHandoff = _service.GetTaskIdsWithHandoff(monday, monday.AddDays(2));
 
-        var withHandoff = _service.GetTaskIdsWithHandoff(Date, Date.AddDays(6));
+        Assert.Equal(task.Id, Assert.Single(withHandoff));
+    }
 
-        Assert.Equal(resolvedFirst.Id, Assert.Single(withHandoff));
+    [Fact]
+    public void GetTaskIdsWithHandoff_IgnoresResolvedSessions()
+    {
+        // Every session in range is resolved, the last one after an earlier note: none
+        // of them is waiting for anything.
+        var task = AddTask("Proof set");
+        var before = AddSession(task, Date.AddDays(-2), Nine);
+        var inRange = AddSession(task, Date, Nine);
+        _service.RecordOutcome(before.Id, BlockOutcome.Done, handoffNote: "stopped at §2.3");
+        _service.RecordOutcome(inRange.Id, BlockOutcome.Done, handoffNote: "finished it");
+
+        Assert.Empty(_service.GetTaskIdsWithHandoff(Date, Date.AddDays(6)));
     }
 
     [Fact]
     public void GetTaskIdsWithHandoff_SkipsCompletedOccurrences()
     {
         var (task, series) = AddFridaySeries();
+        _service.SetOccurrenceCompletion(series.Id, Date.AddDays(-7), completed: true, "read chapter 1");
         _service.SetOccurrenceCompletion(series.Id, Date, completed: true, "read chapter 2");
 
-        // Today's occurrence is complete; next Friday's is the next pending one.
-        Assert.Equal(task.Id, Assert.Single(_service.GetTaskIdsWithHandoff(Date, Date.AddDays(7))));
+        // Today's occurrence is complete, so it waits for nothing, though last week's note
+        // is earlier; next Friday's is pending, and today's note waits for it.
         Assert.Empty(_service.GetTaskIdsWithHandoff(Date, Date.AddDays(6)));
+        Assert.Equal(task.Id, Assert.Single(_service.GetTaskIdsWithHandoff(Date, Date.AddDays(7))));
     }
 
     // ---- One transaction ----
@@ -609,6 +644,16 @@ public sealed class CalendarServiceNotesTests : IDisposable
     {
         var block = CalendarBlock.CreateTaskSession(
             task.Id, date, start, start.AddHours(1), _clock.Now);
+        _blocks.Add(block);
+        return block;
+    }
+
+    private CalendarBlock AddSessionWithId(TaskItem task, string id, DateOnly date, TimeOnly start)
+    {
+        var block = CalendarBlock.Rehydrate(
+            CalendarBlockId.Parse(id), task.Id, title: null, date, start, start.AddHours(1),
+            BlockKind.TaskSession, null, CalendarBlock.LocalProvider, null, 0,
+            BlockOutcome.None, null, _clock.Now, _clock.Now);
         _blocks.Add(block);
         return block;
     }
