@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
 using BeBoosted.Application.Projects;
 using BeBoosted.Application.Settings;
@@ -212,6 +213,87 @@ public sealed class ChatHintsTests
         Assert.Empty(shell.Chat.Hints);
         Assert.False(shell.Chat.ShowPreviewTag);
     }
+
+    [Fact]
+    public void ThePreviewTag_IsRaisedOncePerKeystroke()
+    {
+        var store = new InMemorySettingsStore();
+        var (shell, _) = ShellWithDeca(store);
+        new CaptureModelSettings(store).Source = CaptureModelSource.Ollama;
+        var raised = 0;
+        ((INotifyPropertyChanged)shell.Chat).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ChatViewModel.ShowPreviewTag))
+            {
+                raised++;
+            }
+        };
+
+        shell.Chat.InputText = DecaSentence;
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void ThePreviewTag_FollowsASourceChangeMadeInSettings_ByTheNextKeystroke()
+    {
+        var store = new InMemorySettingsStore();
+        var (shell, _) = ShellWithDeca(store);
+        shell.Chat.InputText = DecaSentence;
+        Assert.False(shell.Chat.ShowPreviewTag);
+
+        new CaptureModelSettings(store).Source = CaptureModelSource.Claude;
+        shell.Chat.InputText = DecaSentence + " today";
+
+        Assert.True(shell.Chat.ShowPreviewTag);
+    }
+
+    private sealed class FailingSettingsStore : ISettingsStore
+    {
+        public string? Get(string key) => throw new SqliteException("The database is busy.", 5);
+
+        public void Set(string key, string value) => throw new SqliteException("The database is busy.", 5);
+
+        public void Remove(string key) => throw new SqliteException("The database is busy.", 5);
+    }
+
+    /// <summary>
+    /// D3 binds the tag, so a getter that reads storage would throw out of a binding. The
+    /// handler below reads it the way a binding does, on every raise.
+    /// </summary>
+    [Fact]
+    public void AnUnreadableCaptureModelSetting_LeavesTheTagOff_AndNeverThrows()
+    {
+        var store = new InMemorySettingsStore();
+        var clock = new FakeClock(TestShell.DesignDate);
+        var permissions = new AiPermissionSettings(store);
+        var ai = new AiService(
+            new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(
+                new InMemoryResourceRepository(), new InMemoryProjectRepository()),
+            new InMemoryAiProvenanceRepository(), new InMemoryTaskRepository(), permissions, clock);
+        var chat = new ChatViewModel(
+            ai, permissions, new CaptureModelSettings(new FailingSettingsStore()),
+            new InMemoryProjectRepository(), store, clock, new StrictNoticeSink());
+        var seen = new List<bool>();
+        ((INotifyPropertyChanged)chat).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ChatViewModel.ShowPreviewTag))
+            {
+                seen.Add(chat.ShowPreviewTag);
+            }
+        };
+
+        chat.InputText = DecaSentence;
+
+        Assert.NotEmpty(chat.Hints);
+        Assert.False(chat.ShowPreviewTag);
+        Assert.All(seen, Assert.False);
+    }
+
+    [Fact]
+    public void AnUnknownHintKind_IsRefused_RatherThanNamedAsAProject()
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new CaptureHintViewModel(
+            new CaptureHint((CaptureHintKind)99, "x", "x", 0, 1), _ => { }));
 
     [Fact]
     public async Task ThePlaceholder_TeachesTheInputShape_UntilTheFirstCaptureIsSent()

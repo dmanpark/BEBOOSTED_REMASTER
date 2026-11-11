@@ -387,7 +387,6 @@ public sealed class AiServiceTests : IDisposable
     [Theory]
     [InlineData(CaptureHintKind.Deadline)]
     [InlineData(CaptureHintKind.Duration)]
-    [InlineData(CaptureHintKind.Project)]
     public async Task ADismissedKind_IsNulledOnTheReviewedDrafts_AndOnlyThatKind(CaptureHintKind kind)
     {
         var outcome = await _service.ExtractTasksAsync(
@@ -398,7 +397,42 @@ public sealed class AiServiceTests : IDisposable
         var draft = Assert.Single(outcome.Drafts);
         Assert.Equal(kind == CaptureHintKind.Deadline ? null : new DateOnly(2026, 8, 14), draft.Deadline);
         Assert.Equal(kind == CaptureHintKind.Duration ? null : TimeSpan.FromHours(2), draft.EstimatedDuration);
-        Assert.Equal(kind == CaptureHintKind.Project ? null : _project.Id, draft.ProjectId);
+        Assert.Equal(_project.Id, draft.ProjectId);
+    }
+
+    /// <summary>
+    /// Dismissing the Project chip means "do not take the project from the text", not "no
+    /// project": inside a project's scope the task still lands in that project.
+    /// </summary>
+    [Fact]
+    public async Task ADismissedProject_FallsBackToTheScopedProject()
+    {
+        var deca = _projectService.CreateProject("DECA");
+        var undismissed = await _service.ExtractTasksAsync(
+            HintedCapture, Context(), TestContext.Current.CancellationToken);
+        Assert.Equal(deca.Id, Assert.Single(undismissed.Drafts).ProjectId);
+
+        var outcome = await _service.ExtractTasksAsync(
+            HintedCapture, Context(), TestContext.Current.CancellationToken,
+            dismissed: new HashSet<CaptureHintKind> { CaptureHintKind.Project });
+
+        var draft = Assert.Single(outcome.Drafts);
+        Assert.Equal(_project.Id, draft.ProjectId);
+        Assert.Equal(new DateOnly(2026, 8, 14), draft.Deadline);
+        Assert.Equal(TimeSpan.FromHours(2), draft.EstimatedDuration);
+    }
+
+    [Fact]
+    public async Task ADismissedProject_WhenUnscoped_LeavesTheTaskWithNoProject()
+    {
+        _projectService.CreateProject("DECA");
+        var unscoped = new AiContext(null, _clock.Today);
+
+        var outcome = await _service.ExtractTasksAsync(
+            HintedCapture, unscoped, TestContext.Current.CancellationToken,
+            dismissed: new HashSet<CaptureHintKind> { CaptureHintKind.Project });
+
+        Assert.Null(Assert.Single(outcome.Drafts).ProjectId);
     }
 
     [Fact]

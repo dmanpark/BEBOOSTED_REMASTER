@@ -80,7 +80,8 @@ public sealed partial class CaptureHintViewModel(CaptureHint hint, Action<Captur
     {
         CaptureHintKind.Deadline => $"Deadline {hint.AccessibleLabel}, remove",
         CaptureHintKind.Duration => $"Estimate {hint.AccessibleLabel}, remove",
-        _ => $"Project {hint.AccessibleLabel}, remove",
+        CaptureHintKind.Project => $"Project {hint.AccessibleLabel}, remove",
+        _ => throw new ArgumentOutOfRangeException(nameof(hint), hint.Kind, "Unknown capture hint kind."),
     };
 
     [RelayCommand]
@@ -224,6 +225,10 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
     private string? _scopeName;
     private bool _firstCaptureSent;
 
+    /// <summary>Whether the last hints read found a model configured (not the heuristic).</summary>
+    private bool _hintsPreviewAModel;
+    private bool _showPreviewTag;
+
     public ChatViewModel(
         AiService ai,
         AiPermissionSettings permissions,
@@ -242,7 +247,6 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
         _clock = clock;
         _firstCaptureSent = settings.Get(SettingKeys.ComposerFirstCaptureSent) == "true";
         Placeholder = UnscopedPlaceholder;
-        Hints.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowPreviewTag));
     }
 
     /// <summary>Wired by the shell after construction (avoids a ViewModel dependency cycle).</summary>
@@ -292,9 +296,11 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The hints always come from the built-in parser; with a model configured its result
-    /// may differ, so the row is marked as a preview. Read live: Settings can change it.
+    /// may differ, so the row is marked as a preview. Computed once per hints recompute
+    /// (never a storage read in a binding getter), so a source change made in Settings
+    /// shows by the next keystroke.
     /// </summary>
-    public bool ShowPreviewTag => _captureModel.Source != CaptureModelSource.Heuristic && Hints.Count > 0;
+    public bool ShowPreviewTag => _showPreviewTag;
 
     /// <summary>Scopes the composer to a project ("Ask about College Admissions…").</summary>
     public void SetScope(string? projectName)
@@ -310,18 +316,20 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
     private void RecomputeHints(string text)
     {
         Hints.Clear();
-        if (string.IsNullOrWhiteSpace(text))
+        if (!string.IsNullOrWhiteSpace(text))
         {
-            return;
-        }
-
-        foreach (var hint in CapturePhraseParser.Hints(text, HintToday(), KnownProjects()))
-        {
-            if (!_dismissed.Contains(hint.Kind))
+            var (projects, previewAModel) = ReadHintInputs();
+            _hintsPreviewAModel = previewAModel;
+            foreach (var hint in CapturePhraseParser.Hints(text, HintToday(), projects))
             {
-                Hints.Add(new CaptureHintViewModel(hint, DismissHint));
+                if (!_dismissed.Contains(hint.Kind))
+                {
+                    Hints.Add(new CaptureHintViewModel(hint, DismissHint));
+                }
             }
         }
+
+        UpdatePreviewTag();
     }
 
     /// <summary>The same date the capture itself will use.</summary>
@@ -329,25 +337,33 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Read on every keystroke, so a storage hiccup must not throw into the text box: the
-    /// project chip is simply missing until the next read succeeds.
+    /// project chip is simply missing and the preview tag off until the next read succeeds.
     /// </summary>
-    private List<(ProjectId Id, string Name)> KnownProjects()
+    private (List<(ProjectId Id, string Name)> Projects, bool PreviewAModel) ReadHintInputs()
     {
         try
         {
-            return _projects.GetAll().Select(project => (project.Id, project.Name)).ToList();
+            var projects = _projects.GetAll().Select(project => (project.Id, project.Name)).ToList();
+            return (projects, _captureModel.Source != CaptureModelSource.Heuristic);
         }
         catch (SqliteException error)
         {
-            Log.Error(error, "Could not read projects for the composer hints");
-            return [];
+            Log.Error(error, "Could not read projects or the capture model for the composer hints");
+            return ([], false);
         }
+    }
+
+    private void UpdatePreviewTag()
+    {
+        _showPreviewTag = _hintsPreviewAModel && Hints.Count > 0;
+        OnPropertyChanged(nameof(ShowPreviewTag));
     }
 
     private void DismissHint(CaptureHintViewModel hint)
     {
         _dismissed.Add(hint.Kind);
         Hints.Remove(hint);
+        UpdatePreviewTag();
     }
 
     [RelayCommand]
@@ -366,8 +382,7 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
         // a plan request ignores them, and either way the next message starts clean.
         var dismissed = _dismissed.ToHashSet();
         _dismissed.Clear();
-        InputText = string.Empty;
-        Hints.Clear();
+        InputText = string.Empty; // also clears the hints, through OnInputTextChanged
         IsExpanded = true;
         Items.Add(new ChatUserMessageViewModel(text));
         OnPropertyChanged(nameof(HasItems));

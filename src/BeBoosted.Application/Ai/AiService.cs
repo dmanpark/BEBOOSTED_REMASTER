@@ -44,7 +44,8 @@ public sealed class AiService(
     /// <param name="dismissed">
     /// Attributes the user removed from the composer's hints. They are cleared from every
     /// draft here, before auto-add can save one, so the reviewed drafts and the auto-added
-    /// tasks are always the same.
+    /// tasks are always the same. A dismissed project means "not from the text", so the
+    /// draft falls back to the scoped project (none when unscoped).
     /// </param>
     public async Task<TaskExtractionOutcome> ExtractTasksAsync(
         string message,
@@ -54,7 +55,7 @@ public sealed class AiService(
     {
         var result = await provider.ExtractTasksAsync(message, context, cancellationToken);
         var drafts = dismissed is { Count: > 0 }
-            ? result.Drafts.Select(draft => WithoutDismissed(draft, dismissed)).ToList()
+            ? result.Drafts.Select(draft => WithoutDismissed(draft, dismissed, context)).ToList()
             : result.Drafts;
         if (drafts.Count == 0
             || permissions.TaskCapture == TaskCapturePermission.ReviewBeforeAdding)
@@ -70,12 +71,12 @@ public sealed class AiService(
     }
 
     private static ExtractedTaskDraft WithoutDismissed(
-        ExtractedTaskDraft draft, IReadOnlySet<CaptureHintKind> dismissed)
+        ExtractedTaskDraft draft, IReadOnlySet<CaptureHintKind> dismissed, AiContext context)
         => draft with
         {
             Deadline = dismissed.Contains(CaptureHintKind.Deadline) ? null : draft.Deadline,
             EstimatedDuration = dismissed.Contains(CaptureHintKind.Duration) ? null : draft.EstimatedDuration,
-            ProjectId = dismissed.Contains(CaptureHintKind.Project) ? null : draft.ProjectId,
+            ProjectId = dismissed.Contains(CaptureHintKind.Project) ? context.ActiveProjectId : draft.ProjectId,
         };
 
     /// <summary>Creates reviewed (or auto-added) tasks with AI origin and shared provenance.</summary>
