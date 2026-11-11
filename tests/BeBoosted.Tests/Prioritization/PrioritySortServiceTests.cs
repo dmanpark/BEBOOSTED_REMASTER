@@ -188,5 +188,190 @@ public sealed class PrioritySortServiceTests : IDisposable
         }
     }
 
+    private static readonly DateTimeOffset T0 = new(2026, 8, 11, 9, 0, 0, TimeSpan.FromHours(-7));
+
+    private static ComparisonId IdOf(int n) => new(new Guid(n, 0, 0, new byte[8]));
+
+    private void Decide(
+        TaskId left,
+        TaskId right,
+        ComparisonResult result,
+        int minutes,
+        PlanningPeriod? period = null,
+        ComparisonId? id = null)
+        => _ranks.SaveDecisions(
+            [new ComparisonDecision(
+                id ?? ComparisonId.New(), period ?? Period, left, right, result, T0.AddMinutes(minutes))]);
+
+    [Fact]
+    public void GetDecisionTrail_ReadsEachRelationFromTheTasksSide()
+    {
+        var task = TaskId.New();
+        var a = TaskId.New();
+        var b = TaskId.New();
+        var c = TaskId.New();
+        Decide(task, a, ComparisonResult.LeftWins, 1);
+        Decide(b, task, ComparisonResult.LeftWins, 2);
+        Decide(task, c, ComparisonResult.Tie, 3);
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal(
+            [
+                new RankTrailEntry(a, TrailRelation.Above),
+                new RankTrailEntry(c, TrailRelation.Tied),
+                new RankTrailEntry(b, TrailRelation.Below),
+            ],
+            trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_MirrorsTheResultWhenTheTaskIsOnTheRight()
+    {
+        var task = TaskId.New();
+        var a = TaskId.New();
+        var b = TaskId.New();
+        Decide(a, task, ComparisonResult.RightWins, 1);
+        Decide(b, task, ComparisonResult.Tie, 2);
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal(
+            [new RankTrailEntry(a, TrailRelation.Above), new RankTrailEntry(b, TrailRelation.Tied)],
+            trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_WithNoDecisions_IsEmpty()
+        => Assert.Empty(CreateService().GetDecisionTrail(Period, TaskId.New()));
+
+    [Fact]
+    public void GetDecisionTrail_IgnoresDecisionsThatDoNotInvolveTheTask()
+    {
+        var task = TaskId.New();
+        Decide(TaskId.New(), TaskId.New(), ComparisonResult.LeftWins, 1);
+
+        Assert.Empty(CreateService().GetDecisionTrail(Period, task));
+    }
+
+    [Fact]
+    public void GetDecisionTrail_IgnoresAnotherPeriod()
+    {
+        var task = TaskId.New();
+        var other = TaskId.New();
+        var week = PlanningPeriod.ForWeek(new DateOnly(2026, 8, 11));
+        Decide(task, other, ComparisonResult.LeftWins, 1, week);
+
+        Assert.Empty(CreateService().GetDecisionTrail(Period, task));
+        Assert.Single(CreateService().GetDecisionTrail(week, task));
+    }
+
+    [Fact]
+    public void GetDecisionTrail_ALaterDecisionOnThePairSupersedesTheEarlierOne()
+    {
+        var task = TaskId.New();
+        var other = TaskId.New();
+        Decide(task, other, ComparisonResult.LeftWins, 1);
+        Decide(task, other, ComparisonResult.RightWins, 2);
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal([new RankTrailEntry(other, TrailRelation.Below)], trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_ALaterDecisionSupersedesEvenWhenTheTaskSwitchedSides()
+    {
+        var task = TaskId.New();
+        var other = TaskId.New();
+        Decide(task, other, ComparisonResult.LeftWins, 1); // task above other
+        Decide(other, task, ComparisonResult.LeftWins, 2); // later: other above task
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal([new RankTrailEntry(other, TrailRelation.Below)], trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_AnEarlierDecisionNeverOverridesALaterOneSavedBeforeIt()
+    {
+        var task = TaskId.New();
+        var other = TaskId.New();
+        // Saved out of time order: the later answer is written first.
+        Decide(task, other, ComparisonResult.Tie, 9);
+        Decide(task, other, ComparisonResult.LeftWins, 1);
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal([new RankTrailEntry(other, TrailRelation.Tied)], trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_EqualTimesAreBrokenByDecisionId()
+    {
+        var task = TaskId.New();
+        var other = TaskId.New();
+        // The higher id is saved first, so row order alone would pick the wrong winner.
+        Decide(task, other, ComparisonResult.RightWins, 5, id: IdOf(2));
+        Decide(task, other, ComparisonResult.LeftWins, 5, id: IdOf(1));
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal([new RankTrailEntry(other, TrailRelation.Below)], trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_OrdersAboveThenTiedThenBelow_RecentFirstWithinAGroup()
+    {
+        var task = TaskId.New();
+        var below1 = TaskId.New();
+        var above1 = TaskId.New();
+        var tied1 = TaskId.New();
+        var above2 = TaskId.New();
+        var below2 = TaskId.New();
+        var tied2 = TaskId.New();
+        Decide(task, below1, ComparisonResult.RightWins, 1);
+        Decide(task, above1, ComparisonResult.LeftWins, 2);
+        Decide(task, tied1, ComparisonResult.Tie, 3);
+        Decide(task, above2, ComparisonResult.LeftWins, 4);
+        Decide(task, below2, ComparisonResult.RightWins, 5);
+        Decide(task, tied2, ComparisonResult.Tie, 6);
+
+        var trail = CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Equal(
+            [
+                new RankTrailEntry(above2, TrailRelation.Above),
+                new RankTrailEntry(above1, TrailRelation.Above),
+                new RankTrailEntry(tied2, TrailRelation.Tied),
+                new RankTrailEntry(tied1, TrailRelation.Tied),
+                new RankTrailEntry(below2, TrailRelation.Below),
+                new RankTrailEntry(below1, TrailRelation.Below),
+            ],
+            trail);
+    }
+
+    [Fact]
+    public void GetDecisionTrail_IgnoresADecisionOfATaskAgainstItself()
+    {
+        var task = TaskId.New();
+        Decide(task, task, ComparisonResult.LeftWins, 1);
+
+        Assert.Empty(CreateService().GetDecisionTrail(Period, task));
+    }
+
+    [Fact]
+    public void GetDecisionTrail_DoesNotWrite()
+    {
+        var task = TaskId.New();
+        Decide(task, TaskId.New(), ComparisonResult.LeftWins, 1);
+        SaveRanks(task);
+
+        CreateService().GetDecisionTrail(Period, task);
+
+        Assert.Single(_ranks.GetDecisions(Period.Key));
+        Assert.Single(_ranks.GetRanks(Period.Key));
+    }
+
     public void Dispose() => _database.Dispose();
 }

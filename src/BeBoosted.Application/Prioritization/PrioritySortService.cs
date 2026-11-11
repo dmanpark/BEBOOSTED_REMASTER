@@ -4,6 +4,17 @@ using BeBoosted.Domain.Prioritization;
 
 namespace BeBoosted.Application.Prioritization;
 
+/// <summary>How a task stands against another, from the task's own side.</summary>
+public enum TrailRelation
+{
+    Above,
+    Below,
+    Tied,
+}
+
+/// <summary>One row of a rank's decision trail: the other task and where this task stands.</summary>
+public sealed record RankTrailEntry(TaskId Other, TrailRelation Relation);
+
 /// <summary>
 /// Priority Sort use cases. Subjective comparisons produce period-scoped ordinal ranks;
 /// deadlines and feasibility stay entirely outside this service.
@@ -63,6 +74,45 @@ public sealed class PrioritySortService(IPrioritizationRepository repository, IC
         // One atomic write: history must never outlive a ranking that was not saved.
         repository.SaveSessionResult(session.Period.Key, decisions, ranking);
         return ranking;
+    }
+
+    /// <summary>
+    /// The comparisons that placed a task in the period: one entry per task it was
+    /// compared against, from the most recent decision on that pair. Ordered Above,
+    /// Tied, Below, then most recent first. Derived on read; nothing is stored.
+    /// </summary>
+    public IReadOnlyList<RankTrailEntry> GetDecisionTrail(PlanningPeriod period, TaskId taskId)
+    {
+        var latestPerOther = new Dictionary<TaskId, (ComparisonDecision Decision, TrailRelation Relation)>();
+        var involved = repository.GetDecisions(period.Key)
+            .Where(d => d.LeftTaskId != d.RightTaskId
+                && (d.LeftTaskId == taskId || d.RightTaskId == taskId))
+            .OrderBy(d => d.DecidedAt)
+            .ThenBy(d => d.Id.Value);
+        foreach (var decision in involved)
+        {
+            var onLeft = decision.LeftTaskId == taskId;
+            var other = onLeft ? decision.RightTaskId : decision.LeftTaskId;
+            var relation = decision.Result switch
+            {
+                ComparisonResult.Tie => TrailRelation.Tied,
+                ComparisonResult.LeftWins => onLeft ? TrailRelation.Above : TrailRelation.Below,
+                _ => onLeft ? TrailRelation.Below : TrailRelation.Above,
+            };
+            latestPerOther[other] = (decision, relation); // later in order wins
+        }
+
+        return latestPerOther
+            .OrderBy(e => e.Value.Relation switch
+            {
+                TrailRelation.Above => 0,
+                TrailRelation.Tied => 1,
+                _ => 2,
+            })
+            .ThenByDescending(e => e.Value.Decision.DecidedAt)
+            .ThenByDescending(e => e.Value.Decision.Id.Value)
+            .Select(e => new RankTrailEntry(e.Key, e.Value.Relation))
+            .ToList();
     }
 
     public IReadOnlyList<PriorityRank> GetRanks(PlanningPeriod period)
