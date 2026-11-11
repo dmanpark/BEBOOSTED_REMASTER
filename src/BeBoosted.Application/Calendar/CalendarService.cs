@@ -67,12 +67,16 @@ public sealed class CalendarService(
     /// The whole-task editor's save: task fields plus the aggregate completion
     /// transition. Never changes any session's date, time, or recurrence —
     /// aggregate completion may still resolve or reopen one-off siblings'
-    /// outcomes, exactly like the task-row checkbox.
+    /// outcomes, exactly like the task-row checkbox. The editor sends its Completed
+    /// box on every save, so the transition applies only when the requested state
+    /// differs from the task's state before the save: saving an open task leaves
+    /// its Done sessions, their ledger rows, and their handoff notes alone.
     /// </summary>
     public TaskItem UpdateTaskDetails(
         TaskId taskId, TaskDetailsRequest details, TaskCompletionRequest? completion = null)
     {
         var task = RequireTask(taskId);
+        var wasCompleted = task.IsCompleted;
         var sessions = blocks.GetForTask(taskId);
 
         if (string.IsNullOrWhiteSpace(details.Title))
@@ -96,8 +100,11 @@ public sealed class CalendarService(
         task.SetDeadline(details.Deadline, now);
         task.AssignToProject(details.ProjectId, now);
 
-        List<CalendarBlock> touched = completion is { } request
-            ? ApplyAggregateCompletion(task, sessions, request.Completed, now, out _)
+        var transition = completion is { } request && request.Completed != wasCompleted
+            ? request
+            : null;
+        List<CalendarBlock> touched = transition is not null
+            ? ApplyAggregateCompletion(task, sessions, transition.Completed, now, out _)
             : [];
 
         mutations.Execute((blockRepo, _, taskRepo, _, ledger, noteRepo) =>
@@ -108,9 +115,9 @@ public sealed class CalendarService(
                 blockRepo.Update(session);
             }
 
-            if (completion is { } request)
+            if (transition is not null)
             {
-                PersistAggregateOutcomes(ledger, noteRepo, task, touched, request.Completed, now);
+                PersistAggregateOutcomes(ledger, noteRepo, task, touched, transition.Completed, now);
             }
         });
         return task;

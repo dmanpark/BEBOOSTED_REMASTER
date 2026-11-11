@@ -247,6 +247,50 @@ public sealed class CalendarServiceNotesTests : IDisposable
     }
 
     [Fact]
+    public void SavingTheDetailsOfAnOpenTask_KeepsItsSessionsDoneOutcomesLedgerRowsAndHandoffNotes()
+    {
+        var task = AddTask("Proof set");
+        var done = AddSession(task, Date.AddDays(-2), Nine);
+        AddSession(task, Date.AddDays(2), Nine);
+        _service.RecordOutcome(done.Id, BlockOutcome.Done, handoffNote: "stopped at §2.3");
+        var deadline = Date.AddDays(10);
+
+        // The whole-task editor sends its Completed box on every save.
+        _service.UpdateTaskDetails(
+            task.Id,
+            new TaskDetailsRequest(task.Title, task.ProjectId, deadline, task.EstimatedDuration),
+            new TaskCompletionRequest(Date, Completed: false));
+
+        Assert.Multiple(
+            () => Assert.Equal(deadline, _tasks.GetById(task.Id)!.Deadline),
+            () => Assert.Equal(BlockOutcome.Done, _blocks.GetById(done.Id)!.Outcome),
+            () => Assert.Equal(done.Id, Assert.Single(_ledger.GetForTask(task.Id)).BlockId),
+            () => Assert.Equal("stopped at §2.3", Assert.Single(_notes.GetForBlock(done.Id)).Note));
+    }
+
+    [Fact]
+    public void SavingTheDetailsOfACompletedTask_StillCompleted_ChangesNoSession()
+    {
+        var task = AddTask("Proof set");
+        var done = AddSession(task, Date.AddDays(-2), Nine);
+        var cleared = AddSession(task, Date.AddDays(-1), Nine);
+        _service.RecordOutcome(done.Id, BlockOutcome.Done, handoffNote: "stopped at §2.3");
+        Assert.True(_service.CompleteTask(task.Id));
+        Assert.True(_service.ClearSessionOutcome(cleared.Id));
+        var deadline = Date.AddDays(10);
+
+        _service.UpdateTaskDetails(
+            task.Id,
+            new TaskDetailsRequest(task.Title, task.ProjectId, deadline, task.EstimatedDuration),
+            new TaskCompletionRequest(Date, Completed: true));
+
+        Assert.Multiple(
+            () => Assert.Equal(deadline, _tasks.GetById(task.Id)!.Deadline),
+            () => Assert.Equal(BlockOutcome.None, _blocks.GetById(cleared.Id)!.Outcome),
+            () => Assert.Equal(done.Id, Assert.Single(_ledger.GetForTask(task.Id)).BlockId));
+    }
+
+    [Fact]
     public void TheSessionEditorReopeningAnOccurrence_RemovesItsNote()
     {
         var (task, series) = AddFridaySeries();
