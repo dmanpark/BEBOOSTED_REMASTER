@@ -195,25 +195,61 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
                 : IsLocked ? ", synced event — locked, BeBoosted never edits it"
                 : IsRecurring ? ", repeating task"
                 : string.Empty;
-            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}";
+
+            // The tab is not focusable, and a block too short for it hides it: the block
+            // a keyboard reaches carries the note's words either way.
+            var handoff = HandoffAccessibleName is { } note ? $", {note}" : string.Empty;
+            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}{handoff}";
         }
     }
 
     [ObservableProperty]
     public partial decimal RemainingMinutes { get; set; } = 30;
 
+    // ---- Where I stopped (DailyRowViewModel's twin: the same draft, the same tab) ----
+
+    [ObservableProperty]
+    public partial string HandoffDraft { get; set; } = string.Empty;
+
+    /// <summary>The note waiting for this occurrence; set on reload, on one block per task.</summary>
+    public string? HandoffText { get; private set; }
+
+    /// <summary>"FROM Tue, Nov 4" — the date of the session the note was written on.</summary>
+    public string? HandoffFromText { get; private set; }
+
+    public bool HasHandoffWaiting => HandoffText is not null;
+
+    /// <summary>The NOTE tab's accessible name, so the note is heard without the Desk.</summary>
+    public string? HandoffAccessibleName { get; private set; }
+
+    internal void AttachHandoff(WaitingHandoff handoff)
+    {
+        HandoffText = handoff.Text;
+        HandoffFromText = handoff.FromText;
+        HandoffAccessibleName = handoff.AccessibleName;
+        OnPropertyChanged(nameof(HandoffText));
+        OnPropertyChanged(nameof(HandoffFromText));
+        OnPropertyChanged(nameof(HasHandoffWaiting));
+        OnPropertyChanged(nameof(HandoffAccessibleName));
+        OnPropertyChanged(nameof(AccessibleName));
+    }
+
     // ---- Outcomes (approved task blocks) ----
 
     [RelayCommand]
-    private void RecordDone() => _owner.RecordOutcome(Id, BlockOutcome.Done, null);
+    private void RecordDone() => _owner.RecordOutcome(Id, BlockOutcome.Done, null, HandoffDraft);
 
     [RelayCommand]
     private void RecordNeedsMoreTime()
         => _owner.RecordOutcome(
-            Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes((double)Math.Max(5, RemainingMinutes)));
+            Id,
+            BlockOutcome.NeedsMoreTime,
+            TimeSpan.FromMinutes((double)Math.Max(5, RemainingMinutes)),
+            HandoffDraft);
 
     [RelayCommand]
-    private void RecordDidntHappen() => _owner.RecordOutcome(Id, BlockOutcome.DidntHappen, null);
+    private void RecordDidntHappen()
+        => _owner.RecordOutcome(Id, BlockOutcome.DidntHappen, null, HandoffDraft);
 
     /// <summary>
     /// One click finishes, another reopens. Reopening is routed through the owner
@@ -231,7 +267,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         }
         else
         {
-            _owner.RecordOutcome(Id, BlockOutcome.Done, null);
+            _owner.RecordOutcome(Id, BlockOutcome.Done, null, HandoffDraft);
         }
     }
 
@@ -276,7 +312,8 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     {
         if (ShowOccurrenceCompletionControl)
         {
-            _owner.SetOccurrenceDone(Id, Date, !IsDone);
+            // Ticking carries the draft; unticking takes back the note with the tick.
+            _owner.SetOccurrenceDone(Id, Date, !IsDone, IsDone ? null : HandoffDraft);
         }
     }
 

@@ -64,6 +64,19 @@ public partial class CalendarBlockView : UserControl
     /// </summary>
     internal const double OverflowFitWidth = BothControlsFitWidth + MinimumSharedTitleWidth;
 
+    /// <summary>
+    /// The shortest block that shows the NOTE tab, summed off the AXAML the way
+    /// <see cref="BothControlsFitWidth"/> is: the tab's 18 (its top on the block's border),
+    /// the 2px step down to the title, the title's line (12px Instrument Sans SemiBold,
+    /// 14.6px, laid out at 15), the time's 1px margin and its line (11px IBM Plex Mono,
+    /// 14.3px, so 15), the 2px bottom margin the tab layout keeps and the 1px bottom
+    /// border — 54. The rule is that the tab never costs a block its title or its time: a
+    /// one-hour block (56px at the timeline's 56px hour) shows all three, and a 45-minute
+    /// one (42px) keeps its title and time and drops the tab. The block's accessible name
+    /// carries the note either way.
+    /// </summary>
+    internal const double NoteTabFitHeight = 18 + 2 + 15 + 1 + 15 + 2 + 1;
+
     private TimelineSurfaceView? _surface;
     private Avalonia.Point _pressPoint;
     private double _originStartMinutes;
@@ -91,7 +104,10 @@ public partial class CalendarBlockView : UserControl
     /// itself. The class does the rest — see <see cref="OverflowFitWidth"/>.
     /// </summary>
     private void OnSizeChangedHandler(object? sender, SizeChangedEventArgs e)
-        => BlockBorder.Classes.Set("narrow", e.NewSize.Width < OverflowFitWidth);
+    {
+        BlockBorder.Classes.Set("narrow", e.NewSize.Width < OverflowFitWidth);
+        BlockBorder.Classes.Set("noTabRoom", e.NewSize.Height < NoteTabFitHeight);
+    }
 
     private CalendarBlockViewModel? Vm => DataContext as CalendarBlockViewModel;
 

@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:BeBoosted.Desktop.ViewModels"
              xmlns:views="using:BeBoosted.Desktop.Views"
+             xmlns:calendar="using:BeBoosted.Domain.Calendar"
              x:Class="BeBoosted.Desktop.Views.DailyTaskListView"
              x:DataType="vm:DailyListViewModel">
 
@@ -422,6 +423,14 @@
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
                   <StackPanel Width="228" Spacing="6" Margin="2">
+                    <!-- Where I stopped: heads the outcomes it goes out with. The draft
+                         lives on the row, so the checkbox carries it too (type, then
+                         tick). One line; the length is the domain's own limit. -->
+                    <TextBox Text="{Binding HandoffDraft}"
+                             PlaceholderText="Where I stopped (optional)"
+                             MaxLength="{x:Static calendar:SessionNote.MaxLength}"
+                             AcceptsReturn="False" TextWrapping="NoWrap"
+                             AutomationProperties.Name="Where I stopped (optional)" />
                     <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
                             CornerRadius="{StaticResource RadiusControl}" Padding="8,7">
                       <StackPanel Spacing="6">
@@ -470,6 +479,25 @@
               </Button.Flyout>
             </Button>
           </Panel>
+
+          <!-- NOTE: a handoff note is waiting for this session. At the row's top-left,
+               inside its bounds, above the vertically centred checkbox and clear of the
+               title column; the Week block's tab, on the list. Its tooltip reads the note;
+               it takes no focus and no clicks of its own. -->
+          <Border Grid.Column="0" Grid.ColumnSpan="8" Classes="indexTab" Margin="8,0,0,0"
+                  IsVisible="{Binding HasHandoffWaiting}"
+                  AutomationProperties.Name="{Binding HandoffAccessibleName}">
+            <ToolTip.Tip>
+              <StackPanel Spacing="2" MaxWidth="280">
+                <TextBlock Classes="meta" Text="{Binding HandoffFromText}"
+                           Foreground="{StaticResource BrushPaperWhite}" />
+                <TextBlock Text="{Binding HandoffText}" TextWrapping="Wrap"
+                           FontSize="{StaticResource TextSizeSmall}"
+                           Foreground="{StaticResource BrushPaperWhite}" />
+              </StackPanel>
+            </ToolTip.Tip>
+            <TextBlock Classes="indexTabLabel" Text="NOTE" />
+          </Border>
 
         </Grid>
       </Border>

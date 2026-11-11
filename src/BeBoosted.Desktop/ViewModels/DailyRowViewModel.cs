@@ -412,6 +412,12 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
                 parts.Add(priority);
             }
 
+            // The tab is not focusable, so the row a keyboard reaches carries its words too.
+            if (HandoffAccessibleName is { } handoff)
+            {
+                parts.Add(handoff);
+            }
+
             return string.Join(", ", parts);
         }
     }
@@ -426,7 +432,7 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
         switch (Kind)
         {
             case DailyRowKind.Obligation:
-                _owner.ToggleOccurrenceDone(this);
+                _owner.ToggleOccurrenceDone(this, HandoffDraft);
                 break;
             case DailyRowKind.Task or DailyRowKind.Session when IsDone:
                 _owner.ReopenRow(this);
@@ -435,8 +441,9 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
                 _owner.CompleteTask(this);
                 break;
             case DailyRowKind.Session:
-                // A session's Done is local to that session; the Task stays open.
-                _owner.RecordOutcome(this, BlockOutcome.Done, null);
+                // A session's Done is local to that session; the Task stays open. The
+                // note typed in the flyout goes with it: type, then tick.
+                _owner.RecordOutcome(this, BlockOutcome.Done, null, HandoffDraft);
                 break;
         }
     }
@@ -462,16 +469,52 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
     [ObservableProperty]
     public partial decimal RemainingMinutes { get; set; } = 30;
 
+    // ---- Where I stopped ----
+    // The draft lives on the row, like RemainingMinutes: typed in the outcome flyout, it
+    // goes out with whichever outcome the row records next, the checkbox included. A
+    // successful record rebuilds the list, so the draft goes with the old row; a failed
+    // one reports without a rebuild, so the row on screen keeps what was typed.
+
+    [ObservableProperty]
+    public partial string HandoffDraft { get; set; } = string.Empty;
+
+    /// <summary>The note waiting for this session; set by the list on rebuild, on one row per task.</summary>
+    public string? HandoffText { get; private set; }
+
+    /// <summary>"FROM Tue, Nov 4" — the date of the session the note was written on.</summary>
+    public string? HandoffFromText { get; private set; }
+
+    public bool HasHandoffWaiting => HandoffText is not null;
+
+    /// <summary>The NOTE tab's accessible name, so the note is heard without the Desk.</summary>
+    public string? HandoffAccessibleName { get; private set; }
+
+    internal void AttachHandoff(WaitingHandoff handoff)
+    {
+        HandoffText = handoff.Text;
+        HandoffFromText = handoff.FromText;
+        HandoffAccessibleName = handoff.AccessibleName;
+        OnPropertyChanged(nameof(HandoffText));
+        OnPropertyChanged(nameof(HandoffFromText));
+        OnPropertyChanged(nameof(HasHandoffWaiting));
+        OnPropertyChanged(nameof(HandoffAccessibleName));
+        OnPropertyChanged(nameof(AccessibleName));
+    }
+
     [RelayCommand]
-    private void RecordDone() => _owner.RecordOutcome(this, BlockOutcome.Done, null);
+    private void RecordDone() => _owner.RecordOutcome(this, BlockOutcome.Done, null, HandoffDraft);
 
     [RelayCommand]
     private void RecordNeedsMoreTime()
         => _owner.RecordOutcome(
-            this, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes((double)Math.Max(5, RemainingMinutes)));
+            this,
+            BlockOutcome.NeedsMoreTime,
+            TimeSpan.FromMinutes((double)Math.Max(5, RemainingMinutes)),
+            HandoffDraft);
 
     [RelayCommand]
-    private void RecordDidntHappen() => _owner.RecordOutcome(this, BlockOutcome.DidntHappen, null);
+    private void RecordDidntHappen()
+        => _owner.RecordOutcome(this, BlockOutcome.DidntHappen, null, HandoffDraft);
 
     [RelayCommand]
     private void ApproveProposal() => _owner.ApproveProposal(this);

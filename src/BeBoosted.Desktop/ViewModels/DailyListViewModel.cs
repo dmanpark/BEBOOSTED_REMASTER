@@ -124,12 +124,15 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     /// Rebuilds every section for the visible date. <paramref name="proposals"/> carries the
     /// active draft's pending blocks for ALL dates: same-date ones render in Scheduled and
     /// every proposal's task id is subtracted from Unscheduled, so no task shows twice.
+    /// <paramref name="handoffs"/> names the one session per task that wears the NOTE tab
+    /// (<see cref="CalendarViewModel.FindWaitingHandoffs"/>); every other row has none.
     /// </summary>
     internal void Rebuild(
         DateOnly date,
         IReadOnlyList<BlockOccurrence> occurrences,
         IReadOnlyList<ProposedBlock> proposals,
-        IReadOnlySet<CalendarBlockId> conflicts)
+        IReadOnlySet<CalendarBlockId> conflicts,
+        IReadOnlyDictionary<(CalendarBlockId, DateOnly), WaitingHandoff> handoffs)
     {
         if (date != _date)
         {
@@ -173,6 +176,11 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             var block = occurrence.Block;
             var task = block.TaskId is { } taskId ? _tasks.GetById(taskId) : null;
             var row = BuildOccurrenceRow(occurrence, task, ranks, conflicts, today, now, coverage);
+            if (handoffs.TryGetValue((block.Id, occurrence.Date), out var handoff))
+            {
+                row.AttachHandoff(handoff);
+            }
+
             if (row.IsDone)
             {
                 completed.Add(row);
@@ -524,11 +532,12 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
     }
 
-    internal void ToggleOccurrenceDone(DailyRowViewModel row)
+    /// <summary>Ticking carries the row's draft note; unticking takes the note back with the tick.</summary>
+    internal void ToggleOccurrenceDone(DailyRowViewModel row, string? handoffNote)
     {
         if (row.BlockId is { } id)
         {
-            _owner.SetOccurrenceDone(id, row.Date, !row.IsDone);
+            _owner.SetOccurrenceDone(id, row.Date, !row.IsDone, row.IsDone ? null : handoffNote);
         }
     }
 
@@ -566,11 +575,12 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
     }
 
-    internal void RecordOutcome(DailyRowViewModel row, BlockOutcome outcome, TimeSpan? remaining)
+    internal void RecordOutcome(
+        DailyRowViewModel row, BlockOutcome outcome, TimeSpan? remaining, string? handoffNote)
     {
         if (row.BlockId is { } id)
         {
-            _owner.RecordOutcome(id, outcome, remaining);
+            _owner.RecordOutcome(id, outcome, remaining, handoffNote);
         }
     }
 

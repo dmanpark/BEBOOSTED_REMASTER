@@ -297,12 +297,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// committed — come out as "that didn't save". It belongs in <c>refresh</c>, where
     /// the guard reports it as the refresh failure it is. One rebuild either way:
     /// <see cref="RebuildAndAnnounceIf"/> reloads once and announces once.
+    /// <paramref name="handoffNote"/> ("Where I stopped") is written with a completion in the
+    /// same write; a blank one writes nothing, and reopening ignores it.
     /// </summary>
-    public void SetOccurrenceDone(CalendarBlockId id, DateOnly occurrenceDate, bool done)
+    public void SetOccurrenceDone(
+        CalendarBlockId id, DateOnly occurrenceDate, bool done, string? handoffNote = null)
     {
         var changed = false;
         TryMutate(
-            () => changed = _calendar.SetOccurrenceCompletion(id, occurrenceDate, done),
+            () => changed = _calendar.SetOccurrenceCompletion(id, occurrenceDate, done, handoffNote),
             refresh: RebuildAndAnnounceIf(() => changed));
     }
 
@@ -1225,13 +1228,17 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// and the Week block — come through here, so "Needs more time" re-slots the same way
     /// from either: once the outcome has committed, the remainder is proposed as a draft
     /// (<see cref="ProposeRemainder"/>). However that goes, the gesture ends in one rebuild
-    /// and one announcement.
+    /// and one announcement. <paramref name="handoffNote"/> ("Where I stopped") rides the
+    /// outcome's own write: a blank one writes nothing, and one the service refuses refuses
+    /// the outcome with it, through the same failure path — no rebuild, so the row keeps
+    /// its draft.
     /// </summary>
-    public void RecordOutcome(CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining)
+    public void RecordOutcome(
+        CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining, string? handoffNote = null)
     {
         try
         {
-            _calendar.RecordOutcome(id, outcome, remaining);
+            _calendar.RecordOutcome(id, outcome, remaining, handoffNote);
         }
         catch (DomainException exception)
         {
@@ -1443,13 +1450,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         var today = _clock.Today;
         var nowMinutes = TimeOnly.FromDateTime(now.LocalDateTime).ToTimeSpan().TotalMinutes;
 
+        // One lookup for both surfaces: Today's range is the one day its list shows.
+        var handoffs = FindWaitingHandoffs(occurrences, from, to, titles);
+
         Days.Clear();
         for (var date = from; date <= to; date = date.AddDays(1))
         {
             var day = new DayColumnViewModel(date, date == today, date == today ? nowMinutes : -1);
             foreach (var occurrence in occurrences.Where(o => o.Date == date))
             {
-                day.Blocks.Add(CreateBlockViewModel(occurrence, titles, conflicts, today, nowMinutes));
+                var block = CreateBlockViewModel(occurrence, titles, conflicts, today, nowMinutes);
+                if (handoffs.TryGetValue((occurrence.Block.Id, occurrence.Date), out var handoff))
+                {
+                    block.AttachHandoff(handoff);
+                }
+
+                day.Blocks.Add(block);
             }
 
             foreach (var proposal in pendingProposals.Where(p => p.Date == date))
@@ -1465,7 +1481,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         Daily.IsActive = ViewKind == CalendarViewKind.Today;
         if (Daily.IsActive)
         {
-            Daily.Rebuild(VisibleDate, occurrences, pendingProposals, conflicts);
+            Daily.Rebuild(VisibleDate, occurrences, pendingProposals, conflicts, handoffs);
         }
 
         PruneApprovalUndoStack();
@@ -1583,6 +1599,64 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             && block.Outcome == BlockOutcome.None && taskInfo?.IsDone != true && elapsed;
         return CalendarBlockViewModel.ForBlock(
             this, occurrence, title, conflicts.Contains(block.Id), isDone, needsOutcome);
+    }
+
+    /// <summary>
+    /// Which session wears the NOTE tab. For each task the service reports a note waiting
+    /// for in [<paramref name="from"/>, <paramref name="to"/>], it is the earliest session
+    /// or occurrence of that task (by date, then start time) that is still pending and for
+    /// which <see cref="CalendarService.GetHandoffFor"/> finds a note — one per task, so
+    /// the tab marks where the work picks up rather than every session after the note.
+    /// Resolved sessions never wear it: a session with an outcome, a ticked occurrence,
+    /// and a session whose task was completed as a whole (the same "done" the blocks and
+    /// rows show). Proposals and bare task rows are never in the map. The set is read once
+    /// per reload, never once per row.
+    /// </summary>
+    internal IReadOnlyDictionary<(CalendarBlockId, DateOnly), WaitingHandoff> FindWaitingHandoffs(
+        IReadOnlyList<BlockOccurrence> occurrences,
+        DateOnly from,
+        DateOnly to,
+        Dictionary<TaskId, (string Title, bool IsDone)> titles)
+    {
+        var waiting = new Dictionary<(CalendarBlockId, DateOnly), WaitingHandoff>();
+        var tasksWithHandoff = _calendar.GetTaskIdsWithHandoff(from, to);
+        if (tasksWithHandoff.Count == 0)
+        {
+            return waiting;
+        }
+
+        var placed = new HashSet<TaskId>();
+        foreach (var occurrence in occurrences.OrderBy(o => o.Date).ThenBy(o => o.StartTime))
+        {
+            if (occurrence.Block is not
+                {
+                    Kind: BlockKind.TaskSession,
+                    IsExternal: false,
+                    TaskId: { } taskId,
+                } block
+                || !tasksWithHandoff.Contains(taskId)
+                || placed.Contains(taskId))
+            {
+                continue;
+            }
+
+            var resolved = block.Recurrence is not null
+                ? occurrence.IsCompleted
+                : block.Outcome != BlockOutcome.None
+                    || (titles.TryGetValue(taskId, out var info) && info.IsDone);
+            if (resolved)
+            {
+                continue;
+            }
+
+            if (_calendar.GetHandoffFor(block.Id, occurrence.Date) is { } note)
+            {
+                waiting[(block.Id, occurrence.Date)] = WaitingHandoff.For(note);
+                placed.Add(taskId);
+            }
+        }
+
+        return waiting;
     }
 
     private void RefreshReviewNotice(Dictionary<TaskId, (string Title, bool IsDone)> titles)
