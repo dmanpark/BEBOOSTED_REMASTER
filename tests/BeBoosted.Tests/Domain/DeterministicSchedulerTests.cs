@@ -179,7 +179,7 @@ public sealed class DeterministicSchedulerTests
 
         Assert.Equal(120, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
         Assert.All(result.Blocks, block => Assert.Equal(
-            "Planned 2 h for a 1 h 30 estimate · your Schoolwork sessions run about 1.3× estimate",
+            "Planned 2\u00A0h for a 1\u00A0h\u00A030 estimate · your Schoolwork sessions run about 1.3× estimate",
             block.Why.Duration));
     }
 
@@ -234,7 +234,7 @@ public sealed class DeterministicSchedulerTests
 
         Assert.Equal(105, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
         Assert.All(result.Blocks, block => Assert.Equal(
-            "Planned 1 h 45 for a 1 h 30 estimate · your Schoolwork sessions run about 1.2× estimate",
+            "Planned 1\u00A0h\u00A045 for a 1\u00A0h\u00A030 estimate · your Schoolwork sessions run about 1.2× estimate",
             block.Why.Duration));
     }
 
@@ -287,7 +287,7 @@ public sealed class DeterministicSchedulerTests
         var block = Assert.Single(result.Blocks);
         Assert.Equal(45, (int)block.Duration.TotalMinutes);
         Assert.Equal(
-            "Planned 45 min for a 40 min estimate · your Schoolwork sessions run about 1.2× estimate",
+            "Planned 45\u00A0min for a 40\u00A0min estimate · your Schoolwork sessions run about 1.2× estimate",
             block.Why.Duration);
     }
 
@@ -318,7 +318,7 @@ public sealed class DeterministicSchedulerTests
         var unassignedBlocks = result.Blocks.Where(block => block.TaskId == unassigned.Id).ToList();
         Assert.Equal(120, unassignedBlocks.Sum(block => (int)block.Duration.TotalMinutes));
         Assert.All(unassignedBlocks, block => Assert.Equal(
-            "Planned 2 h for a 1 h 30 estimate · your sessions run about 1.3× estimate",
+            "Planned 2\u00A0h for a 1\u00A0h\u00A030 estimate · your sessions run about 1.3× estimate",
             block.Why.Duration));
     }
 

@@ -101,7 +101,7 @@ public sealed class PlanningServiceTests : IDisposable
         var planned = result.Proposal.Blocks.Where(block => block.TaskId == task.Id).ToList();
         Assert.Equal(120, planned.Sum(block => (int)block.Duration.TotalMinutes));
         Assert.All(planned, block => Assert.Equal(
-            "Planned 2 h for a 1 h 30 estimate · your Schoolwork sessions run about 1.3× estimate",
+            "Planned 2\u00A0h for a 1\u00A0h\u00A030 estimate · your Schoolwork sessions run about 1.3× estimate",
             block.Why.Duration));
     }
 

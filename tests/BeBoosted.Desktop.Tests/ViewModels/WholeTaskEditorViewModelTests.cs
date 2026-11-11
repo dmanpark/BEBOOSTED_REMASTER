@@ -183,7 +183,7 @@ public sealed class WholeTaskEditorViewModelTests
 
         Assert.True(editor.HasEstimateMarginNote);
         Assert.Equal(
-            "Past sessions of this task: 2 h 10 of 1 h 30 planned",
+            "Past sessions of this task: 2\u00A0h\u00A010 of 1\u00A0h\u00A030 planned",
             editor.EstimateMarginNote);
     }
 

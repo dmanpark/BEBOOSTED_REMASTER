@@ -84,7 +84,7 @@ public sealed class PlanDraftViewModelTests
 
         Assert.True(shell.Calendar.HasDraftRealityNote);
         Assert.Equal(
-            "Your Tuesdays have realized about 1 h of planned work (last 8 weeks).",
+            "Your Tuesdays have realized about 1\u00A0h of planned work (last 8 weeks).",
             shell.Calendar.DraftRealityNote);
     }
 
@@ -123,7 +123,7 @@ public sealed class PlanDraftViewModelTests
         shell.Calendar.VisibleDate = TestShell.DesignDate.AddDays(1);
 
         Assert.Equal(
-            "Your Wednesdays have realized about 30 min of planned work (last 8 weeks).",
+            "Your Wednesdays have realized about 30\u00A0min of planned work (last 8 weeks).",
             shell.Calendar.DraftRealityNote);
     }
 
@@ -142,7 +142,7 @@ public sealed class PlanDraftViewModelTests
         shell.Calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
 
         Assert.Equal(
-            "Your weeks have realized about 1 h of 1 h planned (last 8 weeks).",
+            "Your weeks have realized about 1\u00A0h of 1\u00A0h planned (last 8 weeks).",
             shell.Calendar.DraftRealityNote);
     }
 

@@ -66,7 +66,7 @@ public sealed class CalibrationRenderTests
         var note = window.GetVisualDescendants().OfType<TextBlock>()
             .Single(block => block.Name == "EstimateMarginNoteText");
         Assert.True(note.IsEffectivelyVisible);
-        Assert.Equal("Past sessions of this task: 2 h 10 of 1 h 30 planned", note.Text);
+        Assert.Equal("Past sessions of this task: 2\u00A0h\u00A010 of 1\u00A0h\u00A030 planned", note.Text);
         Assert.Contains("meta", note.Classes);
         Assert.Contains("mono", note.Classes);
         window.Close();
@@ -101,7 +101,7 @@ public sealed class CalibrationRenderTests
         window.CaptureRenderedFrame();
 
         const string expected =
-            "Your Tuesdays have realized about 1 h of planned work (last 8 weeks).";
+            "Your Tuesdays have realized about 1\u00A0h of planned work (last 8 weeks).";
         var note = window.GetVisualDescendants().OfType<TextBlock>()
             .Single(block => block.IsEffectivelyVisible && block.Text == expected);
         Assert.Equal("Planning reality note", AutomationProperties.GetName(note));
@@ -122,7 +122,7 @@ public sealed class CalibrationRenderTests
             .Single(block => block.Name == "DraftRealityNoteText");
         Assert.True(note.IsEffectivelyVisible);
         Assert.Equal(
-            "Your weeks have realized about 1 h of 1 h 30 planned (last 8 weeks).",
+            "Your weeks have realized about 1\u00A0h of 1\u00A0h\u00A030 planned (last 8 weeks).",
             note.Text);
         Assert.Equal("Planning reality note", AutomationProperties.GetName(note));
         Assert.Contains("meta", note.Classes);
