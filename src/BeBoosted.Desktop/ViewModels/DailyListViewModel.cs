@@ -575,6 +575,30 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
     }
 
+    /// <summary>The date the rows' headings measure against.</summary>
+    internal DateOnly Today => _clock.Today;
+
+    /// <summary>
+    /// The rank flyout's trail for the day shown, titles from the task store. A read: a
+    /// failure reports through the guard and leaves the trail empty.
+    /// </summary>
+    internal void LoadTrail(DailyRowViewModel row)
+    {
+        row.Trail.Clear();
+        if (!row.CanRerank || row.TaskId is not { } taskId)
+        {
+            return;
+        }
+
+        IReadOnlyList<RankTrailRowViewModel> trail = [];
+        TryMutate(() => trail = RankTrailRowViewModel.Load(
+            _prioritySort, _tasks, PlanningPeriod.ForToday(row.Date), taskId));
+        foreach (var entry in trail)
+        {
+            row.Trail.Add(entry);
+        }
+    }
+
     internal void RecordOutcome(
         DailyRowViewModel row, BlockOutcome outcome, TimeSpan? remaining, string? handoffNote)
     {

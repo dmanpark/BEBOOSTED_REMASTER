@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Tasks;
@@ -31,7 +32,9 @@ public sealed partial class TaskRowViewModel(
     Action refresh,
     string? projectName = null,
     Action<TaskRowViewModel>? onEditRequested = null,
-    Action<TaskRowViewModel>? onRerankRequested = null) : GuardedViewModelBase(notices), ICoverageRow
+    Action<TaskRowViewModel>? onRerankRequested = null,
+    Func<TaskRowViewModel, IReadOnlyList<RankTrailRowViewModel>>? trailSource = null)
+    : GuardedViewModelBase(notices), ICoverageRow
 {
     public TaskItem Task { get; } = task;
 
@@ -96,6 +99,41 @@ public sealed partial class TaskRowViewModel(
 
     public bool HasRank => RankText is not null;
 
+    // ---- The rank flyout: the comparisons that placed this task ----
+
+    /// <summary>"Why #2 · This week"; set by the host with the rank, empty when unranked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RankAccessibleName))]
+    public partial string TrailHeading { get; set; } = string.Empty;
+
+    /// <summary>The chip's name: the heading, then the task ("Why #2 · This week, Lab app").</summary>
+    public string RankAccessibleName => $"{TrailHeading}, {Title}";
+
+    /// <summary>Filled when the flyout opens; empty until then.</summary>
+    public ObservableCollection<RankTrailRowViewModel> Trail { get; } = [];
+
+    public bool HasTrail => Trail.Count > 0;
+
+    public string TrailEmptyText => RankTrailRowViewModel.EmptyText;
+
+    /// <summary>
+    /// Re-reads the trail on every open. A read, so a failure reports through the guard and
+    /// leaves the trail empty: the flyout then shows the empty sentence and Re-rank.
+    /// </summary>
+    [RelayCommand]
+    private void LoadTrail()
+    {
+        Trail.Clear();
+        IReadOnlyList<RankTrailRowViewModel> rows = [];
+        TryMutate(() => rows = trailSource?.Invoke(this) ?? []);
+        foreach (var row in rows)
+        {
+            Trail.Add(row);
+        }
+
+        OnPropertyChanged(nameof(HasTrail));
+    }
+
     // Both commands below keep the write, and only the write, in the mutation lambda.
     // `onRemoved` is a rebuild — it drops the row from the host's collection and raises
     // TasksMutated, which reaches the calendar, the Daily list and the project views —
@@ -152,7 +190,7 @@ public sealed partial class TaskRowViewModel(
     [RelayCommand]
     private void Edit() => onEditRequested?.Invoke(this);
 
-    /// <summary>The rank chip: re-place this task among the others.</summary>
+    /// <summary>The rank flyout's Re-rank: re-place this task among the others.</summary>
     [RelayCommand]
     private void Rerank() => onRerankRequested?.Invoke(this);
 

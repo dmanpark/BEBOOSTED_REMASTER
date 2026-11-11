@@ -878,7 +878,8 @@ public static class TestShell
                 settings, clock, calendarService, repository, planning, projectRepo,
                 inboxQuery, prioritySort, aiService, coverage, failureNotice, calibration),
             new InboxViewModel(
-                taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, clock, failureNotice),
+                taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, prioritySort, repository,
+                clock, failureNotice),
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
                 calendarService, opener, aiService, clock, failureNotice,

@@ -55,7 +55,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
     </Style>
 
-    <!-- The priority marker doubles as the re-rank affordance; it must read as text -->
+    <!-- The priority marker opens the rank's trail; it must read as text -->
     <Style Selector="Button.priorityMarker">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -67,6 +67,12 @@
     </Style>
     <Style Selector="Button.priorityMarker:disabled">
       <Setter Property="Opacity" Value="1" />
+    </Style>
+    <!-- The rank flyout sits on paper with a hairline, like the Why evidence it mirrors -->
+    <Style Selector="FlyoutPresenter.rankTrail">
+      <Setter Property="Background" Value="{DynamicResource BrushPaperWhite}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderDefault}" />
+      <Setter Property="BorderThickness" Value="1" />
     </Style>
 
     <!-- Quiet row actions: dimmed at rest, full on hover or keyboard focus, always hit-testable -->
@@ -267,16 +273,54 @@
             </Button>
           </Panel>
 
-          <!-- Priority marker — click to re-rank when the row carries a rank -->
+          <!-- Priority marker — opens the rank's trail (and Re-rank) when the row carries a rank -->
           <Panel Grid.Column="3" VerticalAlignment="Center">
             <Button Classes="priorityMarker"
                     IsEnabled="{Binding CanRerank}"
-                    Command="{Binding RerankCommand}"
-                    AutomationProperties.Name="{Binding Title, StringFormat='Re-rank {0}'}"
-                    ToolTip.Tip="{Binding PriorityAccessibleText}">
+                    AutomationProperties.Name="{Binding RankAccessibleName}"
+                    ToolTip.Tip="{Binding RankAccessibleName}">
               <TextBlock Classes="mono" Text="{Binding PriorityText}"
                          FontSize="{StaticResource TextSizeMeta}" FontWeight="SemiBold"
                          Foreground="{StaticResource BrushGraphite}" />
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                        FlyoutPresenterClasses="rankTrail"
+                        Opened="OnRankFlyoutOpened">
+                  <StackPanel Width="272" Spacing="0" Margin="2">
+                    <TextBlock Text="{Binding TrailHeading}" FontWeight="SemiBold"
+                               FontSize="{StaticResource TextSizeHeading}"
+                               Margin="2,0,2,8" TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding Trail}" IsVisible="{Binding HasTrail}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RankTrailRowViewModel">
+                          <Grid ColumnDefinitions="3,84,*" Margin="0,0,0,6"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                            <Border Grid.Column="0" Classes="trailTie"
+                                    Background="{StaticResource BrushLimeWash}"
+                                    IsVisible="{Binding IsTied}" />
+                            <TextBlock Grid.Column="1" Classes="meta" Margin="6,0,0,0"
+                                       Text="{Binding RelationText}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding Title}"
+                                       FontSize="{StaticResource TextSizeSmall}"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Classes="secondary" Text="{Binding TrailEmptyText}"
+                               IsVisible="{Binding !HasTrail}"
+                               FontSize="{StaticResource TextSizeSmall}"
+                               Margin="2,0,2,6" TextWrapping="Wrap" />
+                    <Border BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0"
+                            Margin="0,4,0,0" Padding="0,10,0,0">
+                      <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                              Height="30" Content="Re-rank"
+                              Command="{Binding RerankCommand}" Click="OnFlyoutActionClick"
+                              AutomationProperties.Name="{Binding Title, StringFormat='Re-rank {0}'}" />
+                    </Border>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
             </Button>
             <!-- A disabled control raises no tooltip: this surface explains the dash -->
             <Border Background="Transparent"

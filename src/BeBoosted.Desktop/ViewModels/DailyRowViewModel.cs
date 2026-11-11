@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
@@ -462,9 +463,37 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
     [RelayCommand]
     private void Unschedule() => _owner.Unschedule(this);
 
-    /// <summary>The priority marker: re-place this task among the others.</summary>
+    /// <summary>The rank flyout's Re-rank: re-place this task among the others.</summary>
     [RelayCommand]
     private void Rerank() => _owner.Rerank(this);
+
+    // ---- The rank flyout: the comparisons that placed this task today ----
+
+    /// <summary>"Why #2 · Today" for the day shown; empty when the row holds no rank.</summary>
+    public string TrailHeading => Rank is { } rank
+        ? RankTrailRowViewModel.Heading(rank.Rank, PlanningPeriod.ForToday(Date), _owner.Today)
+        : string.Empty;
+
+    /// <summary>
+    /// The marker's name: the heading, then the task ("Why #2 · Today, Lab app"). A marker
+    /// with nothing to explain keeps saying why.
+    /// </summary>
+    public string? RankAccessibleName => CanRerank ? $"{TrailHeading}, {Title}" : PriorityAccessibleText;
+
+    /// <summary>Filled by the list when the flyout opens; empty until then.</summary>
+    public ObservableCollection<RankTrailRowViewModel> Trail { get; } = [];
+
+    public bool HasTrail => Trail.Count > 0;
+
+    public string TrailEmptyText => RankTrailRowViewModel.EmptyText;
+
+    /// <summary>Re-reads the trail on every open (a read; see the list's LoadTrail).</summary>
+    [RelayCommand]
+    private void LoadTrail()
+    {
+        _owner.LoadTrail(this);
+        OnPropertyChanged(nameof(HasTrail));
+    }
 
     [ObservableProperty]
     public partial decimal RemainingMinutes { get; set; } = 30;

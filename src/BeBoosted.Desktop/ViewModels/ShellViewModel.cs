@@ -463,7 +463,10 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     }
 
     private void RefreshInboxRanks()
-        => Inbox.SetRanks(_prioritySort.GetRankLookup(CurrentPlanningPeriod));
+    {
+        var period = CurrentPlanningPeriod;
+        Inbox.SetRanks(period, _prioritySort.GetRankLookup(period));
+    }
 
     // ---- Plan drafts ----
 

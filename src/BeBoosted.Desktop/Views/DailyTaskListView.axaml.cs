@@ -51,6 +51,15 @@ public partial class DailyTaskListView : UserControl
         }
     }
 
+    /// <summary>Every open of a rank flyout reads the trail afresh.</summary>
+    private void OnRankFlyoutOpened(object? sender, EventArgs e)
+    {
+        if (sender is FlyoutBase { Target.DataContext: DailyRowViewModel row })
+        {
+            row.LoadTrailCommand.Execute(null);
+        }
+    }
+
     /// <summary>Closes the hosting flyout after an action button — pure view plumbing.</summary>
     private void OnFlyoutActionClick(object? sender, RoutedEventArgs e)
     {

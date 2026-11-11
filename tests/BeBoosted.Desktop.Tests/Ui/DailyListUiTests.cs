@@ -315,9 +315,9 @@ public sealed class DailyListUiTests
                 && b.IsEnabled);
         Assert.NotNull(marker);
 
-        marker.Command!.Execute(marker.CommandParameter);
-        Assert.NotNull(shell.ActiveSort);
-        Assert.True(shell.ActiveSort.IsRerank);
+        // Task E2: the marker opens the rank flyout; its Re-rank button starts the re-rank
+        // (RankFlyoutTests clicks both for real).
+        Assert.NotNull(marker.Flyout);
     }
 
     [AvaloniaFact]

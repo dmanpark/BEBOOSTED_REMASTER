@@ -27,6 +27,8 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
     private readonly Application.Projects.IProjectRepository _projects;
 
     private readonly Application.Ai.AiService _ai;
+    private readonly Application.Prioritization.PrioritySortService _prioritySort;
+    private readonly ITaskRepository _tasks;
 
     public InboxViewModel(
         TaskService service,
@@ -35,6 +37,8 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
         Application.Projects.IProjectRepository projects,
         Application.Ai.AiService ai,
         Application.Calendar.CoverageService coverage,
+        Application.Prioritization.PrioritySortService prioritySort,
+        ITaskRepository tasks,
         IClock clock,
         INoticeSink notices)
         : base(notices)
@@ -45,6 +49,8 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
         _projects = projects;
         _ai = ai;
         _coverage = coverage;
+        _prioritySort = prioritySort;
+        _tasks = tasks;
         _clock = clock;
         Reload();
 
@@ -56,6 +62,9 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
     }
 
     private IReadOnlyDictionary<Domain.TaskId, Domain.Prioritization.PriorityRank>? _ranks;
+
+    /// <summary>The period the chips' ranks came from; the trail is read for the same one.</summary>
+    private Domain.Prioritization.PlanningPeriod? _period;
 
     private Dictionary<Domain.ProjectId, string> _projectNames = [];
 
@@ -81,16 +90,20 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
         return new TaskRowViewModel(
             task, _calendar, _clock, _notices, RemoveRow, Reload, projectName,
             onEditRequested: row => EditRequested?.Invoke(row.Task.Id),
-            onRerankRequested: row => RerankRequested?.Invoke(row.Task.Id))
+            onRerankRequested: row => RerankRequested?.Invoke(row.Task.Id),
+            trailSource: LoadTrail)
         {
             NeedsReview = _ai.TaskNeedsReview(task),
             CoverageView = new CoverageDisplay(coverage, _clock.Today),
         };
     }
 
-    /// <summary>Shows the current period's ordinal rank chips on the queue rows.</summary>
-    public void SetRanks(IReadOnlyDictionary<Domain.TaskId, Domain.Prioritization.PriorityRank>? ranks)
+    /// <summary>Shows the period's ordinal rank chips on the queue rows.</summary>
+    public void SetRanks(
+        Domain.Prioritization.PlanningPeriod period,
+        IReadOnlyDictionary<Domain.TaskId, Domain.Prioritization.PriorityRank>? ranks)
     {
+        _period = period;
         _ranks = ranks;
         ApplyRanks();
     }
@@ -99,11 +112,24 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
     {
         foreach (var row in Tasks)
         {
-            row.RankText = _ranks is not null && _ranks.TryGetValue(row.Task.Id, out var rank)
-                ? $"#{rank.Rank}"
-                : null;
+            if (_ranks is not null && _period is { } period && _ranks.TryGetValue(row.Task.Id, out var rank))
+            {
+                row.RankText = $"#{rank.Rank}";
+                row.TrailHeading = RankTrailRowViewModel.Heading(rank.Rank, period, _clock.Today);
+            }
+            else
+            {
+                row.RankText = null;
+                row.TrailHeading = string.Empty;
+            }
         }
     }
+
+    /// <summary>The row's trail for the period its chip came from; titles from the task store.</summary>
+    private IReadOnlyList<RankTrailRowViewModel> LoadTrail(TaskRowViewModel row)
+        => row.HasRank && _period is { } period
+            ? RankTrailRowViewModel.Load(_prioritySort, _tasks, period, row.Task.Id)
+            : [];
 
     public ObservableCollection<TaskRowViewModel> Tasks { get; } = [];
 
