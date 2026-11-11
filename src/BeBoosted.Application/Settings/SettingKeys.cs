@@ -16,4 +16,5 @@ public static class SettingKeys
     public const string DriveRefreshToken = "drive.google.refreshToken";
     public const string DriveAccount = "drive.google.account";
     public const string DriveSignInExpired = "drive.google.signInExpired";
+    public const string ComposerFirstCaptureSent = "composer.firstCaptureSent";
 }

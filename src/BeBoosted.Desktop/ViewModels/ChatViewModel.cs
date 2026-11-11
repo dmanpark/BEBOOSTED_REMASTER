@@ -2,11 +2,15 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
+using BeBoosted.Application.Projects;
+using BeBoosted.Application.Settings;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Data.Sqlite;
+using Serilog;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -59,6 +63,28 @@ public sealed partial class DraftRowViewModel : ViewModelBase
 
     [RelayCommand]
     private void Dismiss() => _owner.Dismiss(this);
+}
+
+/// <summary>
+/// One live hint chip under the composer: what the built-in parser sees in the text.
+/// Dismissing it keeps that attribute off every draft the next capture produces.
+/// </summary>
+public sealed partial class CaptureHintViewModel(CaptureHint hint, Action<CaptureHintViewModel> dismiss)
+    : ViewModelBase
+{
+    public CaptureHintKind Kind { get; } = hint.Kind;
+
+    public string Label { get; } = hint.Label;
+
+    public string AccessibleName { get; } = hint.Kind switch
+    {
+        CaptureHintKind.Deadline => $"Deadline {hint.AccessibleLabel}, remove",
+        CaptureHintKind.Duration => $"Estimate {hint.AccessibleLabel}, remove",
+        _ => $"Project {hint.AccessibleLabel}, remove",
+    };
+
+    [RelayCommand]
+    private void Dismiss() => dismiss(this);
 }
 
 public abstract class ChatItemViewModel : ViewModelBase;
@@ -182,20 +208,41 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
 {
     private readonly AiService _ai;
     private readonly AiPermissionSettings _permissions;
+    private readonly CaptureModelSettings _captureModel;
+    private readonly IProjectRepository _projects;
+    private readonly ISettingsStore _settings;
     private readonly IClock _clock;
+
+    /// <summary>Hint kinds the user removed; held while typing, cleared on any submit.</summary>
+    private readonly HashSet<CaptureHintKind> _dismissed = [];
 
     private Func<AiContext>? _contextProvider;
     private Func<ProjectId?, string?>? _projectNameLookup;
     private Func<PlanningPeriod, string>? _requestPlan;
     private Action? _onTasksChanged;
     private Action<ResourceId>? _openResource;
+    private string? _scopeName;
+    private bool _firstCaptureSent;
 
-    public ChatViewModel(AiService ai, AiPermissionSettings permissions, IClock clock, INoticeSink notices)
+    public ChatViewModel(
+        AiService ai,
+        AiPermissionSettings permissions,
+        CaptureModelSettings captureModel,
+        IProjectRepository projects,
+        ISettingsStore settings,
+        IClock clock,
+        INoticeSink notices)
         : base(notices)
     {
         _ai = ai;
         _permissions = permissions;
+        _captureModel = captureModel;
+        _projects = projects;
+        _settings = settings;
         _clock = clock;
+        _firstCaptureSent = settings.Get(SettingKeys.ComposerFirstCaptureSent) == "true";
+        Placeholder = UnscopedPlaceholder;
+        Hints.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowPreviewTag));
     }
 
     /// <summary>Wired by the shell after construction (avoids a ViewModel dependency cycle).</summary>
@@ -232,13 +279,76 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
     internal const string DefaultPlaceholder =
         "Describe your tasks in your own words — one line or a paragraph…";
 
+    /// <summary>Shown until the first capture is sent: it demonstrates the input shape.</summary>
+    internal const string FirstRunPlaceholder =
+        "Type what you need to do, e.g. “Finish the DECA deck before Friday, about 2 hours”";
+
+    private string UnscopedPlaceholder => _firstCaptureSent ? DefaultPlaceholder : FirstRunPlaceholder;
+
     public bool HasItems => Items.Count > 0;
+
+    /// <summary>What the built-in parser sees in the text, minus anything dismissed.</summary>
+    public ObservableCollection<CaptureHintViewModel> Hints { get; } = [];
+
+    /// <summary>
+    /// The hints always come from the built-in parser; with a model configured its result
+    /// may differ, so the row is marked as a preview. Read live: Settings can change it.
+    /// </summary>
+    public bool ShowPreviewTag => _captureModel.Source != CaptureModelSource.Heuristic && Hints.Count > 0;
 
     /// <summary>Scopes the composer to a project ("Ask about College Admissions…").</summary>
     public void SetScope(string? projectName)
-        => Placeholder = projectName is null
-            ? DefaultPlaceholder
+    {
+        _scopeName = projectName;
+        Placeholder = projectName is null
+            ? UnscopedPlaceholder
             : $"Ask about {projectName}…";
+    }
+
+    partial void OnInputTextChanged(string value) => RecomputeHints(value);
+
+    private void RecomputeHints(string text)
+    {
+        Hints.Clear();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        foreach (var hint in CapturePhraseParser.Hints(text, HintToday(), KnownProjects()))
+        {
+            if (!_dismissed.Contains(hint.Kind))
+            {
+                Hints.Add(new CaptureHintViewModel(hint, DismissHint));
+            }
+        }
+    }
+
+    /// <summary>The same date the capture itself will use.</summary>
+    private DateOnly HintToday() => _contextProvider is { } context ? context().Today : _clock.Today;
+
+    /// <summary>
+    /// Read on every keystroke, so a storage hiccup must not throw into the text box: the
+    /// project chip is simply missing until the next read succeeds.
+    /// </summary>
+    private List<(ProjectId Id, string Name)> KnownProjects()
+    {
+        try
+        {
+            return _projects.GetAll().Select(project => (project.Id, project.Name)).ToList();
+        }
+        catch (SqliteException error)
+        {
+            Log.Error(error, "Could not read projects for the composer hints");
+            return [];
+        }
+    }
+
+    private void DismissHint(CaptureHintViewModel hint)
+    {
+        _dismissed.Add(hint.Kind);
+        Hints.Remove(hint);
+    }
 
     [RelayCommand]
     private void Collapse() => IsExpanded = false;
@@ -252,7 +362,12 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
             return;
         }
 
+        // Dismissals belong to this message alone: a capture applies them, a question or
+        // a plan request ignores them, and either way the next message starts clean.
+        var dismissed = _dismissed.ToHashSet();
+        _dismissed.Clear();
         InputText = string.Empty;
+        Hints.Clear();
         IsExpanded = true;
         Items.Add(new ChatUserMessageViewModel(text));
         OnPropertyChanged(nameof(HasItems));
@@ -288,10 +403,11 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
             return;
         }
 
+        MarkFirstCaptureSent();
         TaskExtractionOutcome? extraction = null;
         var extractedOk = await TryMutateAsync(async () =>
         {
-            extraction = await _ai.ExtractTasksAsync(text, context);
+            extraction = await _ai.ExtractTasksAsync(text, context, dismissed: dismissed);
         });
         if (!extractedOk || extraction is null)
         {
@@ -378,6 +494,25 @@ public sealed partial class ChatViewModel : GuardedViewModelBase
             },
             refresh: () => _onTasksChanged?.Invoke());
         return new DraftAcceptance(added, attempted);
+    }
+
+    /// <summary>
+    /// The first capture retires the first-run placeholder for good. A background
+    /// preference: losing the write only means the example shows once more next launch.
+    /// </summary>
+    private void MarkFirstCaptureSent()
+    {
+        if (_firstCaptureSent)
+        {
+            return;
+        }
+
+        _firstCaptureSent = true;
+        PreferenceWriteGuard.BestEffort(() => _settings.Set(SettingKeys.ComposerFirstCaptureSent, "true"));
+        if (_scopeName is null)
+        {
+            Placeholder = DefaultPlaceholder;
+        }
     }
 
     private string HandlePlanRequest(string text, DateOnly today)

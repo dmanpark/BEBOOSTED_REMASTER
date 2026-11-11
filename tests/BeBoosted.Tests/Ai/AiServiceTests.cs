@@ -369,5 +369,53 @@ public sealed class AiServiceTests : IDisposable
         Assert.Null(outcome.DegradedNotice);
     }
 
+    private const string HintedCapture = "Finish the DECA deck before Friday, about 2 hours";
+
+    [Fact]
+    public async Task WithNothingDismissed_TheHintedCaptureKeepsEveryAttribute()
+    {
+        var outcome = await _service.ExtractTasksAsync(
+            HintedCapture, Context(), TestContext.Current.CancellationToken,
+            dismissed: new HashSet<CaptureHintKind>());
+
+        var draft = Assert.Single(outcome.Drafts);
+        Assert.Equal(new DateOnly(2026, 8, 14), draft.Deadline);
+        Assert.Equal(TimeSpan.FromHours(2), draft.EstimatedDuration);
+        Assert.Equal(_project.Id, draft.ProjectId);
+    }
+
+    [Theory]
+    [InlineData(CaptureHintKind.Deadline)]
+    [InlineData(CaptureHintKind.Duration)]
+    [InlineData(CaptureHintKind.Project)]
+    public async Task ADismissedKind_IsNulledOnTheReviewedDrafts_AndOnlyThatKind(CaptureHintKind kind)
+    {
+        var outcome = await _service.ExtractTasksAsync(
+            HintedCapture, Context(), TestContext.Current.CancellationToken,
+            dismissed: new HashSet<CaptureHintKind> { kind });
+
+        Assert.False(outcome.AddedAutomatically);
+        var draft = Assert.Single(outcome.Drafts);
+        Assert.Equal(kind == CaptureHintKind.Deadline ? null : new DateOnly(2026, 8, 14), draft.Deadline);
+        Assert.Equal(kind == CaptureHintKind.Duration ? null : TimeSpan.FromHours(2), draft.EstimatedDuration);
+        Assert.Equal(kind == CaptureHintKind.Project ? null : _project.Id, draft.ProjectId);
+    }
+
+    [Fact]
+    public async Task ADismissedDeadline_NeverReachesAnAutoAddedTask()
+    {
+        _permissions.TaskCapture = TaskCapturePermission.AddAutomatically;
+
+        var outcome = await _service.ExtractTasksAsync(
+            HintedCapture, Context(), TestContext.Current.CancellationToken,
+            dismissed: new HashSet<CaptureHintKind> { CaptureHintKind.Deadline });
+
+        Assert.True(outcome.AddedAutomatically);
+        Assert.Null(Assert.Single(outcome.Drafts).Deadline);
+        var task = Assert.Single(_tasks.GetAll());
+        Assert.Null(task.Deadline);
+        Assert.Equal(TimeSpan.FromHours(2), task.EstimatedDuration);
+    }
+
     public void Dispose() => _database.Dispose();
 }

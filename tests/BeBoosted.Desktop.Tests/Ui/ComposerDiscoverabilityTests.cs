@@ -59,6 +59,13 @@ public sealed class ComposerDiscoverabilityTests
         // initializer is overwritten before anyone sees it.
         shell.Chat.SetScope(null);
 
+        // Slice D: until the first capture the placeholder is a worked example of the
+        // input shape; the standing sentence below takes over once one has been sent.
+        Assert.Equal(ChatViewModel.FirstRunPlaceholder, shell.Chat.Placeholder);
+        shell.Chat.InputText = "Review the economics chapter";
+        shell.Chat.SubmitCommand.Execute(null);
+        shell.Chat.SetScope(null);
+
         var placeholder = shell.Chat.Placeholder;
         Assert.Contains("task", placeholder, StringComparison.OrdinalIgnoreCase);
         Assert.True(

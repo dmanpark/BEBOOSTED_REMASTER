@@ -886,7 +886,9 @@ public static class TestShell
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
                 new ReversibleTestProtector(), failureNotice, TestDrive.Settings(settingsStore)),
-            new ChatViewModel(aiService, aiPermissions, clock, failureNotice),
+            new ChatViewModel(
+                aiService, aiPermissions, new CaptureModelSettings(settingsStore), projectRepo, settingsStore,
+                clock, failureNotice),
             prioritySort,
             aiPermissions,
             new BeBoosted.Desktop.Platform.DefaultKeymapService(),

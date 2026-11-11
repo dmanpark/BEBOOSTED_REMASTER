@@ -41,22 +41,42 @@ public sealed class AiService(
     AiPermissionSettings permissions,
     IClock clock) : IProvenanceInvalidator
 {
+    /// <param name="dismissed">
+    /// Attributes the user removed from the composer's hints. They are cleared from every
+    /// draft here, before auto-add can save one, so the reviewed drafts and the auto-added
+    /// tasks are always the same.
+    /// </param>
     public async Task<TaskExtractionOutcome> ExtractTasksAsync(
-        string message, AiContext context, CancellationToken cancellationToken = default)
+        string message,
+        AiContext context,
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<CaptureHintKind>? dismissed = null)
     {
         var result = await provider.ExtractTasksAsync(message, context, cancellationToken);
-        if (result.Drafts.Count == 0
+        var drafts = dismissed is { Count: > 0 }
+            ? result.Drafts.Select(draft => WithoutDismissed(draft, dismissed)).ToList()
+            : result.Drafts;
+        if (drafts.Count == 0
             || permissions.TaskCapture == TaskCapturePermission.ReviewBeforeAdding)
         {
             return new TaskExtractionOutcome(
-                result.Drafts, AddedAutomatically: false, [], result.DegradedNotice);
+                drafts, AddedAutomatically: false, [], result.DegradedNotice);
         }
 
         // Auto-add is allowed, but every task keeps its AI origin and provenance.
-        var added = AcceptDrafts(result.Drafts);
+        var added = AcceptDrafts(drafts);
         return new TaskExtractionOutcome(
-            result.Drafts, AddedAutomatically: true, added, result.DegradedNotice);
+            drafts, AddedAutomatically: true, added, result.DegradedNotice);
     }
+
+    private static ExtractedTaskDraft WithoutDismissed(
+        ExtractedTaskDraft draft, IReadOnlySet<CaptureHintKind> dismissed)
+        => draft with
+        {
+            Deadline = dismissed.Contains(CaptureHintKind.Deadline) ? null : draft.Deadline,
+            EstimatedDuration = dismissed.Contains(CaptureHintKind.Duration) ? null : draft.EstimatedDuration,
+            ProjectId = dismissed.Contains(CaptureHintKind.Project) ? null : draft.ProjectId,
+        };
 
     /// <summary>Creates reviewed (or auto-added) tasks with AI origin and shared provenance.</summary>
     public IReadOnlyList<TaskItem> AcceptDrafts(IReadOnlyList<ExtractedTaskDraft> drafts)

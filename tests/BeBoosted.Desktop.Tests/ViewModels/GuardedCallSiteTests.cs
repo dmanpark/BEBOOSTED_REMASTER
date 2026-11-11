@@ -959,12 +959,14 @@ public sealed class GuardedCallSiteTests
         var clock = new FakeClock(TestShell.DesignDate);
         var tasks = new InMemoryTaskRepository();
         var projects = new InMemoryProjectRepository();
-        var permissions = new AiPermissionSettings(new InMemorySettingsStore());
+        var store = new InMemorySettingsStore();
+        var permissions = new AiPermissionSettings(store);
         var aiService = new AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projects),
             new InMemoryAiProvenanceRepository(), tasks, permissions, clock);
         var notices = new FailureNotice();
-        var chat = new ChatViewModel(aiService, permissions, clock, notices);
+        var chat = new ChatViewModel(
+            aiService, permissions, new CaptureModelSettings(store), projects, store, clock, notices);
         chat.Attach(
             contextProvider: () => new AiContext(null, clock.Today),
             projectNameLookup: _ => null,
