@@ -288,3 +288,74 @@ See `2026-11-06-reality-loop-progress.md`. The ones later slices depend on:
 - Outcomes from rows, blocks, and the Desk all go through `CalendarViewModel.RecordOutcome` and `SetOccurrenceDone`; `RecordOutcome` reports refusals in the calendar's own toast, which the Desk mirrors.
 - `ShellViewModel` owns `ActiveDesk`; anything that opens a surface under the Desk closes the Desk first.
 - Flyout action buttons that both close their flyout and carry a `Command` must post the close.
+
+## Slice D
+
+Date closed: 2026-11-11
+Head verified: `206dabc`
+Commits: `eb9a9d8` (D1), `702483b`, `5c382fb` (D2 and its fix round), `206dabc` (D3).
+
+Tasks D1–D3 are implemented: the heuristic's phrase parsers moved to `CapturePhraseParser` in Application with a `Hints` preview, live hint chips with dismissal in `ChatViewModel`, and the composer's chips row and visible lime Send in both the collapsed strip and the expanded panel, with a first-run placeholder. Slice D adds no migration.
+
+### Gate at `206dabc`
+
+Run as separate commands, one at a time, in the foreground.
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **961 passed**, 0 failed, 0 skipped. |
+| `dotnet test tests/BeBoosted.Desktop.Tests` | PASS: **982 passed**, 0 failed, **10 skipped** (the opt-in screenshot captures). |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, exit 0, into the git-ignored `publish\win-x64`. |
+| Disposable-profile launch of the published `BeBoosted.exe` | PASS. Fresh scratch `BEBOOSTED_DATA_DIR`; the window appeared after 14.5 s (first launch of a freshly published executable); ran 5 s; **exit code 0**. Log: migrations through `Applied migration 16 session_notes` (the newest; Slice D has none of its own); no warning, error, or fatal lines; no process left behind. The live profile was not touched. |
+| Screenshots | Four captures in `docs/implementation/screenshots/D/`, reviewed (below). |
+
+**Baseline for Slice E: `BeBoosted.Tests` 961 passed; `BeBoosted.Desktop.Tests` 982 passed / 10 skipped. Next free migration: 0017.**
+
+### Test counts through the slice
+
+| Head | `BeBoosted.Tests` | `BeBoosted.Desktop.Tests` | Measured by |
+| --- | --- | --- | --- |
+| `4403eff` (Slice C gate) | 938 passed | 940 passed / 9 skipped | gate run |
+| `eb9a9d8` (D1) | 955 passed | 940 passed / 9 skipped | implementer |
+| `702483b` (D2) | 960 passed | 958 passed / 9 skipped | implementer |
+| `5c382fb` (D2 after its fix round) | 961 passed | 962 passed / 9 skipped | implementer |
+| `206dabc` (D3) | 961 passed | 982 passed / 10 skipped | gate run |
+
+### Review
+
+| Task | Outcome |
+| --- | --- |
+| D1 | Approved with minors. The move is behavior-preserving (regexes, order, and project matching verbatim); the two parsing tables moved with the same rows. |
+| D2 | Approved with minors, then one fix round (`5c382fb`): the preview tag reads the capture-model setting once per keystroke inside the guarded read (a `SqliteException` no longer escapes a binding); dismissing the project chip under a project scope keeps the scoped project; explicit arms in the accessible-name switch. Re-review: addressed. |
+| D3 | Approved with minors. |
+
+### Hints as built
+
+- Chips preview the built-in parser over the whole text: at most one per kind, Deadline, Duration, Project. Labels `Fri` / `Today` / `Tomorrow`, the duration formatter's text (`2 h`, joined with a no-break space), and the project name. Accessible names `Deadline Friday, remove`, `Estimate 2 hours, remove`, `Project DECA, remove`.
+- Dismissing a chip removes that attribute from every draft the capture produces, before anything is saved, including when auto-add is on (the dismissal is passed into `AiService.ExtractTasksAsync`). A dismissed project falls back to the scoped project, if any. Dismissals clear on any submit.
+- The `preview` tag shows only when the capture model is Ollama or Claude and there is at least one chip.
+- The first-run placeholder shows until the first capture is sent, then the standing placeholder; a project scope's `Ask about {project}…` still wins while scoped.
+
+### Screenshot review
+
+Captured at `206dabc` by `ComposerUiTests.CaptureComposerReferenceScreens` with `BEBOOSTED_SCREENSHOT_DIR` set:
+
+- `composer-hints-1440x960.png`, `composer-hints-1280x800.png` (expanded panel, DECA sentence, three chips, `preview`)
+- `composer-hints-collapsed-1280x800.png` (collapsed strip grown to hold the chips)
+- `composer-first-run-1280x800.png` (first-run placeholder on a clean profile)
+
+Against mockup D1 (`D1-composer-hints-send.png`): the input with a lime `Send ↵` of the same height beside it; the `Fri`, `2 h`, `DECA` chips in lime wash with `×` under the input and `preview` in pencil-gray mono at the row's end. No clipping at either size; the collapsed strip grows and the surface above shortens rather than being covered.
+
+Differences from the mockup: chip and button text is at the 11px meta size and the body size (the frame is drawn larger); the ↵ is drawn as a small path icon because none of the bundled fonts has U+21B5; the expanded transcript is empty in the capture.
+
+### Not verified
+
+- Keyboard dismissal of a chip (Tab to `×`, then Enter or Space) works by reading but has no test; the collapsed strip's `preview` tag has no test of its own.
+- The hints were exercised only with English text (the parser is English-only by design).
+
+### Design rulings carried forward
+
+- `CapturePhraseParser` is the one home of the capture phrase rules; the heuristic provider and the composer both call it.
+- `AiService.ExtractTasksAsync` takes an optional set of dismissed hint kinds and applies it before auto-add.

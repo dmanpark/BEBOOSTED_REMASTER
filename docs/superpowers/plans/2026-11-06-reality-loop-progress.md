@@ -12,8 +12,9 @@ Read this file first when resuming.
 - **Slice A is closed** (2026-11-10). A1–A7 are committed, reviewed, and ticked; the gate passed at `8187e9c`; the verification record has the counts.
 - **Slice B is closed** (2026-11-10). B1 (`18fc231`), B2 (`13f0739`, `7ad009e`, `ad3d0a2`), B3 (`f8b6ac9`), and B4 (`928f460`, `44e1e0b`) are committed, reviewed, and ticked; the gate passed at `44e1e0b`; the verification record has the counts and the capture review.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
-- **Current slice and task:** D, Task D1, from the Slice C docs commit.
-- **Counts at `4403eff` (Slice D baseline):** `BeBoosted.Tests` 938 passed; `BeBoosted.Desktop.Tests` 940 passed / 9 skipped. Migration 0016 (`session_notes`) is taken; next free migration is **0017**.
+- **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
+- **Current slice and task:** E, Task E1, from the Slice D docs commit. The Slice E spec is approved; its four open points are settled as listed under Decisions.
+- **Counts at `206dabc` (Slice E baseline):** `BeBoosted.Tests` 961 passed; `BeBoosted.Desktop.Tests` 982 passed / 10 skipped. Migration 0016 (`session_notes`) is taken; next free migration is **0017**.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is written and approved (2026-11-10). Slices F and G still begin with a spec and a stop for approval.
 
@@ -32,6 +33,7 @@ Read this file first when resuming.
 | 2026-11-10 | Slice B gate passed at `44e1e0b`; Slice B closed. |
 | 2026-11-10/11 | Slice C: C1 `4d59ebc` (review clean); C2 `0b2f37c` plus `40875d5` (an older editor-save defect the review found) and `db25aad` (re-review clean); C3 `8b9bdea` plus one fix round `188064c` (re-review clean); C4 stopped once on the File view (owner chose a reading-only column), then `5418389` plus fix rounds `ef3e2d0` and `4403eff` (an older flyout-click defect; re-review clean). |
 | 2026-11-11 | Slice C gate passed at `4403eff`; Slice C closed. |
+| 2026-11-11 | Slice D: D1 `eb9a9d8` (review clean); D2 `702483b` plus one fix round `5c382fb` (re-review clean); D3 `206dabc` (review clean). Gate passed at `206dabc`; Slice D closed. |
 
 ## Baseline
 
@@ -102,6 +104,7 @@ Applied to the plan document:
 - B3: the unranked order reads rank → deadline → (unranked only) larger shortfall → created.
 - B4: a task that still has another pending session is not re-slotted and gets no notice.
 - C4: the Desk's right column is a reading-only `DeskFileViewModel`; Materials and Cited are Desk-owned card view models; `Button.folio` moved into `Styles/Controls.axaml`; added copy `Open in Projects`, `Open`, `No resources in this File yet.` (owner's ruling).
+- D2: dismissals are applied inside `AiService.ExtractTasksAsync` (new optional `dismissed` set), before auto-add, not in the view model after the call; a dismissed project falls back to the scoped project. `ChatViewModel` takes three new dependencies (`CaptureModelSettings`, `IProjectRepository`, `ISettingsStore`), not two.
 
 Corrections to the owner's A7 SQL as written (the intent is unchanged):
 
@@ -118,6 +121,7 @@ Corrections to paths and assumptions in the plan (code wins):
 - Task headings are alphanumeric (`Task A1`), which the stock brief helper cannot parse; briefs are extracted by `.superpowers/sdd/2026-11-06-reality-loop-program/brief.sh`.
 - C3: `CalendarViewModel.RecordOutcome` is a local try/catch that reports to the calendar's toast (pinned by `GuardedCallSiteTests`), not a `TryMutate` site. Avalonia 12 calls the watermark `PlaceholderText`.
 - C4: `PrioritySortView` does not contain focus; the Desk uses `KeyboardNavigation.TabNavigation="Cycle"`. There is no shared project chip; the Desk uses the editor's project-picker look. The reused time-range text writes `9:00 – 10:30 AM` with spaces around the en dash. C4 added additive hooks to `CalendarViewModel` (`DeskRequested`, `NowRefreshed`) and `CalendarBlockViewModel`, which the plan's file list did not name.
+- D3: none of the bundled fonts has U+21B5, so the Send button's ↵ is a small path icon (`IconReturn`). `CaptureModelSource` is in `BeBoosted.Application.Ai`.
 
 ## Open with the owner
 
@@ -161,6 +165,9 @@ For the final whole-branch review:
 - C2: `GetTaskIdsWithHandoff` runs a note query per task; an editor left open while its task is completed elsewhere still reopens it on save; no Desktop test unticks a completed task in the editor; the repository round-trip test does not assert the timestamp offset.
 - C3: a refused occurrence tick rebuilds the rows and loses the row's draft (the Desk keeps its own); Week blocks under 123 px wide have no note field; `SqliteRig.Dispose` opens a connection to clear the pool.
 - C4: Materials and Cited are rebuilt on every `DataChanged` (focus on a folio is lost); the open File is not re-read on refresh; moving the session's date in an editor over the Desk closes the Desk; a Desk opened while a calendar notice shows starts with none; the "no sync" test and the File-exists half of the cited filter cannot fail; no test asserts that a flyout closes after its action; four flyout actions have no real-click test.
+- D1: `Spoken()` casts minutes unchecked; a project with an empty name gives a zero-length hint (as the old matching did); no direct `90 min` → `1 h 30` test.
+- D2: one dismissal clears that attribute on every draft of a multi-sentence capture; a dismissed estimate is null rather than the heuristic's default; an empty Enter keeps dismissals; `PreferenceWriteGuard`'s doc says ten call sites (now eleven); the project-read failure logs on every keystroke; `ComposerDiscoverabilityTests` submits without awaiting; no test separates the context date from the clock date or covers plan/question routes clearing dismissals.
+- D3: `IconReturn` lives in `MainWindow.axaml` rather than `Styles/Icons.axaml`; the collapsed `preview` tag and keyboard dismissal have no tests; Send precedes the input in Tab order (older than D3); the `×` focus ring overlaps the next chip; the expanded input draws the Fluent focus border inside its box (older than D3).
 
 ## Carry-forward notes for later slices
 

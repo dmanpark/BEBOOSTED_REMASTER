@@ -548,8 +548,8 @@ public static class CapturePhraseParser
 }
 ```
 
-- [ ] **Step 1:** Move the parsing tests; add `Hints` tests (one of each kind with positions; nothing for empty text; no duplicate kinds, first match wins).
-- [ ] **Step 2: Implement.** `LocalHeuristicAiProviderTests` stay green unchanged. Commit: `refactor: capture phrase parsing moves to Application with hints`.
+- [x] **Step 1:** Move the parsing tests; add `Hints` tests (one of each kind with positions; nothing for empty text; no duplicate kinds, first match wins).
+- [x] **Step 2: Implement.** `LocalHeuristicAiProviderTests` stay green unchanged. Commit: `refactor: capture phrase parsing moves to Application with hints`.
 
 ### Task D2: Hints and dismissals in `ChatViewModel`
 
@@ -559,8 +559,10 @@ public static class CapturePhraseParser
 
 **Interfaces:** `ObservableCollection<CaptureHintViewModel> Hints` recomputed in `OnInputTextChanged`; `CaptureHintViewModel { Label, AccessibleName, DismissCommand }`; dismissed kinds held in a `HashSet<CaptureHintKind>` cleared on submit. After `ExtractTasksAsync`, each draft has dismissed attributes nulled (`Deadline`, `EstimatedDuration`, `ProjectId`). `bool ShowPreviewTag => captureModelSettings.Source != CaptureModelSource.Heuristic && Hints.Count > 0`. `ChatViewModel` gains `CaptureModelSettings` and `IProjectRepository` constructor dependencies (update `TestShell.Create`). `Placeholder` becomes the first-run sentence until `SettingKeys.ComposerFirstCaptureSent` (new key, bool) is set on first submit.
 
-- [ ] **Step 1: Failing tests.** Typing the DECA sentence yields three hints with the exact labels; dismissing the deadline then submitting yields drafts with null deadlines; hints clear after submit; preview tag shows only with a model source; first-run placeholder flips after the first submit and persists across a new VM.
-- [ ] **Step 2: Implement.** Commit: `feat: live capture hints with dismiss`.
+*Correction (2026-11-11):* `AiService.ExtractTasksAsync` saves the drafts itself when auto-add is on, so the dismissals are passed into it (optional `IReadOnlySet<CaptureHintKind>? dismissed`) and applied before auto-add; a dismissed project falls back to the scoped project. `ChatViewModel` also takes `ISettingsStore` for the first-run key.
+
+- [x] **Step 1: Failing tests.** Typing the DECA sentence yields three hints with the exact labels; dismissing the deadline then submitting yields drafts with null deadlines; hints clear after submit; preview tag shows only with a model source; first-run placeholder flips after the first submit and persists across a new VM.
+- [x] **Step 2: Implement.** Commit: `feat: live capture hints with dismiss`.
 
 ### Task D3: Composer view
 
@@ -570,12 +572,12 @@ public static class CapturePhraseParser
 
 View: chips row under the input (`ItemsControl`, horizontal `WrapPanel`), each chip a `Border` `BrushLimeWash` with `RadiusSmall`, mono label, and a 20×20 `×` button with a 32×32 hit area; the `preview` tag at the row's end in pencil gray mono. The Send button is a `Button` with `Classes="primary"` (lime) at the right of the input in both states; Enter still submits.
 
-- [ ] **Step 1: Failing UI tests.** Chips render for the typed sentence in both collapsed and expanded states; the Send button exists, is named, and submits; the first-run placeholder renders on a clean profile. Capture `composer-hints-*`.
-- [ ] **Step 2: Implement.** Commit: `feat: composer chips and a visible Send`.
+- [x] **Step 1: Failing UI tests.** Chips render for the typed sentence in both collapsed and expanded states; the Send button exists, is named, and submits; the first-run placeholder renders on a clean profile. Capture `composer-hints-*`.
+- [x] **Step 2: Implement.** Commit: `feat: composer chips and a visible Send`.
 
 ### Slice D gate
 
-- [ ] As before. Record under "Slice D".
+- [x] As before. Record under "Slice D".
 
 ---
 
