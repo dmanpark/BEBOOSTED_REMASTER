@@ -28,26 +28,18 @@ public sealed partial class LocalHeuristicAiProvider(
         string message, AiContext context, CancellationToken cancellationToken = default)
     {
         var drafts = new List<ExtractedTaskDraft>();
-        var knownProjects = projects.GetAll();
+        var knownProjects = projects.GetAll().Select(project => (project.Id, project.Name)).ToList();
         foreach (var sentence in SplitSentences(message))
         {
-            var deadline = ParseDeadline(sentence, context.Today);
-            var duration = ParseDuration(sentence);
+            var deadline = CapturePhraseParser.ParseDeadline(sentence, context.Today);
+            var duration = CapturePhraseParser.ParseDuration(sentence);
             var title = CleanTitle(sentence);
             if (title.Length < 3)
             {
                 continue;
             }
 
-            ProjectId? projectId = context.ActiveProjectId;
-            foreach (var project in knownProjects)
-            {
-                if (sentence.Contains(project.Name, StringComparison.OrdinalIgnoreCase))
-                {
-                    projectId = project.Id;
-                    break;
-                }
-            }
+            var projectId = CapturePhraseParser.MatchProject(sentence, knownProjects)?.Id ?? context.ActiveProjectId;
 
             duration ??= DefaultDurationFor(title);
             drafts.Add(new ExtractedTaskDraft(title, duration, deadline, projectId, "from your message"));
@@ -59,8 +51,8 @@ public sealed partial class LocalHeuristicAiProvider(
     public Task<TaskMetadataSuggestion> SuggestMetadataAsync(
         string title, AiContext context, CancellationToken cancellationToken = default)
         => Task.FromResult(new TaskMetadataSuggestion(
-            ParseDuration(title) ?? DefaultDurationFor(title),
-            ParseDeadline(title, context.Today)));
+            CapturePhraseParser.ParseDuration(title) ?? DefaultDurationFor(title),
+            CapturePhraseParser.ParseDeadline(title, context.Today)));
 
     public Task<ProjectAnswerResult> AnswerQuestionAsync(
         ProjectId projectId, string question, CancellationToken cancellationToken = default)
@@ -143,59 +135,6 @@ public sealed partial class LocalHeuristicAiProvider(
         return title.Length == 0
             ? title
             : char.ToUpperInvariant(title[0]) + title[1..];
-    }
-
-    internal static TimeSpan? ParseDuration(string text)
-    {
-        var minutes = Regex.Match(text, @"(\d+)\s*(?:min|minute)", RegexOptions.IgnoreCase);
-        if (minutes.Success)
-        {
-            return TimeSpan.FromMinutes(int.Parse(minutes.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
-        var hours = Regex.Match(text, @"(\d+)\s*(?:h\b|hour)", RegexOptions.IgnoreCase);
-        if (hours.Success)
-        {
-            return TimeSpan.FromHours(int.Parse(hours.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
-        var sessions = Regex.Match(
-            text, @"\b(two|three|2|3)\s+(?:focused\s+)?sessions?\b", RegexOptions.IgnoreCase);
-        if (sessions.Success)
-        {
-            var count = sessions.Groups[1].Value.ToLowerInvariant() switch
-            {
-                "two" or "2" => 2,
-                _ => 3,
-            };
-            return TimeSpan.FromMinutes(90 * count);
-        }
-
-        return null;
-    }
-
-    internal static DateOnly? ParseDeadline(string text, DateOnly today)
-    {
-        if (Regex.IsMatch(text, @"\btoday\b", RegexOptions.IgnoreCase))
-        {
-            return today;
-        }
-
-        if (Regex.IsMatch(text, @"\btomorrow\b", RegexOptions.IgnoreCase))
-        {
-            return today.AddDays(1);
-        }
-
-        foreach (var day in Enum.GetValues<DayOfWeek>())
-        {
-            if (Regex.IsMatch(text, $@"\b{day}\b", RegexOptions.IgnoreCase))
-            {
-                var offset = ((int)day - (int)today.DayOfWeek + 7) % 7;
-                return today.AddDays(offset == 0 ? 7 : offset);
-            }
-        }
-
-        return null;
     }
 
     internal static TimeSpan DefaultDurationFor(string title)

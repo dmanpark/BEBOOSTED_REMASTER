@@ -51,21 +51,6 @@ public sealed class LocalHeuristicAiProviderTests : IDisposable
         Assert.Equal("from your message", drafts[0].SourceDescription);
     }
 
-    [Theory]
-    [InlineData("Review chapter for 45 min", 45)]
-    [InlineData("Deep work for 2 hours", 120)]
-    [InlineData("It needs two focused sessions", 180)]
-    public void ParseDuration_ReadsExplicitDurations(string text, int minutes)
-        => Assert.Equal(TimeSpan.FromMinutes(minutes), LocalHeuristicAiProvider.ParseDuration(text));
-
-    [Theory]
-    [InlineData("do it today", 2026, 8, 11)]
-    [InlineData("submit tomorrow", 2026, 8, 12)]
-    [InlineData("before Friday", 2026, 8, 14)]
-    [InlineData("next Tuesday works", 2026, 8, 18)] // same weekday → next week
-    public void ParseDeadline_ResolvesRelativeDays(string text, int y, int m, int d)
-        => Assert.Equal(new DateOnly(y, m, d), LocalHeuristicAiProvider.ParseDeadline(text, Today));
-
     [Fact]
     public async Task ExtractTasks_MatchesKnownProjectNames()
     {
