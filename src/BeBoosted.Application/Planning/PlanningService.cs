@@ -1,3 +1,4 @@
+using System.Globalization;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Prioritization;
@@ -7,10 +8,20 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Application.Planning;
 
 public sealed record PlanDraftResult(PlanningProposal Proposal, IReadOnlyList<UnplacedTask> Unplaced);
+
+public enum RemainderDraftStatus
+{
+    Created,
+    DraftAlreadyOpen,
+    NoOpenTime,
+}
+
+public sealed record RemainderDraftResult(RemainderDraftStatus Status, PlanningProposal? Proposal, TimeSpan Remaining);
 
 /// <summary>
 /// Plan-draft use cases. Drafts never touch the approved calendar; approving a block
@@ -83,6 +94,81 @@ public sealed class PlanningService(
         // An empty plan writes nothing: it must not discard the draft the user can
         // see, and a zero-block draft must never survive as the invisible active one.
         return new PlanDraftResult(proposal, result.Unplaced);
+    }
+
+    /// <summary>
+    /// Re-slot on drift: proposes the remainder of a task that was just recorded "Needs
+    /// more time" as a one-task draft for this week, from now through Sunday. Unlike
+    /// <see cref="CreateDraft"/> it never replaces anything — while a plan draft is open
+    /// (read live through the transaction) it writes nothing and says so. The task's
+    /// persisted estimate already equals <paramref name="remaining"/>, so the plan sizes
+    /// the block from it like any other draft, calibration included; the label and the
+    /// Why source state <paramref name="remaining"/> itself, whatever length is planned.
+    /// Nothing placed writes nothing.
+    /// </summary>
+    public RemainderDraftResult CreateRemainderDraft(TaskId taskId, TimeSpan remaining, DateOnly recordedOn)
+    {
+        var task = calendar.GetTask(taskId)
+            ?? throw new DomainException("That session's task no longer exists.");
+        var now = clock.Now;
+        var today = DateOnly.FromDateTime(now.LocalDateTime);
+
+        // The same period a "This week" draft uses, so the draft panel and its actions
+        // treat this draft like any other; the plan itself starts today, not Monday.
+        var period = PlanningPeriod.ForWeek(today);
+        var sunday = period.Anchor.AddDays(6);
+        IReadOnlyList<TaskItem> candidates = [task];
+        var projectName = task.ProjectId is { } projectId ? projects?.GetById(projectId)?.Name : null;
+
+        var result = DeterministicScheduler.Plan(
+            candidates,
+            calendar.GetOccurrences(today, sunday),
+            prioritization.GetRanks(period.Key).ToDictionary(r => r.TaskId),
+            today,
+            sunday,
+            today,
+            TimeOnly.FromDateTime(now.LocalDateTime),
+            calibration?.RatioLookup(),
+            id => id == task.Id ? projectName : null,
+            coverage?.ForAll(candidates));
+
+        var left = DurationText.Format(remaining);
+        var label = string.Create(CultureInfo.InvariantCulture, $"Re-slot · {left} left");
+        var source = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Needs more time on {recordedOn.ToString("ddd", CultureInfo.CurrentCulture)} · {left} left");
+        var proposal = PlanningProposal.CreateDraft(
+            period,
+            result.Blocks.Select(block => new ProposedBlock(
+                block.Id,
+                block.TaskId,
+                block.Date,
+                block.StartTime,
+                block.EndTime,
+                block.Why with { Source = source },
+                label)),
+            now);
+
+        var status = RemainderDraftStatus.Created;
+        mutations.Execute((_, _, _, proposalRepo) =>
+        {
+            if (proposalRepo.GetActiveDraft() is not null)
+            {
+                status = RemainderDraftStatus.DraftAlreadyOpen;
+                return;
+            }
+
+            if (proposal.Blocks.Count == 0)
+            {
+                status = RemainderDraftStatus.NoOpenTime;
+                return;
+            }
+
+            proposalRepo.Save(proposal);
+        });
+
+        return new RemainderDraftResult(
+            status, status == RemainderDraftStatus.Created ? proposal : null, remaining);
     }
 
     public PlanningProposal? GetActiveDraft() => proposals.GetActiveDraft();

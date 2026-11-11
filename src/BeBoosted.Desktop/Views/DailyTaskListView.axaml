@@ -247,6 +247,17 @@
                           <TextBlock Text="{Binding Why.Availability}" FontSize="{StaticResource TextSizeSmall}"
                                      TextWrapping="Wrap" />
                         </DockPanel>
+                        <!-- The same SOURCE line the Week block's Why shows (a re-slot names
+                             the Needs-more-time it came from); absent for ordinary drafts. -->
+                        <DockPanel IsVisible="{Binding Why.Source, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                          <TextBlock Classes="metaLabel" Text="SOURCE" Width="88" />
+                          <Border Background="{StaticResource BrushPaperWhite}"
+                                  BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1"
+                                  CornerRadius="4" Padding="7,2" HorizontalAlignment="Left">
+                            <TextBlock Classes="mono" Text="{Binding Why.Source}"
+                                       FontSize="{StaticResource TextSizeMeta}" />
+                          </Border>
+                        </DockPanel>
                       </StackPanel>
                     </Border>
                   </StackPanel>

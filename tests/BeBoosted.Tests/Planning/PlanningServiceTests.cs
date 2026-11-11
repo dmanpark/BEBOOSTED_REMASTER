@@ -31,6 +31,9 @@ public sealed class PlanningServiceTests : IDisposable
 
     private static readonly PlanningPeriod Week = PlanningPeriod.ForWeek(new DateOnly(2026, 8, 11));
 
+    /// <summary>The pinned clock's day: Tuesday, 11 August 2026, at 14:10.</summary>
+    private static readonly DateOnly Today = new(2026, 8, 11);
+
     private readonly TempDatabase _database = new();
     private readonly FixedClock _clock = new();
     private readonly SqliteTaskRepository _tasks;
@@ -39,6 +42,7 @@ public sealed class PlanningServiceTests : IDisposable
     private readonly SqliteSessionOutcomeLedger _ledger;
     private readonly SqlitePlanningProposalRepository _proposals;
     private readonly SqliteProjectRepository _projects;
+    private readonly CalendarService _calendar;
     private readonly PlanningService _service;
     private readonly InboxQueryService _inbox;
 
@@ -53,14 +57,14 @@ public sealed class PlanningServiceTests : IDisposable
         _proposals = new SqlitePlanningProposalRepository(_database.Factory);
         _projects = new SqliteProjectRepository(_database.Factory);
         _inbox = new InboxQueryService(_tasks, _blocks);
-        var calendar = new CalendarService(
+        _calendar = new CalendarService(
             _blocks, _completions,
             new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
         var calibration = new CalibrationService(
             _ledger, _blocks, _completions, _clock);
         _service = new PlanningService(
             _proposals, _inbox,
-            new SqlitePrioritizationRepository(_database.Factory), calendar,
+            new SqlitePrioritizationRepository(_database.Factory), _calendar,
             new SqliteCalendarMutations(_database.Factory), _clock,
             calibration, _projects,
             new CoverageService(_blocks, _completions, _clock));
@@ -301,6 +305,202 @@ public sealed class PlanningServiceTests : IDisposable
         Assert.Empty(result.Proposal.Blocks);
         Assert.Single(result.Unplaced);
         Assert.Equal(good.Id, _proposals.GetActiveDraft()!.Id);
+    }
+
+    // ---- Re-slot on Needs more time ----
+
+    /// <summary>
+    /// A one-off session for the task this morning, resolved "Needs more time" with the
+    /// given minutes left through the real outcome path, so the task's persisted estimate
+    /// is whatever <see cref="CalendarService.RecordOutcome"/> wrote.
+    /// </summary>
+    private CalendarBlock RecordNeedsMoreTime(TaskItem task, int remainingMinutes)
+    {
+        var session = CalendarBlock.CreateTaskSession(
+            task.Id, Today, new TimeOnly(9, 0), new TimeOnly(10, 30), _clock.Now);
+        _blocks.Add(session);
+        _calendar.RecordOutcome(
+            session.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(remainingMinutes));
+        return session;
+    }
+
+    /// <summary>Busy from noon today and all day Wednesday through Sunday.</summary>
+    private void FillTheRestOfTheWeek()
+    {
+        for (var date = Today; date <= Week.Anchor.AddDays(6); date = date.AddDays(1))
+        {
+            _calendar.CreateTask(
+                new TaskDetailsRequest("Busy", null, null, null),
+                new TaskScheduleRequest(
+                    date,
+                    date == Today ? new TimeOnly(12, 0) : DeterministicScheduler.WindowStart,
+                    DeterministicScheduler.WindowEnd,
+                    null));
+        }
+    }
+
+    [Fact]
+    public void CreateRemainderDraft_ProposesTheRemainderWithTheReslotLabelAndSource()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        RecordNeedsMoreTime(task, 40);
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        Assert.Equal(RemainderDraftStatus.Created, result.Status);
+        Assert.Equal(TimeSpan.FromMinutes(40), result.Remaining);
+        Assert.NotNull(result.Proposal);
+        Assert.Equal(Week, result.Proposal.Period);
+
+        // What the user sees comes back from the store, not from the returned object.
+        var reloaded = _proposals.GetActiveDraft();
+        Assert.NotNull(reloaded);
+        Assert.Equal(result.Proposal.Id, reloaded.Id);
+        Assert.Equal(Week, reloaded.Period);
+        var block = Assert.Single(reloaded.Blocks);
+        Assert.Equal(task.Id, block.TaskId);
+        Assert.Equal(ProposedBlockStatus.Pending, block.Status);
+        Assert.Equal("Re-slot · 40 min left", block.SessionLabel);
+        Assert.Equal("Needs more time on Tue · 40 min left", block.Why.Source);
+    }
+
+    [Fact]
+    public void CreateRemainderDraft_WithADraftAlreadyOpen_LeavesItUntouchedAndWritesNothing()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        var session = CalendarBlock.CreateTaskSession(
+            task.Id, Today, new TimeOnly(9, 0), new TimeOnly(10, 30), _clock.Now);
+        _blocks.Add(session);
+        AddTask("Email Ms. Rivera", 15);
+        var open = _service.CreateDraft(Week).Proposal;
+        var before = _proposals.GetById(open.Id)!.Blocks
+            .Select(block => (block.Id, block.TaskId, block.Date, block.StartTime, block.EndTime, block.Status))
+            .ToList();
+        _calendar.RecordOutcome(session.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(40));
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        Assert.Equal(RemainderDraftStatus.DraftAlreadyOpen, result.Status);
+        Assert.Null(result.Proposal);
+        Assert.Equal(TimeSpan.FromMinutes(40), result.Remaining);
+        var proposals = _proposals.GetAll();
+        Assert.Equal(open.Id, Assert.Single(proposals).Id);
+        var active = _proposals.GetActiveDraft();
+        Assert.NotNull(active);
+        Assert.Equal(open.Id, active.Id);
+        Assert.Equal(ProposalState.Draft, active.State);
+        Assert.Equal(
+            before,
+            active.Blocks
+                .Select(block => (block.Id, block.TaskId, block.Date, block.StartTime, block.EndTime, block.Status))
+                .ToList());
+    }
+
+    [Fact]
+    public void CreateRemainderDraft_WhenTheRestOfTheWeekIsFull_ReportsNoOpenTimeAndWritesNothing()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        RecordNeedsMoreTime(task, 40);
+        FillTheRestOfTheWeek();
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        Assert.Equal(RemainderDraftStatus.NoOpenTime, result.Status);
+        Assert.Null(result.Proposal);
+        Assert.Equal(TimeSpan.FromMinutes(40), result.Remaining);
+        Assert.Null(_proposals.GetActiveDraft());
+        Assert.Empty(_proposals.GetAll());
+    }
+
+    /// <summary>
+    /// No calibration evidence is seeded (the one Needs-more-time record below the
+    /// three-session minimum is not evidence), so the block is exactly the remainder.
+    /// </summary>
+    [Fact]
+    public void CreateRemainderDraft_SizesTheBlockByTheRemainder_NotTheOriginalEstimate()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        RecordNeedsMoreTime(task, 40);
+
+        // The persisted task already holds the remainder; the re-slot overrides nothing.
+        Assert.Equal(TimeSpan.FromMinutes(40), _tasks.GetById(task.Id)!.EstimatedDuration);
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        var block = Assert.Single(result.Proposal!.Blocks);
+        Assert.Equal(TimeSpan.FromMinutes(40), block.Duration);
+        Assert.Equal(TimeSpan.FromMinutes(40), _tasks.GetById(task.Id)!.EstimatedDuration);
+    }
+
+    /// <summary>
+    /// The whole morning is open, but the pinned clock reads 14:10: the remainder goes
+    /// into the next open slot from now, never into time that has already passed.
+    /// </summary>
+    [Fact]
+    public void CreateRemainderDraft_PlacesNothingBeforeNow()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        RecordNeedsMoreTime(task, 40);
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        var block = Assert.Single(result.Proposal!.Blocks);
+        Assert.Equal(Today, block.Date);
+        Assert.True(
+            block.StartTime >= new TimeOnly(14, 10),
+            $"The remainder starts at {block.StartTime}, before now (14:10).");
+        Assert.Equal(new TimeOnly(14, 15), block.StartTime);
+    }
+
+    [Fact]
+    public void CreateRemainderDraft_WithCalibrationAboveTheBand_PlansLongerButStatesTheRemainder()
+    {
+        var project = Project.Create("Schoolwork", ProjectPalette.ColorFor(0), _clock.Now);
+        _projects.Add(project);
+        var history = AddTask("Earlier reading", 60, projectId: project.Id);
+        for (var index = 0; index < 3; index++)
+        {
+            var date = Week.Anchor.AddDays(-7 - index);
+            var earlier = CalendarBlock.CreateTaskSession(
+                history.Id, date, new TimeOnly(9, 0), new TimeOnly(10, 0), _clock.Now);
+            earlier.RecordOutcome(BlockOutcome.NeedsMoreTime, _clock.Now);
+            _blocks.Add(earlier);
+            _ledger.Upsert(new SessionOutcomeRecord(
+                earlier.Id, date, history.Id, project.Id, BlockOutcome.NeedsMoreTime,
+                PlannedMinutes: 60, RemainingMinutes: 18, RecordedAt: _clock.Now));
+        }
+
+        var task = AddTask("Read 1 paper", 90, projectId: project.Id);
+        RecordNeedsMoreTime(task, 40);
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        Assert.Equal(RemainderDraftStatus.Created, result.Status);
+        var block = Assert.Single(result.Proposal!.Blocks);
+        Assert.True(
+            block.Duration > TimeSpan.FromMinutes(40),
+            $"A calibrated remainder plans longer than 40 min, but planned {block.Duration}.");
+        Assert.Equal("Re-slot · 40 min left", block.SessionLabel);
+        Assert.Equal("Needs more time on Tue · 40 min left", block.Why.Source);
+    }
+
+    [Fact]
+    public void CreateRemainderDraft_ALongRemainder_SplitsIntoSessionsThatAllCarryTheLabelAndSource()
+    {
+        var task = AddTask("Read 1 paper", 240);
+        RecordNeedsMoreTime(task, 150);
+
+        var result = _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(150), Today);
+
+        Assert.Equal(RemainderDraftStatus.Created, result.Status);
+        var blocks = _proposals.GetActiveDraft()!.Blocks;
+        Assert.True(blocks.Count > 1, $"150 min exceeds the 90-minute session cap, but got {blocks.Count} block(s).");
+        Assert.Equal(TimeSpan.FromMinutes(150), blocks.Aggregate(TimeSpan.Zero, (sum, block) => sum + block.Duration));
+        Assert.All(blocks, block =>
+        {
+            Assert.Equal("Re-slot · 2 h 30 left", block.SessionLabel);
+            Assert.Equal("Needs more time on Tue · 2 h 30 left", block.Why.Source);
+        });
     }
 
     public void Dispose() => _database.Dispose();

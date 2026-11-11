@@ -1218,6 +1218,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             refresh: RebuildAndAnnounceIf(() => resized));
     }
 
+    /// <summary>
+    /// Records a one-off session's outcome. Both surfaces that offer one — the Today row
+    /// and the Week block — come through here, so "Needs more time" re-slots the same way
+    /// from either: once the outcome has committed, the remainder is proposed as a draft
+    /// (<see cref="ProposeRemainder"/>). However that goes, the gesture ends in one rebuild
+    /// and one announcement.
+    /// </summary>
     public void RecordOutcome(CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining)
     {
         try
@@ -1238,8 +1245,56 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
+        if (outcome == BlockOutcome.NeedsMoreTime)
+        {
+            // The outcome already committed in its own transaction; the proposal is a
+            // second write that can only add a draft. Guarded without a refresh, so a
+            // failure here is reported (a DomainException as written, anything else as
+            // the guard's own sentence, never a SqliteException's text) and the rebuild
+            // below still runs — the recorded outcome is never hidden or taken back.
+            TryMutate(() => ProposeRemainder(id, remaining));
+        }
+
         Reload();
         DataChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Re-slot on drift: the remainder of the session's task becomes a one-task draft in
+    /// the nearest open slot this week, against the session's own date. A created draft
+    /// reports nothing — the proposal row is the answer; the two ways it can come to
+    /// nothing are said plainly, since the user may have expected a proposal.
+    /// </summary>
+    private void ProposeRemainder(CalendarBlockId sessionId, TimeSpan? remaining)
+    {
+        if (_calendar.GetBlock(sessionId) is not { TaskId: { } taskId } session)
+        {
+            return;
+        }
+
+        // The view models always pass what the user gave; without it the outcome fell
+        // back to the task's estimate, which is what the task now holds.
+        if ((remaining ?? _tasks.GetById(taskId)?.EstimatedDuration) is not { } left)
+        {
+            return;
+        }
+
+        var result = _planning.CreateRemainderDraft(taskId, left, session.Date);
+        switch (result.Status)
+        {
+            case RemainderDraftStatus.Created:
+                // Unplaced work belongs to the plan it came from, not this one.
+                _lastUnplaced = null;
+                break;
+            case RemainderDraftStatus.DraftAlreadyOpen:
+                _notices.Report(
+                    $"A plan draft is open, so the remaining {DurationText.Format(result.Remaining)} stays in your Inbox.");
+                break;
+            case RemainderDraftStatus.NoOpenTime:
+                _notices.Report(
+                    $"No open time this week for the remaining {DurationText.Format(result.Remaining)}; it stays in your Inbox.");
+                break;
+        }
     }
 
     /// <summary>
