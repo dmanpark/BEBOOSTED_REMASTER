@@ -39,6 +39,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ICalendarMutations, SqliteCalendarMutations>();
         services.AddSingleton<CalendarService>();
         services.AddSingleton<CalibrationService>();
+        services.AddSingleton<CoverageService>();
         services.AddSingleton<InboxQueryService>();
         services.AddSingleton<IPrioritizationRepository, SqlitePrioritizationRepository>();
         services.AddSingleton<PrioritySortService>();
