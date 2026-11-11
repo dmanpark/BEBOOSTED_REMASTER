@@ -503,6 +503,232 @@ public sealed class DeterministicSchedulerTests
             PlannedOrder(result, [missing, covered, large]));
     }
 
+    // ---- Project tier: a tie-break after rank, before deadline and coverage ----
+
+    private static readonly ProjectId Deca = ProjectId.New();
+    private static readonly ProjectId Thesis = ProjectId.New();
+    private static readonly ProjectId Spanish = ProjectId.New();
+
+    private static TaskItem InProject(string title, ProjectId? projectId, DateOnly? deadline = null)
+        => TaskItem.Create(
+            title, Now, estimatedDuration: TimeSpan.FromMinutes(60), deadline: deadline, projectId: projectId);
+
+    private static string? ProjectName(ProjectId? projectId)
+        => projectId == Deca ? "DECA"
+            : projectId == Thesis ? "Thesis"
+                : projectId == Spanish ? "Spanish"
+                    : null;
+
+    private static SchedulerResult PlanTiered(
+        IReadOnlyList<TaskItem> tasks,
+        IReadOnlyDictionary<ProjectId, PlanningTier>? tiers,
+        IReadOnlyDictionary<TaskId, PriorityRank>? ranks = null,
+        IReadOnlyDictionary<TaskId, Coverage>? coverage = null)
+        => DeterministicScheduler.Plan(
+            tasks, [], ranks ?? new Dictionary<TaskId, PriorityRank>(),
+            Today, Today.AddDays(5), Today, NowTime,
+            projectNameFor: id => ProjectName(tasks.First(task => task.Id == id).ProjectId),
+            coverage: coverage,
+            projectTiers: tiers);
+
+    private static Dictionary<ProjectId, PlanningTier> Tiers(
+        params (ProjectId ProjectId, PlanningTier Tier)[] tiers)
+        => tiers.ToDictionary(t => t.ProjectId, t => t.Tier);
+
+    private static string? PriorityLine(SchedulerResult result, TaskItem task)
+        => result.Blocks.First(block => block.TaskId == task.Id).Why.Priority;
+
+    [Fact]
+    public void Plan_TierSplitsTasksThatShareARank()
+    {
+        var spanish = InProject("Spanish vocab", Spanish);
+        var deca = InProject("DECA slides", Deca);
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [spanish.Id] = new(spanish.Id, 1, PlanningTier.ProtectNow),
+            [deca.Id] = new(deca.Id, 1, PlanningTier.ProtectNow),
+        };
+        var tiers = Tiers((Spanish, PlanningTier.CanWait), (Deca, PlanningTier.ProtectNow));
+
+        var result = PlanTiered([spanish, deca], tiers, ranks);
+
+        Assert.Equal(["DECA slides", "Spanish vocab"], PlannedOrder(result, [spanish, deca]));
+    }
+
+    [Fact]
+    public void Plan_TierSplitsTheUnrankedSetAheadOfDeadline()
+    {
+        var dueTomorrow = InProject("Due tomorrow", null, Today.AddDays(1));
+        var dueFriday = InProject("Thesis §2.1", Thesis, Friday);
+
+        var result = PlanTiered([dueTomorrow, dueFriday], Tiers((Thesis, PlanningTier.AdvanceNext)));
+
+        Assert.Equal(["Thesis §2.1", "Due tomorrow"], PlannedOrder(result, [dueTomorrow, dueFriday]));
+    }
+
+    [Fact]
+    public void Plan_TierPrecedesCoverageShortfallAmongUnrankedTasks()
+    {
+        var large = InProject("Large shortfall", null, Friday);
+        var small = InProject("DECA slides", Deca, Friday);
+        var coverage = new Dictionary<TaskId, Coverage>
+        {
+            [large.Id] = Short(600, Friday),
+            [small.Id] = Short(15, Friday),
+        };
+
+        var result = PlanTiered([large, small], Tiers((Deca, PlanningTier.CanWait)), coverage: coverage);
+
+        Assert.Equal(["DECA slides", "Large shortfall"], PlannedOrder(result, [large, small]));
+    }
+
+    [Fact]
+    public void Plan_OrdersAnUnrankedSetByTier_ProtectThenAdvanceThenCanWaitThenNone()
+    {
+        var none = InProject("No project", null);
+        var canWait = InProject("Spanish vocab", Spanish);
+        var advance = InProject("Thesis §2.1", Thesis);
+        var protect = InProject("DECA slides", Deca);
+        var tasks = new[] { none, canWait, advance, protect };
+        var tiers = Tiers(
+            (Deca, PlanningTier.ProtectNow), (Thesis, PlanningTier.AdvanceNext), (Spanish, PlanningTier.CanWait));
+
+        var result = PlanTiered(tasks, tiers);
+
+        Assert.Equal(
+            ["DECA slides", "Thesis §2.1", "Spanish vocab", "No project"],
+            PlannedOrder(result, tasks));
+    }
+
+    /// <summary>The test that matters most: a user's rank always outranks a project's tier.</summary>
+    [Fact]
+    public void Plan_TierNeverMovesARankedTaskBelowALowerRankedOne()
+    {
+        var first = InProject("Spanish vocab", Spanish);
+        var second = InProject("DECA slides", Deca);
+        var unranked = InProject("Thesis §2.1", Deca);
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [first.Id] = new(first.Id, 1, PlanningTier.ProtectNow),
+            [second.Id] = new(second.Id, 2, PlanningTier.AdvanceNext),
+        };
+        var tiers = Tiers((Spanish, PlanningTier.CanWait), (Deca, PlanningTier.ProtectNow));
+
+        var result = PlanTiered([unranked, second, first], tiers, ranks);
+
+        Assert.Equal(
+            ["Spanish vocab", "DECA slides", "Thesis §2.1"],
+            PlannedOrder(result, [unranked, second, first]));
+        Assert.Equal("Rank #1 · above DECA slides", PriorityLine(result, first));
+        Assert.Equal("Rank #2", PriorityLine(result, second));
+    }
+
+    [Fact]
+    public void Plan_WithNullOrEmptyTiersIsIdenticalToPlanningWithoutThem()
+    {
+        var rankedLate = InProject("Ranked late", Spanish, Friday.AddDays(1));
+        var rankedEarly = InProject("Ranked early", Deca, Friday);
+        var tiedA = InProject("Tied A", Thesis, Friday);
+        var tiedB = InProject("Tied B", null, Today.AddDays(1));
+        var unrankedSoon = InProject("Unranked soon", Spanish, Today.AddDays(1));
+        var unrankedNone = InProject("Unranked none", Deca);
+        var unrankedLater = InProject("Unranked later", null, Friday);
+        var tasks = new[] { unrankedNone, tiedA, rankedLate, unrankedLater, tiedB, unrankedSoon, rankedEarly };
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [rankedEarly.Id] = new(rankedEarly.Id, 1, PlanningTier.ProtectNow),
+            [tiedA.Id] = new(tiedA.Id, 2, PlanningTier.AdvanceNext),
+            [tiedB.Id] = new(tiedB.Id, 2, PlanningTier.AdvanceNext),
+            [rankedLate.Id] = new(rankedLate.Id, 3, PlanningTier.CanWait),
+        };
+
+        var without = Plan(tasks, ranks: ranks, projectNameFor: id => ProjectName(tasks.First(t => t.Id == id).ProjectId));
+        var withNull = PlanTiered(tasks, null, ranks);
+        var withEmpty = PlanTiered(tasks, new Dictionary<ProjectId, PlanningTier>(), ranks);
+
+        static IEnumerable<(TaskId, DateOnly, TimeOnly, TimeOnly, WhyEvidence)> Shape(SchedulerResult result)
+            => result.Blocks.Select(block => (block.TaskId, block.Date, block.StartTime, block.EndTime, block.Why));
+
+        Assert.Equal(
+            ["Ranked early", "Tied B", "Tied A", "Ranked late", "Unranked soon", "Unranked later", "Unranked none"],
+            PlannedOrder(without, tasks));
+        Assert.Equal(Shape(without), Shape(withNull));
+        Assert.Equal(Shape(without), Shape(withEmpty));
+    }
+
+    [Fact]
+    public void Why_NamesTheProject_WhenTheTierSplitASharedRank()
+    {
+        var deca = InProject("DECA slides", Deca);
+        var loose = InProject("Email Ms. Rivera", null);
+        var next = InProject("Read 1 paper", null);
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [loose.Id] = new(loose.Id, 1, PlanningTier.ProtectNow),
+            [deca.Id] = new(deca.Id, 1, PlanningTier.ProtectNow),
+            [next.Id] = new(next.Id, 2, PlanningTier.CanWait),
+        };
+
+        var result = PlanTiered([loose, deca, next], Tiers((Deca, PlanningTier.ProtectNow)), ranks);
+
+        Assert.Equal("DECA protected this week", PriorityLine(result, deca));
+        Assert.Equal("Rank #1 · above Read 1 paper", PriorityLine(result, loose));
+        Assert.Equal("Rank #2", PriorityLine(result, next));
+    }
+
+    [Fact]
+    public void Why_NamesEachProject_WhenTiersSplitTheUnrankedSet()
+    {
+        var thesis = InProject("Thesis §2.1", Thesis);
+        var deca = InProject("DECA slides", Deca);
+
+        var result = PlanTiered(
+            [thesis, deca], Tiers((Deca, PlanningTier.ProtectNow), (Thesis, PlanningTier.AdvanceNext)));
+
+        Assert.Equal("DECA protected this week", PriorityLine(result, deca));
+        Assert.Equal("Thesis advancing this week", PriorityLine(result, thesis));
+    }
+
+    [Fact]
+    public void Why_KeepsTheExistingLine_ForACanWaitTaskThatWinsOverAnUntieredOne()
+    {
+        var loose = InProject("Email Ms. Rivera", null);
+        var spanish = InProject("Spanish vocab", Spanish);
+
+        var result = PlanTiered([loose, spanish], Tiers((Spanish, PlanningTier.CanWait)));
+
+        Assert.Equal(["Spanish vocab", "Email Ms. Rivera"], PlannedOrder(result, [loose, spanish]));
+        Assert.Null(PriorityLine(result, spanish));
+        Assert.Null(PriorityLine(result, loose));
+    }
+
+    [Fact]
+    public void Why_KeepsTheExistingLine_WhenTheTierDidNotDecide()
+    {
+        // Same rank, same tier: capture order decided, not the tier.
+        var decaA = InProject("DECA slides", Deca);
+        var decaB = InProject("DECA script", Deca);
+        // Alone in its rank: nothing to split.
+        var thesis = InProject("Thesis §2.1", Thesis);
+        // Unranked, alone in the unranked set with a tier.
+        var spanish = InProject("Spanish vocab", Spanish);
+        var ranks = new Dictionary<TaskId, PriorityRank>
+        {
+            [decaA.Id] = new(decaA.Id, 1, PlanningTier.ProtectNow),
+            [decaB.Id] = new(decaB.Id, 1, PlanningTier.ProtectNow),
+            [thesis.Id] = new(thesis.Id, 2, PlanningTier.CanWait),
+        };
+        var tiers = Tiers(
+            (Deca, PlanningTier.ProtectNow), (Thesis, PlanningTier.ProtectNow), (Spanish, PlanningTier.AdvanceNext));
+
+        var result = PlanTiered([decaA, decaB, thesis, spanish], tiers, ranks);
+
+        Assert.Equal("Rank #1 · above Thesis §2.1", PriorityLine(result, decaA));
+        Assert.Equal("Rank #1 · above Thesis §2.1", PriorityLine(result, decaB));
+        Assert.Equal("Rank #2", PriorityLine(result, thesis));
+        Assert.Null(PriorityLine(result, spanish));
+    }
+
     private sealed class CalibrationLookup(params (ProjectId? ProjectId, double Ratio)[] items)
         : IReadOnlyDictionary<ProjectId?, double>
     {

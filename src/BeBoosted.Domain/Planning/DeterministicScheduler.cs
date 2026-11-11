@@ -25,6 +25,9 @@ public static class DeterministicScheduler
     public static readonly TimeSpan DefaultDuration = TimeSpan.FromMinutes(30);
     private const int SnapMinutes = 15;
 
+    /// <summary>Orders after Can wait: a task whose project has no tier, or that has no project.</summary>
+    private const int NoTierKey = 3;
+
     /// <summary>
     /// A calibration ratio is an overrun factor: a Done session only says its planned time
     /// sufficed, never that it was too much. The planner only ever lengthens, and only when
@@ -42,13 +45,18 @@ public static class DeterministicScheduler
         TimeOnly now,
         IReadOnlyDictionary<ProjectId?, double>? calibration = null,
         Func<TaskId, string?>? projectNameFor = null,
-        IReadOnlyDictionary<TaskId, Coverage>? coverage = null)
+        IReadOnlyDictionary<TaskId, Coverage>? coverage = null,
+        IReadOnlyDictionary<ProjectId, PlanningTier>? projectTiers = null)
     {
         // Rank first (subjective priority), then deadline, then capture order — deterministic.
-        // Coverage only breaks ties among unranked tasks that share a deadline: the one with the
-        // larger shortfall goes first. A task with a rank is never reordered by coverage.
+        // The week's project tier breaks ties only among tasks that share a rank or have none
+        // (Protect now, Advance next, Can wait, then no tier), so it never moves a task across
+        // a rank the user set. Coverage only breaks ties among unranked tasks that share a
+        // deadline: the one with the larger shortfall goes first. A task with a rank is never
+        // reordered by coverage.
         var ordered = candidates
-            .OrderBy(t => ranks.TryGetValue(t.Id, out var rank) ? rank.Rank : int.MaxValue)
+            .OrderBy(t => RankKey(ranks, t))
+            .ThenBy(t => TierKey(projectTiers, t))
             .ThenBy(t => t.Deadline ?? DateOnly.MaxValue)
             .ThenBy(t => ranks.ContainsKey(t.Id) ? 0 : -ShortfallMinutes(coverage, t.Id))
             .ThenBy(t => t.CreatedAt)
@@ -65,6 +73,7 @@ public static class DeterministicScheduler
             .Where(t => ranks.ContainsKey(t.Id))
             .GroupBy(t => ranks[t.Id].Rank)
             .ToDictionary(g => g.Key, g => g.First().Title);
+        var tierDecided = TierDecidedPlacements(ordered, ranks, projectTiers);
 
         var blocks = new List<ProposedBlock>();
         var unplaced = new List<UnplacedTask>();
@@ -92,7 +101,14 @@ public static class DeterministicScheduler
                     found.Date,
                     found.Start,
                     found.Start.Add(session),
-                    BuildWhy(task, sizing, sessions.Count, ranks, titleByRank, projectNameFor),
+                    BuildWhy(
+                        task,
+                        sizing,
+                        sessions.Count,
+                        ranks,
+                        titleByRank,
+                        projectNameFor,
+                        tierDecided.Contains(task.Id) ? TierOf(projectTiers, task) : null),
                     sessions.Count > 1
                         ? string.Create(CultureInfo.InvariantCulture, $"Session {placed.Count + 1} of {sessions.Count}")
                         : null));
@@ -115,6 +131,58 @@ public static class DeterministicScheduler
         }
 
         return new SchedulerResult(blocks, unplaced);
+    }
+
+    /// <summary>A task's rank, with every unranked task sharing one key after all ranks.</summary>
+    private static int RankKey(IReadOnlyDictionary<TaskId, PriorityRank> ranks, TaskItem task)
+        => ranks.TryGetValue(task.Id, out var rank) ? rank.Rank : int.MaxValue;
+
+    /// <summary>The task's project tier this week, if its project has one.</summary>
+    private static PlanningTier? TierOf(
+        IReadOnlyDictionary<ProjectId, PlanningTier>? projectTiers, TaskItem task)
+        => projectTiers is not null
+            && task.ProjectId is { } projectId
+            && projectTiers.TryGetValue(projectId, out var tier)
+                ? tier
+                : null;
+
+    /// <summary>Protect now, Advance next, Can wait, then no tier (a task without a project included).</summary>
+    private static int TierKey(IReadOnlyDictionary<ProjectId, PlanningTier>? projectTiers, TaskItem task)
+        => TierOf(projectTiers, task) is { } tier ? (int)tier : NoTierKey;
+
+    /// <summary>
+    /// The tasks whose placement the project tier decided, and which say so. The tier decided
+    /// a task's placement when another candidate shares its rank key (the same user rank, or
+    /// both unranked) and has a different tier key (another tier, or none): between those two
+    /// the tier was the comparison that ordered them, before deadline, shortfall or capture
+    /// order were consulted. Only a Protect-now or Advance-next task states it; a Can-wait
+    /// task, an untiered task, and every task whose rank group shares one tier keep the
+    /// existing line.
+    /// </summary>
+    private static HashSet<TaskId> TierDecidedPlacements(
+        IReadOnlyList<TaskItem> ordered,
+        IReadOnlyDictionary<TaskId, PriorityRank> ranks,
+        IReadOnlyDictionary<ProjectId, PlanningTier>? projectTiers)
+    {
+        var decided = new HashSet<TaskId>();
+        foreach (var group in ordered.GroupBy(t => RankKey(ranks, t)))
+        {
+            // With two or more tier keys in the group, every task differs from at least one other.
+            if (group.Select(t => TierKey(projectTiers, t)).Distinct().Count() < 2)
+            {
+                continue;
+            }
+
+            foreach (var task in group)
+            {
+                if (TierOf(projectTiers, task) is PlanningTier.ProtectNow or PlanningTier.AdvanceNext)
+                {
+                    decided.Add(task.Id);
+                }
+            }
+        }
+
+        return decided;
     }
 
     private static int ShortfallMinutes(IReadOnlyDictionary<TaskId, Coverage>? coverage, TaskId taskId)
@@ -243,7 +311,8 @@ public static class DeterministicScheduler
         int sessionCount,
         IReadOnlyDictionary<TaskId, PriorityRank> ranks,
         IReadOnlyDictionary<int, string> titleByRank,
-        Func<TaskId, string?>? projectNameFor)
+        Func<TaskId, string?>? projectNameFor,
+        PlanningTier? decidingTier)
     {
         var durationText = sizing.Ratio is { } ratio
             ? CalibratedWhy(task, sizing, ratio, projectNameFor)
@@ -256,7 +325,16 @@ public static class DeterministicScheduler
                     $"{(int)sizing.Planned.TotalMinutes} min");
 
         string? priorityText = null;
-        if (ranks.TryGetValue(task.Id, out var rank))
+        var projectName = decidingTier is null || task.ProjectId is null
+            ? null
+            : projectNameFor?.Invoke(task.Id);
+        if (decidingTier is { } tier && projectName is { Length: > 0 })
+        {
+            priorityText = tier == PlanningTier.ProtectNow
+                ? string.Create(CultureInfo.InvariantCulture, $"{projectName} protected this week")
+                : string.Create(CultureInfo.InvariantCulture, $"{projectName} advancing this week");
+        }
+        else if (ranks.TryGetValue(task.Id, out var rank))
         {
             var below = titleByRank.TryGetValue(rank.Rank + 1, out var nextTitle)
                 ? $" · above {nextTitle}"

@@ -37,7 +37,8 @@ public sealed class PlanningService(
     IClock clock,
     CalibrationService? calibration = null,
     IProjectRepository? projects = null,
-    CoverageService? coverage = null)
+    CoverageService? coverage = null,
+    ProjectSortService? projectSort = null)
 {
     /// <summary>
     /// Creates a fresh draft for the period, replacing any existing draft. The
@@ -74,7 +75,8 @@ public sealed class PlanningService(
             TimeOnly.FromDateTime(now.LocalDateTime),
             calibration?.RatioLookup(),
             taskId => projectNameByTask.GetValueOrDefault(taskId),
-            coverage?.ForAll(candidates));
+            coverage?.ForAll(candidates),
+            WeeksProjectTiers(from));
 
         var proposal = PlanningProposal.CreateDraft(period, result.Blocks, now);
         if (result.Blocks.Count > 0)
@@ -130,7 +132,8 @@ public sealed class PlanningService(
             TimeOnly.FromDateTime(now.LocalDateTime),
             calibration?.RatioLookup(),
             id => id == task.Id ? projectName : null,
-            coverage?.ForAll(candidates));
+            coverage?.ForAll(candidates),
+            WeeksProjectTiers(today));
 
         var left = DurationText.Format(remaining);
         var label = string.Create(CultureInfo.InvariantCulture, $"Re-slot · {left} left");
@@ -170,6 +173,13 @@ public sealed class PlanningService(
         return new RemainderDraftResult(
             status, status == RemainderDraftStatus.Created ? proposal : null, remaining);
     }
+
+    /// <summary>
+    /// The project tier of the week a draft starts in. The project sort is weekly, so Week,
+    /// Today, and re-slot drafts all read the enclosing week's tier.
+    /// </summary>
+    private IReadOnlyDictionary<ProjectId, PlanningTier>? WeeksProjectTiers(DateOnly draftStart)
+        => projectSort?.GetTierLookup(PlanningPeriod.ForWeek(draftStart));
 
     public PlanningProposal? GetActiveDraft() => proposals.GetActiveDraft();
 

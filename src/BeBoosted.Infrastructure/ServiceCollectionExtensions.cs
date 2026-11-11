@@ -44,6 +44,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<InboxQueryService>();
         services.AddSingleton<IPrioritizationRepository, SqlitePrioritizationRepository>();
         services.AddSingleton<PrioritySortService>();
+        services.AddSingleton<IProjectPrioritizationRepository, SqliteProjectPrioritizationRepository>();
+        services.AddSingleton<ProjectSortService>();
         services.AddSingleton<IPlanningProposalRepository, SqlitePlanningProposalRepository>();
         services.AddSingleton<PlanningService>();
         services.AddSingleton<IProjectRepository, SqliteProjectRepository>();

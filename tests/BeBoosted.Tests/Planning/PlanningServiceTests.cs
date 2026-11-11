@@ -1,6 +1,7 @@
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Planning;
+using BeBoosted.Application.Prioritization;
 using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
@@ -42,6 +43,7 @@ public sealed class PlanningServiceTests : IDisposable
     private readonly SqliteSessionOutcomeLedger _ledger;
     private readonly SqlitePlanningProposalRepository _proposals;
     private readonly SqliteProjectRepository _projects;
+    private readonly RecordingProjectRanks _projectRanks;
     private readonly CalendarService _calendar;
     private readonly PlanningService _service;
     private readonly InboxQueryService _inbox;
@@ -56,6 +58,7 @@ public sealed class PlanningServiceTests : IDisposable
         _ledger = new SqliteSessionOutcomeLedger(_database.Factory);
         _proposals = new SqlitePlanningProposalRepository(_database.Factory);
         _projects = new SqliteProjectRepository(_database.Factory);
+        _projectRanks = new RecordingProjectRanks(new SqliteProjectPrioritizationRepository(_database.Factory));
         _inbox = new InboxQueryService(_tasks, _blocks);
         _calendar = new CalendarService(
             _blocks, _completions,
@@ -68,7 +71,8 @@ public sealed class PlanningServiceTests : IDisposable
             new SqlitePrioritizationRepository(_database.Factory), _calendar,
             new SqliteCalendarMutations(_database.Factory), _clock,
             calibration, _projects,
-            new CoverageService(_blocks, _completions, _clock));
+            new CoverageService(_blocks, _completions, _clock),
+            new ProjectSortService(_projectRanks, _clock));
     }
 
     private TaskItem AddTask(
@@ -533,6 +537,98 @@ public sealed class PlanningServiceTests : IDisposable
 
         Assert.Equal("That session's task no longer exists.", refusal.Message);
         Assert.Empty(_proposals.GetAll());
+    }
+
+    // ---- The week's project tier ----
+
+    /// <summary>The real store, noting which periods' project order was read.</summary>
+    private sealed class RecordingProjectRanks(IProjectPrioritizationRepository inner)
+        : IProjectPrioritizationRepository
+    {
+        public List<string> ReadKeys { get; } = [];
+
+        public void SaveSessionResult(
+            string periodKey,
+            IReadOnlyList<ProjectComparisonDecision> decisions,
+            IReadOnlyList<ProjectRank> ranks)
+            => inner.SaveSessionResult(periodKey, decisions, ranks);
+
+        public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions)
+            => inner.AppendDecisions(decisions);
+
+        public IReadOnlyList<ProjectComparisonDecision> GetDecisions(string periodKey)
+            => inner.GetDecisions(periodKey);
+
+        public void ReplaceRanks(string periodKey, IReadOnlyList<ProjectRank> ranks)
+            => inner.ReplaceRanks(periodKey, ranks);
+
+        public IReadOnlyList<ProjectRank> GetRanks(string periodKey)
+        {
+            ReadKeys.Add(periodKey);
+            return inner.GetRanks(periodKey);
+        }
+    }
+
+    private Project AddProject(string name)
+    {
+        var project = Project.Create(name, ProjectPalette.ColorFor(0), _clock.Now);
+        _projects.Add(project);
+        return project;
+    }
+
+    private ProposedBlock FirstProposed(PlanDraftResult result)
+        => result.Proposal.Blocks.OrderBy(block => block.Date).ThenBy(block => block.StartTime).First();
+
+    [Fact]
+    public void CreateDraft_BreaksAnUnrankedTieByTheWeeksProjectTier_AndSaysSo()
+    {
+        PinTheClockToLocalWallTime();
+        var deca = AddProject("DECA");
+        var thesis = AddProject("Thesis");
+        var thesisTask = AddTask("Thesis §2.1", 60, new DateOnly(2026, 8, 12), thesis.Id);
+        var decaTask = AddTask("DECA slides", 60, new DateOnly(2026, 8, 14), deca.Id);
+        _projectRanks.ReplaceRanks(
+            Week.Key,
+            [new ProjectRank(deca.Id, 1, PlanningTier.ProtectNow), new ProjectRank(thesis.Id, 2, PlanningTier.CanWait)]);
+
+        var result = _service.CreateDraft(Week);
+
+        var first = FirstProposed(result);
+        Assert.Equal(decaTask.Id, first.TaskId);
+        Assert.Equal("DECA protected this week", first.Why.Priority);
+        Assert.Null(result.Proposal.Blocks.Single(block => block.TaskId == thesisTask.Id).Why.Priority);
+    }
+
+    [Fact]
+    public void CreateDraft_ForToday_UsesTheEnclosingWeeksProjectTier()
+    {
+        PinTheClockToLocalWallTime();
+        var deca = AddProject("DECA");
+        AddTask("Due today", 60, Today);
+        var decaTask = AddTask("DECA slides", 60, projectId: deca.Id);
+        _projectRanks.ReplaceRanks(Week.Key, [new ProjectRank(deca.Id, 1, PlanningTier.AdvanceNext)]);
+
+        var result = _service.CreateDraft(PlanningPeriod.ForToday(Today));
+
+        var first = FirstProposed(result);
+        Assert.Equal(decaTask.Id, first.TaskId);
+        Assert.Equal("DECA advancing this week", first.Why.Priority);
+    }
+
+    /// <summary>
+    /// A re-slot plans one task, so no tier can split anything in it; what it must do is
+    /// read the same week's tier every other draft reads.
+    /// </summary>
+    [Fact]
+    public void CreateRemainderDraft_ReadsTheWeeksProjectTier()
+    {
+        var task = AddTask("Read 1 paper", 90);
+        RecordNeedsMoreTime(task, 40);
+        _projectRanks.ReadKeys.Clear();
+
+        _service.CreateRemainderDraft(task.Id, TimeSpan.FromMinutes(40), Today);
+
+        Assert.Equal([Week.Key], _projectRanks.ReadKeys);
     }
 
     public void Dispose() => _database.Dispose();
