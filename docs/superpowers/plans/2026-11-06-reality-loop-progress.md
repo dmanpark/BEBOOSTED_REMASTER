@@ -10,8 +10,10 @@ Read this file first when resuming.
 ## Where things stand
 
 - **Slice A is closed** (2026-11-10). A1–A7 are committed, reviewed, and ticked; the gate passed at `8187e9c`; the verification record has the counts.
-- **Current slice and task:** B, Task B1 (`CoverageService`). Not started. Its definition changed by owner ruling (Decisions 8); the plan text is already corrected.
-- **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. A long background run was stopped by the harness once (2026-11-10).
+- **Slice B is closed** (2026-11-10). B1 (`18fc231`), B2 (`13f0739`, `7ad009e`, `ad3d0a2`), B3 (`f8b6ac9`), and B4 (`928f460`, `44e1e0b`) are committed, reviewed, and ticked; the gate passed at `44e1e0b`; the verification record has the counts and the capture review.
+- **Current slice and task:** C, Task C1 (migration 0016, session notes), starting from the Slice B docs commit.
+- **Counts at `44e1e0b` (Slice C baseline):** `BeBoosted.Tests` 882 passed; `BeBoosted.Desktop.Tests` 870 passed / 7 skipped. Slice B added no migration; next free migration is still **0016**.
+- **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is written and approved (2026-11-10). Slices F and G still begin with a spec and a stop for approval.
 
 ## History
@@ -25,6 +27,8 @@ Read this file first when resuming.
 | 2026-11-10 | Fix round 2, `00d0e81`..`80cc47d` (three commits). Re-review: 3 of 3 addressed. |
 | 2026-11-10 | Task A7, `80cc47d`..`8187e9c` (three commits): backfill in migration 0015, no-break spaces in durations, and a hardening fix so a task pointing at a deleted project cannot abort the migration. Reviewed and approved. |
 | 2026-11-10 | Slice A gate passed at `8187e9c`; Slice A closed. |
+| 2026-11-10 | Slice B: B1 `18fc231` (review clean); B2 `13f0739` plus one fix round `7ad009e`, `ad3d0a2` (re-review clean); B3 `f8b6ac9` (review clean); B4 `928f460` plus one fix round `44e1e0b` (re-review clean). |
+| 2026-11-10 | Slice B gate passed at `44e1e0b`; Slice B closed. |
 
 ## Baseline
 
@@ -36,6 +40,7 @@ The master prompt expected 756 + 808 passed / 4 skipped at `13a3475`. The earlie
 | `00d0e81` (after fix round 1) | 839 passed | 825 passed / 5 skipped |
 | `80cc47d` (after fix round 2) | 843 passed | 825 passed / 5 skipped |
 | `8187e9c` (after A7; **Slice B baseline**) | 849 passed | 825 passed / 5 skipped |
+| `44e1e0b` (after B4; **Slice C baseline**) | 882 passed | 870 passed / 7 skipped |
 
 Next free migration after Slice A: **0016**.
 
@@ -61,6 +66,14 @@ Controller rulings (made while executing; each can be overturned):
 - Calibration never plans less than the estimate: a calibrated result at or below the uncalibrated plan is planned uncalibrated with the plain Why line. Follows owner ruling 3.
 - A one-off session that is Done on its block with no ledger row counts on neither side of the realization figures. With the A7 backfill this leaves only sessions completed ahead of time. Cost if wrong: early-finished sessions vanish from the planned total instead of showing as unrealized.
 - The `Coverage` record is `Coverage(PendingMinutes, RemainingMinutes, Deadline)` rather than the plan's `ScheduledMinutes` / `EstimateMinutes`, to match owner ruling 8, and `CoverageService` takes `IOccurrenceCompletionRepository` so it can count completed occurrences. Cost if wrong: a rename.
+- B2: the coverage label sits beneath the rule, as mockup A1 draws it, not to the right of the row's meta as one sentence of B2 says. Cost if wrong: a layout move in one shared control.
+- B2: the rule appears on Inbox rows, Daily unscheduled rows, and pending Daily session rows; not on proposals or resolved rows. Cost if wrong: add the control to those templates.
+- B2: the implementer skipped the red step, so every new test was afterwards proven able to fail by a targeted mutation, and three weak tests were strengthened. Cost if wrong: none.
+- B3: among unranked tasks the order is deadline, then larger shortfall, then created. The plan put shortfall ahead of deadline, which would plan a large task due in three weeks before a small one due tomorrow, since an unscheduled task's shortfall is its remaining estimate. Cost if wrong: swap two sort keys and one test. Told the owner; plan text corrected.
+- B4: a task that still has another pending session after Needs more time gets no re-slot and no notice. The re-slot stands in for the task's return to the Inbox, such a task is not returning there, and coverage already counts that session against the remainder. The check is the Inbox's own query, so a task whose other session has ended without an outcome, or that has a repeating series, is also never re-slotted. Cost if wrong: one condition in `CalendarViewModel.ProposeRemainder` and one test.
+- B4: the Why SOURCE day is the session's date, not the day the outcome was typed in; the parameter keeps the plan's name `recordedOn`. Cost if wrong: pass today's date from the view model.
+- B4: the SOURCE line was added to the Today proposal's Why flyout (a copy of the Week block's existing element), because the re-slot shows on Today and the Copy table's SOURCE text would otherwise never appear there. `DailyListViewModel.cs` and `CalendarBlockViewModel.cs`, named in B4's file list, needed no edit: both already call `CalendarViewModel.RecordOutcome`.
+- After a subagent's test run is stopped for low memory, the controller re-runs that one suite in the foreground once about 5 GB is available, under the owner's "run it in pieces" instruction. Cost if wrong: the owner wanted to be asked each time.
 - Slice E open points, to settle at E: the bar's accessible name follows the spec (hours spelled out); a week's project sort cannot be redone when nothing is new (ship as the spec says, list as a limitation); the Why PRIORITY wording for a Can-wait project that wins over an untiered one is decided at E3; the save-failure sentence is verbatim copy.
 
 ## Plan corrections
@@ -75,6 +88,8 @@ Applied to the plan document:
 - Known limitations: calibration is an overrun factor.
 - New Task A7 (backfill in migration 0015; unbreakable durations).
 - Slice B design and B1: coverage redefined as remaining work; the `Coverage` record's fields and home; `CoverageService` takes the completions repository; B1's test list.
+- B3: the unranked order reads rank → deadline → (unranked only) larger shortfall → created.
+- B4: a task that still has another pending session is not re-slotted and gets no notice.
 
 Corrections to the owner's A7 SQL as written (the intent is unchanged):
 
@@ -92,8 +107,15 @@ Corrections to paths and assumptions in the plan (code wins):
 
 ## Open with the owner
 
+- Coverage label wording near the deadline: the existing day formatter gives `Today`, `Tomorrow`, or a date for an overdue task, so labels can read `0 min of 45 min before Today` and `before Aug 9`. Kept as the plan specifies; asked the owner.
+- Unscheduled tasks with an estimate and a deadline within 14 days show a fully hatched rule and `0 min of {n} before {day}`. That follows the plan's definition; mockup A1 draws nothing under such a row. Asked the owner.
 - The plain (uncalibrated) Why DURATION line in `DeterministicScheduler` builds its durations by hand (`90 min`, `N sessions · X min total`) with ordinary spaces, so that one line can still wrap inside a duration. Left as is; the owner's ruling named the single formatter.
 - The backfill has not been run against a copy of the owner's real version-14 profile. Offered; not done, because the master prompt says not to touch the live profile.
+- B3 ordering: deadline ahead of shortfall among unranked tasks (controller ruling above). Told the owner; no answer yet.
+- B4 notices: `A plan draft is open, so the remaining {40 min} stays in your Inbox.` and `No open time this week for the remaining {40 min}; it stays in your Inbox.` go through `INoticeSink` as the plan says. That sink has only carried failures until now, so they appear on the failure bar with its umber accent. The calendar's plain toast (`ShowNotice`) is the existing neutral alternative; a one-line change.
+- B4: a remainder is placed whole or not at all, because the scheduler places a task all or nothing. A 2 h 30 remainder that only partly fits this week proposes nothing and shows the "No open time" sentence.
+- B4: an overdue task that needs more time always gets the "No open time this week" sentence, since nothing is planned past a deadline.
+- B4: a re-slot placed on a later day is visible on Today only through the draft banner; completing a task leaves its pending proposal behind. Both are true of every draft and predate this slice.
 - Unity and the other Claude sessions were never closed (2026-11-10): both were in active use when the owner asked. Memory recovered on its own before the gate ran.
 
 ## Deferred
@@ -111,11 +133,18 @@ For the final whole-branch review:
 - The move-rollback tests would not catch a reversed split (ledger write first, block update in a second call).
 - A Done session whose ledger row sits on a different date than its block is excluded by the neutral rule; the move fix keeps the dates in step, so this should not arise.
 - The duplicated "your {Project} sessions" phrase is still built in two places.
+- `CoverageService.ForAll` reads one task at a time (plus one read per repeating session) and expands occurrences day by day; batch only if profiling shows it.
+- `CoverageService`: no test pins the equal-timestamp edge or a Done session with no timestamp; the "remaining ≤ 0 is not underfunded" test would pass even if `IsUnderfunded` ignored remaining.
+- `CoverageDisplay` repeats the underfunded comparison (it shares the horizon constant, so the threshold cannot drift); `ICoverageRow` is public; `SpokenDay` re-derives the day buckets beside the existing formatter.
+- `PlanningService` takes `CoverageService` as a trailing optional dependency, like `CalibrationService`; Desktop tests leave it null, so only the SQLite planning test exercises the wiring.
+- Visual: at 2px the hatch reads as a fine dotted rule; the rule spans the title column, not the full row; the row meta writes `1 h 15 min` where the coverage label writes `1 h 15`.
+- B4: the weekday in the Why SOURCE uses the current culture and no test assembly pins a culture (a codebase-wide pattern); `ProposeRemainder`'s summary comment does not mention the silent "session still ahead" case; the missing-task test's "nothing written" assertion cannot fail today because the throw precedes the only write.
 - `Migration0015Tests` does not assert the same-day-ended case or the recurring / external exclusions of the backfill; the new `DurationText` theory largely duplicates the existing one.
 
 ## Carry-forward notes for later slices
 
-- B4: the re-slot calls `DeterministicScheduler.Plan` with the calibration lookup, so the one-sided band applies to the remainder block.
+- B4 (done): the re-slot calls `DeterministicScheduler.Plan` with the calibration lookup, so the one-sided band applies to the remainder block; the label and source still state the user's remaining time.
+- C3 adds a note field to the outcome flyout that B4's Needs-more-time path also passes through; `CalendarViewModel.RecordOutcome` is the single funnel for both.
 - C1 is migration 0016. `Migration0015Tests` now asserts that version 15 is recorded rather than that it is the maximum.
 - Commit trailers on every commit from this session on:
   `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` and

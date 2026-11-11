@@ -279,9 +279,9 @@ Coverage reads `CalendarBlock.Outcome` and `OutcomeRecordedAt` from the task's s
 
 It renders as a 2px rule under the row: a graphite segment for the pending share of the remaining work, a hatched segment for the shortfall, and a mono label `{pending} of {remaining} before Fri` (`2 h of 5 h before Fri`). Covered rows draw a plain full graphite rule and no label; rows without a deadline or estimate draw nothing. Underfunded means not covered and the deadline is within 14 days: those rows get the label; others stay quiet.
 
-Coverage never reorders ranked tasks (ranks are the user's). It only breaks ties among **unranked** tasks in the scheduler: larger shortfall first, then nearer deadline.
+Coverage never reorders ranked tasks (ranks are the user's). It only breaks ties among **unranked** tasks in the scheduler that share a deadline: larger shortfall first. Deadline stays ahead of shortfall, because the scheduler plans unscheduled tasks, whose shortfall is simply their remaining estimate; shortfall first would plan a large task due in three weeks before a small one due tomorrow.
 
-**Re-slot on drift.** Recording Needs more time with 40 minutes left currently returns the task to the Inbox and stops. Slice B proposes the remainder immediately: a one-task draft placed in the nearest open slot from now through the end of the current week, rendered as the usual lime-wash dashed proposal (Today row of kind `Proposal` with session label `Re-slot · 40 min left`), approvable or discardable like any draft. Because the app allows one active draft, the re-slot is skipped when a draft is already open and a plain notice says so.
+**Re-slot on drift.** Recording Needs more time with 40 minutes left currently returns the task to the Inbox and stops. Slice B proposes the remainder immediately: a one-task draft placed in the nearest open slot from now through the end of the current week, rendered as the usual lime-wash dashed proposal (Today row of kind `Proposal` with session label `Re-slot · 40 min left`), approvable or discardable like any draft. Because the app allows one active draft, the re-slot is skipped when a draft is already open and a plain notice says so. The re-slot stands in for the task's return to the Inbox, so a task that still has another pending session is not re-slotted and gets no notice (that session is the answer; coverage shows whether it is enough).
 
 ## Copy
 
@@ -323,9 +323,9 @@ public sealed class CoverageService(ICalendarBlockRepository blocks,
 }
 ```
 
-- [ ] **Step 1: Failing tests.** Two pending one-offs before the deadline count as pending; a session after the deadline does not; a Done session is subtracted from remaining and is not pending; a Done session recorded before a Needs more time is ignored and one recorded after it is subtracted; a Didn't-happen session counts as neither; future repeating occurrences through the deadline count once each as pending and completed occurrences count as Done minutes; a task with all its work done and nothing pending is covered; `remaining ≤ 0` is covered and not underfunded (no label); no deadline → null; `IsUnderfunded` false at 15 days out and true at 14.
-- [ ] **Step 2: Implement.** Register in DI.
-- [ ] **Step 3:** Commit: `feat: coverage read model`.
+- [x] **Step 1: Failing tests.** Two pending one-offs before the deadline count as pending; a session after the deadline does not; a Done session is subtracted from remaining and is not pending; a Done session recorded before a Needs more time is ignored and one recorded after it is subtracted; a Didn't-happen session counts as neither; future repeating occurrences through the deadline count once each as pending and completed occurrences count as Done minutes; a task with all its work done and nothing pending is covered; `remaining ≤ 0` is covered and not underfunded (no label); no deadline → null; `IsUnderfunded` false at 15 days out and true at 14.
+- [x] **Step 2: Implement.** Register in DI.
+- [x] **Step 3:** Commit: `feat: coverage read model`.
 
 ### Task B2: Coverage on Inbox and Daily rows
 
@@ -339,10 +339,10 @@ public sealed class CoverageService(ICalendarBlockRepository blocks,
 
 View: under the row content, a `Grid` with `ColumnDefinitions="{Fraction}*,{1−Fraction}*"` is awkward in compiled bindings; instead a `Panel` of height 2 with two `Border`s whose widths bind through a tiny `CoverageWidthConverter` taking the parent width. Left border `BrushGraphite`, right border `BrushHatchGraphite`. Label `meta mono` pencil gray to the right of the row's existing meta.
 
-- [ ] **Step 1: Failing VM tests.** Row exposes the label only when underfunded; covered task shows the rule and no label; a task without a deadline shows neither.
-- [ ] **Step 2: Failing render test.** Underfunded row renders both borders and the label text; covered row renders one. Capture `inbox-coverage-*`, `daily-coverage-*`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4:** Commit: `feat: coverage rule and label on task rows`.
+- [x] **Step 1: Failing VM tests.** Row exposes the label only when underfunded; covered task shows the rule and no label; a task without a deadline shows neither.
+- [x] **Step 2: Failing render test.** Underfunded row renders both borders and the label text; covered row renders one. Capture `inbox-coverage-*`, `daily-coverage-*`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4:** Commit: `feat: coverage rule and label on task rows`.
 
 ### Task B3: Unranked tie-break by shortfall
 
@@ -350,10 +350,10 @@ View: under the row content, a `Grid` with `ColumnDefinitions="{Fraction}*,{1−
 - Modify: `src/BeBoosted.Domain/Planning/DeterministicScheduler.cs`, `src/BeBoosted.Application/Planning/PlanningService.cs`
 - Test: `tests/BeBoosted.Tests/Planning/DeterministicSchedulerTests.cs`
 
-**Interfaces:** `Plan` gains optional `IReadOnlyDictionary<TaskId, Coverage>? coverage`. Ordering becomes: rank → (unranked only) larger shortfall minutes first → deadline → created. Ranked tasks are never reordered by coverage.
+**Interfaces:** `Plan` gains optional `IReadOnlyDictionary<TaskId, Coverage>? coverage`. Ordering becomes: rank → deadline → (unranked only) larger shortfall minutes first → created. Ranked tasks are never reordered by coverage, including tasks that share a rank.
 
-- [ ] **Step 1: Failing tests.** Two unranked tasks with equal deadlines order by shortfall; a ranked task stays ahead of an unranked one with a larger shortfall.
-- [ ] **Step 2: Implement.** Commit: `feat: coverage breaks ties among unranked tasks`.
+- [x] **Step 1: Failing tests.** Two unranked tasks with equal deadlines order by shortfall; a ranked task stays ahead of an unranked one with a larger shortfall.
+- [x] **Step 2: Implement.** Commit: `feat: coverage breaks ties among unranked tasks`.
 
 ### Task B4: Re-slot on Needs more time
 
@@ -372,14 +372,14 @@ public RemainderDraftResult CreateRemainderDraft(TaskId taskId, TimeSpan remaini
 
 Behavior: if `GetActiveDraft()` is a live draft → `DraftAlreadyOpen`, nothing written. Else run `DeterministicScheduler.Plan` with the single task, `periodStart = today`, `periodEnd = end of the current Monday-start week`, `now` honored, the task's estimate temporarily taken as `remaining` for the plan call (the persisted task already holds `remaining` after `RecordNeedsMoreTime`, so no override is needed; assert this). Session label `Re-slot · {remaining} left`; Why `Source` per Copy. Empty result → `NoOpenTime`. The desktop calls it right after a successful Needs-more-time `RecordOutcome`, inside the same `TryMutate`, and reports the two non-created statuses through the notice sink.
 
-- [ ] **Step 1: Failing service tests.** Created with the label and source; `DraftAlreadyOpen` leaves the open draft untouched; `NoOpenTime` when the week is full; the remainder, not the original estimate, sizes the block.
-- [ ] **Step 2: Failing VM tests.** Recording Needs more time on a Daily row yields a Proposal row with the re-slot label on the same day when open time exists; with a draft open the notice sink receives the exact skipped sentence and no second draft exists.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4:** Gates, screenshots `daily-reslot-*`. Commit: `feat: Needs more time proposes the remainder in place`.
+- [x] **Step 1: Failing service tests.** Created with the label and source; `DraftAlreadyOpen` leaves the open draft untouched; `NoOpenTime` when the week is full; the remainder, not the original estimate, sizes the block.
+- [x] **Step 2: Failing VM tests.** Recording Needs more time on a Daily row yields a Proposal row with the re-slot label on the same day when open time exists; with a draft open the notice sink receives the exact skipped sentence and no second draft exists.
+- [x] **Step 3: Implement.**
+- [x] **Step 4:** Gates, screenshots `daily-reslot-*`. Commit: `feat: Needs more time proposes the remainder in place`.
 
 ### Slice B gate
 
-- [ ] Same gate as A; record under "Slice B".
+- [x] Same gate as A; record under "Slice B".
 
 ---
 
