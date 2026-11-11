@@ -50,13 +50,13 @@
 
 Every `Done` and `Needs more time` outcome already tells the app how a session went against its plan; `TaskItem.RecordNeedsMoreTime` then overwrites the estimate and the evidence is gone. Slice A keeps it. A `session_outcomes` ledger row is written in the same transaction as the outcome, and the task keeps its first estimate in `original_estimate_minutes`. From the ledger, `CalibrationService` derives three descriptive facts, none of them a score:
 
-1. **Realization ratio per project** (and overall): demanded minutes ÷ planned minutes over resolved sessions, where a Done session demanded its planned minutes and a Needs-more-time session demanded planned + remaining. Shown only with ≥ 3 sessions in the sample. Didn't-happen sessions are excluded; they say nothing about duration.
+1. **Realization ratio per project** (and overall): demanded minutes ÷ planned minutes over resolved sessions, floored at 1.0, where a Done session demanded its planned minutes and a Needs-more-time session demanded planned + remaining. It is an overrun factor: a Done session only says the planned time sufficed, never that it was too much. Shown only with ≥ 3 sessions in the sample. Didn't-happen sessions are excluded; they say nothing about duration.
 2. **Task history**: planned versus demanded minutes across a task's resolved sessions.
-3. **Realized minutes by weekday** over the trailing 8 weeks: Done session minutes (one-off outcomes plus completed repeating occurrences) per weekday, averaged over the weeks that had anything scheduled.
+3. **Realized minutes by weekday** over the trailing 8 weeks: Done session minutes (one-off outcomes plus completed repeating occurrences) per weekday, averaged over the weeks that had anything scheduled. The weekday figure covers the 56 days ending yesterday; the weekly figure covers the last 8 complete Monday–Sunday weeks. Today's sessions are in neither.
 
 Three surfaces read them:
 
-- **Scheduler.** `DeterministicScheduler.Plan` takes an optional calibration lookup. When a project's ratio is ≥ 1.15 or ≤ 0.85, the planned minutes for that task become `round15(estimate × ratio)`, capped at 3× the estimate, and the Why DURATION line says so. Below that band the estimate is used as is. The user's estimate on the task never changes.
+- **Scheduler.** `DeterministicScheduler.Plan` takes an optional calibration lookup. When a project's ratio is > 1.15, the planned minutes for that task become `round15(estimate × ratio)`, capped at 3× the estimate, and the Why DURATION line says so. At or below 1.15 the estimate is used as is. The planner only ever lengthens. The user's estimate on the task never changes.
 - **Whole-task editor.** A margin note beside ESTIMATE, pencil gray, `TextSizeMeta`, mono: the task's own history when it has any, otherwise the project's ratio, otherwise nothing.
 - **Plan draft panel.** One dashed-rule line under the lime total: what the user's weekdays or weeks have realized. Hidden under 3 weeks of data.
 
@@ -70,12 +70,13 @@ No new colors. The margin note is `BrushPencilGray` text on paper; the draft lin
 | Why DURATION, overall ratio (no project) | `Planned {2 h} for a {1 h 30} estimate · your sessions run about {1.3}× estimate` |
 | Editor margin, task history | `Past sessions of this task: {2 h 10} of {1 h 30} planned` |
 | Editor margin, project ratio | `Your {Schoolwork} sessions run about {1.3}× estimate ({n} sessions)` |
+| Editor margin, no project | `Your sessions run about {1.3}× estimate ({n} sessions)` |
 | Editor margin, under sample | *(nothing rendered)* |
 | Draft panel, Today | `Your {Thursdays} have realized about {4 h} of planned work (last 8 weeks).` |
 | Draft panel, Week | `Your weeks have realized about {18 h} of {26 h} planned (last 8 weeks).` |
 | Accessible name of the draft line | `Planning reality note` |
 
-Ratios render with one decimal and a multiplication sign (`1.3×`). Durations use the existing `1 h 30` formatter.
+Ratios render with one decimal and a multiplication sign (`1.3×`). Durations use the existing `1 h 30` formatter, whose parts are joined with no-break spaces (U+00A0) so a wrapped line never breaks inside a duration.
 
 ### Task A1: Migration 0015 and the ledger repository
 
@@ -131,10 +132,10 @@ public interface ISessionOutcomeLedger
 }
 ```
 
-- [ ] **Step 1: Failing migration test.** Seed a `TempDatabase` at version 14 with two tasks (one with `estimated_minutes = 90`, one null); apply; assert version 15, `original_estimate_minutes` is 90 and NULL respectively, `session_outcomes` exists and is empty. Run → FAIL (no file).
-- [ ] **Step 2: Failing repository tests.** Round-trip every column; `Upsert` twice on the same key replaces; `Remove` deletes exactly one; `GetForProject(null)` returns only null-project rows; deleting the block cascades the row; deleting the task cascades the row.
-- [ ] **Step 3: Implement** the SQL, the record, the port, and the repository (shared-connection constructor pattern from `SqliteCalendarBlockRepository`, so Task A3 can bind it to the mutation transaction). Register in DI.
-- [ ] **Step 4:** Run both test classes → PASS. Full suite → green. Commit: `feat: migration 0015 session outcome ledger`.
+- [x] **Step 1: Failing migration test.** Seed a `TempDatabase` at version 14 with two tasks (one with `estimated_minutes = 90`, one null); apply; assert version 15, `original_estimate_minutes` is 90 and NULL respectively, `session_outcomes` exists and is empty. Run → FAIL (no file).
+- [x] **Step 2: Failing repository tests.** Round-trip every column; `Upsert` twice on the same key replaces; `Remove` deletes exactly one; `GetForProject(null)` returns only null-project rows; deleting the block cascades the row; deleting the task cascades the row.
+- [x] **Step 3: Implement** the SQL, the record, the port, and the repository (shared-connection constructor pattern from `SqliteCalendarBlockRepository`, so Task A3 can bind it to the mutation transaction). Register in DI.
+- [x] **Step 4:** Run both test classes → PASS. Full suite → green. Commit: `feat: migration 0015 session outcome ledger`.
 
 ### Task A2: `TaskItem.OriginalEstimate`
 
@@ -144,9 +145,9 @@ public interface ISessionOutcomeLedger
 
 **Interfaces:** `public TimeSpan? OriginalEstimate { get; private set; }`. Set by `Create` from the initial estimate; set by `SetEstimatedDuration` only while `OriginalEstimate` is null; **never** changed by `RecordNeedsMoreTime`. `Rehydrate` gains the parameter with no default (house rule from `Resource.Rehydrate`).
 
-- [ ] **Step 1: Failing tests.** `RecordNeedsMoreTime` replaces `EstimatedDuration` and leaves `OriginalEstimate` untouched; a task created without an estimate takes its first `SetEstimatedDuration` as original and keeps it on the second; repository round-trips the column; a legacy row (NULL original, non-null estimate) rehydrates with original = estimate (the migration backfill makes this true; the test pins it).
-- [ ] **Step 2: Implement.** Update all `Rehydrate` call sites (repository, test doubles).
-- [ ] **Step 3:** Suite green. Commit: `feat: tasks keep their original estimate`.
+- [x] **Step 1: Failing tests.** `RecordNeedsMoreTime` replaces `EstimatedDuration` and leaves `OriginalEstimate` untouched; a task created without an estimate takes its first `SetEstimatedDuration` as original and keeps it on the second; repository round-trips the column; a legacy row (NULL original, non-null estimate) rehydrates with original = estimate (the migration backfill makes this true; the test pins it).
+- [x] **Step 2: Implement.** Update all `Rehydrate` call sites (repository, test doubles).
+- [x] **Step 3:** Suite green. Commit: `feat: tasks keep their original estimate`.
 
 ### Task A3: Ledger writes inside `RecordOutcome`, `ClearSessionOutcome`, and occurrence completion
 
@@ -168,11 +169,12 @@ Behavior:
 - `RecordOutcome(id, Done | NeedsMoreTime | DidntHappen, remaining)` upserts a ledger row with `planned_minutes = block.Duration`, `remaining_minutes = remaining` for Needs more time, `project_id = task.ProjectId`, `occurrence_date = block.Date`, in the same `Execute`.
 - `ClearSessionOutcome` removes the row in the same `Execute`.
 - `CompleteOccurrence(id, date)` upserts a `Done` row for a repeating block (planned = block duration, occurrence_date = date); `ReopenOccurrence` removes it. `SetOccurrenceCompletion` follows.
-- `CompleteTask` (aggregate) upserts `Done` rows for the one-off sessions it resolves; `ReopenTask` removes them. Same transaction.
+- `CompleteTask` (aggregate) upserts `Done` rows only for the one-off sessions it resolves that have already ended (date + end time ≤ now); a future session is still resolved Done on the block but gets no ledger row. `ReopenTask` removes whatever rows exist. Same transaction.
+- Moving a resolved one-off session (`MoveBlock`, `RescheduleSession`, `UpdateSessionSchedule`) re-keys its ledger row to the block's new date in the same `Execute` as the move. `planned_minutes` freezes at the moment the outcome is recorded: a later resize or reschedule never rewrites it. Clearing the outcome and recording it again is how the ledger takes a corrected duration.
 
-- [ ] **Step 1: Failing tests.** One per bullet above, on real SQLite. Plus atomicity: inject a ledger double that throws on `Upsert`; assert the block's outcome did **not** persist (extend the existing failure-injection pattern in `CalendarMutationAtomicityTests`).
-- [ ] **Step 2: Implement.** Keep validation-before-mutation.
-- [ ] **Step 3:** Suite green. Commit: `feat: session outcomes write the ledger atomically`.
+- [x] **Step 1: Failing tests.** One per bullet above, on real SQLite. Plus atomicity: inject a ledger double that throws on `Upsert`; assert the block's outcome did **not** persist (extend the existing failure-injection pattern in `CalendarMutationAtomicityTests`).
+- [x] **Step 2: Implement.** Keep validation-before-mutation.
+- [x] **Step 3:** Suite green. Commit: `feat: session outcomes write the ledger atomically`.
 
 ### Task A4: `CalibrationService`
 
@@ -203,11 +205,13 @@ public sealed class CalibrationService(ISessionOutcomeLedger ledger, ICalendarBl
 }
 ```
 
-Rules: demanded = planned (Done) or planned + remaining (Needs more time); Didn't happen excluded from ratio and history; ratio = Σdemanded ÷ Σplanned. Realized minutes by weekday count Done ledger rows plus completed repeating occurrences (`GetBetween` on completions joined to block duration); planned minutes count every occurrence scheduled on that weekday in the window. Averages divide by weeks that had at least one scheduled occurrence on that weekday.
+Rules: demanded = planned (Done) or planned + remaining (Needs more time); Didn't happen excluded from ratio and history; ratio = Σdemanded ÷ Σplanned, floored at 1.0. Realized minutes by weekday count Done ledger rows plus completed repeating occurrences (`GetBetween` on completions joined to block duration, de-duplicated by block and date); planned minutes count every occurrence scheduled on that weekday in the window. Averages divide by weeks that had at least one scheduled occurrence on that weekday.
 
-- [ ] **Step 1: Failing tests.** Two Done + one Needs-more-time (60 planned, 30 remaining) → ratio 1.17, sample 3; two rows → null; Didn't-happen rows ignored; `ForTask` sums planned and demanded; `ForWeekday` averages only weeks with something scheduled and returns null under 3 weeks; `RatioLookup` omits under-sample projects; null-project bucket works.
-- [ ] **Step 2: Implement.** Pure LINQ over repository reads. Register in DI.
-- [ ] **Step 3:** Suite green. Commit: `feat: calibration read model over the outcome ledger`.
+Windows (named constants in `CalibrationService`): `ForWeekday` covers the `TrailingWeeks × 7` = 56 days ending yesterday; `ForWeeks` covers the last `TrailingWeeks` = 8 complete Monday–Sunday weeks, the current week excluded, and returns per-week averages. Today's sessions are in neither. A one-off session that is Done on its block but has no ledger row (completed ahead of time by whole-task completion) counts on neither side. Sessions resolved Done before the ledger existed get their rows from migration 0015's backfill (Task A7).
+
+- [x] **Step 1: Failing tests.** Two Done + one Needs-more-time (60 planned, 30 remaining) → ratio 1.17, sample 3; two rows → null; Didn't-happen rows ignored; `ForTask` sums planned and demanded; `ForWeekday` averages only weeks with something scheduled and returns null under 3 weeks; `RatioLookup` omits under-sample projects; null-project bucket works.
+- [x] **Step 2: Implement.** Pure LINQ over repository reads. Register in DI.
+- [x] **Step 3:** Suite green. Commit: `feat: calibration read model over the outcome ledger`.
 
 ### Task A5: Calibrated planning in the scheduler and Why evidence
 
@@ -215,11 +219,11 @@ Rules: demanded = planned (Done) or planned + remaining (Needs more time); Didn'
 - Modify: `src/BeBoosted.Domain/Planning/DeterministicScheduler.cs`, `src/BeBoosted.Application/Planning/PlanningService.cs`
 - Test: `tests/BeBoosted.Tests/Planning/DeterministicSchedulerTests.cs`, `tests/BeBoosted.Tests/Planning/PlanningServiceTests.cs`
 
-**Interfaces:** `DeterministicScheduler.Plan` gains a trailing optional `IReadOnlyDictionary<ProjectId?, double>? calibration = null` and a `Func<TaskId, string?>? projectNameFor = null` (for the Why text). Planned minutes for a task = `estimate` unless the task's project (or the null bucket) has a ratio outside `[0.85, 1.15]`, in which case `Round15(estimate × ratio)` capped at `3 × estimate` and floored at `MinSession`. The Why `Duration` string follows the Copy table. `PlanningService.CreateDraft` passes `calibration.RatioLookup()` and a project-name resolver.
+**Interfaces:** `DeterministicScheduler.Plan` gains a trailing optional `IReadOnlyDictionary<ProjectId?, double>? calibration = null` and a `Func<TaskId, string?>? projectNameFor = null` (for the Why text). Planned minutes for a task = `estimate` unless the task's project (or the null bucket) has a ratio > 1.15 (one-sided, exclusive: exactly 1.15 does not calibrate), in which case `Round15(estimate × ratio)` capped at `3 × estimate` and floored at `MinSession`. Calibration never plans less than the estimate: when the calibrated result is less than or equal to the uncalibrated plan (rounding absorbed the adjustment, or rounded below it), the task is planned as if uncalibrated and the Why line is the plain one. The Why `Duration` string follows the Copy table. `PlanningService.CreateDraft` passes `calibration.RatioLookup()` and a project-name resolver.
 
-- [ ] **Step 1: Failing tests.** Ratio 1.3 on a 90-minute task plans 120 (1.3 × 90 = 117 → 120) and the Why line reads exactly `Planned 2 h for a 1 h 30 estimate · your Schoolwork sessions run about 1.3× estimate`; ratio 1.1 plans 90 with the unchanged Why line; ratio 4.0 caps at 270; a task in a project without calibration uses the null bucket only when it has no project; determinism holds with calibration present; `PlanningService.CreateDraft` on real SQLite with three ledger rows produces the calibrated block.
-- [ ] **Step 2: Implement.**
-- [ ] **Step 3:** Suite green. Commit: `feat: the planner sizes sessions by realized outcomes and says so`.
+- [x] **Step 1: Failing tests.** Ratio 1.3 on a 90-minute task plans 120 (1.3 × 90 = 117 → 120) and the Why line reads exactly `Planned 2 h for a 1 h 30 estimate · your Schoolwork sessions run about 1.3× estimate`; ratio 1.1 plans 90 with the unchanged Why line; ratio 4.0 caps at 270; a task in a project without calibration uses the null bucket only when it has no project; determinism holds with calibration present; `PlanningService.CreateDraft` on real SQLite with three ledger rows produces the calibrated block.
+- [x] **Step 2: Implement.**
+- [x] **Step 3:** Suite green. Commit: `feat: the planner sizes sessions by realized outcomes and says so`.
 
 ### Task A6: Editor margin note and draft reality line
 
@@ -233,14 +237,31 @@ Rules: demanded = planned (Done) or planned + remaining (Needs more time); Didn'
 
 View: the margin note sits in the editor's ESTIMATE row as a second line, `Classes="meta mono"`, `Foreground={StaticResource BrushPencilGray}`, `TextWrapping="Wrap"`. The draft line sits under the summary totals: a 1px `BrushRuleMedium` dashed `Border` (use `BorderDashArray` or a `Line` with `StrokeDashArray="3,3"`), then the sentence in `meta mono` pencil gray. `AutomationProperties.Name="Planning reality note"`.
 
-- [ ] **Step 1: Failing VM tests.** Editor shows the task-history sentence when history exists, the project sentence when only the project has calibration, nothing otherwise; draft note appears for Today with ≥ 3 weeks and is absent under; switching VisibleDate while a draft is open recomputes the weekday.
-- [ ] **Step 2: Failing render test.** Headless: seed 4 weeks of outcomes, open the editor and the draft, assert the two `TextBlock`s render with the exact copy. Capture `editor-margin-note-*` and `plan-draft-reality-*` at 1440×960 and 1280×800.
-- [ ] **Step 3: Implement.** Update `TestShell.Create`.
-- [ ] **Step 4:** Gates. Disposable-profile launch applies 15. Commit: `feat: estimate margin note and the draft reality line`.
+- [x] **Step 1: Failing VM tests.** Editor shows the task-history sentence when history exists, the project sentence when only the project has calibration, nothing otherwise; draft note appears for Today with ≥ 3 weeks and is absent under; switching VisibleDate while a draft is open recomputes the weekday.
+- [x] **Step 2: Failing render test.** Headless: seed 4 weeks of outcomes, open the editor and the draft, assert the two `TextBlock`s render with the exact copy. Capture `editor-margin-note-*` and `plan-draft-reality-*` at 1440×960 and 1280×800.
+- [x] **Step 3: Implement.** Update `TestShell.Create`.
+- [x] **Step 4:** Gates. Disposable-profile launch applies 15. Commit: `feat: estimate margin note and the draft reality line`.
+
+### Task A7: Backfill the ledger from sessions resolved before it existed; unbreakable durations
+
+Added 2026-11-10 by owner ruling. Migration 0015 is on an unmerged branch and no live profile has run it, so the migration is amended rather than followed by a new one.
+
+**Files:**
+- Modify: `src/BeBoosted.Infrastructure/Persistence/Migrations/0015_outcome_ledger.sql`
+- Modify: `src/BeBoosted.Domain/Planning/DurationText.cs`
+- Test: `tests/BeBoosted.Tests/Persistence/Migration0015Tests.cs`, `tests/BeBoosted.Tests/Domain/DurationTextTests.cs`
+
+**Backfill:** after the `CREATE TABLE`, insert one `session_outcomes` row per `calendar_blocks` row that is Done, has a task, is not repeating, and has already ended in local time (date + end time ≤ now). `planned_minutes` comes from the block's start and end times, `project_id` from the task, `remaining_minutes` is NULL, `recorded_at` is the block's outcome timestamp, `occurrence_date` is the block's date. Needs-more-time blocks are skipped (the remaining time is unknown) and Didn't-happen blocks are skipped (excluded from everything). A Done block in the future gets no row, matching whole-task completion.
+
+**Durations:** the single formatter joins its parts with U+00A0 (`1 h 30`, `45 min`, `2 h`).
+
+- [x] **Step 1: Failing migration test.** A database seeded at version 14 with two Done blocks (one elapsed, one future) and one Needs-more-time block yields exactly one ledger row after migrating, with the elapsed block's date, planned minutes, task, project, and outcome timestamp.
+- [x] **Step 2: Failing formatter assertion.** The formatter's output contains no ordinary space.
+- [x] **Step 3: Implement.** Suite green. Commits: `feat: migration 0015 backfills past Done sessions into the ledger`, `fix: durations never wrap mid-value`.
 
 ### Slice A gate
 
-- [ ] `format --verify-no-changes`, `build -warnaserror`, full test run, disposable-profile launch (migration 15 logged), screenshots reviewed. Record results in `docs/superpowers/plans/2026-11-06-reality-loop-program-verification.md` under "Slice A".
+- [x] `format --verify-no-changes`, `build -warnaserror`, full test run, disposable-profile launch (migration 15 logged), screenshots reviewed. Record results in `docs/superpowers/plans/2026-11-06-reality-loop-program-verification.md` under "Slice A".
 
 ---
 
@@ -248,7 +269,15 @@ View: the margin note sits in the editor's ESTIMATE row as a second line, `Class
 
 ## Design, in brief
 
-**Coverage** answers "is enough time on the calendar before this is due?" without storing an urgency. For an open task with a deadline and an estimate: scheduled minutes = pending one-off sessions dated on or before the deadline plus repeating occurrences through the deadline; coverage = scheduled ÷ estimate. It renders as a 2px rule under the row: a graphite segment for the scheduled share, a hatched segment for the shortfall, and a mono label `2 h of 5 h before Fri`. Rows with coverage ≥ 1 draw a plain full graphite rule and no label; rows without a deadline or estimate draw nothing. Underfunded means coverage < 1 and the deadline is within 14 days: those rows get the label; others stay quiet.
+**Coverage** answers "is enough time on the calendar before this is due?" without storing an urgency. Coverage measures **remaining work**, for an open task with a deadline and an estimate:
+
+- `remaining` = the task's estimate − Σ Done minutes recorded after the most recent Needs-more-time outcome (all Done minutes when there is none). Done sessions recorded before a Needs more time are ignored: the user already folded them in when they said what was left. Completed repeating occurrences count as Done minutes. Didn't-happen sessions count as neither Done nor pending.
+- `pending` = pending one-off sessions dated on or before the deadline plus future repeating occurrences through the deadline.
+- The task is covered when `pending ≥ remaining`. When `remaining ≤ 0` it is covered even with nothing pending: the work is done and the task just hasn't been ticked.
+
+Coverage reads `CalendarBlock.Outcome` and `OutcomeRecordedAt` from the task's sessions and the occurrence-completion records. It never reads the outcome ledger, so Slice B is independent of Slice A's tables.
+
+It renders as a 2px rule under the row: a graphite segment for the pending share of the remaining work, a hatched segment for the shortfall, and a mono label `{pending} of {remaining} before Fri` (`2 h of 5 h before Fri`). Covered rows draw a plain full graphite rule and no label; rows without a deadline or estimate draw nothing. Underfunded means not covered and the deadline is within 14 days: those rows get the label; others stay quiet.
 
 Coverage never reorders ranked tasks (ranks are the user's). It only breaks ties among **unranked** tasks in the scheduler: larger shortfall first, then nearer deadline.
 
@@ -268,28 +297,33 @@ Coverage never reorders ranked tasks (ranks are the user's). It only breaks ties
 ### Task B1: `CoverageService`
 
 **Files:**
+- Create: `src/BeBoosted.Domain/Calendar/Coverage.cs` (the record lives in Domain because Task B3 hands it to the Domain scheduler)
 - Create: `src/BeBoosted.Application/Calendar/CoverageService.cs`
 - Test: `tests/BeBoosted.Tests/Calendar/CoverageServiceTests.cs`
 
 **Interfaces:**
 
 ```csharp
-public sealed record Coverage(int ScheduledMinutes, int EstimateMinutes, DateOnly Deadline)
+// Domain
+public sealed record Coverage(int PendingMinutes, int RemainingMinutes, DateOnly Deadline)
 {
-    public double Fraction => EstimateMinutes == 0 ? 1 : Math.Min(1, (double)ScheduledMinutes / EstimateMinutes);
-    public bool IsCovered => ScheduledMinutes >= EstimateMinutes;
+    public double Fraction => RemainingMinutes <= 0 ? 1 : Math.Min(1, (double)PendingMinutes / RemainingMinutes);
+    public bool IsCovered => PendingMinutes >= RemainingMinutes;   // true whenever RemainingMinutes <= 0
+    public int ShortfallMinutes => Math.Max(0, RemainingMinutes - PendingMinutes);
 }
 
-public sealed class CoverageService(ICalendarBlockRepository blocks, IClock clock)
+// Application
+public sealed class CoverageService(ICalendarBlockRepository blocks,
+    IOccurrenceCompletionRepository completions, IClock clock)
 {
     public const int UnderfundedHorizonDays = 14;
     public Coverage? For(TaskItem task);                       // null without deadline or estimate
-    public bool IsUnderfunded(TaskItem task);                   // coverage < 1 && deadline − today ≤ 14
+    public bool IsUnderfunded(TaskItem task);                   // not covered && deadline − today ≤ 14
     public IReadOnlyDictionary<TaskId, Coverage> ForAll(IReadOnlyList<TaskItem> tasks);
 }
 ```
 
-- [ ] **Step 1: Failing tests.** Two pending one-offs before the deadline count; a session after the deadline does not; a resolved session (Done) does not count toward *scheduled*; repeating occurrences through the deadline count once each; no deadline → null; `IsUnderfunded` false at 15 days out and true at 14.
+- [ ] **Step 1: Failing tests.** Two pending one-offs before the deadline count as pending; a session after the deadline does not; a Done session is subtracted from remaining and is not pending; a Done session recorded before a Needs more time is ignored and one recorded after it is subtracted; a Didn't-happen session counts as neither; future repeating occurrences through the deadline count once each as pending and completed occurrences count as Done minutes; a task with all its work done and nothing pending is covered; `remaining ≤ 0` is covered and not underfunded (no label); no deadline → null; `IsUnderfunded` false at 15 days out and true at 14.
 - [ ] **Step 2: Implement.** Register in DI.
 - [ ] **Step 3:** Commit: `feat: coverage read model`.
 
@@ -763,6 +797,7 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 ## Known limitations carried by this program
 
 - Calibration is descriptive and per project; it does not learn per weekday or per task kind.
+- Calibration is an overrun factor; the app never learns that a task was over-estimated.
 - The re-slot proposes within the current week only, and never when a draft is already open.
 - The Desk embeds the full File surface rather than a read-only reading mode; edits made there are real.
 - Live hints are the heuristic's preview even when a model performs the capture.
