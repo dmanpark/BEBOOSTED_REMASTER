@@ -537,6 +537,34 @@ public sealed class RankFlyoutTests
         scene.Window.Close();
     }
 
+    /// <summary>
+    /// Fix round 1: the trail is read for the week the chip's rank came from — the
+    /// navigated week — not the clock's week. Each week holds a different decision.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheInboxTrail_FollowsTheNavigatedWeek_OnARealClick()
+    {
+        using var english = new EnglishCulture();
+        var thisWeek = PlanningPeriod.ForWeek(Today);
+        var nextWeek = PlanningPeriod.ForWeek(Today.AddDays(7));
+        var trail = SeedTasks();
+        Rank(trail, thisWeek, Decide(thisWeek, trail.Lab, trail.Email, ComparisonResult.LeftWins, 1));
+        Rank(trail, nextWeek, Decide(nextWeek, trail.Draft, trail.Lab, ComparisonResult.LeftWins, 2));
+        var scene = ShowInbox(trail);
+        scene.Shell.Calendar.VisibleDate = Today.AddDays(7);
+        Render(scene.Window);
+        var chip = InboxChip(scene.Window, "Lab app");
+        Assert.Equal("Why #2 · Week of Aug 17, Lab app", AutomationProperties.GetName(chip));
+
+        Click(scene.Window, chip);
+
+        Assert.True(chip.Flyout?.IsOpen);
+        Assert.NotNull(VisibleText(scene.Window, "Why #2 · Week of Aug 17"));
+        Assert.NotNull(VisibleNamed(scene.Window, "Below Draft §2.1"));
+        Assert.Null(VisibleNamed(scene.Window, "Above Email Ms. Rivera"));
+        scene.Window.Close();
+    }
+
     [AvaloniaFact]
     public void ASeededInboxRank_ShowsTheEmptySentenceAndTheRerank_OnARealClick()
     {
