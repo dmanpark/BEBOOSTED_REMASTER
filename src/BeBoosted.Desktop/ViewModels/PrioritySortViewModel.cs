@@ -1,12 +1,9 @@
-using System.Collections.ObjectModel;
 using System.Globalization;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Prioritization;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -15,7 +12,7 @@ public sealed record ComparisonCardViewModel(
     string Title,
     string ProjectLabel,
     string DueText,
-    string DurationText)
+    string DurationText) : SortCardViewModel(Title)
 {
     public bool HasProject => ProjectLabel.Length > 0;
 
@@ -32,7 +29,7 @@ public sealed record TierGroupViewModel(string TierLabel, PlanningTier Tier, IRe
 /// The focused full-screen Priority Sort flow: adaptive comparisons, real ties, undo,
 /// early exit via Build my plan now, and a results stage with tier groups.
 /// </summary>
-public sealed partial class PrioritySortViewModel : GuardedViewModelBase
+public sealed class PrioritySortViewModel : SortSurfaceViewModel
 {
     private readonly ComparisonSession _session;
     private readonly PrioritySortService _service;
@@ -40,6 +37,8 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
     private readonly Dictionary<TaskId, TaskItem> _tasks;
     private readonly Action _onClosed;
     private readonly Action<IReadOnlyList<PriorityRank>> _onSaved;
+    private ComparisonCardViewModel? _leftCard;
+    private ComparisonCardViewModel? _rightCard;
 
     public PrioritySortViewModel(
         PlanningPeriod period,
@@ -109,9 +108,9 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
     /// A re-rank has no partial-save exit: an unfinished run must leave the saved
     /// ranking exactly as it was, and closing already saves nothing.
     /// </summary>
-    public bool ShowBuildPlanNow => !IsRerank;
+    public override bool ShowBuildPlanNow => !IsRerank;
 
-    public string Prompt => IsRerank
+    public override string Prompt => IsRerank
         ? "Where does this belong now?"
         : Period.Kind == PlanningPeriodKind.Today
             ? "If only one gets protected today,\nwhich should it be?"
@@ -123,44 +122,15 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
     /// Results-stage note for a re-rank that needed no questions: without it, the
     /// instant jump to "done" reads like a glitch.
     /// </summary>
-    public string ResultsNote => IsRerank && IsFinished && _session.AnsweredCount == 0
+    public override string ResultsNote => IsRerank && IsFinished && _session.AnsweredCount == 0
         ? "No comparisons were needed — no other task holds a rank for this period yet, so this task is #1."
         : string.Empty;
 
-    public bool HasResultsNote => ResultsNote.Length > 0;
+    public override ComparisonCardViewModel? LeftCard => _leftCard;
 
-    public ObservableCollection<TierGroupViewModel> ResultGroups { get; } = [];
+    public override ComparisonCardViewModel? RightCard => _rightCard;
 
-    [ObservableProperty]
-    public partial ComparisonCardViewModel? LeftCard { get; private set; }
-
-    [ObservableProperty]
-    public partial ComparisonCardViewModel? RightCard { get; private set; }
-
-    [ObservableProperty]
-    public partial string StatusLabel { get; private set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial double Progress { get; private set; }
-
-    [ObservableProperty]
-    public partial bool IsFinished { get; private set; }
-
-    [ObservableProperty]
-    public partial bool CanUndo { get; private set; }
-
-    [RelayCommand]
-    private void ChooseLeft() => Answer(ComparisonResult.LeftWins);
-
-    [RelayCommand]
-    private void ChooseRight() => Answer(ComparisonResult.RightWins);
-
-    /// <summary>"Too tough to decide": records a real tie and continues immediately.</summary>
-    [RelayCommand]
-    private void ChooseTie() => Answer(ComparisonResult.Tie);
-
-    [RelayCommand]
-    private void Undo()
+    protected override void StepBack()
     {
         if (IsFinished || !_session.Undo())
         {
@@ -177,8 +147,7 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
     /// call from the constructor, this command runs long after construction, with no
     /// outer <c>ShellViewModel</c> guard watching this particular click.
     /// </summary>
-    [RelayCommand]
-    private void BuildPlanNow()
+    protected override void FinishEarly()
     {
         if (!ShowBuildPlanNow)
         {
@@ -188,10 +157,9 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
         TryMutate(Finish);
     }
 
-    [RelayCommand]
-    private void Close() => _onClosed();
+    protected override void OnClose() => _onClosed();
 
-    private void Answer(ComparisonResult result)
+    protected override void Answer(ComparisonResult result)
     {
         if (IsFinished || _session.IsComplete)
         {
@@ -218,8 +186,8 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
             return;
         }
 
-        LeftCard = BuildCard(comparison.Left);
-        RightCard = BuildCard(comparison.Right);
+        SetProperty(ref _leftCard, BuildCard(comparison.Left), nameof(LeftCard));
+        SetProperty(ref _rightCard, BuildCard(comparison.Right), nameof(RightCard));
         StatusLabel = IsRerank
             ? $"Re-rank · {PeriodLabel} · Comparison {_session.ComparisonNumber}"
             : $"Priority Sort · {PeriodLabel} · Comparison {_session.ComparisonNumber}";
@@ -256,13 +224,6 @@ public sealed partial class PrioritySortViewModel : GuardedViewModelBase
             ResultGroups.Add(new TierGroupViewModel(TierLabel(tierGroup.Key), tierGroup.Key, entries));
         }
     }
-
-    private static string TierLabel(PlanningTier tier) => tier switch
-    {
-        PlanningTier.ProtectNow => "Protect now",
-        PlanningTier.AdvanceNext => "Advance next",
-        _ => "Can wait",
-    };
 
     private ComparisonCardViewModel BuildCard(TaskId taskId)
     {

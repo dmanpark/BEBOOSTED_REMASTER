@@ -111,6 +111,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     internal void RequestDesk(CalendarBlockId id, DateOnly occurrenceDate) => DeskRequested?.Invoke(id, occurrenceDate);
 
     /// <summary>
+    /// The Week's quiet "Sort projects" action, shown under the Week header. The shell owns
+    /// the project sort and its gate; the Week only hosts the entry point.
+    /// </summary>
+    public IRelayCommand? ProjectSortCommand { get; private set; }
+
+    /// <summary><c>Sort projects</c>, or <c>Re-sort projects</c> once the visible week has a project order.</summary>
+    [ObservableProperty]
+    public partial string ProjectSortActionText { get; internal set; } = "Sort projects";
+
+    internal void AttachProjectSort(IRelayCommand command)
+    {
+        ProjectSortCommand = command;
+        OnPropertyChanged(nameof(ProjectSortCommand));
+    }
+
+    /// <summary>
     /// Raised after every <see cref="RefreshNow"/> — the view's 60-second tick — so a surface
     /// that draws "now" outside the timeline (the Desk's ruled strip) moves with it.
     /// </summary>

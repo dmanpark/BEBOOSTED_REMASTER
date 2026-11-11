@@ -183,7 +183,7 @@ public partial class MainWindow : Window
     private void OnDeskKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || e.Key != Key.D || e.KeyModifiers != KeyModifiers.None
-            || DataContext is not ShellViewModel { ActiveSort: null } shell
+            || DataContext is not ShellViewModel { ActiveSort: null, ActiveProjectSort: null } shell
             || shell.Calendar.ActiveTaskEditor is not null)
         {
             return;

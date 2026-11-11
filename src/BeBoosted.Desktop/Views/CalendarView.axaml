@@ -58,6 +58,20 @@
       </DockPanel>
     </Border>
 
+    <!-- The Week's one quiet action under the header: the weekly project sort. -->
+    <Border DockPanel.Dock="Top" IsVisible="{Binding IsWeekView}" Padding="18,3">
+      <StackPanel Orientation="Horizontal">
+        <Button Name="SortProjectsButton" Classes="link"
+                Command="{Binding ProjectSortCommand}"
+                AutomationProperties.Name="{Binding ProjectSortActionText}">
+          <TextBlock Classes="mono" Text="{Binding ProjectSortActionText}"
+                     FontSize="{StaticResource TextSizeSmall}"
+                     Foreground="{Binding $parent[Button].Foreground}"
+                     TextDecorations="Underline" />
+        </Button>
+      </StackPanel>
+    </Border>
+
     <!-- Quiet review notice -->
     <Border DockPanel.Dock="Top"
             IsVisible="{Binding HasReviewNotice}"

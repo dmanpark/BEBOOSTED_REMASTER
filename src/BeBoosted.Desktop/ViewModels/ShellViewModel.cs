@@ -13,6 +13,7 @@ namespace BeBoosted.Desktop.ViewModels;
 public sealed partial class ShellViewModel : GuardedViewModelBase
 {
     private readonly PrioritySortService _prioritySort;
+    private readonly ProjectSortService _projectSort;
     private readonly AiPermissionSettings _aiPermissions;
     private readonly IClock _clock;
     private readonly DeskSources _desk;
@@ -24,6 +25,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         SettingsViewModel settings,
         ChatViewModel chat,
         PrioritySortService prioritySort,
+        ProjectSortService projectSort,
         AiPermissionSettings aiPermissions,
         Platform.IKeymapService keymap,
         IClock clock,
@@ -40,6 +42,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         Settings = settings;
         Chat = chat;
         _prioritySort = prioritySort;
+        _projectSort = projectSort;
         _aiPermissions = aiPermissions;
         _clock = clock;
         Failures = failures;
@@ -96,6 +99,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             {
                 StartPrioritySortCommand.NotifyCanExecuteChanged();
                 PlanCommand.NotifyCanExecuteChanged();
+                RefreshProjectSortAction();
             }
         };
         Calendar.PropertyChanged += (_, e) =>
@@ -106,6 +110,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
                 // The sort gate is period-scoped: another day can hold no ranks yet.
                 StartPrioritySortCommand.NotifyCanExecuteChanged();
                 PlanCommand.NotifyCanExecuteChanged();
+                // So is the project sort's: another week can hold no project order yet.
+                RefreshProjectSortAction();
             }
 
             if (e.PropertyName == nameof(CalendarViewModel.ViewKind))
@@ -119,13 +125,17 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         {
             StartPrioritySortCommand.NotifyCanExecuteChanged();
             PlanCommand.NotifyCanExecuteChanged();
+            // A project gaining its first open task (or losing its last) changes the candidates.
+            RefreshProjectSortAction();
         };
         // The Desk: opened from a session row or block, kept current by the calendar's
         // one announcement and its 60-second "now" tick.
         Calendar.DeskRequested += OpenDesk;
         Calendar.DataChanged += () => ActiveDesk?.Refresh();
         Calendar.NowRefreshed += () => ActiveDesk?.RefreshNow();
+        Calendar.AttachProjectSort(StartProjectSortCommand);
         RefreshInboxRanks();
+        RefreshProjectSortAction();
     }
 
     public CalendarViewModel Calendar { get; }
@@ -223,6 +233,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public bool IsSortActive => ActiveSort is not null;
 
+    /// <summary>Only one sort is open at a time: the project sort's gate follows this one.</summary>
+    partial void OnActiveSortChanged(PrioritySortViewModel? value) => StartProjectSortCommand.NotifyCanExecuteChanged();
+
     /// <summary>The period ranks apply to — follows the visible calendar view and date.</summary>
     public PlanningPeriod CurrentPlanningPeriod => Calendar.ViewKind == CalendarViewKind.Week
         ? PlanningPeriod.ForWeek(Calendar.VisibleDate)
@@ -247,10 +260,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [RelayCommand(CanExecute = nameof(CanStartPrioritySort))]
     private void StartPrioritySort()
     {
-        if (!CanStartPrioritySort)
+        if (!CanStartPrioritySort || ActiveProjectSort is not null)
         {
             // A stale-enabled button degrades to a quiet no-op — an empty session
-            // constructor would throw out of the command otherwise.
+            // constructor would throw out of the command otherwise. Only one sort is
+            // open at a time.
             return;
         }
 
@@ -302,7 +316,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     {
         var period = CurrentPlanningPeriod;
         var live = Calendar.OpenTasks;
-        if (!live.Any(task => task.Id == taskId))
+        if (!live.Any(task => task.Id == taskId) || ActiveProjectSort is not null)
         {
             return;
         }
@@ -322,6 +336,145 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
                 onSaved: _ => ApplyNewRanking(),
                 isRerank: true);
         });
+    }
+
+    // ---- Project Sort ----
+
+    /// <summary>The weekly project sort, on the same surface as the task sort; null when closed.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsProjectSortActive))]
+    public partial ProjectSortViewModel? ActiveProjectSort { get; private set; }
+
+    public bool IsProjectSortActive => ActiveProjectSort is not null;
+
+    partial void OnActiveProjectSortChanged(ProjectSortViewModel? value) => StartProjectSortCommand.NotifyCanExecuteChanged();
+
+    /// <summary>The week the project sort orders: the visible one.</summary>
+    private PlanningPeriod ProjectSortWeek => PlanningPeriod.ForWeek(Calendar.VisibleDate);
+
+    /// <summary>
+    /// Worth opening only when it would ask something: at least two projects have an open
+    /// task, and one of them is not in the week's saved order yet (or there is none).
+    /// </summary>
+    public bool CanStartProjectSort
+    {
+        get
+        {
+            if (ActiveSort is not null || ActiveProjectSort is not null)
+            {
+                return false;
+            }
+
+            var live = LiveProjectIds();
+            return live.Count >= 2 && _projectSort.StartIncrementalSession(ProjectSortWeek, live) is not null;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartProjectSort))]
+    private void StartProjectSort()
+    {
+        if (!CanStartProjectSort)
+        {
+            // A stale-enabled action degrades to a quiet no-op, as the task sort's does.
+            return;
+        }
+
+        // The overlay covers the Desk; leave it rather than keep it open underneath.
+        CloseDesk();
+        var period = ProjectSortWeek;
+
+        // Guarded from the outside for the same reason as StartPrioritySort: a session that
+        // arrives complete saves inside the constructor, and a helper wrapping a method body
+        // cannot wrap a throw from `new`.
+        TryMutate(() =>
+        {
+            var candidates = ProjectSortCandidates(period);
+            if (_projectSort.StartIncrementalSession(period, [.. candidates.Select(c => c.Project.Id)])
+                is not { } session)
+            {
+                return;
+            }
+
+            ActiveProjectSort = new ProjectSortViewModel(
+                session,
+                candidates,
+                _projectSort,
+                _notices,
+                onClosed: () => ActiveProjectSort = null,
+                onSaved: _ => ApplyNewProjectOrder());
+        });
+    }
+
+    /// <summary>The next draft reads the new tier; the Week action re-reads its label and gate.</summary>
+    private void ApplyNewProjectOrder()
+    {
+        Calendar.Reload();
+        RefreshProjectSortAction();
+    }
+
+    private void RefreshProjectSortAction()
+    {
+        Calendar.ProjectSortActionText = _projectSort.GetTierLookup(ProjectSortWeek).Count > 0
+            ? "Re-sort projects"
+            : "Sort projects";
+        StartProjectSortCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Projects with at least one open task, in the project list's order. A task without a
+    /// project never forms a candidate.
+    /// </summary>
+    private List<ProjectId> LiveProjectIds()
+    {
+        var withOpenTasks = Calendar.OpenTasks
+            .Select(task => task.ProjectId)
+            .OfType<ProjectId>()
+            .ToHashSet();
+        return [.. _desk.Projects.GetAll().Select(p => p.Id).Where(withOpenTasks.Contains)];
+    }
+
+    /// <summary>
+    /// Each live project with its card's counts: open tasks, and the week's approved local
+    /// session minutes (external events have no task; pending proposals are not sessions yet).
+    /// </summary>
+    private List<ProjectSortCandidate> ProjectSortCandidates(PlanningPeriod week)
+    {
+        var openCounts = new Dictionary<ProjectId, int>();
+        foreach (var task in Calendar.OpenTasks)
+        {
+            if (task.ProjectId is { } projectId)
+            {
+                openCounts[projectId] = openCounts.GetValueOrDefault(projectId) + 1;
+            }
+        }
+
+        var projectOfTask = new Dictionary<TaskId, ProjectId>();
+        foreach (var task in _desk.Tasks.GetAll())
+        {
+            if (task.ProjectId is { } projectId)
+            {
+                projectOfTask[task.Id] = projectId;
+            }
+        }
+
+        var scheduled = new Dictionary<ProjectId, int>();
+        foreach (var occurrence in _desk.Calendar.GetOccurrences(week.Anchor, week.Anchor.AddDays(6)))
+        {
+            if (occurrence.Block is { IsExternal: false, Kind: BlockKind.TaskSession, TaskId: { } taskId }
+                && projectOfTask.TryGetValue(taskId, out var projectId))
+            {
+                scheduled[projectId] = scheduled.GetValueOrDefault(projectId)
+                    + (int)(occurrence.EndTime - occurrence.StartTime).TotalMinutes;
+            }
+        }
+
+        return
+        [
+            .. _desk.Projects.GetAll()
+                .Where(project => openCounts.ContainsKey(project.Id))
+                .Select(project => new ProjectSortCandidate(
+                    project, openCounts[project.Id], scheduled.GetValueOrDefault(project.Id))),
+        ];
     }
 
     // ---- The Desk ----
@@ -390,6 +543,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         if (ActiveSort is { } sort)
         {
             sort.CloseCommand.Execute(null);
+            return;
+        }
+
+        if (ActiveProjectSort is { } projectSort)
+        {
+            // Abandoning the project sort writes nothing; a finished one is already saved.
+            projectSort.CloseCommand.Execute(null);
             return;
         }
 

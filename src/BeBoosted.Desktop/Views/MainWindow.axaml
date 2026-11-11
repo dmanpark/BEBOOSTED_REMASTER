@@ -521,6 +521,19 @@
   <Panel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" IsVisible="{Binding IsSortActive}">
     <views:PrioritySortView DataContext="{Binding ActiveSort}" />
   </Panel>
+
+  <!-- The weekly project sort: the same surface, reached through a DataTemplate keyed on
+       the sort's view-model type. Same row and span, so the failure bar (which reports a
+       failed save of the project order) stays above it. -->
+  <ContentControl Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Name="ProjectSortHost"
+                  IsVisible="{Binding IsProjectSortActive}"
+                  Content="{Binding ActiveProjectSort}">
+    <ContentControl.DataTemplates>
+      <DataTemplate DataType="vm:ProjectSortViewModel">
+        <views:PrioritySortView />
+      </DataTemplate>
+    </ContentControl.DataTemplates>
+  </ContentControl>
   </Grid>
 
 </Window>

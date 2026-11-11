@@ -2,9 +2,46 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:BeBoosted.Desktop.ViewModels"
              x:Class="BeBoosted.Desktop.Views.PrioritySortView"
-             x:DataType="vm:PrioritySortViewModel"
+             x:DataType="vm:SortSurfaceViewModel"
              Focusable="True"
              Background="{StaticResource BrushWorkbenchCream}">
+
+  <!-- One surface for the task sort and the project sort: each card's body is drawn by
+       the template for its own card type. -->
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:ComparisonCardViewModel">
+      <StackPanel Spacing="12">
+        <TextBlock Text="{Binding Title}" FontSize="21" FontWeight="SemiBold"
+                   TextWrapping="Wrap" LineHeight="26" />
+        <StackPanel Spacing="6">
+          <StackPanel Orientation="Horizontal" Spacing="5"
+                      IsVisible="{Binding HasDue}">
+            <TextBlock Classes="mono" Text="Due" FontSize="{StaticResource TextSizeSmall}" />
+            <Border Background="{StaticResource BrushLimeWash}" Padding="5,1">
+              <TextBlock Classes="mono" Text="{Binding DueText}"
+                         FontSize="{StaticResource TextSizeSmall}" />
+            </Border>
+          </StackPanel>
+          <TextBlock Classes="meta" Text="{Binding DurationText}"
+                     FontSize="{StaticResource TextSizeSmall}"
+                     IsVisible="{Binding HasDuration}" />
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate DataType="vm:ProjectSortCardViewModel">
+      <Grid ColumnDefinitions="Auto,*">
+        <Border Name="AccentEdge" Grid.Column="0" Width="4" CornerRadius="2" Margin="0,2,16,2"
+                Background="{Binding AccentBrush}" />
+        <StackPanel Grid.Column="1" Spacing="12">
+          <TextBlock Text="{Binding Title}" FontSize="21" FontWeight="SemiBold"
+                     TextWrapping="Wrap" LineHeight="26" />
+          <TextBlock Name="ProjectMetadata" Classes="mono" Text="{Binding MetadataText}"
+                     FontSize="{StaticResource TextSizeSmall}"
+                     Foreground="{StaticResource BrushPencilGray}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Grid>
+    </DataTemplate>
+  </UserControl.DataTemplates>
 
   <UserControl.KeyBindings>
     <KeyBinding Gesture="Left" Command="{Binding ChooseLeftCommand}" />
@@ -76,23 +113,7 @@
                   AutomationProperties.Name="{Binding LeftCard.Title}">
             <Grid RowDefinitions="Auto,Auto,Auto" MinHeight="150">
               <TextBlock Grid.Row="0" Classes="meta" Text="←" HorizontalAlignment="Right" />
-              <StackPanel Grid.Row="1" Spacing="12">
-                <TextBlock Text="{Binding LeftCard.Title}" FontSize="21" FontWeight="SemiBold"
-                           TextWrapping="Wrap" LineHeight="26" />
-                <StackPanel Spacing="6">
-                  <StackPanel Orientation="Horizontal" Spacing="5"
-                              IsVisible="{Binding LeftCard.HasDue}">
-                    <TextBlock Classes="mono" Text="Due" FontSize="{StaticResource TextSizeSmall}" />
-                    <Border Background="{StaticResource BrushLimeWash}" Padding="5,1">
-                      <TextBlock Classes="mono" Text="{Binding LeftCard.DueText}"
-                                 FontSize="{StaticResource TextSizeSmall}" />
-                    </Border>
-                  </StackPanel>
-                  <TextBlock Classes="meta" Text="{Binding LeftCard.DurationText}"
-                             FontSize="{StaticResource TextSizeSmall}"
-                             IsVisible="{Binding LeftCard.HasDuration}" />
-                </StackPanel>
-              </StackPanel>
+              <ContentControl Grid.Row="1" Content="{Binding LeftCard}" />
             </Grid>
           </Button>
 
@@ -104,23 +125,7 @@
                   AutomationProperties.Name="{Binding RightCard.Title}">
             <Grid RowDefinitions="Auto,Auto,Auto" MinHeight="150">
               <TextBlock Grid.Row="0" Classes="meta" Text="→" HorizontalAlignment="Right" />
-              <StackPanel Grid.Row="1" Spacing="12">
-                <TextBlock Text="{Binding RightCard.Title}" FontSize="21" FontWeight="SemiBold"
-                           TextWrapping="Wrap" LineHeight="26" />
-                <StackPanel Spacing="6">
-                  <StackPanel Orientation="Horizontal" Spacing="5"
-                              IsVisible="{Binding RightCard.HasDue}">
-                    <TextBlock Classes="mono" Text="Due" FontSize="{StaticResource TextSizeSmall}" />
-                    <Border Background="{StaticResource BrushLimeWash}" Padding="5,1">
-                      <TextBlock Classes="mono" Text="{Binding RightCard.DueText}"
-                                 FontSize="{StaticResource TextSizeSmall}" />
-                    </Border>
-                  </StackPanel>
-                  <TextBlock Classes="meta" Text="{Binding RightCard.DurationText}"
-                             FontSize="{StaticResource TextSizeSmall}"
-                             IsVisible="{Binding RightCard.HasDuration}" />
-                </StackPanel>
-              </StackPanel>
+              <ContentControl Grid.Row="1" Content="{Binding RightCard}" />
             </Grid>
           </Button>
         </StackPanel>

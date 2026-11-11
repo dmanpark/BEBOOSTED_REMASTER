@@ -326,6 +326,32 @@ public sealed class InMemoryPrioritizationRepository : IPrioritizationRepository
         => _ranks.GetValueOrDefault(periodKey, []);
 }
 
+/// <summary>The project sort's store; <see cref="SaveCount"/> counts finished sorts written.</summary>
+public sealed class InMemoryProjectPrioritizationRepository : IProjectPrioritizationRepository
+{
+    private readonly List<ProjectComparisonDecision> _decisions = [];
+    private readonly Dictionary<string, IReadOnlyList<ProjectRank>> _ranks = [];
+
+    public int SaveCount { get; private set; }
+
+    public void SaveSessionResult(
+        string periodKey, IReadOnlyList<ProjectComparisonDecision> decisions, IReadOnlyList<ProjectRank> ranks)
+    {
+        SaveCount++;
+        AppendDecisions(decisions);
+        ReplaceRanks(periodKey, ranks);
+    }
+
+    public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions) => _decisions.AddRange(decisions);
+
+    public IReadOnlyList<ProjectComparisonDecision> GetDecisions(string periodKey)
+        => _decisions.Where(d => d.Period.Key == periodKey).ToList();
+
+    public void ReplaceRanks(string periodKey, IReadOnlyList<ProjectRank> ranks) => _ranks[periodKey] = [.. ranks];
+
+    public IReadOnlyList<ProjectRank> GetRanks(string periodKey) => _ranks.GetValueOrDefault(periodKey, []);
+}
+
 public sealed class InMemoryProjectRepository : IProjectRepository
 {
     private readonly Dictionary<ProjectId, Project> _projects = [];
@@ -811,7 +837,8 @@ public static class TestShell
         InMemoryResourceRepository? resources = null,
         InMemoryAiProvenanceRepository? provenance = null,
         ISessionNoteRepository? notes = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        IProjectPrioritizationRepository? projectRanks = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -835,10 +862,13 @@ public static class TestShell
         var projectRepo = projects ?? new InMemoryProjectRepository();
         var calibration = new CalibrationService(
             ledgerRepository, blockRepository, completionRepository, clock);
+        // The real service, so a shell's drafts plan with the week's project tier as the app's do.
+        var projectSort = new ProjectSortService(
+            projectRanks ?? new InMemoryProjectPrioritizationRepository(), clock);
         var planning = new PlanningService(
             proposalRepository,
             inboxQuery, prioritization, calendarService, calendarMutations, clock,
-            calibration, projectRepo);
+            calibration, projectRepo, projectSort: projectSort);
         var fileRepo = files ?? new InMemoryProjectFileRepository();
         var resourceRepo = resources ?? new InMemoryResourceRepository();
         var groupRepo = new InMemoryResourceGroupRepository();
@@ -891,6 +921,7 @@ public static class TestShell
                 aiService, aiPermissions, new CaptureModelSettings(settingsStore), projectRepo, settingsStore,
                 clock, failureNotice),
             prioritySort,
+            projectSort,
             aiPermissions,
             new BeBoosted.Desktop.Platform.DefaultKeymapService(),
             clock,
