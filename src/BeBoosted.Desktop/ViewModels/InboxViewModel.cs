@@ -11,6 +11,7 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
 {
     private readonly TaskService _service;
     private readonly Application.Calendar.CalendarService _calendar;
+    private readonly Application.Calendar.CoverageService _coverage;
     private readonly IClock _clock;
 
     /// <summary>Raised when a row asks for the one canonical Task editor.</summary>
@@ -33,6 +34,7 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
         InboxQueryService query,
         Application.Projects.IProjectRepository projects,
         Application.Ai.AiService ai,
+        Application.Calendar.CoverageService coverage,
         IClock clock,
         INoticeSink notices)
         : base(notices)
@@ -42,6 +44,7 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
         _query = query;
         _projects = projects;
         _ai = ai;
+        _coverage = coverage;
         _clock = clock;
         Reload();
 
@@ -62,15 +65,17 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
         _projectNames = _projects.GetAll().ToDictionary(p => p.Id, p => p.Name);
 
         Tasks.Clear();
-        foreach (var task in _query.GetInboxTasks())
+        var inbox = _query.GetInboxTasks();
+        var coverage = _coverage.ForAll(inbox);
+        foreach (var task in inbox)
         {
-            Tasks.Add(CreateRow(task));
+            Tasks.Add(CreateRow(task, coverage.GetValueOrDefault(task.Id)));
         }
 
         ApplyRanks();
     }
 
-    private TaskRowViewModel CreateRow(Domain.Tasks.TaskItem task)
+    private TaskRowViewModel CreateRow(Domain.Tasks.TaskItem task, Domain.Calendar.Coverage? coverage)
     {
         var projectName = task.ProjectId is { } projectId ? _projectNames.GetValueOrDefault(projectId) : null;
         return new TaskRowViewModel(
@@ -79,6 +84,7 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
             onRerankRequested: row => RerankRequested?.Invoke(row.Task.Id))
         {
             NeedsReview = _ai.TaskNeedsReview(task),
+            CoverageView = new CoverageDisplay(coverage, _clock.Today),
         };
     }
 
@@ -136,7 +142,7 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
                     return;
                 }
 
-                Tasks.Add(CreateRow(captured));
+                Tasks.Add(CreateRow(captured, null));
                 CaptureText = string.Empty;
 
                 // Capture is a mutation like completing or deleting: the Daily list and

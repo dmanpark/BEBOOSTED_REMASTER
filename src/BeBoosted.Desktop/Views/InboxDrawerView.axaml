@@ -111,6 +111,7 @@
                     </StackPanel>
                     <TextBlock Classes="meta" Text="{Binding MetaText}"
                                IsVisible="{Binding HasMeta}" />
+                    <views:CoverageRuleView />
                   </StackPanel>
                 </DockPanel>
               </Border>

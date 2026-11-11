@@ -351,6 +351,9 @@
               <TextBlock Classes="meta" Text="{Binding ParentMetaText, StringFormat='· {0}'}"
                          IsVisible="{Binding HasParentMetaText}" VerticalAlignment="Center" />
             </StackPanel>
+
+            <!-- Coverage: a 2px rule under the row content, label beneath when underfunded -->
+            <views:CoverageRuleView />
           </StackPanel>
 
           <!-- Quiet per-kind actions -->

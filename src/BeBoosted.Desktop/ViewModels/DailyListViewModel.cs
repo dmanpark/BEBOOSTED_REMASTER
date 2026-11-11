@@ -31,6 +31,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     private readonly PrioritySortService _prioritySort;
     private readonly AiService _ai;
     private readonly CalendarService _calendar;
+    private readonly CoverageService _coverage;
     private readonly ITaskRepository _tasks;
     private readonly IProjectRepository _projects;
     private readonly IClock _clock;
@@ -44,6 +45,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         PrioritySortService prioritySort,
         AiService ai,
         CalendarService calendar,
+        CoverageService coverage,
         ITaskRepository tasks,
         IProjectRepository projects,
         IClock clock,
@@ -55,6 +57,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         _prioritySort = prioritySort;
         _ai = ai;
         _calendar = calendar;
+        _coverage = coverage;
         _tasks = tasks;
         _projects = projects;
         _clock = clock;
@@ -140,6 +143,11 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         var today = _clock.Today;
         var now = TimeOnly.FromDateTime(_clock.Now.LocalDateTime);
 
+        // One coverage read per rebuild, for every task a rule can appear under: the
+        // Inbox tasks (Unscheduled) and the tasks behind today's one-off sessions.
+        var inboxTasks = _inboxQuery.GetInboxTasks();
+        var coverage = CoverageFor(inboxTasks, occurrences.Where(o => o.Date == date));
+
         var scheduled = new List<DailyRowViewModel>();
         var completed = new List<DailyRowViewModel>();
         // Suppresses the later completed-task sweep from adding a second row for a
@@ -164,7 +172,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         {
             var block = occurrence.Block;
             var task = block.TaskId is { } taskId ? _tasks.GetById(taskId) : null;
-            var row = BuildOccurrenceRow(occurrence, task, ranks, conflicts, today, now);
+            var row = BuildOccurrenceRow(occurrence, task, ranks, conflicts, today, now, coverage);
             if (row.IsDone)
             {
                 completed.Add(row);
@@ -239,14 +247,14 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         var proposalTaskIds = proposals.Select(p => p.TaskId).ToHashSet();
         var unscheduled = new List<DailyRowViewModel>();
         var openTaskCount = 0;
-        foreach (var task in _inboxQuery.GetInboxTasks())
+        foreach (var task in inboxTasks)
         {
             if (proposalTaskIds.Contains(task.Id))
             {
                 continue; // represented by an active proposal — never show twice
             }
 
-            unscheduled.Add(BuildTaskRow(task, ranks, isDone: false));
+            unscheduled.Add(BuildTaskRow(task, ranks, isDone: false, coverage.GetValueOrDefault(task.Id)));
             // A task only reaches Unscheduled once every session is resolved, so it
             // never overlaps with a session counted above — its own unit of work.
             openTaskCount++;
@@ -265,7 +273,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
                 // NeedsMoreTime-then-completed-task regression test).
                 if (doneTaskIds.Add(task.Id))
                 {
-                    completed.Add(BuildTaskRow(task, ranks, isDone: true));
+                    completed.Add(BuildTaskRow(task, ranks, isDone: true, null));
                 }
 
                 if (doneCountedTaskIds.Add(task.Id))
@@ -310,7 +318,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         IReadOnlyDictionary<TaskId, PriorityRank> ranks,
         IReadOnlySet<CalendarBlockId> conflicts,
         DateOnly today,
-        TimeOnly now)
+        TimeOnly now,
+        IReadOnlyDictionary<TaskId, Coverage> coverage)
     {
         var block = occurrence.Block;
         var title = block.Title ?? task?.Title ?? "(deleted task)";
@@ -341,6 +350,12 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         if (task is not null && block is { IsExternal: false, Recurrence: null })
         {
             row.TaskRow = CreateTaskRow(task);
+            // A rule belongs under a session that is still pending, not a resolved one.
+            if (!isDone && !row.HasRecordedOutcome)
+            {
+                row.CoverageView = new CoverageDisplay(coverage.GetValueOrDefault(task.Id), _clock.Today);
+            }
+
             if (!isDone)
             {
                 row.ScheduleEditor = new ScheduleFlyoutViewModel(
@@ -353,7 +368,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     }
 
     private DailyRowViewModel BuildTaskRow(
-        TaskItem task, IReadOnlyDictionary<TaskId, PriorityRank> ranks, bool isDone)
+        TaskItem task, IReadOnlyDictionary<TaskId, PriorityRank> ranks, bool isDone, Coverage? coverage)
     {
         var row = DailyRowViewModel.ForTask(
             this,
@@ -366,6 +381,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             needsReview: !isDone && _ai.TaskNeedsReview(task));
         if (!isDone)
         {
+            row.CoverageView = new CoverageDisplay(coverage, _clock.Today);
             row.ScheduleEditor = new ScheduleFlyoutViewModel(
                 this, row, "Schedule", "Schedule",
                 _date,
@@ -374,6 +390,24 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
 
         return row;
+    }
+
+    private IReadOnlyDictionary<TaskId, Coverage> CoverageFor(
+        IReadOnlyList<TaskItem> inboxTasks, IEnumerable<BlockOccurrence> dayOccurrences)
+    {
+        var tasks = inboxTasks.ToList();
+        var seen = inboxTasks.Select(task => task.Id).ToHashSet();
+        foreach (var block in dayOccurrences.Select(o => o.Block))
+        {
+            if (block is { IsExternal: false, Recurrence: null, TaskId: { } taskId }
+                && seen.Add(taskId)
+                && _tasks.GetById(taskId) is { } task)
+            {
+                tasks.Add(task);
+            }
+        }
+
+        return _coverage.ForAll(tasks);
     }
 
     private TaskRowViewModel CreateTaskRow(TaskItem task)

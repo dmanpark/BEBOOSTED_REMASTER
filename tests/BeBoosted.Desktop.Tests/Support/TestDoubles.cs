@@ -737,7 +737,8 @@ public static class TestShell
         PlanningService planning,
         InMemoryPrioritizationRepository? ranks = null,
         INoticeSink? notices = null,
-        CalibrationService? calibration = null)
+        CalibrationService? calibration = null,
+        InMemoryOccurrenceCompletionRepository? completions = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -748,6 +749,7 @@ public static class TestShell
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
+            new CoverageService(blocks, completions ?? new InMemoryOccurrenceCompletionRepository(), clock),
             notices ?? new StrictNoticeSink(),
             calibration);
     }
@@ -782,6 +784,7 @@ public static class TestShell
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
+        var coverage = new CoverageService(blockRepository, completionRepository, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();
         var prioritySort = new PrioritySortService(prioritization, clock);
         var projectRepo = projects ?? new InMemoryProjectRepository();
@@ -826,9 +829,9 @@ public static class TestShell
         return new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
-                inboxQuery, prioritySort, aiService, failureNotice, calibration),
+                inboxQuery, prioritySort, aiService, coverage, failureNotice, calibration),
             new InboxViewModel(
-                taskService, calendarService, inboxQuery, projectRepo, aiService, clock, failureNotice),
+                taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, clock, failureNotice),
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
                 calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice,

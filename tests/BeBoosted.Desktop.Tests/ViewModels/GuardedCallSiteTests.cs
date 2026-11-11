@@ -810,7 +810,7 @@ public sealed class GuardedCallSiteTests
             new InMemoryAiProvenanceRepository(), innerTasks, aiPermissions, clock);
         var notices = new FailureNotice();
         var taskService = new TaskService(failingTasks, clock);
-        var inbox = new InboxViewModel(taskService, calendarService, inboxQuery, projects, aiService, clock, notices);
+        var inbox = new InboxViewModel(taskService, calendarService, inboxQuery, projects, aiService, new CoverageService(blocks, completions, clock), clock, notices);
 
         inbox.CaptureText = "Buy milk";
         var exception = Record.Exception(() => inbox.CaptureCommand.Execute(null));

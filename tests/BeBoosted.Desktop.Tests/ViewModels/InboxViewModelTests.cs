@@ -37,7 +37,9 @@ public sealed class InboxViewModelTests
             clock);
         var notices = new FailureNotice();
         return new Context(
-            new InboxViewModel(new TaskService(repo, clock), calendar, query, projectRepo, ai, clock, notices),
+            new InboxViewModel(
+                new TaskService(repo, clock), calendar, query, projectRepo, ai,
+                new CoverageService(blocks, completions, clock), clock, notices),
             repo, blocks, clock, notices);
     }
 

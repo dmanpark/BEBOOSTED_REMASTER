@@ -31,7 +31,7 @@ public enum DailyRowKind
 /// One row of the Daily priority-first list. Time is metadata here, never a layout axis.
 /// Priorities come from Priority Sort ranks; time obligations never fabricate one.
 /// </summary>
-public sealed partial class DailyRowViewModel : ViewModelBase
+public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
 {
     private readonly DailyListViewModel _owner;
 
@@ -191,6 +191,27 @@ public sealed partial class DailyRowViewModel : ViewModelBase
     public bool IsAiOrigin => Task?.Origin == TaskOrigin.Ai;
 
     public bool NeedsReview { get; internal init; }
+
+    // ---- Coverage rule ----
+    // Handed over by the list on rebuild, and only for rows that show one: unscheduled
+    // task rows and one-off sessions still pending. Proposals, repeating occurrences,
+    // external events and resolved rows keep the empty default.
+
+    internal CoverageDisplay CoverageView { get; set; } = CoverageDisplay.None;
+
+    public Coverage? Coverage => CoverageView.Coverage;
+
+    public bool ShowCoverageRule => CoverageView.ShowCoverageRule;
+
+    public bool ShowCoverageShortfall => CoverageView.ShowCoverageShortfall;
+
+    public bool ShowCoverageLabel => CoverageView.ShowCoverageLabel;
+
+    public double CoverageFraction => CoverageView.CoverageFraction;
+
+    public string CoverageText => CoverageView.CoverageText;
+
+    public string CoverageAccessibleText => CoverageView.CoverageAccessibleText;
 
     // ---- Priority marker ----
 

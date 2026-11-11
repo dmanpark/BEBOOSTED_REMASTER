@@ -69,6 +69,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         InboxQueryService inboxQuery,
         PrioritySortService prioritySort,
         AiService ai,
+        CoverageService coverage,
         INoticeSink notices,
         CalibrationService? calibration = null)
         : base(notices)
@@ -81,7 +82,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         _projects = projects;
         _calibration = calibration;
         Daily = new DailyListViewModel(
-            this, inboxQuery, prioritySort, ai, calendar, tasks, projects, clock, notices);
+            this, inboxQuery, prioritySort, ai, calendar, coverage, tasks, projects, clock, notices);
         VisibleDate = clock.Today;
         ViewKind = settings.GetLastCalendarView();
         _initialized = true;

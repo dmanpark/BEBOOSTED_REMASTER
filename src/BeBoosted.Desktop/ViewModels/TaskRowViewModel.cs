@@ -31,7 +31,7 @@ public sealed partial class TaskRowViewModel(
     Action refresh,
     string? projectName = null,
     Action<TaskRowViewModel>? onEditRequested = null,
-    Action<TaskRowViewModel>? onRerankRequested = null) : GuardedViewModelBase(notices)
+    Action<TaskRowViewModel>? onRerankRequested = null) : GuardedViewModelBase(notices), ICoverageRow
 {
     public TaskItem Task { get; } = task;
 
@@ -55,7 +55,7 @@ public sealed partial class TaskRowViewModel(
 
             if (Task.Deadline is { } deadline)
             {
-                parts.Add(DescribeDeadline(deadline));
+                parts.Add(DescribeDeadline(deadline, clock.Today));
             }
 
             if (Task.EstimatedDuration is { } duration)
@@ -68,6 +68,26 @@ public sealed partial class TaskRowViewModel(
     }
 
     public bool HasMeta => MetaText.Length > 0;
+
+    /// <summary>
+    /// This task's coverage as the list handed it over (<c>CoverageService.ForAll</c>, once
+    /// per rebuild); the row never asks the service itself.
+    /// </summary>
+    public CoverageDisplay CoverageView { get; init; } = CoverageDisplay.None;
+
+    public Domain.Calendar.Coverage? Coverage => CoverageView.Coverage;
+
+    public bool ShowCoverageRule => CoverageView.ShowCoverageRule;
+
+    public bool ShowCoverageShortfall => CoverageView.ShowCoverageShortfall;
+
+    public bool ShowCoverageLabel => CoverageView.ShowCoverageLabel;
+
+    public double CoverageFraction => CoverageView.CoverageFraction;
+
+    public string CoverageText => CoverageView.CoverageText;
+
+    public string CoverageAccessibleText => CoverageView.CoverageAccessibleText;
 
     /// <summary>Ordinal rank chip for the active planning period ("#1"); null when unranked.</summary>
     [ObservableProperty]
@@ -136,9 +156,8 @@ public sealed partial class TaskRowViewModel(
     [RelayCommand]
     private void Rerank() => onRerankRequested?.Invoke(this);
 
-    private string DescribeDeadline(DateOnly deadline)
+    internal static string DescribeDeadline(DateOnly deadline, DateOnly today)
     {
-        var today = clock.Today;
         if (deadline == today)
         {
             return "Today";
