@@ -119,15 +119,19 @@ public sealed class CoverageRenderTests
     }
 
     [AvaloniaFact]
-    public void AnInboxRowWithoutCoverage_RendersNoRule()
+    public void AnInboxRowWithoutCoverage_RendersItsRuleHidden_WhereAnUnderfundedRowRendersItVisible()
     {
         var scenario = CreateScenario(1280, 800, scheduleToday: false);
         scenario.Shell.ToggleInboxCommand.Execute(null);
         scenario.Window.CaptureRenderedFrame();
 
-        Assert.DoesNotContain(
-            VisibleRules(scenario.Window),
-            view => view.DataContext is TaskRowViewModel { Title: "Read for pleasure" });
+        // The same query for both rows: the rule view hosted by that task's Inbox row.
+        CoverageRuleView RuleOf(string title) => scenario.Window.GetVisualDescendants()
+            .OfType<CoverageRuleView>()
+            .Single(view => view.DataContext is TaskRowViewModel row && row.Title == title);
+
+        Assert.True(RuleOf("Draft §2.1").IsEffectivelyVisible);
+        Assert.False(RuleOf("Read for pleasure").IsEffectivelyVisible);
         scenario.Window.Close();
     }
 

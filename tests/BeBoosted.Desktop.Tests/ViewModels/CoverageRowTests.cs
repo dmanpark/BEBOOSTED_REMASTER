@@ -185,14 +185,59 @@ public sealed class CoverageRowTests
     }
 
     [Fact]
-    public void AnEmptyCoverageDisplay_HasNothingToShow()
+    public void ADoneSessionRow_ShowsNoRule()
     {
-        var none = CoverageDisplay.None;
+        var rig = CreateRig();
+        var task = AddTask(rig, "Draft §2.1", 300, Friday);
+        AddSession(rig, task, Today, 60, BlockOutcome.Done);
 
-        Assert.False(none.ShowCoverageRule);
-        Assert.False(none.ShowCoverageShortfall);
-        Assert.False(none.ShowCoverageLabel);
-        Assert.Equal(string.Empty, none.CoverageText);
+        var row = DailyRow(rig, task, daily => daily.CompletedRows);
+
+        Assert.Equal(DailyRowKind.Session, row.Kind);
+        Assert.False(row.ShowCoverageRule);
+        Assert.False(row.ShowCoverageLabel);
+    }
+
+    [Fact]
+    public void ACompletedTasksRow_ShowsNoRule()
+    {
+        var rig = CreateRig();
+        var task = AddTask(rig, "Lab app", 120, Friday);
+        task.Complete(rig.Clock.Now);
+        rig.Tasks.Update(task);
+
+        var row = DailyRow(rig, task, daily => daily.CompletedRows);
+
+        Assert.Equal(DailyRowKind.Task, row.Kind);
+        Assert.False(row.ShowCoverageRule);
+        Assert.False(row.ShowCoverageLabel);
+    }
+
+    [Fact]
+    public void AProposalRow_ShowsNoRule()
+    {
+        var rig = CreateRig();
+        var task = AddTask(rig, "Draft §2.1", 60, Friday);
+        rig.Shell.Calendar.CreateDraft(BeBoosted.Domain.Prioritization.PlanningPeriod.ForToday(Today));
+
+        var row = DailyRow(rig, task, daily => daily.ScheduledRows);
+
+        Assert.Equal(DailyRowKind.Proposal, row.Kind);
+        Assert.False(row.ShowCoverageRule);
+        Assert.False(row.ShowCoverageLabel);
+    }
+
+    [Fact]
+    public void ADisplayBuiltFromNoCoverage_ShowsNothing()
+    {
+        var display = new CoverageDisplay(null, Today);
+
+        Assert.Null(display.Coverage);
+        Assert.False(display.ShowCoverageRule);
+        Assert.False(display.ShowCoverageShortfall);
+        Assert.False(display.ShowCoverageLabel);
+        Assert.Equal(string.Empty, display.CoverageText);
+        Assert.Equal(string.Empty, display.CoverageAccessibleText);
     }
 
     [Theory]
