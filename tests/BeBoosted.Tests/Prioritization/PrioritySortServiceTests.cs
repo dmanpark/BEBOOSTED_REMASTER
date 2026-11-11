@@ -292,16 +292,42 @@ public sealed class PrioritySortServiceTests : IDisposable
         Assert.Equal([new RankTrailEntry(other, TrailRelation.Below)], trail);
     }
 
+    /// <summary>Returns decisions in the order they were handed in, as a repository that does not sort.</summary>
+    private sealed class UnsortedDecisions(IReadOnlyList<ComparisonDecision> decisions) : IPrioritizationRepository
+    {
+        public IReadOnlyList<ComparisonDecision> GetDecisions(string periodKey)
+            => [.. decisions.Where(d => d.Period.Key == periodKey)];
+
+        public void SaveSessionResult(
+            string periodKey, IReadOnlyList<ComparisonDecision> decisions, IReadOnlyList<PriorityRank> ranks)
+            => throw new NotSupportedException();
+
+        public void SaveDecisions(IReadOnlyList<ComparisonDecision> decisions) => throw new NotSupportedException();
+
+        public void ReplaceRanks(string periodKey, IReadOnlyList<PriorityRank> ranks)
+            => throw new NotSupportedException();
+
+        public IReadOnlyList<PriorityRank> GetRanks(string periodKey) => throw new NotSupportedException();
+    }
+
+    private static ComparisonDecision Raw(
+        TaskId left, TaskId right, ComparisonResult result, int minutes, ComparisonId id)
+        => new(id, Period, left, right, result, T0.AddMinutes(minutes));
+
+    private PrioritySortService ServiceOver(params ComparisonDecision[] inRepositoryOrder)
+        => new(new UnsortedDecisions(inRepositoryOrder), _clock);
+
     [Fact]
-    public void GetDecisionTrail_AnEarlierDecisionNeverOverridesALaterOneSavedBeforeIt()
+    public void GetDecisionTrail_AnEarlierDecisionNeverOverridesALaterOneStoredBeforeIt()
     {
         var task = TaskId.New();
         var other = TaskId.New();
-        // Saved out of time order: the later answer is written first.
-        Decide(task, other, ComparisonResult.Tie, 9);
-        Decide(task, other, ComparisonResult.LeftWins, 1);
+        // The repository hands the later answer back first; the service must still order by time.
+        var service = ServiceOver(
+            Raw(task, other, ComparisonResult.Tie, 9, IdOf(1)),
+            Raw(task, other, ComparisonResult.LeftWins, 1, IdOf(2)));
 
-        var trail = CreateService().GetDecisionTrail(Period, task);
+        var trail = service.GetDecisionTrail(Period, task);
 
         Assert.Equal([new RankTrailEntry(other, TrailRelation.Tied)], trail);
     }
@@ -311,15 +337,32 @@ public sealed class PrioritySortServiceTests : IDisposable
     {
         var task = TaskId.New();
         var other = TaskId.New();
-        // The higher id is saved first, so row order alone would pick the wrong winner.
-        Decide(task, other, ComparisonResult.RightWins, 5, id: IdOf(2));
-        Decide(task, other, ComparisonResult.LeftWins, 5, id: IdOf(1));
+        // The higher id comes back first, so row order alone would pick the wrong winner.
+        var service = ServiceOver(
+            Raw(task, other, ComparisonResult.RightWins, 5, IdOf(2)),
+            Raw(task, other, ComparisonResult.LeftWins, 5, IdOf(1)));
 
-        var trail = CreateService().GetDecisionTrail(Period, task);
+        var trail = service.GetDecisionTrail(Period, task);
 
         Assert.Equal([new RankTrailEntry(other, TrailRelation.Below)], trail);
     }
 
+    [Fact]
+    public void GetDecisionTrail_WithinAGroupEqualTimesListTheHigherDecisionIdFirst()
+    {
+        var task = TaskId.New();
+        var first = TaskId.New();
+        var second = TaskId.New();
+        var service = ServiceOver(
+            Raw(task, first, ComparisonResult.LeftWins, 5, IdOf(1)),
+            Raw(task, second, ComparisonResult.LeftWins, 5, IdOf(2)));
+
+        var trail = service.GetDecisionTrail(Period, task);
+
+        Assert.Equal(
+            [new RankTrailEntry(second, TrailRelation.Above), new RankTrailEntry(first, TrailRelation.Above)],
+            trail);
+    }
     [Fact]
     public void GetDecisionTrail_OrdersAboveThenTiedThenBelow_RecentFirstWithinAGroup()
     {
