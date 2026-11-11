@@ -424,7 +424,7 @@ CREATE TABLE session_notes (
 
 `SessionNote(CalendarBlockId BlockId, DateOnly OccurrenceDate, string Note, DateTimeOffset WrittenAt)`; `Note` trimmed, max 280 characters (domain validation: `DomainException("A handoff note is one line — keep it under 280 characters.")`).
 
-- [ ] Steps as A1. Commit: `feat: migration 0016 session notes`.
+- [x] Steps as A1. Commit: `feat: migration 0016 session notes`.
 
 ### Task C2: Notes in `CalendarService`
 
@@ -445,8 +445,8 @@ public IReadOnlySet<TaskId> GetTaskIdsWithHandoff(DateOnly from, DateOnly to);
 
 A blank note writes nothing. A note is written in the same transaction as the outcome.
 
-- [ ] **Step 1: Failing tests.** Note persists with Done; blank note writes no row; `GetHandoffFor` returns the latest earlier note and ignores later sessions; repeating occurrences carry independent notes; deleting the block cascades.
-- [ ] **Step 2: Implement.** Commit: `feat: handoff notes travel with outcomes`.
+- [x] **Step 1: Failing tests.** Note persists with Done; blank note writes no row; `GetHandoffFor` returns the latest earlier note and ignores later sessions; repeating occurrences carry independent notes; deleting the block cascades.
+- [x] **Step 2: Implement.** Commit: `feat: handoff notes travel with outcomes`.
 
 ### Task C3: Note field on the outcome controls and the index-tab marker
 
@@ -459,9 +459,9 @@ A blank note writes nothing. A note is written in the same transaction as the ou
 
 **Layout decision (from mockup `C2`):** the tab sits **inside** the block's top edge, inset 8px from the left and overlapping the block's own border, never above it. Adjacent timeline blocks touch, so a tab that extends upward collides with the previous block. On Daily rows the tab sits at the row's top-left inside the row bounds for the same reason. Reference: `docs/design/mockups/reality-loop/C2-week-note-tab-outcome-flyout.png` (the frame draws it above; the inset is the correction).
 
-- [ ] **Step 1: Failing VM tests.** Ticking with a draft note persists it; the next session's row has `HasHandoffWaiting` and the exact `FROM` text; the Week block VM mirrors it.
-- [ ] **Step 2: Failing render test.** A block with a waiting note renders the `NOTE` tab; one without does not.
-- [ ] **Step 3: Implement.** Commit: `feat: Where I stopped, and the NOTE tab`.
+- [x] **Step 1: Failing VM tests.** Ticking with a draft note persists it; the next session's row has `HasHandoffWaiting` and the exact `FROM` text; the Week block VM mirrors it.
+- [x] **Step 2: Failing render test.** A block with a waiting note renders the `NOTE` tab; one without does not.
+- [x] **Step 3: Implement.** Commit: `feat: Where I stopped, and the NOTE tab`.
 
 ### Task C4: `DeskViewModel` and `DeskView`
 
@@ -497,14 +497,16 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
 
 Layout: `DockPanel`. Top: scope line (mono, pencil gray), title (`TextSizeDisplay`), parent and project line. Left column (min 380px): previous note block (paper card, `BrushRuleLight` left rule, serif is **not** used here; UI font), MATERIALS heading and the folio shelf (reuse the Projects folio template). Right column: `ContentControl` for `OpenFile` with the existing File DataTemplate; empty state is a plain paper surface with no text. Bottom bar: a 2px ruled strip spanning the session range with the lime now-dot at `NowFraction`, then the checkbox, the secondary outcome button, the note `TextBox`. Width: full window minus the rail; background `BrushWorkbenchCream`; the two columns are `BrushPaperWhite` cards with `ShadowPanel`. Minimum 1100×720 without horizontal scroll.
 
-- [ ] **Step 1: Failing VM tests.** Opening from a block populates scope, titles, previous note, materials (project Files), and cited resources first; toggling Done with a draft note records both and closes nothing (the Desk stays until Escape); `OpenMaterial` sets `OpenFile`; a task without a project shows the no-project sentence.
-- [ ] **Step 2: Failing UI tests.** Escape closes the Desk and restores focus to the invoking row; `D` on a focused Daily session row opens it; Tab wraps within the overlay; render at 1100×720 has no horizontal scroll; capture `desk-*` at three sizes.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4:** Gates. Commit: `feat: the Desk`.
+*Correction (2026-11-11, user's ruling):* the code has no reusable File view or folio template (both are inline in `ProjectsView.axaml`, and `FileDetailViewModel`/`FolioCardViewModel` act on the Projects section). The Desk's right column is therefore a reading-only `DeskFileViewModel` (title in the serif, resources flat, note text in the serif, `Open`, `Open in Projects`; no editing, no sync), `Materials`/`Cited` are Desk-owned card view models in the folio's look, and `Button.folio` moved unchanged into `Styles/Controls.axaml`. Added copy: `Open in Projects`, `Open`, `No resources in this File yet.`
+
+- [x] **Step 1: Failing VM tests.** Opening from a block populates scope, titles, previous note, materials (project Files), and cited resources first; toggling Done with a draft note records both and closes nothing (the Desk stays until Escape); `OpenMaterial` sets `OpenFile`; a task without a project shows the no-project sentence.
+- [x] **Step 2: Failing UI tests.** Escape closes the Desk and restores focus to the invoking row; `D` on a focused Daily session row opens it; Tab wraps within the overlay; render at 1100×720 has no horizontal scroll; capture `desk-*` at three sizes.
+- [x] **Step 3: Implement.**
+- [x] **Step 4:** Gates. Commit: `feat: the Desk`.
 
 ### Slice C gate
 
-- [ ] As before; disposable-profile launch logs migration 16. Record under "Slice C".
+- [x] As before; disposable-profile launch logs migration 16. Record under "Slice C".
 
 ---
 

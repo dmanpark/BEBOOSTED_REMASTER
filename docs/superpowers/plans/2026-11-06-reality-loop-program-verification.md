@@ -188,3 +188,103 @@ See `2026-11-06-reality-loop-progress.md`. The ones later slices depend on:
 - `CalendarViewModel.RecordOutcome` is the single funnel for outcomes from both the Today rows and the Week blocks; Slice C's handoff note passes through it.
 - Among unranked tasks the scheduler orders by deadline, then larger shortfall, then created.
 - Slice B introduces one token, `BrushHatchGraphite`, and no other color, type, radius, shadow, navigation, score, or statistic.
+
+## Slice C
+
+Date closed: 2026-11-11
+Head verified: `4403eff`
+Commits: `4d59ebc` (C1), `0b2f37c`, `40875d5`, `db25aad` (C2 and its fixes), `8b9bdea`, `188064c` (C3 and its fix round), `5418389`, `ef3e2d0`, `4403eff` (C4 and its two fix rounds).
+
+Tasks C1–C4 are implemented: the `session_notes` table and its repository, handoff notes written with outcomes in the same transaction, the `Where I stopped` field and the `NOTE` index tab on rows and blocks, and the Desk overlay for one session. Slice C adds migration 0016.
+
+### Gate at `4403eff`
+
+Run as separate commands, one at a time, in the foreground.
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **938 passed**, 0 failed, 0 skipped. |
+| `dotnet test tests/BeBoosted.Desktop.Tests` | PASS: **940 passed**, 0 failed, **9 skipped** (the opt-in screenshot captures). |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, exit 0, into the git-ignored `publish\win-x64`. |
+| Disposable-profile launch of the published `BeBoosted.exe` | PASS, three launches, each on a fresh scratch `BEBOOSTED_DATA_DIR`: **exit code 0** each time; log shows `Applied migration 16 session_notes`; no warning, error, or fatal lines; no process left behind. The window appeared after 42.6 s, 29.7 s, then 1.8 s. The first two ran while the machine was at about 71% CPU (a Unity editor was compiling) on a freshly published executable; the third, on the same build, was normal. Migrations finished within 2 s of start every time. The live profile was not touched. |
+| Screenshots | Seven captures in `docs/implementation/screenshots/C/`, reviewed (below). |
+
+**Baseline for Slice D: `BeBoosted.Tests` 938 passed; `BeBoosted.Desktop.Tests` 940 passed / 9 skipped. Next free migration: 0017.**
+
+### Test counts through the slice
+
+| Head | `BeBoosted.Tests` | `BeBoosted.Desktop.Tests` | Measured by |
+| --- | --- | --- | --- |
+| `44e1e0b` (Slice B gate) | 882 passed | 870 passed / 7 skipped | gate run |
+| `4d59ebc` (C1) | 897 passed | 870 passed / 7 skipped | implementer |
+| `0b2f37c` (C2) | 933 passed | 870 passed / 7 skipped | implementer |
+| `db25aad` (C2 after its fixes) | 938 passed | 870 passed / 7 skipped | implementer |
+| `8b9bdea` (C3) | 938 passed | 888 passed / 8 skipped | implementer |
+| `188064c` (C3 after its fix round) | 938 passed | 889 passed / 8 skipped | implementer |
+| `5418389` (C4) | 938 passed | 927 passed / 9 skipped | implementer |
+| `ef3e2d0` (C4 fix round 1) | not re-run | 936 passed / 9 skipped | implementer |
+| `4403eff` (C4 fix round 2) | 938 passed | 940 passed / 9 skipped | gate run |
+
+### Review
+
+Each task's diff was reviewed independently before it counted as done.
+
+| Task | Outcome |
+| --- | --- |
+| C1 | Approved with minors. |
+| C2 | The review found a defect older than this program (since `9bbf2d9`): saving the whole-task editor on an open task re-ran the aggregate reopen and cleared every Done session, its ledger row, and (now) its note. Fixed in `40875d5`: only a real change of the task's completion touches its sessions. The minors were fixed in `db25aad`: `GetTaskIdsWithHandoff` considers any pending occurrence in range, the latest-note tie-break uses `written_at`, an assertion that could not fail was replaced, and the in-memory note double drops notes of deleted blocks. Re-review: approved with minors. |
+| C3 | Approved with minors. Fix round `188064c`: a no-overlap check that could pass without finding its elements, the tooltip's content asserted, the tab's bottom edge left open like the Projects folio tab, and a Week-block Needs-more-time-with-a-note test. Re-review: addressed. |
+| C4 | Changes required. Fix round 1 (`ef3e2d0`): a refused one-off outcome reported in the Calendar's toast, which the Desk covers, so the Desk now mirrors that notice in its bottom bar; the Inbox rail and Ctrl+J could move focus into surfaces hidden under the Desk, so both now close the Desk first; focus after `Open in Projects`, after a record from the outcome flyout, and back to a rebuilt row. Re-review found the Week block's `Open desk` flyout item never ran on a real click. Fix round 2 (`4403eff`): see "Flyout actions" below. Re-review: addressed. |
+
+### Flyout actions (a defect older than this program)
+
+Both `OnFlyoutActionClick` handlers (`CalendarBlockView`, `DailyTaskListView`, since `8562aff` / `9bbf2d9`) closed their popup inside `Click`. In Avalonia 12.1.1 `Button.OnClick` raises `Click` before it reads `Command`, and closing the popup detaches its content first, so the command binding is null by then. Real-pointer-click tests failed on `ef3e2d0` for Week `Didn't happen`, Today `Needs more time` Save, Today proposal Approve, and the new `Open desk` item. The close is now posted so it runs after the command. The installed app carries this defect: those flyout buttons on Today rows and Week blocks most likely do nothing when clicked. This was reasoned from the framework's code and the headless tests, not observed in the running app.
+
+### Handoff notes as built
+
+- One note per (block, occurrence date), written in the same transaction as the outcome or occurrence completion. Blank writes nothing and leaves a stored note alone; a note over 280 characters refuses the whole outcome with `A handoff note is one line — keep it under 280 characters.`
+- Clearing an outcome or reopening an occurrence removes its note; moving a resolved session re-keys it, as the ledger row is.
+- The note waiting for a session is the latest note of an earlier session of the same task, by calendar time (date, then start time).
+- The `NOTE` tab sits on a task's earliest pending session within the loaded range. Today (one day) and Week can therefore tab different sessions when an earlier pending session lies outside Today. Week blocks shorter than 54 px hide the tab; the block's accessible name still carries the note.
+
+### The Desk as built
+
+- Opens for local task sessions only (Today session rows and Week blocks; one-off or repeating, pending or resolved) from a quiet row action, the block's context flyout, or `D` on the focused row or block. Escape order: editor → Priority Sort → Desk → expanded chat → Inbox drawer. Focus goes into the Desk, Tab cycles within it, and closing returns focus to the row or block for the same session, or to its container.
+- Outcomes go only through the calendar's existing funnels, so the re-slot, single reload, and single `DataChanged` are unchanged. The draft note is cleared after a record that took and kept after a refused one.
+- The right column is a reading-only view of one File (the user's ruling, 2026-11-11): its title in the serif, its resources flat, note text in the serif, `Open` for links and stored files with the File view's own messages, and `Open in Projects`. No editing and no Drive sync. `FileDetailViewModel` and the File markup are unchanged; only the `Button.folio` style moved, unchanged, into `Styles/Controls.axaml`.
+- The ruled strip shows the session's start and end, and the lime now-dot with the current time only while now is inside the session on its date. No countdown, elapsed, remaining, or percentage.
+
+### Screenshot review
+
+Captured at `4403eff` by `HandoffRenderTests.CaptureNoteTabReferenceScreens` and `DeskUiTests.CaptureDeskReferenceScreens` with `BEBOOSTED_SCREENSHOT_DIR` set:
+
+- `week-note-tab-1440x960.png`, `week-note-tab-1280x800.png` (outcome flyout open)
+- `daily-note-tab-1440x960.png`, `daily-note-tab-1280x800.png`
+- `desk-1440x960.png`, `desk-1280x800.png`, `desk-1100x720.png`
+
+Against mockup C2 (`C2-week-note-tab-outcome-flyout.png`): the `NOTE` tab in folio underlay with a hairline border open at the bottom, rounded top corners, and a mono label, on the session whose task has a note waiting; blocks without one have none; the flyout carries `Where I stopped (optional)`.
+
+Against mockup C1 (`C1-desk.png`): scope line, title, parent and project line; the previous note in a quiet quoted block with `FROM Mon, Aug 10`; MATERIALS with the cited row and its lime-wash `cited` chip above two folios; the reading view on the right; the bottom bar with the ruled strip and now-dot, the checkbox, the outcome button, and the note field. Both columns hold at 1100×720 with no horizontal scroll and nothing under 11 px.
+
+Differences from the mockups:
+
+- The tab sits inside the block's top edge, not above it (the plan's correction), and the block's content steps down under it. The note field heads the flyout rather than following the options (the plan wins). The flyout keeps the shipped controls rather than the frame's radio list.
+- The Desk's scope line has no year and is mixed case, per the Copy table; the reused time-range text puts spaces around the en dash (`2:00 – 3:30 PM`). The title is at the display size token (24 px), smaller than the frame draws it. The folio cards are flatter than the frame's stacked paper; the underlay is barely visible, as in Projects.
+- On Today rows the Desk action appears as a folder icon among the quiet row actions.
+
+### Not verified
+
+- The flyout-action defect and its fix were not observed in the running app; a live click on `Didn't happen` in the installed app would confirm the defect.
+- On Win32, whether closing the flyout restores focus after the Desk's posted focus move was not observed.
+- Four flyout actions share the fixed handler but have no real-click test: Remove from calendar, Approve this (Week), Remove from draft, Remove proposal (Today).
+- The weekday and month text was exercised only under the en-US culture.
+
+### Design rulings carried forward
+
+See `2026-11-06-reality-loop-progress.md`. The ones later slices depend on:
+
+- Outcomes from rows, blocks, and the Desk all go through `CalendarViewModel.RecordOutcome` and `SetOccurrenceDone`; `RecordOutcome` reports refusals in the calendar's own toast, which the Desk mirrors.
+- `ShellViewModel` owns `ActiveDesk`; anything that opens a surface under the Desk closes the Desk first.
+- Flyout action buttons that both close their flyout and carry a `Command` must post the close.

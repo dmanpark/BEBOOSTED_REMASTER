@@ -11,8 +11,9 @@ Read this file first when resuming.
 
 - **Slice A is closed** (2026-11-10). A1–A7 are committed, reviewed, and ticked; the gate passed at `8187e9c`; the verification record has the counts.
 - **Slice B is closed** (2026-11-10). B1 (`18fc231`), B2 (`13f0739`, `7ad009e`, `ad3d0a2`), B3 (`f8b6ac9`), and B4 (`928f460`, `44e1e0b`) are committed, reviewed, and ticked; the gate passed at `44e1e0b`; the verification record has the counts and the capture review.
-- **Current slice and task:** C, Task C1 (migration 0016, session notes), starting from the Slice B docs commit.
-- **Counts at `44e1e0b` (Slice C baseline):** `BeBoosted.Tests` 882 passed; `BeBoosted.Desktop.Tests` 870 passed / 7 skipped. Slice B added no migration; next free migration is still **0016**.
+- **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
+- **Current slice and task:** D, Task D1, from the Slice C docs commit.
+- **Counts at `4403eff` (Slice D baseline):** `BeBoosted.Tests` 938 passed; `BeBoosted.Desktop.Tests` 940 passed / 9 skipped. Migration 0016 (`session_notes`) is taken; next free migration is **0017**.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is written and approved (2026-11-10). Slices F and G still begin with a spec and a stop for approval.
 
@@ -29,6 +30,8 @@ Read this file first when resuming.
 | 2026-11-10 | Slice A gate passed at `8187e9c`; Slice A closed. |
 | 2026-11-10 | Slice B: B1 `18fc231` (review clean); B2 `13f0739` plus one fix round `7ad009e`, `ad3d0a2` (re-review clean); B3 `f8b6ac9` (review clean); B4 `928f460` plus one fix round `44e1e0b` (re-review clean). |
 | 2026-11-10 | Slice B gate passed at `44e1e0b`; Slice B closed. |
+| 2026-11-10/11 | Slice C: C1 `4d59ebc` (review clean); C2 `0b2f37c` plus `40875d5` (an older editor-save defect the review found) and `db25aad` (re-review clean); C3 `8b9bdea` plus one fix round `188064c` (re-review clean); C4 stopped once on the File view (owner chose a reading-only column), then `5418389` plus fix rounds `ef3e2d0` and `4403eff` (an older flyout-click defect; re-review clean). |
+| 2026-11-11 | Slice C gate passed at `4403eff`; Slice C closed. |
 
 ## Baseline
 
@@ -73,6 +76,14 @@ Controller rulings (made while executing; each can be overturned):
 - B4: a task that still has another pending session after Needs more time gets no re-slot and no notice. The re-slot stands in for the task's return to the Inbox, such a task is not returning there, and coverage already counts that session against the remainder. The check is the Inbox's own query, so a task whose other session has ended without an outcome, or that has a repeating series, is also never re-slotted. Cost if wrong: one condition in `CalendarViewModel.ProposeRemainder` and one test.
 - B4: the Why SOURCE day is the session's date, not the day the outcome was typed in; the parameter keeps the plan's name `recordedOn`. Cost if wrong: pass today's date from the view model.
 - B4: the SOURCE line was added to the Today proposal's Why flyout (a copy of the Week block's existing element), because the re-slot shows on Today and the Copy table's SOURCE text would otherwise never appear there. `DailyListViewModel.cs` and `CalendarBlockViewModel.cs`, named in B4's file list, needed no edit: both already call `CalendarViewModel.RecordOutcome`.
+- C2: saving the whole-task editor changes completion only when the requested state differs from the task's state before the save. Before this, every editor save of an open task ran the aggregate "reopen", clearing each Done one-off session, its ledger row, and its handoff note (a defect present since `9bbf2d9`, August 2026; the row and calendar checkboxes already guarded it). `CompleteTask` / `ReopenTask` are unchanged. Cost if wrong: remove one condition in `CalendarService.UpdateTaskDetails`. Told the owner.
+- C2: a note exists only for a resolved session. It is written in the outcome's transaction, removed wherever the ledger row is removed (clearing an outcome, reopening an occurrence, reopening the task, converting to repeating, an edit that drops occurrences), and follows the block's date on a move, as owner ruling 1 does for the ledger row. Cost if wrong: one call per site.
+- C2: a blank note writes nothing and leaves a stored note alone; a non-blank one replaces it. An over-length note refuses the whole outcome. Completing an already-complete occurrence writes nothing.
+- C2: the previous note for a session is the one from the latest earlier session of the same task by calendar time (date, then start time), never by when it was typed; an exact tie goes to the note written last. A task has a note waiting when any of its pending sessions in the range has such a note.
+- C2: the plan left `ISessionNoteRepository`'s members open; they are `Upsert`, `Remove`, `Get`, `GetForBlock`, `GetForTask`. `CalendarService` takes the repository as a required constructor parameter for reads.
+- C3 (built): the tab goes on a task's earliest pending row that has a previous note, judged within the loaded range, so Today (one day) and Week can put it on different sessions when an earlier pending session sits outside Today; the note text shows in the tab's tooltip and in the row's or block's own accessible name (a plain `Border` exposes no name to screen readers); the field sits above the outcome buttons, as the plan says, though mockup C2 draws it below the options. Week blocks shorter than 54px hide the tab. Blocks narrower than 123px already hide the outcome button, so they have no note field; Today does. Repeating occurrences have no outcome flyout, so their note is typed on the Desk (C4). `RecordOutcome` reports a refusal in the calendar's own toast (not `TryMutate`), as `GuardedCallSiteTests` pins. Avalonia 12 calls the watermark `PlaceholderText`.
+- C4, the Desk's right column (user's ruling, 2026-11-11): the plan says the Desk hosts "the existing `FileDetailViewModel` and its view, unchanged", but the code has no reusable File view. Its template is inline in `ProjectsView.axaml`, and the view model's Back, Delete, Rename and Drive-sync refresh all act on the File open in Projects. The user chose a reading-only view: the File's title in the serif, its resources listed flat, note text in the serif, `Open` for links and stored files, and `Open in Projects` for anything more. No editing, no sync, and no change to `FileDetailViewModel`. The Desk's folio cards are its own, in the Projects folio's look. `Button.folio` moves unchanged from `ProjectsView.axaml` into `Styles/Controls.axaml`. New copy beyond the plan's table: `Open in Projects`, `Open`, `No resources in this File yet.`
+- C4 (to be built): the Desk records outcomes only through the calendar's existing funnels; Escape order is editor → Sort → Desk → chat → drawer; a cited row opens its File; the now-dot shows only while now is inside the session; the scope line has no year (Copy table over mockup C1).
 - After a subagent's test run is stopped for low memory, the controller re-runs that one suite in the foreground once about 5 GB is available, under the owner's "run it in pieces" instruction. Cost if wrong: the owner wanted to be asked each time.
 - Slice E open points, to settle at E: the bar's accessible name follows the spec (hours spelled out); a week's project sort cannot be redone when nothing is new (ship as the spec says, list as a limitation); the Why PRIORITY wording for a Can-wait project that wins over an untiered one is decided at E3; the save-failure sentence is verbatim copy.
 
@@ -90,6 +101,7 @@ Applied to the plan document:
 - Slice B design and B1: coverage redefined as remaining work; the `Coverage` record's fields and home; `CoverageService` takes the completions repository; B1's test list.
 - B3: the unranked order reads rank → deadline → (unranked only) larger shortfall → created.
 - B4: a task that still has another pending session is not re-slotted and gets no notice.
+- C4: the Desk's right column is a reading-only `DeskFileViewModel`; Materials and Cited are Desk-owned card view models; `Button.folio` moved into `Styles/Controls.axaml`; added copy `Open in Projects`, `Open`, `No resources in this File yet.` (owner's ruling).
 
 Corrections to the owner's A7 SQL as written (the intent is unchanged):
 
@@ -104,6 +116,8 @@ Corrections to paths and assumptions in the plan (code wins):
 - The A3 atomicity tests live in `CalendarServiceLedgerTests`, not `CalendarMutationAtomicityTests`.
 - B1/B3: the `Coverage` record must live in Domain, because B3 has the Domain scheduler take a `Coverage` lookup and Domain cannot reference Application. The service stays in Application.
 - Task headings are alphanumeric (`Task A1`), which the stock brief helper cannot parse; briefs are extracted by `.superpowers/sdd/2026-11-06-reality-loop-program/brief.sh`.
+- C3: `CalendarViewModel.RecordOutcome` is a local try/catch that reports to the calendar's toast (pinned by `GuardedCallSiteTests`), not a `TryMutate` site. Avalonia 12 calls the watermark `PlaceholderText`.
+- C4: `PrioritySortView` does not contain focus; the Desk uses `KeyboardNavigation.TabNavigation="Cycle"`. There is no shared project chip; the Desk uses the editor's project-picker look. The reused time-range text writes `9:00 – 10:30 AM` with spaces around the en dash. C4 added additive hooks to `CalendarViewModel` (`DeskRequested`, `NowRefreshed`) and `CalendarBlockViewModel`, which the plan's file list did not name.
 
 ## Open with the owner
 
@@ -117,6 +131,10 @@ Corrections to paths and assumptions in the plan (code wins):
 - B4: an overdue task that needs more time always gets the "No open time this week" sentence, since nothing is planned past a deadline.
 - B4: a re-slot placed on a later day is visible on Today only through the draft banner; completing a task leaves its pending proposal behind. Both are true of every draft and predate this slice.
 - Unity and the other Claude sessions were never closed (2026-11-10): both were in active use when the owner asked. Memory recovered on its own before the gate ran.
+- Saving the whole-task editor on an open task used to clear every Done session, its ledger row, and its note (since `9bbf2d9`); fixed in `40875d5`. Told the owner; if the old behavior was wanted, it is one condition to remove.
+- Flyout action buttons on Today rows and Week blocks (Didn't happen, Needs more time Save, Remove from calendar, approve or remove a proposal) closed their flyout before their command ran, so in the installed app they most likely do nothing when clicked (since `8562aff` / `9bbf2d9`). Fixed in `4403eff`. Not observed live; a click on Didn't happen in the installed app would confirm.
+- C2 rulings: notes follow the ledger on clear and on move; a blank note leaves a stored note alone; an over-length note refuses the whole outcome; "earlier" means calendar time. C3: the tab is placed per loaded range, so Today and Week can tab different sessions.
+- Machine: the Slice C gate's first two disposable launches took 42.6 s and 29.7 s to show a window (machine at about 71% CPU with Unity compiling); the third took 1.8 s.
 
 ## Deferred
 
@@ -140,6 +158,9 @@ For the final whole-branch review:
 - Visual: at 2px the hatch reads as a fine dotted rule; the rule spans the title column, not the full row; the row meta writes `1 h 15 min` where the coverage label writes `1 h 15`.
 - B4: the weekday in the Why SOURCE uses the current culture and no test assembly pins a culture (a codebase-wide pattern); `ProposeRemainder`'s summary comment does not mention the silent "session still ahead" case; the missing-task test's "nothing written" assertion cannot fail today because the throw precedes the only write.
 - `Migration0015Tests` does not assert the same-day-ended case or the recurring / external exclusions of the backfill; the new `DurationText` theory largely duplicates the existing one.
+- C2: `GetTaskIdsWithHandoff` runs a note query per task; an editor left open while its task is completed elsewhere still reopens it on save; no Desktop test unticks a completed task in the editor; the repository round-trip test does not assert the timestamp offset.
+- C3: a refused occurrence tick rebuilds the rows and loses the row's draft (the Desk keeps its own); Week blocks under 123 px wide have no note field; `SqliteRig.Dispose` opens a connection to clear the pool.
+- C4: Materials and Cited are rebuilt on every `DataChanged` (focus on a folio is lost); the open File is not re-read on refresh; moving the session's date in an editor over the Desk closes the Desk; a Desk opened while a calendar notice shows starts with none; the "no sync" test and the File-exists half of the cited filter cannot fail; no test asserts that a flyout closes after its action; four flyout actions have no real-click test.
 
 ## Carry-forward notes for later slices
 
