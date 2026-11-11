@@ -262,7 +262,8 @@
        waiting for this session. It sits inside the top edge of the block or row it marks,
        never above it — adjacent timeline blocks touch, so a tab that rose above its block
        would land on the one before. The corner radius is RadiusSmall on the top corners
-       only, written out because a resource cannot be applied to two corners. Not
+       only, written out because a resource cannot be applied to two corners. The bottom
+       is left open, as the Projects folio tab's is, so it reads as a tab, not a box. Not
        focusable: the block or row it sits on carries its words for the keyboard. -->
   <Style Selector="Border.indexTab">
     <Setter Property="Height" Value="18" />
@@ -271,7 +272,7 @@
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="Background" Value="{DynamicResource BrushFolioUnderlay}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderDefault}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="1,1,1,0" />
     <Setter Property="CornerRadius" Value="4,4,0,0" />
     <Setter Property="Focusable" Value="False" />
   </Style>

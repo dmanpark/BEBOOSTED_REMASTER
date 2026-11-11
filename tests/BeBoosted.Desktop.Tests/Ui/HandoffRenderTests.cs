@@ -149,6 +149,7 @@ public sealed class HandoffRenderTests
         Assert.Equal("NOTE", Assert.Single(tab.GetVisualDescendants().OfType<TextBlock>()).Text);
         Assert.Equal(TabName, AutomationProperties.GetName(tab));
         Assert.False(tab.Focusable);
+        AssertTheTooltipReadsTheNote(tab, "FROM Mon, Aug 10", Stopped);
 
         // A one-hour block is the shortest that keeps the tab; it still holds both lines.
         AssertTheTabClearsTheTitleAndTime(BlockView(scenario.Window, scenario.ExperimentPrep, Today));
@@ -184,6 +185,28 @@ public sealed class HandoffRenderTests
             timeTop + time.TextLayout.Height <= block.Bounds.Height - 1,
             "the time runs out of the block: " + context);
         return tab;
+    }
+
+    /// <summary>
+    /// The tab's tooltip, opened: the FROM line on one line and the note beneath it, read
+    /// off the two TextBlocks of the element-syntax tip once its bindings have resolved.
+    /// </summary>
+    private static void AssertTheTooltipReadsTheNote(Border tab, string fromText, string noteText)
+    {
+        ToolTip.SetIsOpen(tab, true);
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var tip = Assert.IsType<StackPanel>(ToolTip.GetTip(tab));
+            Assert.Equal(
+                new string?[] { fromText, noteText },
+                tip.Children.OfType<TextBlock>().Select(text => text.Text).ToArray());
+        }
+        finally
+        {
+            ToolTip.SetIsOpen(tab, false);
+            Dispatcher.UIThread.RunJobs();
+        }
     }
 
     /// <summary>
@@ -226,13 +249,21 @@ public sealed class HandoffRenderTests
         Assert.Equal(0, tabBounds.Top, 1);
         Assert.Equal(8, tabBounds.Left, 1);
         Assert.Equal(18, tabBounds.Height, 1);
-        foreach (var text in row.GetVisualDescendants().OfType<TextBlock>()
-                     .Where(text => text.IsEffectivelyVisible && text.Text is "Draft §2.1" or "3:00 PM"))
+        // Both found first, so a renamed title or a reformatted time cannot leave this
+        // check with nothing to compare.
+        var visibleTexts = row.GetVisualDescendants().OfType<TextBlock>()
+            .Where(text => text.IsEffectivelyVisible)
+            .ToList();
+        var title = Assert.Single(visibleTexts, text => text.Text == "Draft §2.1");
+        var time = Assert.Single(visibleTexts, text => text.Text == "3:00 PM");
+        foreach (var text in new[] { title, time })
         {
             Assert.False(
                 BoundsIn(text, row).Intersects(tabBounds),
                 $"the tab ({tabBounds}) covers \"{text.Text}\" ({BoundsIn(text, row)})");
         }
+
+        AssertTheTooltipReadsTheNote(tab, "FROM Mon, Aug 10", Stopped);
 
         // The half-hour session wears its tab here: a row always has the room.
         Assert.NotNull(VisibleTab(RowView(scenario.Window, scenario.Email)));

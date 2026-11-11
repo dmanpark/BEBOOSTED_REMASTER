@@ -238,6 +238,41 @@ public sealed class HandoffRowTests
         Assert.False(rig.Notices.HasMessage);
     }
 
+    /// <summary>The Week block's twin of the Today row's test above: the same funnel, the same counts.</summary>
+    [Fact]
+    public void NeedsMoreTimeWithANoteOnAWeekBlock_KeepsTheNote_AndStillReslots_WithOneReloadAndOneAnnouncement()
+    {
+        var rig = Create();
+        var task = AddTask(rig);
+        var session = AddSession(rig, task, Today, 9);
+        ShowWeek(rig);
+        var reloads = 0;
+        var announced = 0;
+        rig.Calendar.Days.CollectionChanged += (_, args) =>
+        {
+            if (args.Action == NotifyCollectionChangedAction.Reset)
+            {
+                reloads++;
+            }
+        };
+        rig.Calendar.DataChanged += () => announced++;
+        var block = Block(rig, session, Today);
+
+        block.RemainingMinutes = 40;
+        block.HandoffDraft = Stopped;
+        block.RecordNeedsMoreTimeCommand.Execute(null);
+
+        Assert.Equal(BlockOutcome.NeedsMoreTime, rig.Blocks.GetById(session.Id)?.Outcome);
+        Assert.Equal(Stopped, rig.Notes.Get(session.Id, Today)?.Note);
+        var proposal = Assert.Single(
+            rig.Calendar.Days.Single(day => day.Date == Today).Blocks, candidate => candidate.IsProposal);
+        Assert.Equal("Re-slot · 40 min left", proposal.SessionLabel); // DurationText's no-break space
+        Assert.False(proposal.HasHandoffWaiting);
+        Assert.Equal(1, reloads);
+        Assert.Equal(1, announced);
+        Assert.False(rig.Notices.HasMessage);
+    }
+
     [Fact]
     public void AnOccurrenceRowsTick_PassesItsDraft()
     {
