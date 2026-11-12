@@ -981,8 +981,9 @@ public sealed partial class FileDetailViewModel : ViewModelBase
                 Refresh);
 
             // Only the pin this ask was for: switching notes meanwhile has already cleared it,
-            // and a passage pinned since is the user's next question, not this one.
-            if (asked && PinnedPassage == pin)
+            // and a passage pinned since is the user's next question, not this one — even when
+            // it is the same range and text, so this compares the instance, not the value.
+            if (asked && ReferenceEquals(PinnedPassage, pin))
             {
                 PinnedPassage = null;
                 QuestionText = string.Empty;

@@ -20,6 +20,16 @@ public sealed class PassagePlacementTests
     }
 
     [Fact]
+    public void APassageThatRepeats_IsPlacedAtItsOffset_NotItsFirstOccurrence()
+    {
+        var first = Content.IndexOf("fire motif", StringComparison.Ordinal);
+        var second = Content.LastIndexOf("fire motif", StringComparison.Ordinal);
+        Assert.NotEqual(first, second);
+
+        Assert.Equal(second, PassagePlacement.Locate(Content, "fire motif", second));
+    }
+
+    [Fact]
     public void APassageThatMoved_IsFoundByItsFirstOccurrence()
     {
         var first = Content.IndexOf("fire motif", StringComparison.Ordinal);

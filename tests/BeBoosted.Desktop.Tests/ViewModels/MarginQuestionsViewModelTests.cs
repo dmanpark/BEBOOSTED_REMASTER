@@ -1,3 +1,4 @@
+using System.Globalization;
 using BeBoosted.Application.Ai;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
@@ -45,6 +46,9 @@ public sealed class MarginQuestionsViewModelTests
         /// <summary>When set, signalled once the answer has recorded its thread.</summary>
         public ManualResetEventSlim? Started { get; set; }
 
+        /// <summary>When set, the answer is held open until the test completes this.</summary>
+        public TaskCompletionSource? Hold { get; set; }
+
         public int Calls => Volatile.Read(ref _calls);
 
         public int? ThreadId { get; private set; }
@@ -77,7 +81,15 @@ public sealed class MarginQuestionsViewModelTests
                 throw failure;
             }
 
-            return Task.FromResult(new ProjectAnswerResult(AnswerText, Citations()));
+            var result = new ProjectAnswerResult(AnswerText, Citations());
+            return Hold is { } hold ? AnswerWhenReleasedAsync(hold, result) : Task.FromResult(result);
+        }
+
+        private static async Task<ProjectAnswerResult> AnswerWhenReleasedAsync(
+            TaskCompletionSource hold, ProjectAnswerResult result)
+        {
+            await hold.Task;
+            return result;
         }
     }
 
@@ -377,6 +389,83 @@ public sealed class MarginQuestionsViewModelTests
         Assert.Single(rig.File.Annotations);
     }
 
+    /// <summary>
+    /// Starts an ask that the provider holds open until <paramref name="hold"/> completes, and
+    /// returns once the provider has the question, so nothing else runs alongside the test.
+    /// </summary>
+    private static Task StartHeldAsk(Rig rig, TaskCompletionSource hold)
+    {
+        using var started = new ManualResetEventSlim();
+        rig.Provider.Hold = hold;
+        rig.Provider.Started = started;
+        Pin(rig.File);
+        rig.File.QuestionText = "Where else does it appear?";
+
+        var asking = rig.File.SubmitQuestionCommand.ExecuteAsync(null);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        rig.Provider.Started = null;
+        return asking;
+    }
+
+    /// <summary>
+    /// A success that lands after the user moved to another note clears only the pin it asked
+    /// about. The other note is a copy, so its pin has the same range and text as the one
+    /// asked about: only identity tells the two apart.
+    /// </summary>
+    [Fact]
+    public async Task ALateSuccess_AfterSwitchingNotes_KeepsTheNewNotesPinAndQuestion()
+    {
+        var rig = CreateRig();
+        rig.File.NewNoteTitle = "Ch. 9-12 notes, copy";
+        rig.File.NewNoteContent = NoteContent;
+        Assert.True(rig.File.TryAddNote());
+        var copyId = rig.File.Resources.Single(row => row.Title == "Ch. 9-12 notes, copy").Resource.Id;
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asking = StartHeldAsk(rig, hold);
+
+        rig.File.SelectResource(copyId);
+        Pin(rig.File);
+        var pinned = rig.File.PinnedPassage;
+        rig.File.QuestionText = "And in the copy?";
+        hold.SetResult();
+        await asking;
+
+        Assert.Equal(copyId, rig.File.Selected?.Resource.Id);
+        Assert.NotNull(pinned);
+        Assert.Same(pinned, rig.File.PinnedPassage);
+        Assert.Equal("And in the copy?", rig.File.QuestionText);
+        Assert.Empty(rig.File.Annotations);
+        Assert.Equal([Passage], HighlightedTexts(rig.File));
+        Assert.Null(rig.Shell.Failures.Message);
+
+        rig.File.SelectResource(rig.NoteId);
+
+        Assert.Equal(Answer, Assert.Single(rig.File.Annotations).AnswerText);
+    }
+
+    /// <summary>Escape, then the same selection pinned again while the ask runs: that pin is the
+    /// user's next question, equal to the asked one but not it, and the success leaves it.</summary>
+    [Fact]
+    public async Task ALateSuccess_KeepsAnIdenticalPinMadeAfterUnpinning()
+    {
+        var rig = CreateRig();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asking = StartHeldAsk(rig, hold);
+        var asked = rig.File.PinnedPassage;
+
+        rig.File.UnpinCommand.Execute(null);
+        Pin(rig.File);
+        var repinned = rig.File.PinnedPassage;
+        hold.SetResult();
+        await asking;
+
+        Assert.Equal(asked, repinned);
+        Assert.NotNull(repinned);
+        Assert.Same(repinned, rig.File.PinnedPassage);
+        Assert.Single(rig.File.Annotations);
+        Assert.Null(rig.Shell.Failures.Message);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
@@ -469,6 +558,56 @@ public sealed class MarginQuestionsViewModelTests
         Assert.NotSame(asked, card);
         Assert.Equal("AUG 11 · NEEDS REVIEW", card.HeaderText);
         Assert.Equal("Aug 11 · Needs review", card.AccessibleHeader);
+    }
+
+    [Fact]
+    public async Task TheHeader_IsWrittenInEnglish_WhateverTheMachinesCulture()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var uiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+            var rig = CreateRig();
+
+            var asked = await AskAsync(rig);
+            Assert.Equal("AUG 11", asked.HeaderText);
+
+            var record = rig.Provenance.GetAnnotations(rig.NoteId).Single().Answer.ProvenanceId;
+            var provenance = rig.Provenance.GetById(record)!;
+            provenance.MarkNeedsReview();
+            rig.Provenance.Update(provenance);
+            rig.File.Refresh();
+
+            Assert.Equal("AUG 11 · NEEDS REVIEW", Assert.Single(rig.File.Annotations).HeaderText);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
+        }
+    }
+
+    [Fact]
+    public async Task Citations_WithTheSameTitleIgnoringCase_AreOrderedById()
+    {
+        var rig = CreateRig();
+        foreach (var title in new[] { "thornfield map", "Thornfield Map" })
+        {
+            rig.File.NewNoteTitle = title;
+            rig.File.NewNoteContent = "A map of the house.";
+            Assert.True(rig.File.TryAddNote());
+        }
+
+        var lower = rig.ResourceTitled("thornfield map");
+        var upper = rig.ResourceTitled("Thornfield Map");
+        var (first, second) = lower.Id.Value.CompareTo(upper.Id.Value) < 0 ? (lower, upper) : (upper, lower);
+        rig.Provider.Citations = () => [second, first];
+
+        var card = await AskAsync(rig);
+
+        Assert.Equal([first.Title, second.Title], card.Citations.Select(chip => chip.Label));
     }
 
     [Fact]
@@ -567,6 +706,33 @@ public sealed class MarginQuestionsViewModelTests
         Assert.False(rig.File.Annotations.Single(card => card.AnswerText == "gone").IsPlaced);
         Assert.Equal(["the fire motif returns", "the tension"], HighlightedTexts(rig.File));
         Assert.Equal(NoteContent, string.Concat(rig.File.NoteSegments.Select(segment => segment.Text)));
+    }
+
+    [Fact]
+    public void ACardWhosePassageRepeats_HighlightsTheOccurrenceAtItsOffset()
+    {
+        var rig = CreateRig();
+        const string content = "The fire motif opens the chapter. Later, the fire motif returns at Thornfield.";
+        rig.File.NewNoteTitle = "Repeats";
+        rig.File.NewNoteContent = content;
+        Assert.True(rig.File.TryAddNote());
+        var noteId = rig.File.Resources.Single(row => row.Title == "Repeats").Resource.Id;
+        var first = content.IndexOf("fire motif", StringComparison.Ordinal);
+        var second = content.LastIndexOf("fire motif", StringComparison.Ordinal);
+        Assert.NotEqual(first, second);
+        var createdAt = new DateTimeOffset(2026, 8, 11, 14, 10, 0, TimeSpan.Zero);
+        var record = AiProvenance.Create(AiOperationKind.ProjectAnswer, [noteId], createdAt);
+        rig.Provenance.AddWithAnswer(record, new AiAnswer(
+            Guid.NewGuid(), record.Id, rig.File.Project.Id, "q", "second", createdAt,
+            new PassageAnchor(noteId, "fire motif", second)));
+
+        rig.File.SelectResource(noteId);
+
+        var card = Assert.Single(rig.File.Annotations);
+        Assert.True(card.IsPlaced);
+        Assert.Equal(second, card.Start);
+        var highlight = Assert.Single(rig.File.NoteSegments, segment => segment.IsHighlighted);
+        Assert.Equal(new NoteSegment("fire motif", true, second), highlight);
     }
 
     // Switching notes
