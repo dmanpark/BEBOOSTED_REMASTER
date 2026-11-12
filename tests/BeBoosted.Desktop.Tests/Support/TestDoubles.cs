@@ -599,7 +599,7 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => Resource.Rehydrate(
             resource.Id, resource.FileId, resource.Kind, resource.Title, resource.Url,
             resource.Content, resource.OriginalFileName, resource.StoredPath, resource.AddedAt,
-            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive);
+            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive, resource.Folder);
 }
 
 public sealed class FakeResourceStorage : IResourceStorage
@@ -761,13 +761,35 @@ public sealed class InMemoryAiProvenanceRepository : IAiProvenanceRepository
 
 public sealed class FakeFileReveal : BeBoosted.Desktop.Platform.IFileRevealService
 {
+    /// <summary>Every launch, of any kind, in order.</summary>
     public List<string> Opened { get; } = [];
 
-    public void OpenFile(string path) => Opened.Add(path);
+    /// <summary>Only the <see cref="OpenFile"/> launches.</summary>
+    public List<string> OpenedFiles { get; } = [];
 
-    public void RevealInFolder(string path) => Opened.Add(path);
+    /// <summary>Only the <see cref="RevealInFolder"/> launches.</summary>
+    public List<string> Revealed { get; } = [];
 
-    public void OpenUrl(string url) => Opened.Add(url);
+    /// <summary>Only the <see cref="OpenUrl"/> launches.</summary>
+    public List<string> OpenedUrls { get; } = [];
+
+    public void OpenFile(string path)
+    {
+        Opened.Add(path);
+        OpenedFiles.Add(path);
+    }
+
+    public void RevealInFolder(string path)
+    {
+        Opened.Add(path);
+        Revealed.Add(path);
+    }
+
+    public void OpenUrl(string url)
+    {
+        Opened.Add(url);
+        OpenedUrls.Add(url);
+    }
 }
 
 public sealed class FakeClock(DateOnly today) : IClock

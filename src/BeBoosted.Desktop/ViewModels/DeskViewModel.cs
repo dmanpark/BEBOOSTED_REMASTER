@@ -509,12 +509,14 @@ public sealed partial class DeskFileViewModel(
 }
 
 /// <summary>
-/// One resource on the Desk's reading surface. <see cref="Open"/> is a copy of the File view's
-/// launch logic (<see cref="ResourceRowViewModel"/>'s OpenExternally), wording and all.
+/// One resource on the Desk's reading surface. It opens through the same
+/// <see cref="ResourceOpener"/> as the File view's rows, with the same wording.
 /// </summary>
 public sealed partial class DeskResourceViewModel(
     Resource resource, string? storedAbsolutePath, IFileRevealService opener) : ViewModelBase
 {
+    private readonly ResourceOpener _opener = new(opener);
+
     public Resource Resource { get; } = resource;
 
     public string Title => Resource.Title;
@@ -535,8 +537,11 @@ public sealed partial class DeskResourceViewModel(
 
     public bool HasNoteContent => !string.IsNullOrWhiteSpace(NoteContent);
 
-    /// <summary>A link, a document or an image opens outside BeBoosted; a note is read here.</summary>
-    public bool CanOpen => !IsNote;
+    /// <summary>
+    /// A link, a document or an image opens outside BeBoosted; a note is read here, and an
+    /// executable in a mirrored folder is never opened.
+    /// </summary>
+    public bool CanOpen => _opener.CanOpen(Resource);
 
     public string OpenActionName => $"Open {Title}";
 
@@ -549,37 +554,18 @@ public sealed partial class DeskResourceViewModel(
     [RelayCommand]
     private void Open()
     {
-        if (Resource.Kind == ResourceKind.Link && Resource.Url is { } url)
+        var result = _opener.Open(Resource, storedAbsolutePath);
+        switch (result.Outcome)
         {
-            opener.OpenUrl(url);
-        }
-        else if (storedAbsolutePath is { } path)
-        {
-            LaunchStored(path, () => opener.OpenFile(path));
-        }
-    }
-
-    /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
-    private void LaunchStored(string path, Action launch)
-    {
-        if (!System.IO.File.Exists(path))
-        {
-            OpenNotice = $"The stored file for '{Title}' is missing from disk.";
-            return;
-        }
-
-        try
-        {
-            launch();
-            OpenNotice = null;
-        }
-        catch (Exception exception) when (exception
-            is System.ComponentModel.Win32Exception
-            or IOException
-            or InvalidOperationException
-            or PlatformNotSupportedException)
-        {
-            OpenNotice = $"Couldn't open '{Title}': {exception.Message}";
+            case OpenOutcome.Launched:
+                OpenNotice = null;
+                break;
+            case OpenOutcome.Missing:
+                OpenNotice = $"The stored file for '{Title}' is missing from disk.";
+                break;
+            case OpenOutcome.Failed:
+                OpenNotice = $"Couldn't open '{Title}': {result.FailureMessage}";
+                break;
         }
     }
 }

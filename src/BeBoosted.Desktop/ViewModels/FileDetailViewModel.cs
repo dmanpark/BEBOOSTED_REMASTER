@@ -1111,12 +1111,12 @@ public sealed partial class FileDetailViewModel : ViewModelBase
 public sealed partial class ResourceRowViewModel : ViewModelBase
 {
     private readonly FileDetailViewModel _owner;
-    private readonly IFileRevealService _opener;
+    private readonly ResourceOpener _opener;
 
     public ResourceRowViewModel(FileDetailViewModel owner, Resource resource, IFileRevealService opener)
     {
         _owner = owner;
-        _opener = opener;
+        _opener = new ResourceOpener(opener);
         Resource = resource;
     }
 
@@ -1264,49 +1264,32 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     [RelayCommand]
     private void Select() => _owner.Selected = this;
 
-    [RelayCommand]
-    private void OpenExternally()
-    {
-        if (IsLink && Resource.Url is { } url)
-        {
-            _opener.OpenUrl(url);
-        }
-        else if (StoredAbsolutePath is { } path)
-        {
-            LaunchStored(path, () => _opener.OpenFile(path));
-        }
-    }
+    /// <summary>Whether this row offers Open: not for a note, nor for an executable in a mirrored folder.</summary>
+    public bool CanOpenExternally => _opener.CanOpen(Resource);
+
+    /// <summary>Whether this row offers Show in folder: a stored file or a mirrored folder item.</summary>
+    public bool CanRevealInFolder => _opener.CanReveal(Resource);
 
     [RelayCommand]
-    private void RevealInFolder()
-    {
-        if (StoredAbsolutePath is { } path)
-        {
-            LaunchStored(path, () => _opener.RevealInFolder(path));
-        }
-    }
+    private void OpenExternally() => Report(_opener.Open(Resource, StoredAbsolutePath));
 
-    /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
-    private void LaunchStored(string path, Action launch)
-    {
-        if (!File.Exists(path))
-        {
-            OpenNotice = $"The stored file for '{Title}' is missing from disk.";
-            return;
-        }
+    [RelayCommand]
+    private void RevealInFolder() => Report(_opener.Reveal(Resource, StoredAbsolutePath));
 
-        try
+    /// <summary>A launch clears the notice; a missing file or a failed launch says so; anything else leaves it.</summary>
+    private void Report(OpenResult result)
+    {
+        switch (result.Outcome)
         {
-            launch();
-            OpenNotice = null;
-        }
-        catch (Exception exception) when (exception
-            is System.ComponentModel.Win32Exception
-            or IOException
-            or InvalidOperationException
-            or PlatformNotSupportedException)
-        {
-            OpenNotice = $"Couldn't open '{Title}': {exception.Message}";
+            case OpenOutcome.Launched:
+                OpenNotice = null;
+                break;
+            case OpenOutcome.Missing:
+                OpenNotice = $"The stored file for '{Title}' is missing from disk.";
+                break;
+            case OpenOutcome.Failed:
+                OpenNotice = $"Couldn't open '{Title}': {result.FailureMessage}";
+                break;
         }
     }
 
