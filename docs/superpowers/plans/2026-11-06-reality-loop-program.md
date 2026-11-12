@@ -686,7 +686,7 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 
 **Files:** `AiService.cs`, `IAiProvider.cs` (new `AnswerPassageAsync(resource, passage, question, context)` with a default implementation delegating to `AnswerQuestionAsync` so `RoutedAiProvider` and the heuristic compile unchanged), tests on SQLite.
 
-- [ ] Red→green: the answer persists with its anchor; editing the note invalidates it to Needs review; deleting the resource cascades it. Commit: `feat: passage-anchored project answers`.
+- [x] Red→green: the answer persists with its anchor; editing the note invalidates it to Needs review; deleting the resource cascades it. Commit: `feat: passage-anchored project answers`.
 
 ### Task F3: Annotation column in the File view
 

@@ -14,8 +14,8 @@ Read this file first when resuming.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
-- **Current slice and task:** F2. F1 (`954fd9c`) is committed, reviewed (approved with minors), and ticked. The Slice F spec was approved by the owner on 2026-11-12 with five amendments and one allowed F3 fallback, folded in at `865a087`. The Slice E flake is fixed (`7437a6c`, `6649744`).
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. Migration 0018 (`answer_anchors`) is taken; next free migration is **0019**.
+- **Current slice and task:** F3. F1 (`954fd9c`) and F2 (`0b64f99`) are committed, reviewed (approved with minors) and ticked. The Slice F spec was approved by the owner on 2026-11-12 with five amendments and one allowed F3 fallback (`865a087`). The Slice E flake is fixed (`7437a6c`, `6649744`).
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. Migration 0018 (`answer_anchors`) is taken; next free migration is **0019**.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
 - **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
@@ -39,6 +39,7 @@ Read this file first when resuming.
 | 2026-11-11 | Slice E: E1 `f3f27c2` plus a test fix `5172b89`; E2 `e1805c5` plus a test fix `e1711f6`; E3 in two parts, `49e83c7` (review clean) and `4eceb0b` plus one fix round `0d21ccc` (a failed save could not be retried); E4 `9a2eced` plus one fix round `1a4ca5d` (constant row height, stale bar on a failed read). Gate passed at `1a4ca5d` (one Desktop test failed once, unidentified, and passed on rerun); Slice E closed. |
 | 2026-11-12 | Slice F spec approved with five amendments, folded in at `865a087`; B3 deadline-before-shortfall confirmed. Owner-requested flake reruns: run 1 passed, run 2 failed (`UnifiedTaskUiTests.WeekHeaderClick_DoesNotOpenNewTask`, headless setup "a different thread owns it"). Cause: E4's `SolidColorBrush` made on pool threads by plain tests. Fixed red→green in `7437a6c`; two full reruns passed. |
 | 2026-11-12 | F1 `954fd9c`: migration 0018, `PassageAnchor`, `Annotation`, `GetAnnotations`, `Delete` (review: approved with minors). |
+| 2026-11-12 | F2 `0b64f99`: `AskAboutPassageAsync`, `IAiProvider.AnswerPassageAsync` with a default body, the question-led heuristic, the router member, `AddWithAnswer` (review: approved with minors). |
 
 ## Baseline
 
@@ -99,6 +100,7 @@ Controller rulings (made while executing; each can be overturned):
 - Flake (2026-11-12): `ProjectsViewModel.BrushFor` returns `ImmutableSolidColorBrush`. This is outside E4's named files, but it is the one place every accent brush is made, and the owner asked for the flake to be fixed before F1.
 - F1: an annotation's note is identified by `ai_answers.anchor_resource_id`, not by source position. `ai_provenance_sources` keeps no order, so "the anchor note is the first source" holds for membership only, and citations are the sources minus the anchor. The order citations are shown in is ruled at F3: display order, and `Open source` opens the first one shown. A partly filled anchor row, which no code path writes, would throw on read; accepted.
 
+- F2: `AskAboutPassageAsync(ProjectId, Resource note, passage, offset, question)` takes the note the view rendered, not its id. The offset refers to the text the user saw, and `AiService` keeps its five dependencies. Provenance and answer are written in one transaction (`AddWithAnswer`). An anchored answer is not listed under its own note in the provenance panel. Refusals: wrong kind, blank question or passage, and a mismatched offset are `ArgumentException`; an over-long passage is the spec sentence.
 ## Plan corrections
 
 Applied to the plan document:
@@ -137,6 +139,7 @@ Corrections to paths and assumptions in the plan (code wins):
 - D3: none of the bundled fonts has U+21B5, so the Send button's ↵ is a small path icon (`IconReturn`). `CaptureModelSource` is in `BeBoosted.Application.Ai`.
 - F1: the type is `PassageAnchor` (the spec's name); the plan's text calls it `Anchor(...)`. `IAiProvenanceRepository` also gains `Delete(AiProvenanceId)`, the Remove path the spec needs, which the plan does not list.
 
+- F2: the plan said `RoutedAiProvider` compiles unchanged. It gains one member delegating `AnswerPassageAsync` to the heuristic, because production uses the router and would otherwise skip the owner's question-led ranking. The `AskAboutPassageAsync` signature differs from the spec's sketch (see Decisions).
 ## Open with the owner
 
 - Coverage label wording near the deadline: the existing day formatter gives `Today`, `Tomorrow`, or a date for an overdue task, so labels can read `0 min of 45 min before Today` and `before Aug 9`. Kept as the plan specifies; asked the owner.
