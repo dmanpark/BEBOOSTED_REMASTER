@@ -14,8 +14,8 @@ Read this file first when resuming.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
-- **Current slice and task:** F4 (four parts: F4a migration 0019 and domain; F4b one open path; F4c folder sync; F4d UI). F1 `954fd9c`, F2 `0b64f99`, F3 `2cc0e47` + `d98ab90`, `fe3472a` + `1146b36` are committed, reviewed and ticked. Spec approved 2026-11-12 with amendments (`865a087`).
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
+- **Current slice and task:** the Slice F gate. F1–F4 are committed, reviewed and ticked.
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
 - **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
@@ -45,6 +45,7 @@ Read this file first when resuming.
 | 2026-11-12 | F4a `3e15c45` (migration 0019, `LinkedSourceKind`, `FolderLink`, `FolderItem`, `SourceMissing`, mapping) plus one fix round `525a2bb` (a Drive row with no `link_kind` still reads as Drive; folder paths stored as given); re-review approved. |
 | 2026-11-12 | F4b `f3ac320` (`ResourceOpener`: the one open path; folder items open by local path; executables refused) plus one fix round `7d71503` (stream-suffixed names refused; launched-path test); re-review approved. |
 | 2026-11-12 | F4c `bb425c8` (`LinkedSyncPlanner`/`LinkedSyncApply` core, Drive as adapter, `IFolderSource`/`LocalFolderSource`, `FolderSyncService`; Drive tests unedited, 129 → 129) plus one fix round `84104a8` (reads share with writers; unreadable children keep their rows; junction, ACL and six Drive regression tests); re-review approved. |
+| 2026-11-12 | F4d `fe4fd21` (link a folder from New File; `FOLDER` badge, status, guard and delete wording; folder item panel with Open / Show in folder) plus one fix round `2b54197` (refusals reach the notice bar; stale link errors cleared; composition test); re-review approved. F4 ticked. |
 
 ## Baseline
 
@@ -121,6 +122,12 @@ Controller rulings (made while executing; each can be overturned):
   - **Indexing.** Text files open read-only and are shared with other apps' writers. Reads are bounded at 1 MB + 1 byte.
   - **Unreadable items.** A subfolder that can't be listed, or a file that can't be read, keeps every stored row and group at or under it unchanged. Removing them would cascade any anchored margin answers. A folder that stays unlistable therefore hides deletions inside it, and the File still reads Synced (review N2; a status hint is possible later).
   - **Reparse points** are skipped. A junction chosen as the root itself is followed; that is the user's choice.
+- F4d: `ProjectService.CreateLinkedFile(projectId, title, LinkedSourceKind, root)`; the Drive overload stays as a wrapper.
+  - **Refused folder roots:** a root that is not fully qualified, does not exist, or is inside or contains the app's data directory is refused with `That folder can't be read.` If the data directory is not known, every folder root is refused.
+  - **How refusals are shown:** they go to the notice bar, because the modal picker closes the New File flyout. Opening the flyout clears stale link errors.
+  - **Sync:** folder sync runs through `DriveServices.FolderSync`.
+  - **Folder items:** they get their own panel with `Open` and `Show in folder`, and their Desk chip shows the file extension.
+  - **Not caught:** an 8.3 short name, or a symlink spelling of the data directory, gets past the root check.
 ## Plan corrections
 
 Applied to the plan document:
@@ -179,6 +186,9 @@ Corrections to paths and assumptions in the plan (code wins):
 - Machine: the Slice C gate's first two disposable launches took 42.6 s and 29.7 s to show a window (machine at about 71% CPU with Unity compiling); the third took 1.8 s.
 - F3b: moving between an annotated and an unannotated note changes the list column's width (the split widens the pane while the margin column shows). The header `Ask about this` button is not in the Tab order; the keyboard route is the context menu. Both are controller rulings, reported to the owner.
 - F4b review: other Windows types also run code when opened (`.hta .cpl .pif .jse .vbe .wsh .msp .reg .url .appref-ms .application .jar .msc .scf .settingcontent-ms`). The list follows the owner's 11 exactly. Asked the owner: extend or keep.
+- F4d copy ruled in by the controller (folder-worded swaps of existing Drive sentences, like the approved delete prompt): `What's in the folder appears here after a sync.` and `This folder is empty.` New accessible names: `Linked to a folder on this computer` and `Sync this File with its folder now`. A folder that can't be read before any sync shows `That folder can't be read.` Told the owner.
+- F4d: picking the home folder or a drive root says `That folder can't be read.`; it is refused because it contains the app's data. Asked the owner whether that case wants its own sentence.
+- F4d (live check): OneDrive online-only files are listed, not skipped, because no reparse flag is visible to the app. Indexing an online-only `.txt` or `.md` would make the OneDrive client download it. Not observed, because the client was not running.
 
 ## Deferred
 
@@ -213,6 +223,7 @@ For the final whole-branch review:
 - E3: "tier decided" means the tier ordered the pair, not that it changed the outcome; Advance next losing to Protect now still reads "advancing"; old project rank rows are kept when nothing is new; `decided_at` text ordering across DST (as the task repository); `ProjectComparisonDecision` lives in `ProjectRank.cs`.
 - E3 part 2: `1 comparisons` on both sorts' result status (pluralize both together); `CanStartProjectSort` and the action-label refresh read the database outside a guard (as the task sort's gate does); `LiveProjectIds` and `ProjectSortCandidates` both compute projects with an open task; focus does not move onto a card when either sort opens; the retry undo also runs when the save succeeded and only the reload threw (add `&& !IsFinished`); the gate re-ask test's Inbox-count clause does not isolate that trigger.
 - E4: widen `TestShell.CreateCalendarViewModel`'s projects parameter to `IProjectRepository` and drop the copied rig in `WeekAllocationTests`; a very small share can round to a 0 px segment (the accessible name still lists it); the converter's clamp at 0 has no test.
+- F4d M7: the document and image panels still show Open and Reveal unconditionally; only the folder panel binds to availability.
 
 ## Carry-forward notes for later slices
 

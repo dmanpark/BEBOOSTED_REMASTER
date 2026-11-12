@@ -698,7 +698,7 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 
 **Files:** `0019_linked_source_kind.sql` (`ALTER TABLE project_files ADD COLUMN link_kind TEXT; UPDATE project_files SET link_kind = 'drive' WHERE drive_folder_id IS NOT NULL;`), `ILinkedSource` (+ `DriveLinkedSource` adapter over `IDriveClient`, `LocalFolderLinkedSource` over `System.IO`), `LinkedSyncPlanner` (renamed from `DriveSyncPlanner`; the entry record gains `SourceKind`), `LinkedSyncService` (renamed; the 2-minute throttle and one-sync rule unchanged), `ProjectService.CreateLinkedFile(projectId, title, LinkedSourceKind, root)`, the New File flyout gains the folder option, `FileDetailViewModel` status text per kind.
 
-- [ ] Red→green: every existing Drive planner and service test passes through the renamed types with no behavior change (assert by running them first); a folder with two files and a subfolder mirrors to two loose rows and one group; a `.md` file's text is indexed; a moved root records the folder-not-found problem and keeps the list; the reconciler ignores folder-linked Files. Capture `folder-linked-file-*`. Commit: `feat: a File can mirror a local folder`.
+- [x] Red→green: every existing Drive planner and service test passes through the renamed types with no behavior change (assert by running them first); a folder with two files and a subfolder mirrors to two loose rows and one group; a `.md` file's text is indexed; a moved root records the folder-not-found problem and keeps the list; the reconciler ignores folder-linked Files. Capture `folder-linked-file-*`. Commit: `feat: a File can mirror a local folder`.
 
 ### Slice F gate
 
