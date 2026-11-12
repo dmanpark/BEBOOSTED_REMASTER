@@ -2,7 +2,9 @@ using BeBoosted.Application.Linked;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Desktop.Tests.ViewModels;
 
@@ -88,15 +90,18 @@ public sealed class FolderLinkedFileTests : IDisposable
         Assert.Equal("Week 1", week.Title);
         Assert.False(week.IsEditable);
         Assert.Equal("Synced just now", file.DriveStatus);
-        Assert.Null(rig.Project.FolderLinkError);
         Assert.Null(rig.Shell.Failures.Message);
     }
 
+    /// <summary>
+    /// The picker is modal and closes the New File flyout on its way up, so a refusal is
+    /// reported where it is seen: the notice bar, in the service's own sentence.
+    /// </summary>
     [Theory]
     [InlineData("missing")]
     [InlineData("relative")]
     [InlineData("none")]
-    public void LinkingAFolderThatCannotBeRead_ShowsTheFlyoutError_AndCreatesNothing(string which)
+    public void LinkingAFolderThatCannotBeRead_ReportsTheSentence_AndCreatesNothing(string which)
     {
         var rig = Create();
         var path = which switch
@@ -108,21 +113,9 @@ public sealed class FolderLinkedFileTests : IDisposable
 
         Assert.False(rig.Project.TryLinkLocalFolder(path));
 
-        Assert.Equal(Unreadable, rig.Project.FolderLinkError);
+        Assert.Equal(Unreadable, rig.Shell.Failures.Message);
         Assert.Null(rig.Projects.FileDetail);
         Assert.Empty(rig.Project.Files);
-        Assert.Null(rig.Shell.Failures.Message);
-    }
-
-    [Fact]
-    public void LinkingAFolder_ClearsTheLastError()
-    {
-        var rig = Create();
-        Assert.False(rig.Project.TryLinkLocalFolder(Path.Combine(_folder.Root, "gone")));
-
-        Link(rig);
-
-        Assert.Null(rig.Project.FolderLinkError);
     }
 
     // ---- status ----
@@ -170,6 +163,28 @@ public sealed class FolderLinkedFileTests : IDisposable
 
         Assert.Equal("That folder can't be read — showing the list from 2:10 PM.", file.DriveStatus);
         Assert.Equal(4, file.Resources.Count);
+    }
+
+    [Fact]
+    public void Status_AFolderUnreadableBeforeItEverSynced_SaysItCannotBeRead()
+    {
+        var rig = Create();
+        rig.Source.Failure = new FolderSourceException(BeBoosted.Domain.Projects.DriveSyncProblem.NoAccess, "denied");
+
+        var file = Link(rig);
+
+        Assert.Equal(Unreadable, file.DriveStatus);
+    }
+
+    [Fact]
+    public void EmptyState_BeforeTheFirstSync_SaysTheListAppearsAfterASync()
+    {
+        var rig = Create(new PendingFolderSource());
+
+        var file = Link(rig);
+
+        Assert.True(file.ShowEmptyState);
+        Assert.Equal("What's in the folder appears here after a sync.", file.EmptyStateHint);
     }
 
     [Fact]
@@ -330,6 +345,45 @@ public sealed class FolderLinkedFileTests : IDisposable
         Assert.False(opener.CanReveal(stored, storedAbsolutePath: null));
         Assert.True(opener.CanOpen(stored, @"C:\library\syllabus.pdf"));
         Assert.True(opener.CanReveal(stored, @"C:\library\syllabus.pdf"));
+    }
+
+    // ---- Desk ----
+
+    [Fact]
+    public void DeskChips_AFolderItem_ByItsExtension_AsTheFileRowDoes()
+    {
+        SeedFolder();
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var clock = new SettableClock(Start);
+        var shell = TestShell.Create(
+            tasks: tasks, blocks: blocks, clock: clock, folderSource: new ImmediateFolderSource());
+        shell.Projects.NewProjectName = "Biology";
+        Assert.True(shell.Projects.TryCreateProject());
+        var project = shell.Projects.Detail!;
+        Assert.True(project.TryLinkLocalFolder(_folder.Root));
+        var task = TaskItem.Create(
+            "Read the syllabus", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60), projectId: project.Project.Id);
+        tasks.Add(task);
+        var session = CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(15, 0), new TimeOnly(16, 0), clock.Now);
+        blocks.Add(session);
+
+        shell.OpenDesk(session.Id, TestShell.DesignDate);
+        var desk = Assert.IsType<DeskViewModel>(shell.ActiveDesk);
+        desk.OpenMaterialCommand.Execute(Assert.Single(desk.Materials));
+
+        var rows = Assert.IsType<DeskFileViewModel>(desk.OpenFile).Resources;
+        Assert.Equal("MD", rows.Single(r => r.Title == "Syllabus.md").KindChip);
+        Assert.Equal("TXT", rows.Single(r => r.Title == "Reading.txt").KindChip);
+        Assert.Equal("EXE", rows.Single(r => r.Title == "setup.exe").KindChip);
+    }
+
+    /// <summary>A read that never finishes: the File stays as it is before its first sync.</summary>
+    private sealed class PendingFolderSource : IFolderSource
+    {
+        public Task<FolderRead> ReadAsync(string root, CancellationToken ct)
+            => new TaskCompletionSource<FolderRead>().Task;
     }
 
     /// <summary>The real reader, asynchronous as the app runs it.</summary>

@@ -503,9 +503,6 @@
                     <Button Content="Link a folder on this computer" HorizontalAlignment="Left"
                             Click="OnLinkLocalFolderClick"
                             AutomationProperties.Name="Link a folder on this computer" />
-                    <TextBlock Classes="secondary" Text="{Binding FolderLinkError}" TextWrapping="Wrap"
-                               IsVisible="{Binding FolderLinkError, Converter={x:Static ObjectConverters.IsNotNull}}"
-                               AutomationProperties.Name="Folder link problem" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>

@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
+using BeBoosted.Domain.Projects;
 
 namespace BeBoosted.Desktop.Tests.Ui;
 
@@ -115,15 +116,110 @@ public sealed class FolderLinkedFileUiTests : IDisposable
         Assert.DoesNotContain(VisibleText(content), t => t.Text == "That folder can't be read.");
     }
 
+    /// <summary>
+    /// The folder picker is modal: it deactivates the window, and the light-dismiss flyout
+    /// closes under it. The picked path then reaches the view model the way the view hands it
+    /// over, and a refusal must be seen with the flyout gone.
+    /// </summary>
     [AvaloniaFact]
-    public void NewFileFlyout_ShowsTheFolderError()
+    public void ARefusedFolderPick_WithTheFlyoutClosed_ShowsTheSentenceInTheNoticeBar()
     {
         var fixture = OpenProject();
+        var window = fixture.Window;
+        OpenNewFileFlyout(window);
+        var flyout = NewFileFlyout(window);
+        flyout.Hide();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(flyout.IsOpen);
+
         Assert.False(fixture.Shell.Projects.Detail!.TryLinkLocalFolder(Path.Combine(_folder.Root, "gone")));
+        window.CaptureRenderedFrame();
 
-        var content = OpenNewFileFlyout(fixture.Window);
+        var bar = window.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.Name == "FailureBar");
+        Assert.NotNull(bar);
+        Assert.True(bar.IsEffectivelyVisible);
+        Assert.Contains(VisibleText(bar), t => t.Text == "That folder can't be read.");
+        Assert.Empty(fixture.Shell.Projects.Detail.Files);
+    }
 
-        Assert.Contains(VisibleText(content), t => t.Text == "That folder can't be read.");
+    [AvaloniaFact]
+    public void ALinkError_FromOneOpening_IsGoneOnTheNext()
+    {
+        var drive = new TestDriveHost();
+        drive.Connection.ProtectedRefreshToken = "x";
+        var shell = TestShell.Create(drive: drive, folderSource: new ImmediateFolderSource());
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.NewProjectName = "Biology";
+        Assert.True(shell.Projects.TryCreateProject());
+        window.CaptureRenderedFrame();
+
+        var content = OpenNewFileFlyout(window);
+        shell.Projects.Detail!.NewDriveFolderLink = "not a folder link";
+        var host = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(content));
+        Click(host, Assert.Single(VisibleButtons(content), b => AutomationProperties.GetName(b) == "Link the Google Drive folder"));
+        Assert.Contains(VisibleText(content), t => t.Text == "That isn't a Google Drive folder link.");
+        NewFileFlyout(window).Hide();
+        Dispatcher.UIThread.RunJobs();
+
+        content = OpenNewFileFlyout(window);
+
+        Assert.DoesNotContain(VisibleText(content), t => t.Text == "That isn't a Google Drive folder link.");
+        Assert.DoesNotContain(VisibleText(content), t => AutomationProperties.GetName(t) == "Google Drive link problem");
+    }
+
+    private static Flyout NewFileFlyout(MainWindow window)
+        => Assert.IsType<Flyout>(
+            Assert.Single(VisibleButtons(window), b => AutomationProperties.GetName(b) == "Create a new File").Flyout);
+
+    [AvaloniaFact]
+    public void TheDesk_BadgesEachLinkedFile_ByItsKind()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var drive = new TestDriveHost();
+        drive.Connection.ProtectedRefreshToken = "x";
+        drive.Client.SetItem(FakeDriveClient.Folder("folder123", "Essays"));
+        var shell = TestShell.Create(
+            tasks: tasks, blocks: blocks, drive: drive, folderSource: new ImmediateFolderSource());
+        shell.Projects.NewProjectName = "Biology";
+        Assert.True(shell.Projects.TryCreateProject());
+        var project = shell.Projects.Detail!;
+        Assert.True(project.TryLinkLocalFolder(_folder.Root));
+        project.NewDriveFolderLink = "https://drive.google.com/drive/folders/folder123";
+        Assert.True(project.TryLinkDriveFolderAsync().IsCompletedSuccessfully);
+        var now = new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(14, 10)));
+        var task = BeBoosted.Domain.Tasks.TaskItem.Create(
+            "Read the syllabus", now, estimatedDuration: TimeSpan.FromMinutes(60), projectId: project.Project.Id);
+        tasks.Add(task);
+        var session = BeBoosted.Domain.Calendar.CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(15, 0), new TimeOnly(16, 0), now);
+        blocks.Add(session);
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.OpenDesk(session.Id, TestShell.DesignDate);
+        var desk = Assert.IsType<DeskViewModel>(shell.ActiveDesk);
+        window.CaptureRenderedFrame();
+        var deskView = window.GetVisualDescendants().OfType<DeskView>().Single();
+
+        IReadOnlyList<string?> Badges(string name)
+            => [.. VisibleText(deskView).Where(t => AutomationProperties.GetName(t) == name).Select(t => t.Text)];
+
+        // The shelf: one folio of each kind.
+        Assert.Equal(["FOLDER"], Badges("Linked to a folder on this computer"));
+        Assert.Equal(["DRIVE"], Badges("Linked to Google Drive"));
+
+        // The File being read carries its own kind's badge beside the shelf's.
+        desk.OpenMaterialCommand.Execute(desk.Materials.Single(m => m.File.LinkKind == LinkedSourceKind.Folder));
+        window.CaptureRenderedFrame();
+        Assert.Equal(["FOLDER", "FOLDER"], Badges("Linked to a folder on this computer"));
+        Assert.Equal(["DRIVE"], Badges("Linked to Google Drive"));
+
+        desk.OpenMaterialCommand.Execute(desk.Materials.Single(m => m.File.LinkKind == LinkedSourceKind.Drive));
+        window.CaptureRenderedFrame();
+        Assert.Equal(["FOLDER"], Badges("Linked to a folder on this computer"));
+        Assert.Equal(["DRIVE", "DRIVE"], Badges("Linked to Google Drive"));
     }
 
     [AvaloniaFact]

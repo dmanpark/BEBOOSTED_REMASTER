@@ -529,15 +529,22 @@ public sealed partial class DeskResourceViewModel(
 
     public string Title => Resource.Title;
 
-    /// <summary>Type chip: PDF / DOC / URL / NOTE / IMG, worded as the File view's.</summary>
-    public string KindChip => Resource.Kind switch
+    /// <summary>
+    /// Type chip: PDF / DOC / URL / NOTE / IMG, worded as the File view's; an item mirrored from
+    /// a folder on this computer is chipped by its extension (MD, TXT, EXE), as its row is.
+    /// </summary>
+    public string KindChip => Resource switch
     {
-        ResourceKind.Link => "URL",
-        ResourceKind.Note => "NOTE",
-        ResourceKind.Image => "IMG",
-        _ => Path.GetExtension(Resource.OriginalFileName ?? string.Empty).TrimStart('.').ToUpperInvariant()
-            is { Length: > 0 and <= 4 } extension ? extension : "DOC",
+        { Folder: { } folder } => ExtensionChip(folder.RelativePath),
+        { Kind: ResourceKind.Link } => "URL",
+        { Kind: ResourceKind.Note } => "NOTE",
+        { Kind: ResourceKind.Image } => "IMG",
+        _ => ExtensionChip(Resource.OriginalFileName ?? string.Empty),
     };
+
+    private static string ExtensionChip(string fileName)
+        => Path.GetExtension(fileName).TrimStart('.').ToUpperInvariant()
+            is { Length: > 0 and <= 4 } extension ? extension : "DOC";
 
     public bool IsNote => Resource.Kind == ResourceKind.Note;
 

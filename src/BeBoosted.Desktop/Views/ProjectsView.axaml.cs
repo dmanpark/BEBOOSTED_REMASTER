@@ -164,7 +164,13 @@ public partial class ProjectsView : UserControl
     }
 
     private void OnNewFileFlyoutOpening(object? sender, EventArgs e)
-        => Vm?.Detail?.RefreshDriveConnection();
+    {
+        if (Vm?.Detail is { } detail)
+        {
+            detail.RefreshDriveConnection();
+            detail.ClearLinkErrors();
+        }
+    }
 
     private async void OnLinkDriveFolderClick(object? sender, RoutedEventArgs e)
     {
@@ -176,7 +182,8 @@ public partial class ProjectsView : UserControl
 
     /// <summary>
     /// The import picker's pattern, for one folder: the view picks, the view model links by path.
-    /// Cancelling the picker does nothing; a choice with no local path is the flyout's error.
+    /// Cancelling the picker does nothing. The modal picker closes the flyout, so a refused
+    /// choice, or one with no local path, is reported to the notice bar by the view model.
     /// </summary>
     private async void OnLinkLocalFolderClick(object? sender, RoutedEventArgs e)
     {

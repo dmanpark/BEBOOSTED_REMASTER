@@ -554,6 +554,12 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     internal void RefreshDriveConnection() => OnPropertyChanged(nameof(IsDriveConnected));
 
+    /// <summary>
+    /// The New File flyout opens clean: a link error describes the attempt it was made for, and
+    /// read on a later opening it would be a stale sentence out of context.
+    /// </summary>
+    internal void ClearLinkErrors() => DriveLinkError = null;
+
     [RelayCommand]
     private void OpenDriveSettings() => _owner.RequestSettings();
 
@@ -629,23 +635,18 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         return true;
     }
 
-    /// <summary>Why the last folder picked in the New File flyout could not be linked.</summary>
-    [ObservableProperty]
-    public partial string? FolderLinkError { get; set; }
-
     /// <summary>
     /// Links the folder the view's picker chose (null when it gave no local path), titled with
-    /// the folder's name, and opens it; opening runs its first sync. A folder the service refuses
-    /// is the flyout's own error, the way a Drive link it cannot use is: the sentence is written
-    /// for a person, and the flyout is where they chose the folder. Anything else is reported.
+    /// the folder's name, and opens it; opening runs its first sync. The picker is modal and
+    /// closes the New File flyout on its way up, so a refusal is not the flyout's to show: it
+    /// goes through the guard to the notice bar, the service's sentence unchanged, and a storage
+    /// failure in the guard's own words.
     /// </summary>
     public bool TryLinkLocalFolder(string? path)
     {
-        const string Unreadable = "That folder can't be read.";
-        FolderLinkError = null;
         if (string.IsNullOrWhiteSpace(path))
         {
-            FolderLinkError = Unreadable;
+            _notices.Report("That folder can't be read.");
             return false;
         }
 
@@ -654,17 +655,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         var title = string.IsNullOrWhiteSpace(name) ? root : name;
         Domain.ProjectFileId? createdId = null;
         var mutated = TryMutate(
-            () =>
-            {
-                try
-                {
-                    createdId = _service.CreateLinkedFile(Project.Id, title, LinkedSourceKind.Folder, root).Id;
-                }
-                catch (DomainException refused)
-                {
-                    FolderLinkError = refused.Message;
-                }
-            },
+            () => createdId = _service.CreateLinkedFile(Project.Id, title, LinkedSourceKind.Folder, root).Id,
             refresh: Refresh);
 
         if (!mutated || createdId is not { } id)
