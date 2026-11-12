@@ -86,15 +86,19 @@ public sealed class ResourceOpener(IFileRevealService reveal)
     }
 
     /// <summary>
-    /// A folder item whose name ends in an executable extension. Windows ignores trailing dots
-    /// and spaces in a file name, so they do not hide one.
+    /// A folder item whose name ends in an executable extension, or names a stream. Windows
+    /// ignores trailing dots and spaces in a file name, so they do not hide one; a file name
+    /// cannot hold <c>:</c>, so one there names a stream (<c>a.exe::$DATA</c> is <c>a.exe</c>
+    /// itself) whose suffix would hide the extension.
     /// </summary>
     private static bool IsExecutableFolderItem(Resource resource)
         => resource.Folder is { } folder
             && (IsExecutable(folder.RelativePath) || (resource.Url is { } url && IsExecutable(url)));
 
     private static bool IsExecutable(string path)
-        => ExecutableExtensions.Contains(Path.GetExtension(path.TrimEnd('.', ' ')));
+        => ExecutableExtensions.Contains(Path.GetExtension(path.TrimEnd('.', ' '))) || NamesAStream(path);
+
+    private static bool NamesAStream(string path) => Path.GetFileName(path).Contains(':');
 
     /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
     private static OpenResult LaunchLocal(string path, Action<string> launch)

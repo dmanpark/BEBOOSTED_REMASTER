@@ -156,6 +156,37 @@ public sealed class ResourceOpenerTests
         Assert.Empty(reveal.Opened);
     }
 
+    [Fact]
+    public void AFolderItemWhoseLaunchedPathIsAnExecutable_IsRefused_EvenWhenItsRelativePathIsNot()
+    {
+        using var disk = new TempFile("setup.exe");
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = Resource.CreateFromFolder(
+            FileId, "notes", disk.Path, new FolderItem("notes.txt", Now), groupId: null, Now);
+
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
+    }
+
+    [Theory]
+    [InlineData("a.exe", "::$DATA")]
+    [InlineData("a.exe", ":s")]
+    [InlineData("notes.txt", ":x")]
+    public void AFolderItemNamingAStream_IsRefused_WithNoCall_ButCanStillBeRevealed(string name, string stream)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path + stream);
+
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
+        Assert.True(opener.CanReveal(item));
+    }
+
     [Theory]
     [InlineData("setup.exe.md")]
     [InlineData("notes.txt")]
