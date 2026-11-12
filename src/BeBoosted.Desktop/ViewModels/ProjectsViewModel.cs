@@ -104,6 +104,18 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         FileDetail?.SelectResource(resourceId);
     }
 
+    /// <summary>
+    /// The guard for a child surface that is not itself guarded — the open File's margin
+    /// questions — so its failures reach the notice sink like every other mutation here.
+    /// </summary>
+    internal Task<bool> GuardAsync(Func<Task> mutation, Action refresh) => TryMutateAsync(mutation, refresh);
+
+    /// <inheritdoc cref="GuardAsync"/>
+    internal bool Guard(Action mutation, Action refresh) => TryMutate(mutation, refresh);
+
+    /// <summary>A resource by id, wherever it is filed; null when it is gone.</summary>
+    internal Resource? FindResource(ResourceId resourceId) => _resources.GetById(resourceId);
+
     public ObservableCollection<ProjectCardViewModel> Projects { get; } = [];
 
     public bool HasProjects => Projects.Count > 0;

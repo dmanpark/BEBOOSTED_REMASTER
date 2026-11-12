@@ -727,8 +727,13 @@ public sealed class InMemoryAiProvenanceRepository : IAiProvenanceRepository
     public AiAnswer? GetAnswerByProvenance(AiProvenanceId provenanceId)
         => _answers.FirstOrDefault(a => a.ProvenanceId == provenanceId);
 
+    /// <summary>How many times <see cref="GetAnnotations"/> has been called, so a test can
+    /// show a refresh reads a note's annotations exactly once.</summary>
+    public int AnnotationReads { get; private set; }
+
     public IReadOnlyList<Annotation> GetAnnotations(ResourceId resourceId)
     {
+        AnnotationReads++;
         var annotations = new List<Annotation>();
         foreach (var answer in _answers
             .Where(a => a.Anchor?.ResourceId == resourceId)

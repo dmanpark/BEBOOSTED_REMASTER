@@ -662,6 +662,11 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             row.MoveTargets = MoveTargetsFor(groups, row);
         }
 
+        // The row the selection lands on below, and its annotations — read here, once per
+        // refresh, with every other read.
+        var target = rows.FirstOrDefault(row => row.Resource.Id == previous) ?? rows.FirstOrDefault();
+        var cards = LoadAnnotationCards(target);
+
         _refreshingGroups = true;
         try
         {
@@ -718,6 +723,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(EmptyStateHint)); // a linked File's changes once it has synced
         OnPropertyChanged(nameof(ShowLooseHeader));
+        ShowAnnotations(Selected, cards);
 
         // Explicitly, not only through OnSelectedChanged: when the selected value stayed
         // null — an empty File, or one whose last resource just went — nothing changed and
@@ -836,6 +842,269 @@ public sealed partial class FileDetailViewModel : ViewModelBase
 
     [RelayCommand]
     private void Back() => _owner.CloseFileCommand.Execute(null);
+
+    // Margin questions. The state lives here, keyed to the selected resource's id, rather
+    // than on the row: Refresh replaces every row instance, and a pinned passage or a typed
+    // question must survive a refresh of the same note.
+
+    /// <summary>The resource the annotation state below belongs to; null before any selection.</summary>
+    private Domain.ResourceId? _annotatedResourceId;
+
+    /// <summary>The note text the user has selected, as the view last reported it.</summary>
+    private int _selectionStart;
+
+    private int _selectionLength;
+
+    /// <summary>The selected note's annotations, unplaced first, then by passage start and creation.</summary>
+    public ObservableCollection<AnnotationCardViewModel> Annotations { get; } = [];
+
+    /// <summary>
+    /// The selected note as plain and highlighted segments covering its content exactly —
+    /// placed annotations plus the pinned passage. Empty for anything but a note.
+    /// </summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<NoteSegment> NoteSegments { get; private set; } = [];
+
+    /// <summary>The annotation column shows while the note has annotations or a passage is pinned.
+    /// A text selection alone never shows it — selecting must not reflow the note.</summary>
+    public bool HasAnnotationColumn => Annotations.Count > 0 || PinnedPassage is not null;
+
+    /// <summary>A note is selected and so is some of its text (more than whitespace).</summary>
+    public bool CanAskAboutSelection => SelectedPassage() is not null;
+
+    /// <summary>The passage the question field will ask about, highlighted while pinned.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnnotationColumn))]
+    public partial PassageRange? PinnedPassage { get; private set; }
+
+    [ObservableProperty]
+    public partial string QuestionText { get; set; } = string.Empty;
+
+    /// <summary>True from a submit until it settles; the question field is disabled meanwhile.</summary>
+    [ObservableProperty]
+    public partial bool IsAsking { get; private set; }
+
+    /// <summary>Raised when a passage is pinned: the view moves focus to the question field.</summary>
+    public event Action? QuestionFocusRequested;
+
+    partial void OnPinnedPassageChanged(PassageRange? value) => UpdateNoteSegments();
+
+    /// <summary>
+    /// The view reports every selection change in the note's text here, normalized so the
+    /// length is never negative. A length of 0 clears the selection.
+    /// </summary>
+    public void SetTextSelection(int start, int length)
+    {
+        (_selectionStart, _selectionLength) = start >= 0 && length > 0 ? (start, length) : (0, 0);
+        NotifyTextSelection();
+    }
+
+    private void NotifyTextSelection()
+    {
+        OnPropertyChanged(nameof(CanAskAboutSelection));
+        AskAboutThisCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// The current text selection in the selected note, trimmed of surrounding whitespace the
+    /// way the service trims it, so the pinned highlight is exactly the passage that is saved.
+    /// Null when there is none, or when it no longer fits the note.
+    /// </summary>
+    private PassageRange? SelectedPassage()
+    {
+        if (_selectionLength <= 0
+            || Selected is not { IsNote: true } row
+            || row.Resource.Content is not { } content
+            || (long)_selectionStart + _selectionLength > content.Length)
+        {
+            return null;
+        }
+
+        var raw = content.AsSpan(_selectionStart, _selectionLength);
+        var text = raw.Trim();
+        if (text.IsEmpty)
+        {
+            return null;
+        }
+
+        var leading = raw.Length - raw.TrimStart().Length;
+        return new PassageRange(_selectionStart + leading, text.Length, text.ToString());
+    }
+
+    /// <summary>Pins the selected passage and asks the view to focus the question field.</summary>
+    [RelayCommand(CanExecute = nameof(CanAskAboutSelection))]
+    private void AskAboutThis()
+    {
+        if (SelectedPassage() is not { } passage)
+        {
+            return;
+        }
+
+        PinnedPassage = passage;
+        QuestionFocusRequested?.Invoke();
+    }
+
+    /// <summary>Escape: the pin and the question go, and the column hides if nothing else holds it.</summary>
+    [RelayCommand]
+    private void Unpin()
+    {
+        PinnedPassage = null;
+        QuestionText = string.Empty;
+    }
+
+    /// <summary>
+    /// Asks about the pinned passage. Guarded through the owner, so a refusal reaches the
+    /// notice sink — the over-long passage's sentence unchanged — and the pin and the
+    /// question stay for another try. The ask runs on the thread pool: the heuristic scores
+    /// a passage with synchronous queries. Nothing inside that <c>Task.Run</c> may create an
+    /// Avalonia object.
+    /// </summary>
+    [RelayCommand]
+    private async Task SubmitQuestionAsync()
+    {
+        if (IsAsking
+            || PinnedPassage is not { } pin
+            || string.IsNullOrWhiteSpace(QuestionText)
+            || Selected is not { IsNote: true } row)
+        {
+            return;
+        }
+
+        var projectId = Project.Id;
+        var note = row.Resource;
+        var question = QuestionText;
+        IsAsking = true;
+        try
+        {
+            var asked = await _owner.GuardAsync(
+                () => Task.Run(() => _ai.AskAboutPassageAsync(projectId, note, pin.Text, pin.Start, question)),
+                Refresh);
+
+            // Only the pin this ask was for: switching notes meanwhile has already cleared it,
+            // and a passage pinned since is the user's next question, not this one.
+            if (asked && PinnedPassage == pin)
+            {
+                PinnedPassage = null;
+                QuestionText = string.Empty;
+            }
+        }
+        finally
+        {
+            IsAsking = false;
+        }
+    }
+
+    /// <summary>A card's Remove. Guarded through the owner; the refresh reloads the cards once.</summary>
+    internal void RemoveAnnotation(AnnotationCardViewModel card)
+        => _owner.Guard(() => _ai.RemoveAnnotation(card.ProvenanceId), Refresh);
+
+    /// <summary>
+    /// The user moved to another resource. A refresh settles the annotation state itself,
+    /// once, after the rows are rebuilt, so the selection it restores is ignored here.
+    /// </summary>
+    partial void OnSelectedChanged(ResourceRowViewModel? oldValue, ResourceRowViewModel? newValue)
+    {
+        if (_refreshingGroups || newValue?.Resource.Id == _annotatedResourceId)
+        {
+            return;
+        }
+
+        IReadOnlyList<AnnotationCardViewModel> cards;
+        try
+        {
+            cards = LoadAnnotationCards(newValue);
+        }
+        catch (Exception error)
+        {
+            // A selection setter is written by a ListBox binding: a throw here would escape
+            // into the layout pass. The note still reads; it just shows no annotations.
+            Log.Error(error, "A note's annotations could not be read");
+            cards = [];
+        }
+
+        ShowAnnotations(newValue, cards);
+    }
+
+    /// <summary>
+    /// Reads and builds the cards for a row without touching any observable state, so a
+    /// failed read leaves the screen as it was. Anything but a note has none.
+    /// </summary>
+    private List<AnnotationCardViewModel> LoadAnnotationCards(ResourceRowViewModel? row)
+    {
+        if (row is not { IsNote: true })
+        {
+            return [];
+        }
+
+        var content = row.Resource.Content ?? string.Empty;
+        return _ai.GetAnnotations(row.Resource.Id)
+            .Select(annotation => new AnnotationCardViewModel(
+                this, annotation, content, CitationChipsFor(annotation.Citations)))
+            .OrderBy(card => card.IsPlaced)
+            .ThenBy(card => card.Start)
+            .ThenBy(card => card.CreatedAt)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Chips for the cited resources that still exist, by title (ignoring case), then id:
+    /// persistence keeps no citation order. Each opens like a chat citation chip.
+    /// </summary>
+    private List<CitationChipViewModel> CitationChipsFor(IReadOnlyList<Domain.ResourceId> citations)
+        => citations
+            .Select(_owner.FindResource)
+            .OfType<Resource>()
+            .OrderBy(resource => resource.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(resource => resource.Id.Value)
+            .Select(resource => new CitationChipViewModel(resource.Title, resource.Id, _owner.ShowResource))
+            .ToList();
+
+    /// <summary>
+    /// Shows the cards for a row. A different resource than before also drops the text
+    /// selection, the pin and the question; the same one (a refresh) keeps them.
+    /// </summary>
+    private void ShowAnnotations(ResourceRowViewModel? row, IReadOnlyList<AnnotationCardViewModel> cards)
+    {
+        // The cards first, so the segments recomputed when the pin clears read the new note's.
+        Annotations.Clear();
+        foreach (var card in cards)
+        {
+            Annotations.Add(card);
+        }
+
+        var id = row?.Resource.Id;
+        if (id != _annotatedResourceId)
+        {
+            _annotatedResourceId = id;
+            (_selectionStart, _selectionLength) = (0, 0);
+            PinnedPassage = null;
+            QuestionText = string.Empty;
+        }
+
+        OnPropertyChanged(nameof(HasAnnotationColumn));
+        NotifyTextSelection();
+        UpdateNoteSegments();
+    }
+
+    private void UpdateNoteSegments()
+    {
+        if (Selected is not { IsNote: true } row)
+        {
+            NoteSegments = [];
+            return;
+        }
+
+        var ranges = Annotations
+            .Where(card => card.IsPlaced)
+            .Select(card => (card.Start, card.Length))
+            .ToList();
+        if (PinnedPassage is { } pin)
+        {
+            ranges.Add((pin.Start, pin.Length));
+        }
+
+        NoteSegments = PassagePlacement.Segments(row.Resource.Content ?? string.Empty, ranges);
+    }
 }
 
 public sealed partial class ResourceRowViewModel : ViewModelBase

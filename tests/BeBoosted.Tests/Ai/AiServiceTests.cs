@@ -687,5 +687,40 @@ public sealed class AiServiceTests : IDisposable
         AssertNothingWritten();
     }
 
+    [Fact]
+    public async Task GetAnnotations_ReturnsTheNotesAnchoredAnswers()
+    {
+        var (note, quotes) = SeedGala();
+        var asked = await AskAboutVenue(note);
+
+        var annotation = Assert.Single(_service.GetAnnotations(note.Id));
+        Assert.Equal(asked.Answer, annotation.Answer);
+        Assert.Equal([quotes.Id], annotation.Citations);
+        Assert.False(annotation.NeedsReview);
+        Assert.Empty(_service.GetAnnotations(quotes.Id));
+    }
+
+    /// <summary>
+    /// Remove is the path people use most, so it is checked on the real schema: the answer,
+    /// its provenance and its sources all go, and the note's other annotation stays.
+    /// </summary>
+    [Fact]
+    public async Task RemoveAnnotation_LeavesNoAnswerProvenanceOrSourceRow_AndKeepsTheOthers()
+    {
+        var (note, _) = SeedGala();
+        var removed = await AskAboutVenue(note);
+        var kept = await AskAboutVenue(note, "Who caters the gala?");
+        var provenanceId = removed.Answer.ProvenanceId;
+
+        _service.RemoveAnnotation(provenanceId);
+
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_answers WHERE id = '{removed.Answer.Id}';"));
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_provenance WHERE id = '{provenanceId}';"));
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_provenance_sources WHERE provenance_id = '{provenanceId}';"));
+        var remaining = Assert.Single(_service.GetAnnotations(note.Id));
+        Assert.Equal(kept.Answer.Id, remaining.Answer.Id);
+        Assert.Equal(1L, Count($"SELECT COUNT(*) FROM ai_provenance WHERE id = '{kept.Answer.ProvenanceId}';"));
+    }
+
     public void Dispose() => _database.Dispose();
 }

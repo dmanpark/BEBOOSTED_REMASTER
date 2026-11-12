@@ -185,6 +185,17 @@ public sealed class AiService(
         return new Annotation(answer, NeedsReview: false, citations);
     }
 
+    /// <summary>
+    /// The answers anchored to a note, ordered by anchor offset, then creation time, each with
+    /// its Needs-review flag and the resources it cites other than the note.
+    /// </summary>
+    public IReadOnlyList<Annotation> GetAnnotations(ResourceId noteId) => provenance.GetAnnotations(noteId);
+
+    /// <summary>
+    /// Removes an annotation: its provenance goes, and with it the answer and its sources.
+    /// </summary>
+    public void RemoveAnnotation(AiProvenanceId provenanceId) => provenance.Delete(provenanceId);
+
     /// <summary>A source changed or was removed: everything derived from it needs review.</summary>
     public void InvalidateForResource(ResourceId resourceId)
     {
