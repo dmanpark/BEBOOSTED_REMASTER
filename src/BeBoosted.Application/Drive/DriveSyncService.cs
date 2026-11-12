@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
+using BeBoosted.Application.Linked;
 using BeBoosted.Application.Projects;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
@@ -57,7 +58,10 @@ public sealed class DriveSyncService(
     /// successful or not — unless that attempt failed for want of a connection that is now
     /// back. Sync now passes <c>force</c> and ignores it.
     /// </summary>
-    public static readonly TimeSpan OpenThrottle = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan OpenThrottle = LinkedSync.OpenThrottle;
+
+    /// <summary>The apply step every linked source shares.</summary>
+    private LinkedSyncApply Shared => new(mutations, storage, clock, invalidator);
 
     // Requests can arrive from any thread (tests run on the pool), so membership is a
     // concurrent set: TryAdd is the single atomic "claim this File" step.
@@ -127,13 +131,14 @@ public sealed class DriveSyncService(
             }
 
             var existingGroups = groups.GetForFile(fileId);
-            var plan = DriveSyncPlanner.Plan(existingGroups, resources.GetForFile(fileId), tree, texts);
-            if (!Apply(project, fileId, link.FolderId, existingGroups, plan))
+            var plan = DriveSyncPlanner.PlanLinked(existingGroups, resources.GetForFile(fileId), tree, texts);
+            var shared = Shared;
+            if (!shared.Apply(project, fileId, existingGroups, plan, new DriveRows(link.FolderId)))
             {
                 return DriveSyncOutcome.FileGone;
             }
 
-            InvalidateAfterCommit(plan);
+            shared.InvalidateAfterCommit(plan);
             return DriveSyncOutcome.Synced;
         }
         finally
@@ -143,17 +148,7 @@ public sealed class DriveSyncService(
     }
 
     /// <summary>The later of the last success and the last failure counts, so an offline File is not retried on every open.</summary>
-    private bool IsThrottled(DriveLink link)
-    {
-        var last = (link.LastSyncedAt, link.ProblemAt) switch
-        {
-            ({ } synced, { } problem) => synced > problem ? synced : problem,
-            ({ } synced, null) => synced,
-            (null, { } problem) => problem,
-            _ => (DateTimeOffset?)null,
-        };
-        return last is { } at && clock.Now - at < OpenThrottle;
-    }
+    private bool IsThrottled(DriveLink link) => LinkedSync.IsThrottled(link.LastSyncedAt, link.ProblemAt, clock.Now);
 
     /// <summary>
     /// The last attempt failed for want of a connection, and there is one now: the user has
@@ -194,163 +189,6 @@ public sealed class DriveSyncService(
     }
 
     /// <summary>
-    /// Writes the plan in one transaction and returns true, or writes nothing and returns
-    /// false when the File is gone or now mirrors another folder. The File is re-read inside
-    /// the transaction, so the check and the writes cannot be separated by a delete.
-    /// </summary>
-    private bool Apply(
-        Project project, ProjectFileId fileId, string folderId, IReadOnlyList<ResourceGroup> existingGroups,
-        DriveSyncPlan plan)
-    {
-        var applied = false;
-        mutations.Execute((_, fileRepo, resourceRepo, _, groupRepo) =>
-        {
-            applied = false;
-            var file = fileRepo.GetById(fileId);
-            if (file?.Drive?.FolderId != folderId)
-            {
-                return;
-            }
-
-            var now = clock.Now;
-            var groupIds = new Dictionary<string, ResourceGroupId>(StringComparer.Ordinal);
-            foreach (var group in existingGroups)
-            {
-                if (group.DriveFolderId is { } driveFolderId)
-                {
-                    groupIds.TryAdd(driveFolderId, group.Id);
-                }
-            }
-
-            AddGroups(plan.GroupsToAdd, project, file, existingGroups, groupRepo, groupIds, now);
-
-            foreach (var change in plan.GroupsToChange)
-            {
-                // The folder segment stays as reserved: a renamed Drive folder renames the
-                // group's title only, exactly like a group rename that needs no move.
-                var group = change.Group;
-                if (group.Title != change.Title)
-                {
-                    group.Rename(change.Title, now);
-                }
-
-                if (group.SortOrder != change.SortOrder)
-                {
-                    group.Reorder(change.SortOrder, now);
-                }
-
-                groupRepo.Update(group);
-            }
-
-            foreach (var item in plan.ItemsToAdd)
-            {
-                var resource = Resource.CreateFromDrive(
-                    fileId, item.Title, item.Url, item.Drive, GroupFor(item.TopFolderId, groupIds), now);
-                resource.MarkIndexed(now);
-                resourceRepo.Add(resource);
-                resourceRepo.SetIndexText(resource.Id, item.IndexText);
-            }
-
-            foreach (var change in plan.ItemsToChange)
-            {
-                var resource = change.Resource;
-                resource.UpdateFromDrive(
-                    change.Title, change.Url, change.Drive, GroupFor(change.TopFolderId, groupIds), now);
-                if (change.IndexText is not null)
-                {
-                    resource.MarkIndexed(now);
-                }
-
-                resourceRepo.Update(resource);
-
-                // Null means keep the stored text: Update never writes index_text.
-                if (change.IndexText is { } text)
-                {
-                    resourceRepo.SetIndexText(resource.Id, text);
-                }
-            }
-
-            // Items before groups. Every surviving member has already been moved off a
-            // doomed group above, so the group deletes' SET NULL touches nothing live.
-            foreach (var id in plan.ItemsToRemove)
-            {
-                resourceRepo.Delete(id);
-            }
-
-            foreach (var id in plan.GroupsToRemove)
-            {
-                groupRepo.Delete(id);
-            }
-
-            file.RecordSyncSucceeded(now);
-            fileRepo.Update(file);
-            applied = true;
-        });
-
-        return applied;
-    }
-
-    /// <summary>
-    /// Creates each new Drive group with a reserved folder segment. A group row requires
-    /// one, and reserving here — inside the File's own folder, avoiding every sibling's
-    /// segment and every one reserved so far — keeps two Drive folders with the same or an
-    /// unsafe name apart on disk while their titles stay verbatim. The directories a
-    /// rolled-back transaction leaves behind are empty, which the layout already tolerates.
-    /// </summary>
-    private void AddGroups(
-        IReadOnlyList<PlannedGroup> planned,
-        Project project,
-        ProjectFile file,
-        IReadOnlyList<ResourceGroup> existingGroups,
-        IResourceGroupRepository groupRepo,
-        Dictionary<string, ResourceGroupId> groupIds,
-        DateTimeOffset now)
-    {
-        if (planned.Count == 0)
-        {
-            return;
-        }
-
-        // The guard ProjectService.RequireClaimedGroupParent states for every group action:
-        // Path.Combine swallows an empty part, so an unclaimed parent would put the group's
-        // directory somewhere no part of the layout agrees with, recorded on the row for good.
-        if (project.FolderSegment.Length == 0 || file.FolderSegment.Length == 0)
-        {
-            throw new DomainException(
-                "This File's storage folders are not ready. Reopen the app and try again.");
-        }
-
-        // Two-argument FolderFor on purpose: this is the groups' PARENT folder.
-        var parent = ResourceLayout.FolderFor(project, file);
-        var claimed = existingGroups
-            .Select(g => g.FolderSegment)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var add in planned)
-        {
-            var group = ResourceGroup.CreateForDrive(file.Id, add.Title, add.SortOrder, add.DriveFolderId, now);
-            var segment = storage.ReserveFolderSegment(
-                parent, ResourceLayout.Sanitize(group.Title, group.Id.ToString()), claimed);
-            claimed.Add(segment);
-            group.RelocateTo(segment, now);
-            groupRepo.Add(group);
-            groupIds[add.DriveFolderId] = group.Id;
-        }
-    }
-
-    /// <summary>
-    /// The group an item belongs in. The planner only ever names a top folder that is an
-    /// existing Drive group or one added by the same plan, so a miss is a planner bug, and
-    /// throwing rolls the whole sync back rather than filing the item loose for good.
-    /// </summary>
-    private static ResourceGroupId? GroupFor(string? topFolderId, Dictionary<string, ResourceGroupId> groupIds)
-        => topFolderId is null
-            ? null
-            : groupIds.TryGetValue(topFolderId, out var id)
-                ? id
-                : throw new InvalidOperationException($"The sync plan names Drive folder {topFolderId}, which has no group.");
-
-    /// <summary>
     /// Outside any transaction: the failure is bookkeeping on the File alone, and the last
     /// good list is untouched. Reloaded so a rename since the sync began is kept.
     /// </summary>
@@ -367,25 +205,20 @@ public sealed class DriveSyncService(
         return DriveSyncOutcome.Failed;
     }
 
-    /// <summary>
-    /// Removed items and items whose text changed flag what an AI answer derived from them.
-    /// Each call is isolated: the sync has committed, so a refusal can only cost the calls
-    /// after it, or misreport a sync that fully succeeded. Same reasoning as
-    /// <c>ProjectService.AfterCommit</c>.
-    /// </summary>
-    private void InvalidateAfterCommit(DriveSyncPlan plan)
+    /// <summary>How the shared apply writes Drive rows for the File linked to <paramref name="folderId"/>.</summary>
+    private sealed class DriveRows(string folderId) : ILinkedRows
     {
-        var changed = plan.ItemsToChange.Where(c => c.IndexText is not null).Select(c => c.Resource.Id);
-        foreach (var id in plan.ItemsToRemove.Concat(changed))
-        {
-            try
-            {
-                invalidator?.InvalidateForResource(id);
-            }
-            catch (Exception)
-            {
-                // Deliberately unreported at this layer, as in ProjectService.AfterCommit.
-            }
-        }
+        public bool Mirrors(ProjectFile file) => file.Drive?.FolderId == folderId;
+
+        public string? GroupKey(ResourceGroup group) => group.DriveFolderId;
+
+        public ResourceGroup CreateGroup(ProjectFileId fileId, LinkedGroupAdd add, DateTimeOffset now)
+            => ResourceGroup.CreateForDrive(fileId, add.Title, add.SortOrder, add.Key, now);
+
+        public Resource Create(ProjectFileId fileId, LinkedEntry entry, ResourceGroupId? groupId, DateTimeOffset now)
+            => Resource.CreateFromDrive(fileId, entry.Title, entry.Open, DriveSyncPlanner.ItemFor(entry), groupId, now);
+
+        public void Update(Resource resource, LinkedEntry entry, ResourceGroupId? groupId, DateTimeOffset now)
+            => resource.UpdateFromDrive(entry.Title, entry.Open, DriveSyncPlanner.ItemFor(entry), groupId, now);
     }
 }
