@@ -680,7 +680,7 @@ ALTER TABLE ai_answers ADD COLUMN anchor_offset INTEGER;
 CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 ```
 
-- [ ] Red→green: migration applies over version 17; `IAiProvenanceRepository` gains `GetAnnotations(ResourceId)`; `AiAnswer` gains an optional `Anchor(ResourceId, string Text, int Offset)`. Commit: `feat: migration 0018 answer anchors`.
+- [x] Red→green: migration applies over version 17; `IAiProvenanceRepository` gains `GetAnnotations(ResourceId)`; `AiAnswer` gains an optional `Anchor(ResourceId, string Text, int Offset)`. Commit: `feat: migration 0018 answer anchors`.
 
 ### Task F2: `AskAboutPassageAsync`
 
