@@ -186,6 +186,9 @@ public sealed class WeekAllocationTests
                 rig.Calendar.Reload();
                 Assert.Single(rig.Calendar.WeekAllocation);
                 dispatcherMade = Avalonia.Threading.Dispatcher.FromThread(Thread.CurrentThread) is not null;
+
+                // A dispatcher is held weakly; keep the brush's owners alive past the check.
+                GC.KeepAlive(rig);
             }
             catch (Exception ex)
             {
