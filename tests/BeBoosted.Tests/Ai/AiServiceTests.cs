@@ -13,6 +13,7 @@ using BeBoosted.Infrastructure.Projects;
 using BeBoosted.Infrastructure.Settings;
 using BeBoosted.Infrastructure.Tasks;
 using BeBoosted.Tests.Support;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BeBoosted.Tests.Ai;
@@ -449,6 +450,241 @@ public sealed class AiServiceTests : IDisposable
         var task = Assert.Single(_tasks.GetAll());
         Assert.Null(task.Deadline);
         Assert.Equal(TimeSpan.FromHours(2), task.EstimatedDuration);
+    }
+
+    private const string GalaContent = "The budget covers venue and catering for the gala.";
+
+    private const string GalaQuestion = "What catering quotes exist?";
+
+    /// <summary>
+    /// The note asked about, plus one other note the question's terms find. The anchor note
+    /// also matches "catering", so a citation list that excludes it shows the exclusion.
+    /// </summary>
+    private (Resource Note, Resource Quotes) SeedGala()
+    {
+        var note = _projectService.AddNote(_file.Id, "Gala budget", GalaContent);
+        var quotes = _projectService.AddNote(_file.Id, "Catering quotes", "Catering quotes from three vendors.");
+        return (note, quotes);
+    }
+
+    private Task<Annotation> AskAboutVenue(Resource note, string question = GalaQuestion)
+        => _service.AskAboutPassageAsync(
+            _project.Id, note, "venue and catering", GalaContent.IndexOf("venue", StringComparison.Ordinal),
+            question, TestContext.Current.CancellationToken);
+
+    private long Count(string sql)
+    {
+        using var connection = _database.Factory.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (long)(command.ExecuteScalar() ?? 0L);
+    }
+
+    private void AssertNothingWritten()
+    {
+        Assert.Equal(0L, Count("SELECT COUNT(*) FROM ai_provenance;"));
+        Assert.Equal(0L, Count("SELECT COUNT(*) FROM ai_provenance_sources;"));
+        Assert.Equal(0L, Count("SELECT COUNT(*) FROM ai_answers;"));
+    }
+
+    [Fact]
+    public async Task AskAboutPassage_PersistsTheAnswerWithItsAnchor()
+    {
+        var (note, quotes) = SeedGala();
+        var offset = GalaContent.IndexOf("venue", StringComparison.Ordinal);
+
+        var returned = await _service.AskAboutPassageAsync(
+            _project.Id, note, "venue and catering", offset, "  " + GalaQuestion + "  ",
+            TestContext.Current.CancellationToken);
+
+        var annotation = Assert.Single(_provenance.GetAnnotations(note.Id));
+        Assert.Equal(new PassageAnchor(note.Id, "venue and catering", offset), annotation.Answer.Anchor);
+        Assert.False(annotation.NeedsReview);
+        Assert.Equal([quotes.Id], annotation.Citations);
+        Assert.Equal(GalaQuestion, annotation.Answer.Question);
+        Assert.Equal(_project.Id, annotation.Answer.ProjectId);
+        Assert.Equal(returned.Answer, annotation.Answer);
+        Assert.Equal([quotes.Id], returned.Citations);
+        Assert.False(returned.NeedsReview);
+        var record = _provenance.GetById(annotation.Answer.ProvenanceId)!;
+        Assert.Equal(AiOperationKind.ProjectAnswer, record.Operation);
+        Assert.Contains(note.Id, record.SourceResourceIds);
+        Assert.Contains(quotes.Id, record.SourceResourceIds);
+        Assert.Equal(2, record.SourceResourceIds.Count);
+    }
+
+    [Fact]
+    public async Task AskAboutPassage_TrimsThePassageAndShiftsTheOffset()
+    {
+        var (note, _) = SeedGala();
+        var spaceBeforeVenue = GalaContent.IndexOf(" venue", StringComparison.Ordinal);
+
+        await _service.AskAboutPassageAsync(
+            _project.Id, note, " venue and catering ", spaceBeforeVenue, GalaQuestion,
+            TestContext.Current.CancellationToken);
+
+        var annotation = Assert.Single(_provenance.GetAnnotations(note.Id));
+        Assert.Equal(
+            new PassageAnchor(note.Id, "venue and catering", spaceBeforeVenue + 1), annotation.Answer.Anchor);
+    }
+
+    [Fact]
+    public async Task AskAboutPassage_RefusesAPassageOverAThousandCharacters_AndWritesNothing()
+    {
+        var content = new string('x', 1001);
+        var note = _projectService.AddNote(_file.Id, "Long note", content);
+
+        var error = await Assert.ThrowsAsync<BeBoosted.Domain.DomainException>(() => _service.AskAboutPassageAsync(
+            _project.Id, note, content, 0, "What catering quotes exist?", TestContext.Current.CancellationToken));
+
+        Assert.Equal("Select a shorter passage — up to 1,000 characters.", error.Message);
+        AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task AskAboutPassage_AcceptsAPassageOfExactlyAThousandCharacters()
+    {
+        var content = new string('x', 1000);
+        var note = _projectService.AddNote(_file.Id, "Long note", content);
+
+        await _service.AskAboutPassageAsync(
+            _project.Id, note, content, 0, "What catering quotes exist?", TestContext.Current.CancellationToken);
+
+        var annotation = Assert.Single(_provenance.GetAnnotations(note.Id));
+        Assert.Equal(1000, annotation.Answer.Anchor!.Text.Length);
+    }
+
+    /// <summary>
+    /// A link that carries text, so that only the kind check can refuse it: a link without
+    /// content would also fail the offset check, and the test could not tell them apart.
+    /// </summary>
+    [Fact]
+    public async Task AskAboutPassage_RefusesAResourceThatIsNotANote_AndWritesNothing()
+    {
+        var link = _projectService.AddLink(_file.Id, "Venue page", "https://example.com/venue");
+        var textedLink = Resource.Rehydrate(
+            link.Id, link.FileId, ResourceKind.Link, link.Title, link.Url, GalaContent, null, null,
+            link.AddedAt, link.IndexState, link.ModifiedAt, null, null);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => AskAboutVenue(textedLink));
+
+        AssertNothingWritten();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task AskAboutPassage_RefusesABlankQuestion_AndWritesNothing(string question)
+    {
+        var (note, _) = SeedGala();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => AskAboutVenue(note, question));
+
+        AssertNothingWritten();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  \n ")]
+    public async Task AskAboutPassage_RefusesABlankPassage_AndWritesNothing(string passage)
+    {
+        var (note, _) = SeedGala();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.AskAboutPassageAsync(
+            _project.Id, note, passage, 0, GalaQuestion, TestContext.Current.CancellationToken));
+
+        AssertNothingWritten();
+    }
+
+    /// <summary>
+    /// The passage must sit at the offset in the text the user saw: one character off, a
+    /// negative offset, and an offset past the end are all refused.
+    /// </summary>
+    [Theory]
+    [InlineData(19)]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public async Task AskAboutPassage_RefusesAPassageThatIsNotAtTheOffset_AndWritesNothing(int offset)
+    {
+        var (note, _) = SeedGala();
+        Assert.Equal(18, GalaContent.IndexOf("venue and catering", StringComparison.Ordinal));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.AskAboutPassageAsync(
+            _project.Id, note, "venue and catering", offset, GalaQuestion, TestContext.Current.CancellationToken));
+
+        AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task EditingTheAnchorNote_FlagsTheAnnotationNeedsReview()
+    {
+        var (note, _) = SeedGala();
+        await AskAboutVenue(note);
+
+        _projectService.UpdateNote(note.Id, GalaContent + " Updated.");
+
+        var annotation = Assert.Single(_provenance.GetAnnotations(note.Id));
+        Assert.True(annotation.NeedsReview);
+    }
+
+    [Fact]
+    public async Task DeletingTheAnchorNote_RemovesTheAnswerItsProvenanceAndItsSources()
+    {
+        var (note, _) = SeedGala();
+        var annotation = await AskAboutVenue(note);
+        var provenanceId = annotation.Answer.ProvenanceId;
+
+        _projectService.DeleteResource(note.Id);
+
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_answers WHERE id = '{annotation.Answer.Id}';"));
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_provenance WHERE id = '{provenanceId}';"));
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_provenance_sources WHERE provenance_id = '{provenanceId}';"));
+        Assert.Equal(0L, Count($"SELECT COUNT(*) FROM ai_provenance_sources WHERE resource_id = '{note.Id}';"));
+    }
+
+    [Fact]
+    public async Task DeletingACitedOtherResource_FlagsTheAnnotation_AndKeepsIt()
+    {
+        var (note, quotes) = SeedGala();
+        var asked = await AskAboutVenue(note);
+
+        _projectService.DeleteResource(quotes.Id);
+
+        var annotation = Assert.Single(_provenance.GetAnnotations(note.Id));
+        Assert.Equal(asked.Answer.Id, annotation.Answer.Id);
+        Assert.True(annotation.NeedsReview);
+    }
+
+    /// <summary>
+    /// The anchored answer shows beside its passage, so the provenance panel does not list it
+    /// again under its own note; under a resource it cites, it lists as any answer does.
+    /// </summary>
+    [Fact]
+    public async Task GetDerivations_OmitsTheAnchoredAnswerUnderItsNote_AndListsItUnderACitedResource()
+    {
+        var (note, quotes) = SeedGala();
+        await AskAboutVenue(note);
+
+        Assert.Empty(_service.GetDerivations(note.Id));
+        var derivation = Assert.Single(_service.GetDerivations(quotes.Id));
+        Assert.Equal("CHAT", derivation.Kind);
+        Assert.Equal($"Cited in “{GalaQuestion}”", derivation.Title);
+        Assert.False(derivation.NeedsReview);
+    }
+
+    /// <summary>
+    /// A note that was never saved: the provenance insert succeeds, then the answer's anchor
+    /// foreign key fails. Written in two steps, the provenance row would be left behind.
+    /// </summary>
+    [Fact]
+    public async Task AskAboutPassage_WritesTheProvenanceAndTheAnswerInOneTransaction()
+    {
+        SeedGala();
+        var unsaved = Resource.CreateNote(_file.Id, "Unsaved", GalaContent, _clock.Now);
+
+        await Assert.ThrowsAsync<SqliteException>(() => AskAboutVenue(unsaved));
+
+        AssertNothingWritten();
     }
 
     public void Dispose() => _database.Dispose();

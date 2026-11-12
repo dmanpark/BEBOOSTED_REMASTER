@@ -57,7 +57,54 @@ public sealed partial class LocalHeuristicAiProvider(
     public Task<ProjectAnswerResult> AnswerQuestionAsync(
         ProjectId projectId, string question, CancellationToken cancellationToken = default)
     {
-        var terms = Regex.Matches(question.ToLowerInvariant(), "[a-z]{4,}")
+        var cited = Score(projectId, question).Values
+            .OrderByDescending(entry => entry.Score)
+            .ThenBy(entry => entry.Resource.AddedAt)
+            .Take(3)
+            .Select(entry => entry.Resource)
+            .ToList();
+
+        return Task.FromResult(ComposeAnswer(cited));
+    }
+
+    /// <summary>
+    /// Only resources the question's terms find are candidates, ranked by the question's
+    /// score. The passage's terms break ties between equal question scores and nothing more:
+    /// a passage of up to 1,000 characters would otherwise outweigh a short question and
+    /// match nearly everything. The note the passage comes from is never cited to itself.
+    /// </summary>
+    public Task<ProjectAnswerResult> AnswerPassageAsync(
+        Resource resource,
+        string passage,
+        string question,
+        AiContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (context.ActiveProjectId is not { } projectId)
+        {
+            throw new ArgumentException("A passage question needs an active project.", nameof(context));
+        }
+
+        var candidates = Score(projectId, question);
+        candidates.Remove(resource.Id);
+        var passageScores = candidates.Count == 0
+            ? []
+            : Score(projectId, passage);
+        var cited = candidates.Values
+            .OrderByDescending(entry => entry.Score)
+            .ThenByDescending(entry => passageScores.TryGetValue(entry.Resource.Id, out var match) ? match.Score : 0)
+            .ThenBy(entry => entry.Resource.AddedAt)
+            .Take(3)
+            .Select(entry => entry.Resource)
+            .ToList();
+
+        return Task.FromResult(ComposeAnswer(cited));
+    }
+
+    /// <summary>One point per distinct search term a resource in the project matches.</summary>
+    private Dictionary<ResourceId, (Resource Resource, int Score)> Score(ProjectId projectId, string text)
+    {
+        var terms = Regex.Matches(text.ToLowerInvariant(), "[a-z]{4,}")
             .Select(match => match.Value)
             .Where(word => !Stopwords.Contains(word))
             .Distinct()
@@ -74,24 +121,22 @@ public sealed partial class LocalHeuristicAiProvider(
             }
         }
 
-        var cited = scores.Values
-            .OrderByDescending(entry => entry.Score)
-            .ThenBy(entry => entry.Resource.AddedAt)
-            .Take(3)
-            .Select(entry => entry.Resource)
-            .ToList();
+        return scores;
+    }
 
+    private static ProjectAnswerResult ComposeAnswer(IReadOnlyList<Resource> cited)
+    {
         if (cited.Count == 0)
         {
-            return Task.FromResult(new ProjectAnswerResult(
+            return new ProjectAnswerResult(
                 "I couldn't find anything about that in this project's Files. "
                 + "Add a document, link, or note and ask again.",
-                []));
+                []);
         }
 
         var lines = cited.Select(resource => $"• {Describe(resource)}");
         var answer = "Here's what this project's Files say:\n" + string.Join("\n", lines);
-        return Task.FromResult(new ProjectAnswerResult(answer, cited));
+        return new ProjectAnswerResult(answer, cited);
     }
 
     private static string Describe(Resource resource) => resource.Kind switch

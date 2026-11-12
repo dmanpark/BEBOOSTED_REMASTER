@@ -121,6 +121,70 @@ public sealed class AiService(
         return new ProjectAnswerOutcome(answer, result.Citations, NeedsReview: false);
     }
 
+    /// <summary>The longest passage a margin question can be anchored to.</summary>
+    private const int MaxPassageLength = 1000;
+
+    /// <summary>
+    /// Asks about a passage of a note and keeps the answer beside it. The note is the one the
+    /// caller rendered, and <paramref name="offset"/> indexes the text the user saw, so the
+    /// note is not reloaded. The note is the first source, which is what flags the answer
+    /// Needs review when the note changes; the provenance and the anchored answer are written
+    /// together or not at all.
+    /// </summary>
+    public async Task<Annotation> AskAboutPassageAsync(
+        ProjectId projectId,
+        Resource note,
+        string passage,
+        int offset,
+        string question,
+        CancellationToken cancellationToken = default)
+    {
+        if (note.Kind != ResourceKind.Note)
+        {
+            throw new ArgumentException("Only a note's passages can be asked about.", nameof(note));
+        }
+
+        var trimmedQuestion = question.Trim();
+        if (trimmedQuestion.Length == 0)
+        {
+            throw new ArgumentException("The question is blank.", nameof(question));
+        }
+
+        var leading = passage.Length - passage.TrimStart().Length;
+        var text = passage.Trim();
+        if (text.Length == 0)
+        {
+            throw new ArgumentException("The passage is blank.", nameof(passage));
+        }
+
+        if (text.Length > MaxPassageLength)
+        {
+            throw new DomainException("Select a shorter passage — up to 1,000 characters.");
+        }
+
+        var content = note.Content ?? string.Empty;
+        if (offset < 0
+            || (long)offset + leading + text.Length > content.Length
+            || !content.AsSpan(offset + leading, text.Length).SequenceEqual(text))
+        {
+            throw new ArgumentException("The passage is not at that offset in the note.", nameof(offset));
+        }
+
+        var anchor = new PassageAnchor(note.Id, text, offset + leading);
+        var result = await provider.AnswerPassageAsync(
+            note, text, trimmedQuestion, new AiContext(projectId, clock.Today), cancellationToken);
+        var citations = result.Citations
+            .Select(citation => citation.Id)
+            .Where(id => id != note.Id)
+            .Distinct()
+            .ToList();
+        var record = AiProvenance.Create(AiOperationKind.ProjectAnswer, [note.Id, .. citations], clock.Now);
+        var answer = new AiAnswer(
+            Guid.NewGuid(), record.Id, projectId, trimmedQuestion, result.AnswerText, clock.Now, anchor);
+        provenance.AddWithAnswer(record, answer);
+        return new Annotation(answer, NeedsReview: false, citations);
+    }
+
     /// <summary>A source changed or was removed: everything derived from it needs review.</summary>
     public void InvalidateForResource(ResourceId resourceId)
     {
@@ -144,7 +208,10 @@ public sealed class AiService(
         var derivations = new List<ResourceDerivation>();
         foreach (var record in provenance.GetBySourceResource(resourceId))
         {
-            if (provenance.GetAnswerByProvenance(record.Id) is { } answer)
+            // An answer anchored to this resource shows beside its passage; listing it here
+            // too would duplicate it, under a "Cited in" line that misnames it.
+            if (provenance.GetAnswerByProvenance(record.Id) is { } answer
+                && answer.Anchor?.ResourceId != resourceId)
             {
                 derivations.Add(new ResourceDerivation(
                     "CHAT", $"Cited in “{answer.Question}”", record.NeedsReview));

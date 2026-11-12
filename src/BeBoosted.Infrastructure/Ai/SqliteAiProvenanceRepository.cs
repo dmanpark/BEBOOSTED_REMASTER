@@ -20,33 +20,7 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
     {
         using var connection = connectionFactory.Open();
         using var transaction = connection.BeginTransaction();
-        using (var insert = connection.CreateCommand())
-        {
-            insert.Transaction = transaction;
-            insert.CommandText =
-                """
-                INSERT INTO ai_provenance (id, operation, needs_review, created_at)
-                VALUES ($id, $operation, $needsReview, $createdAt);
-                """;
-            insert.Parameters.AddWithValue("$id", provenance.Id.ToString());
-            insert.Parameters.AddWithValue("$operation", (long)provenance.Operation);
-            insert.Parameters.AddWithValue("$needsReview", provenance.NeedsReview ? 1L : 0L);
-            insert.Parameters.AddWithValue(
-                "$createdAt", provenance.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
-            insert.ExecuteNonQuery();
-        }
-
-        foreach (var resourceId in provenance.SourceResourceIds)
-        {
-            using var link = connection.CreateCommand();
-            link.Transaction = transaction;
-            link.CommandText =
-                "INSERT INTO ai_provenance_sources (provenance_id, resource_id) VALUES ($provenanceId, $resourceId);";
-            link.Parameters.AddWithValue("$provenanceId", provenance.Id.ToString());
-            link.Parameters.AddWithValue("$resourceId", resourceId.ToString());
-            link.ExecuteNonQuery();
-        }
-
+        InsertProvenance(connection, transaction, provenance);
         transaction.Commit();
     }
 
@@ -78,26 +52,16 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
     public void AddAnswer(AiAnswer answer)
     {
         using var connection = connectionFactory.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO ai_answers (id, provenance_id, project_id, question, answer, created_at,
-                                    anchor_resource_id, anchor_text, anchor_offset)
-            VALUES ($id, $provenanceId, $projectId, $question, $answer, $createdAt,
-                    $anchorResourceId, $anchorText, $anchorOffset);
-            """;
-        command.Parameters.AddWithValue("$id", answer.Id.ToString());
-        command.Parameters.AddWithValue("$provenanceId", answer.ProvenanceId.ToString());
-        command.Parameters.AddWithValue("$projectId", answer.ProjectId.ToString());
-        command.Parameters.AddWithValue("$question", answer.Question);
-        command.Parameters.AddWithValue("$answer", answer.AnswerText);
-        command.Parameters.AddWithValue("$createdAt", answer.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
-        var anchor = answer.Anchor;
-        command.Parameters.AddWithValue(
-            "$anchorResourceId", anchor is null ? DBNull.Value : anchor.ResourceId.ToString());
-        command.Parameters.AddWithValue("$anchorText", anchor is null ? DBNull.Value : anchor.Text);
-        command.Parameters.AddWithValue("$anchorOffset", anchor is null ? DBNull.Value : (long)anchor.Offset);
-        command.ExecuteNonQuery();
+        InsertAnswer(connection, transaction: null, answer);
+    }
+
+    public void AddWithAnswer(AiProvenance provenance, AiAnswer answer)
+    {
+        using var connection = connectionFactory.Open();
+        using var transaction = connection.BeginTransaction();
+        InsertProvenance(connection, transaction, provenance);
+        InsertAnswer(connection, transaction, answer);
+        transaction.Commit();
     }
 
     public IReadOnlyList<AiAnswer> GetAnswersForProject(ProjectId projectId)
@@ -146,6 +110,63 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
         using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM ai_provenance WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id.ToString());
+        command.ExecuteNonQuery();
+    }
+
+    private static void InsertProvenance(
+        SqliteConnection connection, SqliteTransaction transaction, AiProvenance provenance)
+    {
+        using (var insert = connection.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText =
+                """
+                INSERT INTO ai_provenance (id, operation, needs_review, created_at)
+                VALUES ($id, $operation, $needsReview, $createdAt);
+                """;
+            insert.Parameters.AddWithValue("$id", provenance.Id.ToString());
+            insert.Parameters.AddWithValue("$operation", (long)provenance.Operation);
+            insert.Parameters.AddWithValue("$needsReview", provenance.NeedsReview ? 1L : 0L);
+            insert.Parameters.AddWithValue(
+                "$createdAt", provenance.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
+            insert.ExecuteNonQuery();
+        }
+
+        foreach (var resourceId in provenance.SourceResourceIds)
+        {
+            using var link = connection.CreateCommand();
+            link.Transaction = transaction;
+            link.CommandText =
+                "INSERT INTO ai_provenance_sources (provenance_id, resource_id) VALUES ($provenanceId, $resourceId);";
+            link.Parameters.AddWithValue("$provenanceId", provenance.Id.ToString());
+            link.Parameters.AddWithValue("$resourceId", resourceId.ToString());
+            link.ExecuteNonQuery();
+        }
+    }
+
+    private static void InsertAnswer(
+        SqliteConnection connection, SqliteTransaction? transaction, AiAnswer answer)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            INSERT INTO ai_answers (id, provenance_id, project_id, question, answer, created_at,
+                                    anchor_resource_id, anchor_text, anchor_offset)
+            VALUES ($id, $provenanceId, $projectId, $question, $answer, $createdAt,
+                    $anchorResourceId, $anchorText, $anchorOffset);
+            """;
+        command.Parameters.AddWithValue("$id", answer.Id.ToString());
+        command.Parameters.AddWithValue("$provenanceId", answer.ProvenanceId.ToString());
+        command.Parameters.AddWithValue("$projectId", answer.ProjectId.ToString());
+        command.Parameters.AddWithValue("$question", answer.Question);
+        command.Parameters.AddWithValue("$answer", answer.AnswerText);
+        command.Parameters.AddWithValue("$createdAt", answer.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
+        var anchor = answer.Anchor;
+        command.Parameters.AddWithValue(
+            "$anchorResourceId", anchor is null ? DBNull.Value : anchor.ResourceId.ToString());
+        command.Parameters.AddWithValue("$anchorText", anchor is null ? DBNull.Value : anchor.Text);
+        command.Parameters.AddWithValue("$anchorOffset", anchor is null ? DBNull.Value : (long)anchor.Offset);
         command.ExecuteNonQuery();
     }
 

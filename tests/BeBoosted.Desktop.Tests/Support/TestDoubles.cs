@@ -715,6 +715,12 @@ public sealed class InMemoryAiProvenanceRepository : IAiProvenanceRepository
 
     public void AddAnswer(AiAnswer answer) => _answers.Add(answer);
 
+    public void AddWithAnswer(AiProvenance provenance, AiAnswer answer)
+    {
+        Add(provenance);
+        AddAnswer(answer);
+    }
+
     public IReadOnlyList<AiAnswer> GetAnswersForProject(ProjectId projectId)
         => _answers.Where(a => a.ProjectId == projectId).ToList();
 

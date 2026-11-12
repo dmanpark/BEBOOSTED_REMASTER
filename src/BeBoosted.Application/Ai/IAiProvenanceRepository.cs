@@ -16,6 +16,11 @@ public interface IAiProvenanceRepository
 
     void AddAnswer(AiAnswer answer);
 
+    /// <summary>
+    /// Adds the provenance record and its answer together: both are written, or neither is.
+    /// </summary>
+    void AddWithAnswer(AiProvenance provenance, AiAnswer answer);
+
     IReadOnlyList<AiAnswer> GetAnswersForProject(ProjectId projectId);
 
     AiAnswer? GetAnswerByProvenance(AiProvenanceId provenanceId);

@@ -114,5 +114,114 @@ public sealed class LocalHeuristicAiProviderTests : IDisposable
             second.Select(d => (d.Title, d.EstimatedDuration, d.Deadline)));
     }
 
+    private (Project Project, ProjectFile File) PassageProject()
+    {
+        var project = Project.Create("Gala", ProjectPalette.Colors[0], Now);
+        _projects.Add(project);
+        var file = ProjectFile.Create(project.Id, "Planning", null, Now);
+        _files.Add(file);
+        return (project, file);
+    }
+
+    /// <summary>A note indexed the way the app indexes notes, added a minute after the last.</summary>
+    private Resource IndexedNote(ProjectFile file, string title, string content, int minute)
+    {
+        var note = Resource.CreateNote(file.Id, title, content, Now.AddMinutes(minute));
+        _resources.Add(note);
+        _resources.SetIndexText(note.Id, $"{title}\n{content}");
+        return note;
+    }
+
+    private Task<ProjectAnswerResult> AnswerPassage(
+        Resource anchor, string passage, string question, ProjectId projectId)
+        => _provider.AnswerPassageAsync(
+            anchor, passage, question, Context(projectId), TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// The second note matches one question term and four passage terms; the first matches
+    /// both question terms and no passage term. Counting the terms together would put the
+    /// second first.
+    /// </summary>
+    [Fact]
+    public async Task AnswerPassage_RanksByTheQuestionsTerms()
+    {
+        var (project, file) = PassageProject();
+        var anchor = IndexedNote(file, "Anchor", "Plain words only.", 0);
+        var both = IndexedNote(file, "Money plan", "budget timeline", 1);
+        var passageHeavy = IndexedNote(file, "Event plan", "budget venue catering speakers schedule", 2);
+
+        var result = await AnswerPassage(
+            anchor, "venue catering speakers schedule", "budget timeline?", project.Id);
+
+        Assert.Equal([both.Id, passageHeavy.Id], result.Citations.Select(c => c.Id));
+    }
+
+    [Fact]
+    public async Task AnswerPassage_DoesNotCiteAResourceMatchedOnlyByThePassage()
+    {
+        var (project, file) = PassageProject();
+        var anchor = IndexedNote(file, "Anchor", "Plain words only.", 0);
+        var budget = IndexedNote(file, "Money plan", "budget", 1);
+        IndexedNote(file, "Venue notes", "venue", 2);
+
+        var result = await AnswerPassage(anchor, "venue", "budget?", project.Id);
+
+        Assert.Equal([budget.Id], result.Citations.Select(c => c.Id));
+    }
+
+    /// <summary>
+    /// Both notes match the question once. The passage decides the order — each way round,
+    /// so the order is not simply the order the notes were added.
+    /// </summary>
+    [Theory]
+    [InlineData("catering", "Catering note", "Venue note")]
+    [InlineData("venue", "Venue note", "Catering note")]
+    public async Task AnswerPassage_BreaksAQuestionTieWithThePassagesTerms(
+        string passage, string first, string second)
+    {
+        var (project, file) = PassageProject();
+        var anchor = IndexedNote(file, "Anchor", "Plain words only.", 0);
+        IndexedNote(file, "Venue note", "budget venue", 1);
+        IndexedNote(file, "Catering note", "budget catering", 2);
+
+        var result = await AnswerPassage(anchor, passage, "budget?", project.Id);
+
+        Assert.Equal([first, second], result.Citations.Select(c => c.Title));
+    }
+
+    [Fact]
+    public async Task AnswerPassage_NeverCitesTheAnchorNote()
+    {
+        var (project, file) = PassageProject();
+        var anchor = IndexedNote(file, "Budget anchor", "The budget covers venue and catering.", 0);
+        var other = IndexedNote(file, "Money plan", "budget", 1);
+
+        var result = await AnswerPassage(anchor, "venue and catering", "budget?", project.Id);
+
+        Assert.Equal([other.Id], result.Citations.Select(c => c.Id));
+        Assert.DoesNotContain("Budget anchor", result.AnswerText);
+        Assert.Contains("Money plan", result.AnswerText);
+    }
+
+    /// <summary>
+    /// The passage matches another note, and the question matches only the anchor itself:
+    /// with nothing the question finds, the answer is the plain no-match sentence.
+    /// </summary>
+    [Fact]
+    public async Task AnswerPassage_WithNoQuestionMatch_GivesTheNoMatchSentence()
+    {
+        var (project, file) = PassageProject();
+        var anchor = IndexedNote(file, "Budget anchor", "The budget covers venue and catering.", 0);
+        IndexedNote(file, "Venue notes", "venue", 1);
+
+        var result = await AnswerPassage(anchor, "venue", "budget?", project.Id);
+        var plain = await _provider.AnswerQuestionAsync(
+            project.Id, "quantum?", TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.Citations);
+        Assert.Equal(plain.AnswerText, result.AnswerText);
+        Assert.Contains("couldn't find anything", result.AnswerText);
+    }
+
     public void Dispose() => _database.Dispose();
 }
