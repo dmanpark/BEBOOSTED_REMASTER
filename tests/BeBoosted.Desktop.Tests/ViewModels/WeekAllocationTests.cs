@@ -165,6 +165,41 @@ public sealed class WeekAllocationTests
         Assert.False(segment.IsNoProject);
     }
 
+    /// <summary>
+    /// Plain tests run on pool threads beside the headless UI session. A thread-bound
+    /// Avalonia object (a <c>SolidColorBrush</c>) gives the thread that makes it a
+    /// dispatcher; made just after the session resets between UI tests, that dispatcher
+    /// becomes <c>Dispatcher.UIThread</c>, and the next UI test's setup throws "a different
+    /// thread owns it". So a reload, which plain tests run all the time, must not make one.
+    /// </summary>
+    [Fact]
+    public void Reload_OffTheUiThread_GivesThatThreadNoDispatcher()
+    {
+        Exception? error = null;
+        var dispatcherMade = true;
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                var rig = Create();
+                Schedule(rig, AddTask(rig, "DECA slides", rig.Deca), Monday, 9, 60);
+                rig.Calendar.Reload();
+                Assert.Single(rig.Calendar.WeekAllocation);
+                dispatcherMade = Avalonia.Threading.Dispatcher.FromThread(Thread.CurrentThread) is not null;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+
+        worker.Start();
+        worker.Join();
+
+        Assert.Null(error);
+        Assert.False(dispatcherMade);
+    }
+
     [Fact]
     public void TasksWithoutAProject_FormOneGraphiteSegment_LabeledNoProject()
     {

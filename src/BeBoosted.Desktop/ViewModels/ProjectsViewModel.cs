@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Services;
@@ -250,7 +251,12 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         ReloadList();
     }
 
-    public static IBrush BrushFor(string hexColor) => new SolidColorBrush(Color.Parse(hexColor));
+    /// <summary>
+    /// Immutable, so it belongs to no thread: a <c>SolidColorBrush</c> is an AvaloniaObject
+    /// and gives whatever thread makes it a dispatcher, which view models made off the UI
+    /// thread (every plain test) must not do.
+    /// </summary>
+    public static IBrush BrushFor(string hexColor) => new ImmutableSolidColorBrush(Color.Parse(hexColor));
 }
 
 public sealed partial class ProjectCardViewModel(
