@@ -15,7 +15,7 @@ Read this file first when resuming.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
 - **Current slice and task:** F4 (four parts: F4a migration 0019 and domain; F4b one open path; F4c folder sync; F4d UI). F1 `954fd9c`, F2 `0b64f99`, F3 `2cc0e47` + `d98ab90`, `fe3472a` + `1146b36` are committed, reviewed and ticked. Spec approved 2026-11-12 with amendments (`865a087`).
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
 - **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
@@ -44,6 +44,7 @@ Read this file first when resuming.
 | 2026-11-12 | F3b `fe3472a` (the view: selectable note with lime-wash runs, header-row and context-menu Ask about this, 280px column with cards placed level with their passages, captures) plus one fix round `1146b36`; re-review approved. F3 ticked. |
 | 2026-11-12 | F4a `3e15c45` (migration 0019, `LinkedSourceKind`, `FolderLink`, `FolderItem`, `SourceMissing`, mapping) plus one fix round `525a2bb` (a Drive row with no `link_kind` still reads as Drive; folder paths stored as given); re-review approved. |
 | 2026-11-12 | F4b `f3ac320` (`ResourceOpener`: the one open path; folder items open by local path; executables refused) plus one fix round `7d71503` (stream-suffixed names refused; launched-path test); re-review approved. |
+| 2026-11-12 | F4c `bb425c8` (`LinkedSyncPlanner`/`LinkedSyncApply` core, Drive as adapter, `IFolderSource`/`LocalFolderSource`, `FolderSyncService`; Drive tests unedited, 129 → 129) plus one fix round `84104a8` (reads share with writers; unreadable children keep their rows; junction, ACL and six Drive regression tests); re-review approved. |
 
 ## Baseline
 
@@ -115,6 +116,11 @@ Controller rulings (made while executing; each can be overturned):
   - **Not resources.** The Drive sign-in URI (`DriveSettingsViewModel.cs:85`, `OpenUrl`), and `OpenFile(ProjectFileId)`, which navigates in the app.
   - **Missing files.** A missing folder item reuses the existing sentence `The stored file for '{Title}' is missing from disk.`
   - **Executables.** Folder items with the owner's 11 extensions are refused. So are names with trailing dots or spaces, and names with a `:` stream suffix.
+- F4c: the Drive types stay as adapters over `LinkedSyncPlanner`/`LinkedSyncApply` (spec decision 4). A reviewer compared old and new Drive logic line by line and found no behaviour change; Drive tests are unedited. `LinkedEntry` gains a nullable `IndexText` (null keeps the stored text) and an optional `Type` (Drive mime type).
+- F4c folder reader:
+  - **Indexing.** Text files open read-only and are shared with other apps' writers. Reads are bounded at 1 MB + 1 byte.
+  - **Unreadable items.** A subfolder that can't be listed, or a file that can't be read, keeps every stored row and group at or under it unchanged. Removing them would cascade any anchored margin answers. A folder that stays unlistable therefore hides deletions inside it, and the File still reads Synced (review N2; a status hint is possible later).
+  - **Reparse points** are skipped. A junction chosen as the root itself is followed; that is the user's choice.
 ## Plan corrections
 
 Applied to the plan document:
