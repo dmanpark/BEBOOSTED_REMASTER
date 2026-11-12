@@ -239,7 +239,7 @@ public sealed class ProjectSortUiTests
         Assert.SkipWhen(string.IsNullOrWhiteSpace(directory), "BEBOOSTED_SCREENSHOT_DIR is not set");
         Directory.CreateDirectory(directory!);
 
-        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800), (1100, 720) })
         {
             var scene = ShellProjectSortTests.Create();
             var now = scene.Clock.Now;
