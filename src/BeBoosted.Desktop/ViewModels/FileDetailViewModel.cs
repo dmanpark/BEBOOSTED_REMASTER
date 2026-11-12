@@ -3,6 +3,7 @@ using System.Globalization;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using BeBoosted.Application.Drive;
+using BeBoosted.Application.Linked;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Domain.Projects;
@@ -21,6 +22,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
     private readonly DriveSyncService? _driveSync;
+    private readonly FolderSyncService? _folderSync;
     private readonly Application.Abstractions.IClock? _clock;
 
     /// <summary>The last sync this view model started; a request while it runs joins it.</summary>
@@ -34,13 +36,15 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         IFileRevealService opener,
         Application.Ai.AiService ai,
         DriveSyncService? driveSync = null,
-        Application.Abstractions.IClock? clock = null)
+        Application.Abstractions.IClock? clock = null,
+        FolderSyncService? folderSync = null)
     {
         _owner = owner;
         _service = service;
         _opener = opener;
         _ai = ai;
         _driveSync = driveSync;
+        _folderSync = folderSync;
         _clock = clock;
         Project = project;
         File = file;
@@ -123,14 +127,23 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// </summary>
     public bool IsEditable => !IsLinked;
 
+    /// <summary>DRIVE or FOLDER beside the title; empty for an ordinary File.</summary>
+    public string LinkBadge => LinkedFileText.Badge(File.LinkKind);
+
+    public string LinkBadgeName => LinkedFileText.BadgeName(File.LinkKind);
+
+    public string SyncNowName => LinkedFileText.SyncNowName(File.LinkKind);
+
     /// <summary>
     /// The line under "Nothing collected yet." An ordinary File points at the actions above;
     /// a linked File has none, so it says either that nothing has synced yet or that the
     /// folder really is empty.
     /// </summary>
-    public string EmptyStateHint => File.Drive switch
+    public string EmptyStateHint => File.Link switch
     {
         null => "Add documents, links, notes, or images with the actions above.",
+        { Kind: LinkedSourceKind.Folder, LastSyncedAt: null } => "What's in the folder appears here after a sync.",
+        { Kind: LinkedSourceKind.Folder } => "This folder is empty.",
         { LastSyncedAt: null } => "What's in the Drive folder appears here after a sync.",
         _ => "This Drive folder is empty.",
     };
@@ -157,7 +170,21 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// its sync runs opens a new view model whose own request is refused as already running;
     /// it still has to say "Syncing…" and hold Sync now back until that sync lands.
     /// </summary>
-    private bool IsFileSyncing => IsSyncing || (_driveSync?.IsSyncing(File.Id) ?? false);
+    private bool IsFileSyncing => IsSyncing || File.LinkKind switch
+    {
+        LinkedSourceKind.Drive => _driveSync?.IsSyncing(File.Id) ?? false,
+        LinkedSourceKind.Folder => _folderSync?.IsSyncing(File.Id) ?? false,
+        _ => false,
+    };
+
+    /// <summary>The sync this File's kind runs through, or null when this screen was given none.</summary>
+    private Func<Domain.ProjectFileId, bool, CancellationToken, Task<DriveSyncOutcome>>? SyncForKind()
+        => File.LinkKind switch
+        {
+            LinkedSourceKind.Drive when _driveSync is { } drive => drive.SyncAsync,
+            LinkedSourceKind.Folder when _folderSync is { } folder => folder.SyncAsync,
+            _ => null,
+        };
 
     /// <summary>
     /// The sync opening a linked File starts: non-forced, so the open throttle applies.
@@ -170,11 +197,11 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanSyncNow))]
     private Task SyncNowAsync() => StartSync(force: true);
 
-    private bool CanSyncNow() => IsLinked && _driveSync is not null && !IsFileSyncing;
+    private bool CanSyncNow() => SyncForKind() is not null && !IsFileSyncing;
 
     private Task StartSync(bool force)
     {
-        if (_driveSync is null || !IsLinked)
+        if (SyncForKind() is not { } sync)
         {
             return Task.CompletedTask;
         }
@@ -186,7 +213,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             return running;
         }
 
-        _sync = SyncAsync(_driveSync, force);
+        _sync = SyncAsync(sync, force);
         return _sync;
     }
 
@@ -203,20 +230,24 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// is one the user has left. A File deleted or relinked meanwhile (FileGone) is not
     /// reloaded — the owner's own refresh deals with a File that has gone.
     /// </summary>
-    private async Task SyncAsync(DriveSyncService driveSync, bool force)
+    private async Task SyncAsync(
+        Func<Domain.ProjectFileId, bool, CancellationToken, Task<DriveSyncOutcome>> sync, bool force)
     {
         var fileId = File.Id;
+        var kind = File.LinkKind;
         IsSyncing = true;
         DriveStatus = ComputeDriveStatus();
         DriveSyncOutcome? outcome = null;
         string? unexpected = null;
         try
         {
-            outcome = await driveSync.SyncAsync(fileId, force, CancellationToken.None);
+            outcome = await sync(fileId, force, CancellationToken.None);
         }
         catch (Exception error)
         {
-            Log.Error(error, "A Google Drive sync of a linked File failed unexpectedly");
+            Log.Error(error, kind == LinkedSourceKind.Folder
+                ? "A folder sync of a linked File failed unexpectedly"
+                : "A Google Drive sync of a linked File failed unexpectedly");
             unexpected = "Sync failed unexpectedly — details are in the log.";
         }
         finally
@@ -266,9 +297,12 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         SyncNowCommand.NotifyCanExecuteChanged();
     }
 
-    private string ComputeDriveStatus() => File.Drive is { } link
-        ? DriveStatusText.For(link, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now)
-        : string.Empty;
+    private string ComputeDriveStatus() => (File.Drive, File.Folder) switch
+    {
+        ({ } drive, _) => DriveStatusText.For(drive, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now),
+        (_, { } folder) => DriveStatusText.For(folder, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now),
+        _ => string.Empty,
+    };
 
     /// <summary>
     /// Every resource in this File, grouped or not — the canonical index. The count, the
@@ -546,24 +580,23 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// <summary>
     /// Deleting a File takes its resources and their bytes with it, so the prompt
     /// counts what goes rather than asking a bare "are you sure". A linked File holds no
-    /// bytes, only BeBoosted's copy of the list, and its prompt says Drive is untouched.
+    /// bytes, only BeBoosted's copy of the list, and its prompt says its Drive folder or
+    /// local folder is untouched.
     /// </summary>
     [RelayCommand]
     private void RequestDelete()
     {
         var count = Resources.Count;
+        var untouched = LinkedFileText.Untouched(File.LinkKind);
         Confirmation = new ConfirmationPrompt(
             (count, IsLinked) switch
             {
                 (0, false) => $"Delete '{Title}'? It's empty, so nothing else goes with it.",
                 (_, false) => $"Delete '{Title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
                     + "and any stored documents are deleted too.",
-                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. "
-                    + "Nothing in Google Drive is changed.",
-                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. "
-                    + "Nothing in Google Drive is changed.",
-                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. "
-                    + "Nothing in Google Drive is changed.",
+                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. {untouched}",
+                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. {untouched}",
+                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. {untouched}",
             },
             "Delete File",
             IsTaskDeletion: false);
@@ -1124,15 +1157,22 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
 
     public string Title => Resource.Title;
 
-    /// <summary>Type chip: PDF / DOC / URL / NOTE / IMG.</summary>
-    public string KindChip => Resource.Kind switch
+    /// <summary>
+    /// Type chip: PDF / DOC / URL / NOTE / IMG. A folder item is a link underneath but a file to
+    /// the reader, so it is chipped by its extension the way a document is.
+    /// </summary>
+    public string KindChip => Resource switch
     {
-        ResourceKind.Link => "URL",
-        ResourceKind.Note => "NOTE",
-        ResourceKind.Image => "IMG",
-        _ => Path.GetExtension(Resource.OriginalFileName ?? string.Empty).TrimStart('.').ToUpperInvariant()
-            is { Length: > 0 and <= 4 } extension ? extension : "DOC",
+        { Folder: { } folder } => ExtensionChip(folder.RelativePath),
+        { Kind: ResourceKind.Link } => "URL",
+        { Kind: ResourceKind.Note } => "NOTE",
+        { Kind: ResourceKind.Image } => "IMG",
+        _ => ExtensionChip(Resource.OriginalFileName ?? string.Empty),
     };
+
+    private static string ExtensionChip(string fileName)
+        => Path.GetExtension(fileName).TrimStart('.').ToUpperInvariant()
+            is { Length: > 0 and <= 4 } extension ? extension : "DOC";
 
     /// <summary>
     /// Whether this row's rename, remove and move actions are offered: false inside a
@@ -1144,16 +1184,19 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     public string TypeLabel => Resource.Drive is { } drive ? DriveTypes.LabelFor(drive.MimeType) : string.Empty;
 
     /// <summary>
-    /// A Drive item's folder path, only when it sits deeper than a top-level folder
+    /// A Drive or folder item's folder path, only when it sits deeper than a top-level folder
     /// ("Research / Notes"). A shallower path says no more than the group header above it.
     /// </summary>
-    public string PathLabel => Resource.Drive?.Path is { } path && path.Contains(" / ", StringComparison.Ordinal)
-        ? path
-        : string.Empty;
+    public string PathLabel
+        => (Resource.Drive?.Path ?? (Resource.Folder is { } folder ? FolderSyncPlanner.DisplayPath(folder.RelativePath) : null))
+            is { } path && path.Contains(" / ", StringComparison.Ordinal)
+            ? path
+            : string.Empty;
 
     /// <summary>
-    /// The row's second line. A Drive item names its type and, when deep, its path; an
-    /// ordinary resource keeps its source, date and index state.
+    /// The row's second line. A Drive item names its type and, when deep, its path; a folder
+    /// item, which has no type to name, its last change and, when deep, its path; an ordinary
+    /// resource keeps its source, date and index state.
     /// </summary>
     public string MetaText
     {
@@ -1162,6 +1205,12 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
             if (Resource.Drive is not null)
             {
                 return PathLabel.Length == 0 ? TypeLabel : $"{TypeLabel} · {PathLabel}";
+            }
+
+            if (Resource.Folder is { } folder)
+            {
+                var changed = folder.ModifiedTime.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
+                return PathLabel.Length == 0 ? changed : $"{changed} · {PathLabel}";
             }
 
             var added = Resource.AddedAt.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
@@ -1187,6 +1236,11 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
         get
         {
             var added = Resource.AddedAt.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
+            if (Resource.Folder is { } folder)
+            {
+                return $"{Path.GetFileName(folder.RelativePath)} · added {added}";
+            }
+
             return Resource.Kind switch
             {
                 ResourceKind.Note => $"note · added {added}",
@@ -1206,13 +1260,20 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
 
     public bool IsNote => Resource.Kind == ResourceKind.Note;
 
-    public bool IsLink => Resource.Kind == ResourceKind.Link;
+    /// <summary>A web link, Drive items included. A folder item is Link-kind but has its own panel.</summary>
+    public bool IsLink => Resource.Kind == ResourceKind.Link && Resource.Folder is null;
 
     public bool IsImage => Resource.Kind == ResourceKind.Image;
 
     public bool IsDocument => Resource.Kind == ResourceKind.Document;
 
     public bool HasStoredFile => Resource.StoredPath is not null;
+
+    /// <summary>A file in a folder this File mirrors: opened locally or shown in its folder, never in a browser.</summary>
+    public bool IsFolderItem => Resource.Folder is not null;
+
+    /// <summary>A folder item's path inside the mirrored folder, shown where a link shows its URL.</summary>
+    public string? FolderPath => Resource.Folder?.RelativePath;
 
     public string? NoteContent => Resource.Content;
 
@@ -1264,11 +1325,14 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     [RelayCommand]
     private void Select() => _owner.Selected = this;
 
-    /// <summary>Whether this row offers Open: not for a note, nor for an executable in a mirrored folder.</summary>
-    public bool CanOpenExternally => _opener.CanOpen(Resource);
+    /// <summary>
+    /// Whether this row offers Open: not for a note, nor for an executable in a mirrored folder,
+    /// nor for a stored file whose path did not resolve. Read from the path Open itself uses.
+    /// </summary>
+    public bool CanOpenExternally => _opener.CanOpen(Resource, StoredAbsolutePath);
 
-    /// <summary>Whether this row offers Show in folder: a stored file or a mirrored folder item.</summary>
-    public bool CanRevealInFolder => _opener.CanReveal(Resource);
+    /// <summary>Whether this row offers Show in folder: a resolved stored file or a mirrored folder item.</summary>
+    public bool CanRevealInFolder => _opener.CanReveal(Resource, StoredAbsolutePath);
 
     [RelayCommand]
     private void OpenExternally() => Report(_opener.Open(Resource, StoredAbsolutePath));

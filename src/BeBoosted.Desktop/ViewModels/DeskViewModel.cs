@@ -467,6 +467,10 @@ public sealed class DeskFolioViewModel(
 
     public bool IsLinked => File.IsLinked;
 
+    public string LinkBadge => LinkedFileText.Badge(File.LinkKind);
+
+    public string LinkBadgeName => LinkedFileText.BadgeName(File.LinkKind);
+
     public string OpenActionName => $"Open File {Title}";
 
     public IRelayCommand<DeskFolioViewModel> OpenCommand { get; } = open;
@@ -497,6 +501,10 @@ public sealed partial class DeskFileViewModel(
     public string Title => File.Title;
 
     public bool IsLinked => File.IsLinked;
+
+    public string LinkBadge => LinkedFileText.Badge(File.LinkKind);
+
+    public string LinkBadgeName => LinkedFileText.BadgeName(File.LinkKind);
 
     public IReadOnlyList<DeskResourceViewModel> Resources { get; } = resources;
 
@@ -541,7 +549,7 @@ public sealed partial class DeskResourceViewModel(
     /// A link, a document or an image opens outside BeBoosted; a note is read here, and an
     /// executable in a mirrored folder is never opened.
     /// </summary>
-    public bool CanOpen => _opener.CanOpen(Resource);
+    public bool CanOpen => _opener.CanOpen(Resource, storedAbsolutePath);
 
     public string OpenActionName => $"Open {Title}";
 

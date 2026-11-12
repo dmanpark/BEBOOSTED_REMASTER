@@ -3,7 +3,7 @@ using BeBoosted.Domain.Projects;
 
 namespace BeBoosted.Desktop.ViewModels;
 
-/// <summary>The one place every Drive status sentence is written.</summary>
+/// <summary>The one place every linked File's status sentence is written: Drive's, and a local folder's.</summary>
 public static class DriveStatusText
 {
     public static string For(DriveLink link, bool syncing, DateTimeOffset now)
@@ -18,7 +18,34 @@ public static class DriveStatusText
             return ForProblem(link.Problem, link.LastSyncedAt, now);
         }
 
-        if (link.LastSyncedAt is not { } synced)
+        return Synced(link.LastSyncedAt, now);
+    }
+
+    /// <summary>
+    /// A folder-linked File's status: Drive's wording for a sync that worked, and the folder's own
+    /// sentence for a folder that has gone or cannot be read. The sync records no other problem
+    /// for a folder; one would read as unreadable.
+    /// </summary>
+    public static string For(FolderLink link, bool syncing, DateTimeOffset now)
+    {
+        if (syncing)
+        {
+            return "Syncing…";
+        }
+
+        return link.Problem switch
+        {
+            DriveSyncProblem.None => Synced(link.LastSyncedAt, now),
+            DriveSyncProblem.SourceMissing => "Folder not found — it was moved or deleted.",
+            _ => link.LastSyncedAt is { } at
+                ? $"That folder can't be read — showing the list from {Time(at, now, atPrefix: false)}."
+                : "That folder can't be read.",
+        };
+    }
+
+    private static string Synced(DateTimeOffset? lastSyncedAt, DateTimeOffset now)
+    {
+        if (lastSyncedAt is not { } synced)
         {
             return "Not synced yet";
         }

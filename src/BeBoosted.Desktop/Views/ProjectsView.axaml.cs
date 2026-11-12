@@ -174,6 +174,35 @@ public partial class ProjectsView : UserControl
         }
     }
 
+    /// <summary>
+    /// The import picker's pattern, for one folder: the view picks, the view model links by path.
+    /// Cancelling the picker does nothing; a choice with no local path is the flyout's error.
+    /// </summary>
+    private async void OnLinkLocalFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.Detail is not { } detail
+            || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storageProvider)
+        {
+            return;
+        }
+
+        var picked = await storageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Link a folder on this computer",
+            AllowMultiple = false,
+        });
+
+        if (picked.Count == 0)
+        {
+            return;
+        }
+
+        if (detail.TryLinkLocalFolder(picked[0].TryGetLocalPath()))
+        {
+            CloseFlyout(sender);
+        }
+    }
+
     // Rename flyouts seed their field on the way open, so the box shows the current
     // name rather than whatever was typed the last time it was used.
     private void OnBeginProjectRenameClick(object? sender, RoutedEventArgs e)

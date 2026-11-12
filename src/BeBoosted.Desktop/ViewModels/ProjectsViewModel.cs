@@ -188,7 +188,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         if (_files.GetById(id) is { } file && Detail is { } detail)
         {
             FileDetail = new FileDetailViewModel(
-                this, detail.Project, file, _service, _opener, _ai, _drive.Sync, _clock);
+                this, detail.Project, file, _service, _opener, _ai, _drive.Sync, _clock, _drive.FolderSync);
             if (file.IsLinked)
             {
                 // Not awaited: the File opens on its last good list and the sync fills it in.

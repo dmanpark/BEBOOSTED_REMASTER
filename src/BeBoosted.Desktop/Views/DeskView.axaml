@@ -251,8 +251,8 @@
                                        FontWeight="Medium" LineHeight="22" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                               <TextBlock Classes="meta" Text="{Binding CountText}" />
-                              <TextBlock Classes="metaLabel" Text="DRIVE" IsVisible="{Binding IsLinked}"
-                                         AutomationProperties.Name="Linked to Google Drive" />
+                              <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}" IsVisible="{Binding IsLinked}"
+                                         AutomationProperties.Name="{Binding LinkBadgeName}" />
                             </StackPanel>
                           </StackPanel>
                         </Border>
@@ -285,8 +285,8 @@
                             VerticalAlignment="Center" IsVisible="{Binding IsLinked}"
                             BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                             CornerRadius="3">
-                      <TextBlock Classes="metaLabel" Text="DRIVE"
-                                 AutomationProperties.Name="Linked to Google Drive" />
+                      <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}"
+                                 AutomationProperties.Name="{Binding LinkBadgeName}" />
                     </Border>
                     <TextBlock Classes="serif" Text="{Binding Title}" FontSize="26" FontWeight="Medium"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />

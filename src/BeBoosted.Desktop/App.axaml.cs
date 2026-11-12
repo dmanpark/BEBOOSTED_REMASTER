@@ -6,6 +6,7 @@ using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Drive;
+using BeBoosted.Application.Linked;
 using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Platform;
@@ -192,7 +193,8 @@ public partial class App : Avalonia.Application
         services.AddSingleton(sp => new DriveServices(
             sp.GetRequiredService<DriveConnection>(),
             sp.GetRequiredService<IDriveClient>(),
-            sp.GetRequiredService<DriveSyncService>()));
+            sp.GetRequiredService<DriveSyncService>(),
+            sp.GetRequiredService<FolderSyncService>()));
         services.AddSingleton<ProjectsViewModel>();
         services.AddSingleton(sp => new DeskSources(
             sp.GetRequiredService<CalendarService>(),

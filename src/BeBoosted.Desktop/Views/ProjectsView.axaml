@@ -453,8 +453,8 @@
                                        IsVisible="{Binding HasDescription}" />
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                               <TextBlock Classes="meta" Text="{Binding CountText}" />
-                              <TextBlock Classes="metaLabel" Text="DRIVE" IsVisible="{Binding IsLinked}"
-                                         AutomationProperties.Name="Linked to Google Drive" />
+                              <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}" IsVisible="{Binding IsLinked}"
+                                         AutomationProperties.Name="{Binding LinkBadgeName}" />
                             </StackPanel>
                           </StackPanel>
                         </Border>
@@ -498,6 +498,14 @@
                     <Button Classes="primary" Content="Link folder" HorizontalAlignment="Right"
                             IsEnabled="{Binding !IsLinkingDrive}" Click="OnLinkDriveFolderClick"
                             AutomationProperties.Name="Link the Google Drive folder" />
+                    <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                    <!-- The picker is the view's; the view model takes the path it returns. -->
+                    <Button Content="Link a folder on this computer" HorizontalAlignment="Left"
+                            Click="OnLinkLocalFolderClick"
+                            AutomationProperties.Name="Link a folder on this computer" />
+                    <TextBlock Classes="secondary" Text="{Binding FolderLinkError}" TextWrapping="Wrap"
+                               IsVisible="{Binding FolderLinkError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               AutomationProperties.Name="Folder link problem" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
@@ -537,12 +545,12 @@
           </StackPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
                       HorizontalAlignment="Right">
-            <!-- A linked File's contents belong to Drive, so everything that adds to it is
-                 hidden (IsEditable) and Sync now stands in their place. Rename and Delete
-                 stay: the title and the copy are BeBoosted's. -->
+            <!-- A linked File's contents belong to Drive or to its folder, so everything that
+                 adds to it is hidden (IsEditable) and Sync now stands in their place. Rename and
+                 Delete stay: the title and the copy are BeBoosted's. -->
             <Button Height="30" Padding="12,0" Content="Sync now"
                     Command="{Binding SyncNowCommand}" IsVisible="{Binding IsLinked}"
-                    AutomationProperties.Name="Sync this File with Google Drive now" />
+                    AutomationProperties.Name="{Binding SyncNowName}" />
             <Button Height="30" Padding="12,0" Content="Document" Click="OnAddDocumentClick"
                     IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="Add a document" />
@@ -683,8 +691,8 @@
                               VerticalAlignment="Center" IsVisible="{Binding IsLinked}"
                               BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                               CornerRadius="3">
-                        <TextBlock Classes="metaLabel" Text="DRIVE"
-                                   AutomationProperties.Name="Linked to Google Drive" />
+                        <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}"
+                                   AutomationProperties.Name="{Binding LinkBadgeName}" />
                       </Border>
                       <TextBlock Classes="serif" Text="{Binding Title}" FontSize="26" FontWeight="Medium"
                                  TextTrimming="CharacterEllipsis" />
@@ -991,6 +999,23 @@
                   </Border>
                   <Button Content="Open in browser" HorizontalAlignment="Left"
                           Command="{Binding OpenExternallyCommand}" />
+                </StackPanel>
+
+                <!-- folder item: its path inside the mirrored folder where a link shows its URL,
+                     opened on this computer and never in a browser. An executable has no Open. -->
+                <StackPanel IsVisible="{Binding IsFolderItem}" Spacing="10">
+                  <Border Background="{StaticResource BrushWorkbenchCream}"
+                          BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                          CornerRadius="{StaticResource RadiusControl}" Padding="14,10">
+                    <TextBlock Classes="mono" Text="{Binding FolderPath}"
+                               FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap" />
+                  </Border>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="Open" Command="{Binding OpenExternallyCommand}"
+                            IsVisible="{Binding CanOpenExternally}" />
+                    <Button Content="Show in folder" Command="{Binding RevealInFolderCommand}"
+                            IsVisible="{Binding CanRevealInFolder}" />
+                  </StackPanel>
                 </StackPanel>
 
                 <!-- image -->

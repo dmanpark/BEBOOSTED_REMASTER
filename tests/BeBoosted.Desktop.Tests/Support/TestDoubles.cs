@@ -416,7 +416,7 @@ public sealed class InMemoryProjectFileRepository : IProjectFileRepository
     private static ProjectFile Clone(ProjectFile file)
         => ProjectFile.Rehydrate(
             file.Id, file.ProjectId, file.Title, file.Description,
-            file.CreatedAt, file.ModifiedAt, file.FolderSegment, file.Drive);
+            file.CreatedAt, file.ModifiedAt, file.FolderSegment, file.Drive, file.Folder);
 
     public void Delete(ProjectFileId id)
     {
@@ -547,7 +547,7 @@ public sealed class InMemoryResourceGroupRepository : IResourceGroupRepository
     private static ResourceGroup Clone(ResourceGroup group)
         => ResourceGroup.Rehydrate(
             group.Id, group.FileId, group.Title, group.SortOrder,
-            group.CreatedAt, group.ModifiedAt, group.FolderSegment, group.DriveFolderId);
+            group.CreatedAt, group.ModifiedAt, group.FolderSegment, group.DriveFolderId, group.FolderItemPath);
 }
 
 public sealed class InMemoryResourceRepository : IResourceRepository
@@ -897,7 +897,8 @@ public static class TestShell
         InMemoryAiProvenanceRepository? provenance = null,
         ISessionNoteRepository? notes = null,
         IClock? clock = null,
-        IProjectPrioritizationRepository? projectRanks = null)
+        IProjectPrioritizationRepository? projectRanks = null,
+        BeBoosted.Application.Linked.IFolderSource? folderSource = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -949,16 +950,23 @@ public static class TestShell
             projectMutations
                 ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
-            completionRepository, clock, groupRepo, aiService);
+            completionRepository, clock, groupRepo, aiService, dataPaths: new FakeAppDataPaths());
         // One shared sink: every guarded view model reports into it, and it is the same
         // instance the shell exposes as Failures — so a test can assert on the message a
         // guard produced no matter which surface routed the failed mutation.
         var failureNotice = new FailureNotice();
         var driveHost = drive ?? new TestDriveHost(settingsStore);
+        // The folder sync reads through the real reader by default: a folder-linked File's
+        // tests mirror a real temp folder.
         var driveServices = new BeBoosted.Desktop.Services.DriveServices(
             driveHost.Connection, driveHost.Client,
             new BeBoosted.Application.Drive.DriveSyncService(
                 driveHost.Client, driveHost.Connection, projectRepo, fileRepo, resourceRepo, groupRepo,
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
+                storage, clock),
+            new BeBoosted.Application.Linked.FolderSyncService(
+                folderSource ?? new BeBoosted.Infrastructure.Linked.LocalFolderSource(),
+                projectRepo, fileRepo, resourceRepo, groupRepo,
                 projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();

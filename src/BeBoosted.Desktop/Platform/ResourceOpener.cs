@@ -44,13 +44,35 @@ public sealed class ResourceOpener(IFileRevealService reveal)
         ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".lnk",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Whether the resource has an Open action: false for a note and for an executable folder item.</summary>
-    public bool CanOpen(Resource resource)
-        => resource.Kind != ResourceKind.Note && !IsExecutableFolderItem(resource);
+    /// <summary>
+    /// Whether the resource has an Open action, judged from its stored relative path alone: false
+    /// for a note and for an executable folder item. A caller that has resolved the stored path
+    /// asks <see cref="CanOpen(Resource, string?)"/> instead.
+    /// </summary>
+    public bool CanOpen(Resource resource) => CanOpen(resource, resource.StoredPath);
 
-    /// <summary>Whether the resource has a Show in folder action: a folder item or a stored file.</summary>
-    public bool CanReveal(Resource resource)
-        => resource.Folder is not null || resource.StoredPath is not null;
+    /// <summary>
+    /// Whether the resource has a Show in folder action, judged from its stored relative path
+    /// alone: a folder item or a stored file.
+    /// </summary>
+    public bool CanReveal(Resource resource) => CanReveal(resource, resource.StoredPath);
+
+    /// <summary>
+    /// Whether <see cref="Open"/> would launch something, read from the same path it opens: a
+    /// folder item's own path unless it is an executable, a link's URL, or the resolved stored
+    /// path. Never true for a note, nor for a stored file whose path did not resolve.
+    /// </summary>
+    public bool CanOpen(Resource resource, string? storedAbsolutePath) => resource switch
+    {
+        { Kind: ResourceKind.Note } => false,
+        { Folder: not null } => !IsExecutableFolderItem(resource) && resource.Url is not null,
+        { Kind: ResourceKind.Link } => resource.Url is not null,
+        _ => storedAbsolutePath is not null,
+    };
+
+    /// <summary>Whether <see cref="Reveal"/> would show something, read from the same path it reveals.</summary>
+    public bool CanReveal(Resource resource, string? storedAbsolutePath)
+        => RevealPath(resource, storedAbsolutePath) is not null;
 
     public OpenResult Open(Resource resource, string? storedAbsolutePath)
     {
@@ -79,11 +101,15 @@ public sealed class ResourceOpener(IFileRevealService reveal)
 
     public OpenResult Reveal(Resource resource, string? storedAbsolutePath)
     {
-        var path = resource.Folder is not null ? resource.Url : storedAbsolutePath;
+        var path = RevealPath(resource, storedAbsolutePath);
         return path is not null
             ? LaunchLocal(path, reveal.RevealInFolder)
             : new OpenResult(OpenOutcome.NothingToOpen);
     }
+
+    /// <summary>A folder item reveals its own path; anything else its resolved stored path.</summary>
+    private static string? RevealPath(Resource resource, string? storedAbsolutePath)
+        => resource.Folder is not null ? resource.Url : storedAbsolutePath;
 
     /// <summary>
     /// A folder item whose name ends in an executable extension, or names a stream. Windows

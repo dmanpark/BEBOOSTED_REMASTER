@@ -23,7 +23,8 @@ public sealed class ProjectService(
     IClock clock,
     IResourceGroupRepository groups,
     IProvenanceInvalidator? provenanceInvalidator = null,
-    ResourceLayoutReconciler? reconciler = null)
+    ResourceLayoutReconciler? reconciler = null,
+    IAppDataPaths? dataPaths = null)
 {
     public Project CreateProject(string name)
     {
@@ -118,14 +119,26 @@ public sealed class ProjectService(
         return file;
     }
 
-    /// <summary>
-    /// Creates a File that mirrors a Google Drive folder. Its folder segment is reserved
-    /// exactly as <see cref="CreateFile"/> does; its contents arrive only through the sync.
-    /// </summary>
+    /// <summary>Creates a File that mirrors a Google Drive folder.</summary>
     public ProjectFile CreateLinkedFile(ProjectId projectId, string title, string driveFolderId)
+        => CreateLinkedFile(projectId, title, LinkedSourceKind.Drive, driveFolderId);
+
+    /// <summary>
+    /// Creates a File that mirrors a Google Drive folder (<paramref name="root"/> is its folder id)
+    /// or a folder on this computer (<paramref name="root"/> is its full path). Its folder segment
+    /// is reserved exactly as <see cref="CreateFile"/> does; its contents arrive only through the
+    /// sync. A local folder must exist, and may neither lie inside the app's data directory nor
+    /// contain it: the app's own files are never mirrored back into it.
+    /// </summary>
+    public ProjectFile CreateLinkedFile(ProjectId projectId, string title, LinkedSourceKind kind, string root)
     {
         var project = Require(projectId);
-        var file = ProjectFile.CreateLinked(projectId, title, driveFolderId, clock.Now);
+        var file = kind switch
+        {
+            LinkedSourceKind.Drive => ProjectFile.CreateLinked(projectId, title, root, clock.Now),
+            LinkedSourceKind.Folder => ProjectFile.CreateFolderLinked(projectId, title, RequireMirrorableFolder(root), clock.Now),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown linked source."),
+        };
 
         var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
         var claimed = SiblingFileSegments(projectId, exclude: null);
@@ -136,19 +149,56 @@ public sealed class ProjectService(
         return file;
     }
 
+    /// <summary>
+    /// The trimmed root when it names an existing local folder that neither lies inside the
+    /// app's data directory nor contains it; otherwise the flyout's sentence. Without a known
+    /// data directory nothing can be shown to be outside it, so every folder is refused.
+    /// </summary>
+    private string RequireMirrorableFolder(string root)
+    {
+        const string Unreadable = "That folder can't be read.";
+        var path = root?.Trim() ?? string.Empty;
+        if (!Path.IsPathFullyQualified(path)
+            || !Directory.Exists(path)
+            || dataPaths is not { } paths
+            || Overlaps(path, paths.DataDirectory))
+        {
+            throw new DomainException(Unreadable);
+        }
+
+        return path;
+    }
+
+    /// <summary>Either folder is the other or lies inside it, compared as full paths ignoring case.</summary>
+    private static bool Overlaps(string first, string second)
+    {
+        var a = WithTrailingSeparator(Path.GetFullPath(first));
+        var b = WithTrailingSeparator(Path.GetFullPath(second));
+        return a.StartsWith(b, StringComparison.OrdinalIgnoreCase)
+            || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
+
+        static string WithTrailingSeparator(string path)
+            => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+    }
+
     public ProjectFile? GetFile(ProjectFileId id) => files.GetById(id);
 
     /// <summary>
-    /// Refuses a content edit on a File that mirrors a Drive folder. Runs before any side
-    /// effect. Only the public content methods call it: the sync writes through
-    /// <see cref="IProjectMutations"/> and the repositories, never through this service.
+    /// Refuses a content edit on a File that mirrors a Drive folder or a folder on this
+    /// computer, in the words of its kind. Runs before any side effect. Only the public content
+    /// methods call it: the sync writes through <see cref="IProjectMutations"/> and the
+    /// repositories, never through this service.
     /// </summary>
     private void RequireUnlinked(ProjectFileId fileId)
     {
-        if (files.GetById(fileId) is { IsLinked: true })
+        switch (files.GetById(fileId)?.LinkKind)
         {
-            throw new DomainException(
-                "This File mirrors a Google Drive folder, so its contents can only change in Drive.");
+            case LinkedSourceKind.Drive:
+                throw new DomainException(
+                    "This File mirrors a Google Drive folder, so its contents can only change in Drive.");
+            case LinkedSourceKind.Folder:
+                throw new DomainException(
+                    "This File mirrors a folder on this computer, so its contents can only change there.");
         }
     }
 

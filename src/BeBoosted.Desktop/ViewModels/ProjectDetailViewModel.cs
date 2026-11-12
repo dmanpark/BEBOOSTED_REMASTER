@@ -610,7 +610,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
         Domain.ProjectFileId? createdId = null;
         if (!TryMutate(
-                () => createdId = _service.CreateLinkedFile(Project.Id, entry.Name, folderId).Id,
+                () => createdId = _service.CreateLinkedFile(Project.Id, entry.Name, LinkedSourceKind.Drive, folderId).Id,
                 refresh: Refresh))
         {
             return false;
@@ -624,6 +624,59 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         if (ReferenceEquals(_owner.Detail, this))
         {
             _owner.OpenFile(createdId!.Value);
+        }
+
+        return true;
+    }
+
+    /// <summary>Why the last folder picked in the New File flyout could not be linked.</summary>
+    [ObservableProperty]
+    public partial string? FolderLinkError { get; set; }
+
+    /// <summary>
+    /// Links the folder the view's picker chose (null when it gave no local path), titled with
+    /// the folder's name, and opens it; opening runs its first sync. A folder the service refuses
+    /// is the flyout's own error, the way a Drive link it cannot use is: the sentence is written
+    /// for a person, and the flyout is where they chose the folder. Anything else is reported.
+    /// </summary>
+    public bool TryLinkLocalFolder(string? path)
+    {
+        const string Unreadable = "That folder can't be read.";
+        FolderLinkError = null;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            FolderLinkError = Unreadable;
+            return false;
+        }
+
+        var root = path.Trim();
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+        var title = string.IsNullOrWhiteSpace(name) ? root : name;
+        Domain.ProjectFileId? createdId = null;
+        var mutated = TryMutate(
+            () =>
+            {
+                try
+                {
+                    createdId = _service.CreateLinkedFile(Project.Id, title, LinkedSourceKind.Folder, root).Id;
+                }
+                catch (DomainException refused)
+                {
+                    FolderLinkError = refused.Message;
+                }
+            },
+            refresh: Refresh);
+
+        if (!mutated || createdId is not { } id)
+        {
+            return false;
+        }
+
+        // As for a Drive link: the File is created here, but opened only while this project
+        // is still the one on screen.
+        if (ReferenceEquals(_owner.Detail, this))
+        {
+            _owner.OpenFile(id);
         }
 
         return true;
@@ -806,6 +859,11 @@ public sealed partial class FolioCardViewModel(
     public string CountText => $"{resourceCount} resource{(resourceCount == 1 ? string.Empty : "s")}";
 
     public bool IsLinked => File.IsLinked;
+
+    /// <summary>DRIVE or FOLDER on the card; empty for an ordinary File.</summary>
+    public string LinkBadge => LinkedFileText.Badge(File.LinkKind);
+
+    public string LinkBadgeName => LinkedFileText.BadgeName(File.LinkKind);
 
     [RelayCommand]
     private void Open() => owner.OpenFile(File.Id);
