@@ -13,8 +13,9 @@ Read this file first when resuming.
 - **Slice B is closed** (2026-11-10). B1 (`18fc231`), B2 (`13f0739`, `7ad009e`, `ad3d0a2`), B3 (`f8b6ac9`), and B4 (`928f460`, `44e1e0b`) are committed, reviewed, and ticked; the gate passed at `44e1e0b`; the verification record has the counts and the capture review.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
+- **Slice F is closed** (2026-11-12). F1 (`954fd9c`), F2 (`0b64f99`), F3 (`2cc0e47`, `d98ab90`, `fe3472a`, `1146b36`) and F4 (`3e15c45`, `525a2bb`, `f3ac320`, `7d71503`, `bb425c8`, `84104a8`, `fe4fd21`, `2b54197`) are committed, reviewed, and ticked; the gate passed at `0334fa3`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
-- **Current slice and task:** the Slice F gate. F1–F4 are committed, reviewed and ticked.
+- **Current slice and task:** G, its one-page design spec. Slice F is closed. Slice G begins with a spec and a stop for the owner's approval.
 - **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
@@ -46,6 +47,7 @@ Read this file first when resuming.
 | 2026-11-12 | F4b `f3ac320` (`ResourceOpener`: the one open path; folder items open by local path; executables refused) plus one fix round `7d71503` (stream-suffixed names refused; launched-path test); re-review approved. |
 | 2026-11-12 | F4c `bb425c8` (`LinkedSyncPlanner`/`LinkedSyncApply` core, Drive as adapter, `IFolderSource`/`LocalFolderSource`, `FolderSyncService`; Drive tests unedited, 129 → 129) plus one fix round `84104a8` (reads share with writers; unreadable children keep their rows; junction, ACL and six Drive regression tests); re-review approved. |
 | 2026-11-12 | F4d `fe4fd21` (link a folder from New File; `FOLDER` badge, status, guard and delete wording; folder item panel with Open / Show in folder) plus one fix round `2b54197` (refusals reach the notice bar; stale link errors cleared; composition test); re-review approved. F4 ticked. |
+| 2026-11-12 | Slice F gate passed at `0334fa3`: format, build, Tests 1167, Desktop 1215 / 15 (first run), publish, launch exit 0 with migrations 18 and 19 logged, six captures. Slice F closed. |
 
 ## Baseline
 
@@ -229,7 +231,7 @@ For the final whole-branch review:
 
 - B4 (done): the re-slot calls `DeterministicScheduler.Plan` with the calibration lookup, so the one-sided band applies to the remainder block; the label and source still state the user's remaining time.
 - C3 adds a note field to the outcome flyout that B4's Needs-more-time path also passes through; `CalendarViewModel.RecordOutcome` is the single funnel for both.
-- E3 is migration 0017; Slice F starts at 0018.
+- E3 is migration 0017; Slice F took 0018 and 0019; Slice G starts at 0020.
 - C1 is migration 0016. `Migration0015Tests` now asserts that version 15 is recorded rather than that it is the maximum.
 - Commit trailers on every commit from this session on:
   `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` and

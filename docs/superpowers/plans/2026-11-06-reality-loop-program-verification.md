@@ -471,3 +471,177 @@ Before E4, `BrushFor` ran only from lazy `AccentBrush` getters that bindings rea
 The failure rate before the fix was about one in three runs, so two clean runs support the fix but do not prove it. The deterministic test is what shows the mechanism is gone. TRX files are kept in the session scratchpad, not the repository.
 
 **Baseline for Slice F, revised: `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped.**
+
+## Slice F
+
+Date closed: 2026-11-12
+Head verified: `0334fa3`. The code is at `2b54197`; the commit after it is docs only.
+
+Commits:
+- F1: `954fd9c`
+- F2: `0b64f99`
+- F3a: `2cc0e47`, plus its fix `d98ab90`
+- F3b: `fe3472a`, plus its fix `1146b36`
+- F4a: `3e15c45`, plus its fix `525a2bb`
+- F4b: `f3ac320`, plus its fix `7d71503`
+- F4c: `bb425c8`, plus its fix `84104a8`
+- F4d: `fe4fd21`, plus its fix `2b54197`
+- Before F1: `7437a6c` and `6649744`, the fix for the Slice E flake.
+
+The spec is `docs/superpowers/specs/2026-11-11-margin-questions-design.md`. The owner approved it on 2026-11-12: all seven decisions as recommended, plus five amendments folded in at `865a087`.
+
+Tasks F1–F4 are implemented:
+- **Margin questions.** Select a passage in a note and choose **Ask about this**. The answer is saved beside the passage as an anchored `ai_answers` row. The passage keeps a lime wash. The annotation is marked Needs review when its note changes, and it can be removed.
+- **Folder-linked File.** A File can mirror a folder on this computer, with the same shape as the Drive mirror. Both run through a shared sync core, with Drive as an adapter.
+- **Migrations:** 0018 `answer_anchors` and 0019 `linked_source_kind`.
+
+### Gate at `0334fa3`
+
+Each check ran as a separate command, one at a time, in the foreground, with the full output kept as TRX.
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **1167 passed**, 0 failed, 0 skipped. |
+| `dotnet test tests/BeBoosted.Desktop.Tests` | PASS on the first run: **1215 passed**, 0 failed, **15 skipped** (the opt-in screenshot captures). |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, exit 0. The output is in `src/BeBoosted.Desktop/bin/Release/net10.0/win-x64/publish/`. The git-ignored `publish\win-x64` copy is from an older run and was not used. |
+| Disposable-profile launch of the freshly published `BeBoosted.exe` | PASS. The window appeared after 6.7 s, ran 5 s, and the app exited with **code 0**. Details below the table. |
+| Screenshots | Six captures in `docs/implementation/screenshots/F/`, reviewed below. |
+
+The launch check ran against a fresh scratch `BEBOOSTED_DATA_DIR`:
+- The log shows `Applied migration 18 answer_anchors` and `Applied migration 19 linked_source_kind`, after migrations 1–17.
+- The log has no warning, error, or fatal lines.
+- The scratch folder was deleted afterwards, and the live profile was not touched.
+
+**Baseline for Slice G:**
+- `BeBoosted.Tests`: 1167 passed.
+- `BeBoosted.Desktop.Tests`: 1215 passed / 15 skipped.
+- Next free migration: 0020.
+
+### The Slice E intermittent failure
+
+It was found and fixed before F1. See "The intermittent Desktop failure (follow-up, 2026-11-12)" under Slice E. Since `7437a6c`, every full Desktop run has passed first time: the two follow-up runs, the F4c controller run, the F4d runs, and this gate.
+
+### Test counts through the slice
+
+| Head | `BeBoosted.Tests` | `BeBoosted.Desktop.Tests` | Measured by |
+| --- | --- | --- | --- |
+| `1a4ca5d` (Slice E gate) | 1009 passed | 1051 passed / 13 skipped | gate run |
+| `7437a6c` (flake fix) | 1009 passed | 1052 passed / 13 skipped | controller |
+| `954fd9c` (F1) | 1023 passed | 1052 passed / 13 skipped | implementer |
+| `0b64f99` (F2) | 1048 passed | 1052 passed / 13 skipped | implementer |
+| `d98ab90` (F3a + fix) | 1050 passed | 1101 passed / 13 skipped | implementer |
+| `1146b36` (F3b + fix) | 1050 passed | 1124 passed / 14 skipped | implementer |
+| `525a2bb` (F4a + fix) | 1113 passed | 1124 passed / 14 skipped | implementer |
+| `7d71503` (F4b + fix) | 1113 passed | 1187 passed / 14 skipped | implementer, reviewer |
+| `bb425c8` (F4c) | 1143 passed | 1187 passed / 14 skipped | implementer, controller |
+| `84104a8` (F4c fix) | 1154 passed | not run (no Desktop change) | implementer |
+| `2b54197` (F4d + fix) | 1167 passed | 1215 passed / 15 skipped | implementer |
+| `0334fa3` (gate) | 1167 passed | 1215 passed / 15 skipped | gate run |
+
+### Review
+
+| Task | Outcome |
+| --- | --- |
+| F1 | Approved with minors. Citation order is not persisted; ruled at F3. |
+| F2 | Approved with minors. Passage scoring runs one query per term, synchronously, so F3 runs the ask off the UI thread. |
+| F3a | Approved with minors, then one fix round (`d98ab90`): a test that placement uses the offset first, the pin guard compares by reference, and culture and tie-break tests. Re-review approved. |
+| F3b | Approved with minors, then one fix round (`1146b36`): `Asking…` moved into the field's right-hand content, focus returns after a failed ask, a note-switch test, peer-checked accessible names, the chip gap, and windows closed. Re-review approved. |
+| F4a | Changes required, then one fix round (`525a2bb`). A Drive row with a NULL `link_kind` (which a pre-0019 build can still write) was read as an ordinary File, so its next Update would have erased the link. The read rule was amended, and folder paths are now stored as given. Re-review approved. |
+| F4b | Approved with minors, then one fix round (`7d71503`). Stream-suffixed names are refused (`a.exe::$DATA` did launch), and the launched path is tested. Re-review approved. |
+| F4c | Changes required, then one fix round (`84104a8`). See the note below the table. Re-review approved. |
+| F4d | Changes required, then one fix round (`2b54197`). A refused folder pick was most likely invisible, because the modal picker closes the flyout; refusals now go to the notice bar. Also a composition test, and the Desk chip and badges. Re-review approved. |
+
+F4c review in detail:
+- The reviewer compared the Drive refactor line by line and found it changed no Drive behavior, so the Drive-sync stop condition did not apply.
+- The folder reader now shares files with other apps' writers and bounds its reads.
+- An unreadable child keeps its row, so answers anchored to it survive.
+- Real junction and ACL tests were added, plus six Drive regression tests in a new file.
+
+Every existing test under `tests/BeBoosted.Tests/Drive/` passed **unedited** through F4c: 129 before, 129 after. The six regression tests are in a new file.
+
+### As built
+
+- **Anchors.** Migration 0018 adds:
+  - `anchor_resource_id`, a foreign key to `resources` with cascade;
+  - `anchor_text` and `anchor_offset`;
+  - an index;
+  - the trigger `trg_ai_answers_drop_provenance`.
+
+  Deleting a note removes its answers, their provenance, and their sources. Remove deletes the provenance; the trigger then has nothing left to do (tested). The note is identified by the anchor column, not by its position in the source list.
+- **Asking.** `AiService.AskAboutPassageAsync(projectId, note, passage, offset, question)` takes the note as the view rendered it.
+  - An over-long passage is refused with the spec sentence. A wrong kind, a blank question or passage, or a mismatched offset raises `ArgumentException`.
+  - Provenance and answer are written in one transaction.
+  - The heuristic ranks by the question's terms; the passage's terms only break ties (owner amendment).
+  - The router passes passage questions to the heuristic.
+- **Margin.** The note is a `SelectableTextBlock` with lime-wash runs.
+  - **Ask about this** sits in the header row and the context menu. Selecting text never reflows the note (owner amendment).
+  - The 280 px column appears on pin.
+  - Cards are placed level with their passage's first line using text-layout positions; the fallback was not needed.
+  - Citations are ordered by title, and `Open source` opens the first one.
+  - The ask runs off the UI thread through the Projects guard.
+- **Open path.** `ResourceOpener` is the only code that turns a resource into a launch.
+  - Folder items open by local path and never through `OpenUrl`.
+  - These offer `Show in folder` only, never Open: executables (the owner's 11 extensions), names with trailing dots or spaces, and stream-suffixed names.
+- **Folder sync.** `LinkedSyncPlanner` and `LinkedSyncApply` form the core; `DriveSyncPlanner` and `DriveSyncService` are adapters over it. `LocalFolderSource`:
+  - skips hidden and system entries and reparse points;
+  - indexes `.txt` and `.md` files up to 1 MB, opened read-only and shared with writers;
+  - keeps the rows of unreadable children;
+  - records `SourceMissing` or `NoAccess` and keeps the list.
+
+  Nothing is written to the folder.
+- **Folder File UI.**
+  - `Link a folder on this computer` opens a folder picker; a root that is inside, or contains, the data directory is refused.
+  - The File shows a `FOLDER` badge, four status states, and the folder versions of the guard sentence and delete prompt.
+  - Folder items get a panel with `Open` and `Show in folder`.
+  - The File syncs on open (throttled) and with Sync now.
+
+### Screenshot review
+
+Captured at `0334fa3` with `BEBOOSTED_SCREENSHOT_DIR` set, from `MarginQuestionsUiTests.CaptureMarginQuestions` and `FolderLinkedFileUiTests.CaptureFolderLinkedFile`:
+- `margin-questions-1440x960.png`, `margin-questions-1280x800.png`, `margin-questions-pinned-1280x800.png`
+- `folder-linked-file-1440x960.png`, `folder-linked-file-1280x800.png`, `folder-linked-file-missing-1280x800.png`
+
+**Margin questions, against mockup F1 (`F1-margin-questions.png`).**
+
+Matches the mockup:
+- the passage `the fire motif returns at Thornfield,` in lime wash, with its card level with it;
+- the mono `NOV 6` header and its rule, the answer, the lime citation chip;
+- `Open source` / `Remove` in mono gray;
+- the question field at the column's foot, with no idle button.
+
+Differences:
+- The pane sits inside the File view, with its title row, meta line, and `Ask about this` at the right.
+- The note is set in the reading serif, as the existing pane is; the mockup draws a sans.
+- The card's border and corners are slightly lighter than drawn.
+- At 1280 the field sits below the fold until the pane is scrolled.
+- The list/pane split is 1 : 2 while the column shows. This is a controller ruling: the note was 128 px wide at 1280 beside a 280 px column.
+
+The pinned capture keeps the pinned passage highlighted, with the field focused.
+
+**Folder-linked File.** There is no mockup; the reference is the Drive-linked File UI.
+- `FOLDER` sits where `DRIVE` does, and the status reads `Synced just now`.
+- A top-level subfolder is a group (`Week 1`), a deeper file shows `Week 1 / Labs`, and root files are loose.
+- Chips show the file extension.
+- A selected `.md` shows its relative path, `Open`, and `Show in folder`, with no `Open in browser`.
+- The missing-folder capture shows `Folder not found — it was moved or deleted.` and keeps the list.
+
+No clipping or horizontal overflow at any size, and nothing under 11 px.
+
+### Not verified
+
+- The real folder picker was not driven in a running app. Refusals now reach the notice bar whether or not the flyout survives the picker.
+- OneDrive:
+  - online-only placeholders are listed, not skipped, because no reparse flag is visible to the app;
+  - whether indexing an online-only `.txt` or `.md` makes the OneDrive client download it was not observed, because the client was not running.
+- A folder that stays unlistable keeps its stored rows, and the File reads Synced. Deletions inside it are hidden until it can be read (F4c review N2).
+- The data-directory check misses an 8.3 short name or a symlink spelling of the directory.
+- Card placement and the 1 : 2 split were measured at scale 1 only.
+
+### Design rulings carried forward
+
+- A view model never constructs an `AvaloniaObject`. Plain tests run view models on pool threads beside the headless session; see the Slice E follow-up.
+- Every launch of a resource goes through `ResourceOpener`, and a new surface binds to its `CanOpen` / `CanReveal`.
+- A linked File's rows are never removed because of a read failure, since anchored answers cascade with them.
+- A Drive File row with a NULL `link_kind` reads as Drive.

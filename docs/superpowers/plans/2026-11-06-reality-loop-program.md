@@ -702,7 +702,7 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 
 ### Slice F gate
 
-- [ ] As before; migrations 18 and 19. Record under "Slice F".
+- [x] As before; migrations 18 and 19. Record under "Slice F".
 
 ---
 
