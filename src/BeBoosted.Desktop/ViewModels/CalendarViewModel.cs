@@ -12,6 +12,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -125,6 +126,18 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         ProjectSortCommand = command;
         OnPropertyChanged(nameof(ProjectSortCommand));
     }
+
+    /// <summary>
+    /// The Week allocation bar (Task E4): the visible week's scheduled minutes per project,
+    /// largest first, with tasks that have no project as one last segment. Empty on Today
+    /// and on a week with nothing scheduled.
+    /// </summary>
+    public IReadOnlyList<WeekAllocationSegmentViewModel> WeekAllocation { get; private set; } = [];
+
+    public bool HasWeekAllocation => WeekAllocation.Count > 0;
+
+    /// <summary><c>Scheduled hours by project: DECA 6 hours, …, no project 2 hours</c>; empty when there is no bar.</summary>
+    public string WeekAllocationAccessibleName { get; private set; } = string.Empty;
 
     /// <summary>
     /// Raised after every <see cref="RefreshNow"/> — the view's 60-second tick — so a surface
@@ -1468,9 +1481,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         var conflicts = ConflictDetector.FindConflicts(timed);
 
         var titles = new Dictionary<TaskId, (string Title, bool IsDone)>();
+        var projectOf = new Dictionary<TaskId, ProjectId>();
         foreach (var task in _tasks.GetAll())
         {
             titles[task.Id] = (task.Title, task.IsCompleted);
+            if (task.ProjectId is { } projectId)
+            {
+                projectOf[task.Id] = projectId;
+            }
         }
 
         var now = _clock.Now;
@@ -1511,6 +1529,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             Daily.Rebuild(VisibleDate, occurrences, pendingProposals, conflicts, handoffs);
         }
 
+        RefreshWeekAllocation(occurrences, projectOf);
         PruneApprovalUndoStack();
         RefreshReviewNotice(titles);
         OnPropertyChanged(nameof(HeaderMeta));
@@ -1520,6 +1539,74 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(DraftSummaryText));
         OnPropertyChanged(nameof(DraftLeftoverNote));
         OnPropertyChanged(nameof(HasDraftLeftoverNote));
+    }
+
+    /// <summary>
+    /// One pass over the occurrences this reload already holds: the visible week's local task
+    /// sessions, one-off and repeating, whatever their outcome (a Done session was scheduled).
+    /// External events have no project and are not the user's work; pending proposals are not
+    /// in <paramref name="occurrences"/> at all, so they never count. Projects are read once.
+    /// </summary>
+    private void RefreshWeekAllocation(
+        IReadOnlyList<BlockOccurrence> occurrences, Dictionary<TaskId, ProjectId> projectOf)
+    {
+        var segments = new List<WeekAllocationSegmentViewModel>();
+        if (ViewKind == CalendarViewKind.Week)
+        {
+            var minutesByProject = new Dictionary<ProjectId, int>();
+            var noProjectMinutes = 0;
+            foreach (var occurrence in occurrences)
+            {
+                if (occurrence.Block is not { Kind: BlockKind.TaskSession, IsExternal: false, TaskId: { } taskId } block)
+                {
+                    continue;
+                }
+
+                var minutes = (int)block.Duration.TotalMinutes;
+                if (projectOf.TryGetValue(taskId, out var projectId))
+                {
+                    minutesByProject[projectId] = minutesByProject.GetValueOrDefault(projectId) + minutes;
+                }
+                else
+                {
+                    noProjectMinutes += minutes;
+                }
+            }
+
+            var named = new List<(Project Project, int Minutes)>();
+            if (minutesByProject.Count > 0)
+            {
+                named.AddRange(_projects.GetAll()
+                    .Where(p => minutesByProject.ContainsKey(p.Id))
+                    .Select(p => (Project: p, Minutes: minutesByProject[p.Id]))
+                    .OrderByDescending(entry => entry.Minutes)
+                    .ThenBy(entry => entry.Project.Name, StringComparer.CurrentCultureIgnoreCase));
+            }
+
+            // A project id no project row answers to still names scheduled work: it counts as No project.
+            noProjectMinutes += minutesByProject.Values.Sum() - named.Sum(entry => entry.Minutes);
+            var total = named.Sum(entry => entry.Minutes) + noProjectMinutes;
+            var before = 0;
+            foreach (var (project, minutes) in named)
+            {
+                segments.Add(WeekAllocationSegmentViewModel.ForProject(
+                    project.Name, project.AccentColor, minutes, before, total));
+                before += minutes;
+            }
+
+            if (noProjectMinutes > 0)
+            {
+                segments.Add(WeekAllocationSegmentViewModel.ForNoProject(noProjectMinutes, before, total));
+            }
+        }
+
+        WeekAllocation = segments;
+        WeekAllocationAccessibleName = segments.Count == 0
+            ? string.Empty
+            : "Scheduled hours by project: " + string.Join(", ", segments.Select(s => s.SpokenText));
+        OnPropertyChanged(nameof(WeekAllocation));
+        OnPropertyChanged(nameof(HasWeekAllocation));
+        OnPropertyChanged(nameof(WeekAllocationAccessibleName));
     }
 
     private void RefreshDraftRealityNote()

@@ -58,10 +58,12 @@
       </DockPanel>
     </Border>
 
-    <!-- The Week's one quiet action under the header: the weekly project sort. -->
+    <!-- The Week's one quiet row under the header: the allocation bar (when the week has
+         scheduled sessions) filling the width, and the weekly project sort at its right. -->
     <Border DockPanel.Dock="Top" IsVisible="{Binding IsWeekView}" Padding="18,3">
-      <StackPanel Orientation="Horizontal">
-        <Button Name="SortProjectsButton" Classes="link"
+      <DockPanel>
+        <Button Name="SortProjectsButton" Classes="link" DockPanel.Dock="Right"
+                VerticalAlignment="Top"
                 Command="{Binding ProjectSortCommand}"
                 AutomationProperties.Name="{Binding ProjectSortActionText}">
           <TextBlock Classes="mono" Text="{Binding ProjectSortActionText}"
@@ -69,7 +71,56 @@
                      Foreground="{Binding $parent[Button].Foreground}"
                      TextDecorations="Underline" />
         </Button>
-      </StackPanel>
+
+        <!-- Scheduled minutes per project, end to end in the project accents (No project in
+             graphite), mono labels beneath. Announced once: the bar carries the full list as
+             its name; the segments and the labels, some of which a narrow segment hides, are
+             raw-view only. -->
+        <StackPanel Name="WeekAllocationBar" Margin="0,4,24,0" Spacing="3"
+                    IsVisible="{Binding HasWeekAllocation}"
+                    AutomationProperties.AccessibilityView="Content"
+                    AutomationProperties.Name="{Binding WeekAllocationAccessibleName}">
+          <ItemsControl Name="WeekAllocationSegments" ItemsSource="{Binding WeekAllocation}"
+                        AutomationProperties.AccessibilityView="Raw">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:WeekAllocationSegmentViewModel">
+                <StackPanel Name="Segment" Spacing="3">
+                  <StackPanel.Width>
+                    <MultiBinding Converter="{x:Static views:ShareWidthConverter.Instance}">
+                      <Binding Path="$parent[ItemsControl].Bounds.Width" />
+                      <Binding Path="Start" />
+                      <Binding Path="End" />
+                    </MultiBinding>
+                  </StackPanel.Width>
+                  <Border Name="AllocationSegment" Height="4"
+                          AutomationProperties.AccessibilityView="Raw"
+                          Background="{Binding Brush, TargetNullValue={StaticResource BrushGraphite}}" />
+                  <!-- The canvas lets the label take its natural width, so it can be hidden
+                       when that is wider than its segment. -->
+                  <Canvas Height="{Binding #SegmentLabel.Bounds.Height}">
+                    <TextBlock Name="SegmentLabel" Classes="meta"
+                               AutomationProperties.AccessibilityView="Raw"
+                               IsHitTestVisible="False"
+                               Text="{Binding Label}">
+                      <TextBlock.Opacity>
+                        <MultiBinding Converter="{x:Static views:LabelFitConverter.Instance}">
+                          <Binding Path="#SegmentLabel.Bounds.Width" />
+                          <Binding Path="#Segment.Bounds.Width" />
+                        </MultiBinding>
+                      </TextBlock.Opacity>
+                    </TextBlock>
+                  </Canvas>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </DockPanel>
     </Border>
 
     <!-- Quiet review notice -->
