@@ -474,6 +474,14 @@ public partial class ProjectsView : UserControl
         {
             ApplyFileColumns();
         }
+        else if (e.PropertyName == nameof(FileDetailViewModel.IsAsking)
+            && sender is FileDetailViewModel { IsAsking: false, PinnedPassage: not null } file
+            && !string.IsNullOrEmpty(file.QuestionText))
+        {
+            // An ask settled and left the pin and the question for another try, so it failed.
+            // The field lost focus when it was disabled for the ask; give it back.
+            OnQuestionFocusRequested();
+        }
     }
 
     private void OnFileColumnsAttached(object? sender, VisualTreeAttachmentEventArgs e)

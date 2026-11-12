@@ -120,9 +120,7 @@
       <Setter Property="FontSize" Value="{StaticResource TextSizeSmall}" />
       <Setter Property="Foreground" Value="{StaticResource BrushPencilGray}" />
     </Style>
-  </UserControl.Styles>
 
-  <UserControl.Styles>
     <!-- The name Tab actually lands on. AutomationProperties.Name on the Expander names its
          Group peer, which is right and still there, but the focusable element is the header
          toggle inside the template — and an unnamed toggle reports its content's ToString(),
@@ -927,7 +925,7 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                   <DataTemplate x:DataType="vm:CitationChipViewModel">
-                                    <Button Height="24" Padding="8,0" Margin="0,0,6,0"
+                                    <Button Height="24" Padding="8,0" Margin="0,0,6,6"
                                             Background="{StaticResource BrushLimeWash}"
                                             BorderBrush="{StaticResource BrushLimeWash}"
                                             Command="{Binding OpenCommand}"
@@ -961,23 +959,25 @@
                     </ItemsControl>
 
                     <!-- The question field at the column's foot. No idle button, as drawn:
-                         Enter asks, Escape unpins; while asking it is disabled and says so. -->
-                    <Panel Grid.Row="1" Margin="0,12,0,0">
-                      <TextBox x:Name="QuestionField" Text="{Binding QuestionText}"
-                               PlaceholderText="Ask about the selected passage…"
-                               IsEnabled="{Binding !IsAsking}"
-                               AutomationProperties.Name="Ask about the selected passage…"
-                               AttachedToVisualTree="OnQuestionFieldAttached"
-                               DetachedFromVisualTree="OnQuestionFieldDetached">
-                        <TextBox.KeyBindings>
-                          <KeyBinding Gesture="Enter" Command="{Binding SubmitQuestionCommand}" />
-                          <KeyBinding Gesture="Escape" Command="{Binding UnpinCommand}" />
-                        </TextBox.KeyBindings>
-                      </TextBox>
-                      <TextBlock Classes="meta" Text="Asking…" HorizontalAlignment="Right"
-                                 VerticalAlignment="Center" Margin="0,0,12,0"
-                                 IsVisible="{Binding IsAsking}" />
-                    </Panel>
+                         Enter asks, Escape unpins; while asking it is disabled and says so.
+                         Asking… is the field's inner right content, so it takes its own width
+                         and the question's text ends before it rather than running under it. -->
+                    <TextBox Grid.Row="1" Margin="0,12,0,0"
+                             x:Name="QuestionField" Text="{Binding QuestionText}"
+                             PlaceholderText="Ask about the selected passage…"
+                             IsEnabled="{Binding !IsAsking}"
+                             AutomationProperties.Name="Ask about the selected passage…"
+                             AttachedToVisualTree="OnQuestionFieldAttached"
+                             DetachedFromVisualTree="OnQuestionFieldDetached">
+                      <TextBox.KeyBindings>
+                        <KeyBinding Gesture="Enter" Command="{Binding SubmitQuestionCommand}" />
+                        <KeyBinding Gesture="Escape" Command="{Binding UnpinCommand}" />
+                      </TextBox.KeyBindings>
+                      <TextBox.InnerRightContent>
+                        <TextBlock Classes="meta" Text="Asking…" VerticalAlignment="Center"
+                                   Margin="6,0,10,0" IsVisible="{Binding IsAsking}" />
+                      </TextBox.InnerRightContent>
+                    </TextBox>
                   </Grid>
                 </Grid>
 

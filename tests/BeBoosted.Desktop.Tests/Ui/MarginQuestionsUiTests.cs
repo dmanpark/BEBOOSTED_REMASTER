@@ -1,8 +1,10 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -64,7 +66,12 @@ public sealed class MarginQuestionsUiTests
         FileDetailViewModel File,
         InMemoryAiProvenanceRepository Provenance,
         FakeClock Clock,
-        ResourceId NoteId);
+        ResourceId NoteId) : IDisposable
+    {
+        /// <summary>Every test closes the window it opened, pass or fail: an open window keeps
+        /// its placement and view-model subscriptions alive for the rest of the session.</summary>
+        public void Dispose() => Window.Close();
+    }
 
     /// <summary>English Literature → Jane Eyre, open on the note, as the app opens it.</summary>
     private static Fixture Open(double width = 1440, double height = 960, IAiProvider? provider = null)
@@ -174,6 +181,19 @@ public sealed class MarginQuestionsUiTests
 
     private static IInputElement? Focused(TopLevel window) => window.FocusManager?.GetFocusedElement();
 
+    /// <summary>The name a screen reader is given: through the control's automation peer, not
+    /// just the attached property.</summary>
+    private static string PeerName(Control control) => ControlAutomationPeer.CreatePeerForElement(control).GetName();
+
+    private static Rect BoundsIn(Visual visual, Visual host)
+        => new(visual.TranslatePoint(default, host)!.Value, visual.Bounds.Size);
+
+    private static ListBoxItem RowItem(Visual root, string title)
+        => Visible<ListBoxItem>(root).Single(item => item.DataContext is ResourceRowViewModel row && row.Title == title);
+
+    private static ScrollViewer ReadingPane(Visual root)
+        => Visible<ScrollViewer>(root).Single(viewer => viewer.Name == "ReadingPane");
+
     // ---- input ---------------------------------------------------------------------
 
     private static void Click(TopLevel host, Control control)
@@ -249,7 +269,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void SelectingAPassage_EnablesAskAboutThis_WithoutShowingTheColumnOrMovingTheNote()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var window = fixture.Window;
         var note = NoteText(window);
         var noteBorder = Assert.IsType<Border>(note.Parent);
@@ -279,7 +299,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void TheNotesTextIsItsContentExactly_InTheSerifAtTheReadingSize()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var note = NoteText(fixture.Window);
 
         Assert.Equal(NoteContent, string.Concat(Runs(note).Select(run => run.Text)));
@@ -295,7 +315,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void AskAboutThis_IsOfferedForNotesOnly()
     {
-        var fixture = Open();
+        using var fixture = Open();
         fixture.File.NewLinkTitle = "Sources";
         fixture.File.NewLinkUrl = "https://example.org/sources";
         Assert.True(fixture.File.TryAddLink());
@@ -311,7 +331,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void AskAboutThis_PinsThePassageInLimeWash_AndShowsTheColumnWithTheFieldFocused()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var window = fixture.Window;
 
         Pin(window);
@@ -322,6 +342,7 @@ public sealed class MarginQuestionsUiTests
         Assert.True(ColumnShows(window));
         var field = QuestionField(window);
         Assert.Equal(Placeholder, field.PlaceholderText);
+        Assert.Equal(Placeholder, PeerName(field));
         Assert.Same(field, Focused(window));
         Assert.Empty(Cards(window));
     }
@@ -329,7 +350,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void ADragFromRightToLeft_PinsTheSamePassage()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var window = fixture.Window;
 
         DragSelect(window, Passage, backwards: true);
@@ -343,7 +364,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void Escape_InTheField_Unpins_AndTheColumnHides()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var window = fixture.Window;
         Pin(window);
         window.KeyTextInput("Where else");
@@ -360,7 +381,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void TheNotesContextMenu_KeepsCopy_AndOffersAskAboutThis()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var window = fixture.Window;
         DragSelect(window, Passage);
         var note = NoteText(window);
@@ -390,7 +411,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public async Task TypingAQuestionAndPressingEnter_AddsACardWithTheHeader_BesideTheHighlightedPassage()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var window = fixture.Window;
         Pin(window);
 
@@ -402,7 +423,8 @@ public sealed class MarginQuestionsUiTests
         var expected = fixture.Clock.Now.LocalDateTime
             .ToString("MMM d", CultureInfo.GetCultureInfo("en-US")).ToUpperInvariant();
         Assert.Contains(Visible<TextBlock>(card), block => block.Text == expected);
-        Assert.Equal(expected, AutomationProperties.GetName(card)?.ToUpperInvariant());
+        Assert.True(ControlAutomationPeer.CreatePeerForElement(card).IsContentElement(), "the card is not a content element");
+        Assert.Equal(expected, PeerName(card).ToUpperInvariant());
         Assert.Contains(Visible<TextBlock>(card), block => block.Text == fixture.File.Annotations[0].AnswerText);
 
         var start = NoteContent.IndexOf(Passage, StringComparison.Ordinal);
@@ -414,7 +436,7 @@ public sealed class MarginQuestionsUiTests
     public async Task WhileAsking_TheFieldIsDisabled_AndSaysAsking()
     {
         var provider = new HeldProvider();
-        var fixture = Open(provider: provider);
+        using var fixture = Open(provider: provider);
         var window = fixture.Window;
         Pin(window);
         window.KeyTextInput("Where else?");
@@ -433,12 +455,62 @@ public sealed class MarginQuestionsUiTests
         Assert.Single(Cards(window));
     }
 
+    [AvaloniaFact]
+    public async Task WhileAsking_ALongQuestionNeverRunsUnderAsking()
+    {
+        const string LongQuestion = "Where else in these chapters does the fire motif appear?";
+        Assert.True(LongQuestion.Length >= 40);
+        var provider = new HeldProvider();
+        using var fixture = Open(provider: provider);
+        var window = fixture.Window;
+        Pin(window);
+        window.KeyTextInput(LongQuestion);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await SettleAsync(fixture, () => provider.Asked);
+
+        var field = QuestionField(window);
+        Assert.Equal(LongQuestion, field.Text);
+        var label = BoundsIn(Visible<TextBlock>(window).Single(block => block.Text == "Asking…"), window);
+        var textArea = BoundsIn(field.GetVisualDescendants().OfType<ScrollViewer>().Single(), window);
+        var shownText = BoundsIn(field.GetVisualDescendants().OfType<TextPresenter>().Single(), window)
+            .Intersect(textArea);
+
+        Assert.False(shownText.Intersects(label), $"the question's text {shownText} runs under Asking… {label}");
+        Assert.True(textArea.Right <= label.Left + 0.5, $"the text area ends at {textArea.Right}, Asking… starts at {label.Left}");
+
+        provider.Release();
+        await SettleAsync(fixture, () => !fixture.File.IsAsking);
+    }
+
+    [AvaloniaFact]
+    public async Task AFailedAsk_GivesTheFieldItsFocusBack_WithThePinAndTheQuestion()
+    {
+        var provider = new HeldProvider(new InvalidOperationException("The model is unreachable."));
+        using var fixture = Open(provider: provider);
+        var window = fixture.Window;
+        Pin(window);
+        window.KeyTextInput("Where else?");
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await SettleAsync(fixture, () => provider.Asked);
+        Assert.NotSame(QuestionField(window), Focused(window));
+
+        provider.Release();
+        await SettleAsync(fixture, () => !fixture.File.IsAsking);
+
+        var field = QuestionField(window);
+        Assert.Empty(Cards(window));
+        Assert.NotNull(fixture.File.PinnedPassage);
+        Assert.Equal("Where else?", field.Text);
+        Assert.True(field.IsEffectivelyEnabled);
+        Assert.Same(field, Focused(window));
+    }
+
     // ---- cards ---------------------------------------------------------------------
 
     [AvaloniaFact]
     public void ANeedsReviewAnnotation_ShowsTheFlagInItsHeader()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var id = SeedAt(fixture, Passage, "The motif appears three times.");
         var record = fixture.Provenance.GetById(id)!;
         record.MarkNeedsReview();
@@ -447,13 +519,14 @@ public sealed class MarginQuestionsUiTests
 
         var card = Assert.Single(Cards(fixture.Window));
         Assert.Contains(Visible<TextBlock>(card), block => block.Text == "NOV 6 · NEEDS REVIEW");
-        Assert.Equal("Nov 6 · Needs review", AutomationProperties.GetName(card));
+        Assert.True(ControlAutomationPeer.CreatePeerForElement(card).IsContentElement(), "the card is not a content element");
+        Assert.Equal("Nov 6 · Needs review", PeerName(card));
     }
 
     [AvaloniaFact]
     public void ACard_ShowsItsCitations_AndOpenSourceOpensTheFirst()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var cited = AddNote(fixture.File, "Thornfield passages", "Fire, the dream, the attic.");
         fixture.File.SelectResource(fixture.NoteId);
         Seed(fixture, Passage, NoteContent.IndexOf(Passage, StringComparison.Ordinal),
@@ -471,6 +544,11 @@ public sealed class MarginQuestionsUiTests
         Assert.True(card.TryFindResource("BrushPencilGray", out var gray));
         Assert.Same(gray, label.Foreground);
 
+        // Named for a screen reader through their peers.
+        Assert.Equal("Open source", PeerName(openSource));
+        Assert.Equal("Remove", PeerName(
+            Visible<Button>(card).Single(button => AutomationProperties.GetName(button) == "Remove")));
+
         Click(fixture.Window, openSource);
 
         // Opened the way a chat chip opens it: ShowResource reopens the File on that resource.
@@ -482,7 +560,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void ACardWithNoCitations_OffersNoOpenSource()
     {
-        var fixture = Open();
+        using var fixture = Open();
         SeedAt(fixture, Passage, "Nothing else in this project mentions it.");
         ShowSeeded(fixture);
 
@@ -494,7 +572,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void Remove_TakesTheCardAndItsHighlightAway()
     {
-        var fixture = Open();
+        using var fixture = Open();
         SeedAt(fixture, Passage, "The motif appears three times.");
         ShowSeeded(fixture);
         var window = fixture.Window;
@@ -512,7 +590,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void AMovedPassage_IsFoundByItsText()
     {
-        var fixture = Open();
+        using var fixture = Open();
         Seed(fixture, Passage, 3, "Saved before the note was edited.", Nov6);
         ShowSeeded(fixture);
 
@@ -524,7 +602,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void BesideTheColumn_TheNoteKeepsAReadableMeasure_EvenAt1280()
     {
-        var fixture = Open(1280, 800);
+        using var fixture = Open(1280, 800);
         SeedAt(fixture, Passage, "first");
         ShowSeeded(fixture);
 
@@ -536,7 +614,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void WithoutTheColumn_TheFileKeepsItsListAndPaneSplit()
     {
-        var fixture = Open();
+        using var fixture = Open();
         var pane = Visible<ScrollViewer>(fixture.Window).Single(viewer => viewer.Name == "ReadingPane");
         var folio = Assert.IsType<Grid>(pane.Parent);
         Assert.Equal(folio.Bounds.Width / 2.15, pane.Bounds.Width, 1.0);
@@ -550,6 +628,44 @@ public sealed class MarginQuestionsUiTests
         Assert.Equal(folio.Bounds.Width / 2.15, pane.Bounds.Width, 1.0);
     }
 
+    [AvaloniaFact]
+    public void SwitchingToAnUnannotatedNote_DropsTheHighlightAndTheColumn_AndSwitchingBackRestoresThem()
+    {
+        const string OtherTitle = "Reading list";
+        const string OtherContent = "Villette next, then Shirley; Wide Sargasso Sea alongside Jane Eyre.";
+        using var fixture = Open();
+        AddNote(fixture.File, OtherTitle, OtherContent);
+        fixture.File.SelectResource(fixture.NoteId);
+        SeedAt(fixture, Passage, "first");
+        ShowSeeded(fixture);
+        var window = fixture.Window;
+        var start = NoteContent.IndexOf(Passage, StringComparison.Ordinal);
+        Assert.Equal([(start, Passage)], LimeRuns(NoteText(window)));
+        Assert.Single(Cards(window));
+        Assert.True(ColumnShows(window));
+
+        Click(window, RowItem(window, OtherTitle));
+
+        Assert.Equal(OtherTitle, fixture.File.Selected?.Title);
+        var note = NoteText(window);
+        Assert.Equal(OtherContent, string.Concat(Runs(note).Select(run => run.Text)));
+        Assert.Empty(LimeRuns(note));
+        Assert.False(ColumnShows(window));
+        var pane = ReadingPane(window);
+        var folio = Assert.IsType<Grid>(pane.Parent);
+        Assert.Equal(folio.Bounds.Width / 2.15, pane.Bounds.Width, 1.0);
+        var titleRow = Visible<TextBlock>(window)
+            .Single(block => block.Name == "SelectedResourceTitle").GetVisualParent<Control>()!;
+        Assert.Equal(titleRow.Bounds.Width, Assert.IsType<Border>(note.Parent).Bounds.Width, 0.5);
+
+        Click(window, RowItem(window, NoteTitle));
+
+        Assert.Equal(NoteTitle, fixture.File.Selected?.Title);
+        Assert.Equal([(start, Passage)], LimeRuns(NoteText(window)));
+        Assert.True(ColumnShows(window));
+        Assert.Contains(Visible<TextBlock>(Assert.Single(Cards(window))), block => block.Text == "first");
+    }
+
     // ---- placement ---------------------------------------------------------------------
 
     private static double LineTop(SelectableTextBlock note, int index, Visual host)
@@ -560,7 +676,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void EachCard_SitsLevelWithItsPassage_PushedDownSoNoneOverlap_UnplacedAtTheTop()
     {
-        var fixture = Open();
+        using var fixture = Open();
         SeedAt(fixture, Passage, "first");
         SeedAt(fixture, NextPassage, "second");
         SeedAt(fixture, LastPassage, "third");
@@ -590,7 +706,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void ACardWithRoomBesideItsPassage_SitsExactlyLevelWithItsFirstLine()
     {
-        var fixture = Open();
+        using var fixture = Open();
         SeedAt(fixture, Passage, "first");
         ShowSeeded(fixture);
         var window = fixture.Window;
@@ -603,7 +719,7 @@ public sealed class MarginQuestionsUiTests
     [AvaloniaFact]
     public void ClickingAHighlightedPassage_FocusesItsCard()
     {
-        var fixture = Open();
+        using var fixture = Open();
         SeedAt(fixture, Passage, "first");
         SeedAt(fixture, NextPassage, "second");
         ShowSeeded(fixture);
@@ -620,7 +736,7 @@ public sealed class MarginQuestionsUiTests
     public void ClickingACard_ScrollsTheNoteToItsPassage()
     {
         const string ThirdPassage = "broader questions of turmoil";
-        var fixture = Open(1100, 720);
+        using var fixture = Open(1100, 720);
         SeedAt(fixture, Passage, "first");
         SeedAt(fixture, NextPassage, "second");
         SeedAt(fixture, ThirdPassage, "third");
@@ -657,7 +773,7 @@ public sealed class MarginQuestionsUiTests
 
         foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
         {
-            var fixture = Open(width, height);
+            using var fixture = Open(width, height);
             var cited = AddNote(fixture.File, "Thornfield passages", "Fire, the dream, the attic.");
             fixture.File.SelectResource(fixture.NoteId);
             Seed(fixture, Passage, NoteContent.IndexOf(Passage, StringComparison.Ordinal),
@@ -667,7 +783,7 @@ public sealed class MarginQuestionsUiTests
             Capture(fixture.Window, directory!, $"margin-questions-{width}x{height}.png");
         }
 
-        var pinned = Open(1280, 800);
+        using var pinned = Open(1280, 800);
         Pin(pinned.Window);
         Capture(pinned.Window, directory!, "margin-questions-pinned-1280x800.png");
     }
@@ -680,8 +796,9 @@ public sealed class MarginQuestionsUiTests
         frame.Save(Path.Combine(directory, fileName), new PngBitmapEncoderOptions());
     }
 
-    /// <summary>Holds every passage answer open until the test releases it.</summary>
-    private sealed class HeldProvider : IAiProvider
+    /// <summary>Holds every passage answer open until the test releases it; then answers, or
+    /// throws <paramref name="failure"/> when one is given.</summary>
+    private sealed class HeldProvider(Exception? failure = null) : IAiProvider
     {
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool _asked;
@@ -711,6 +828,11 @@ public sealed class MarginQuestionsUiTests
         {
             _asked = true;
             await _release.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+            if (failure is not null)
+            {
+                throw failure;
+            }
+
             return new ProjectAnswerResult("Held answer.", []);
         }
     }
