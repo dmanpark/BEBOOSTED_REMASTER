@@ -692,7 +692,7 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 
 **Files:** `FileDetailViewModel.cs` (`Annotations`, `SelectionText`, `AskCommand`), `ResourceRowViewModel.cs` (preview inlines with a lime-wash `Run` background for anchored passages), `ProjectsView.axaml` (the reading pane becomes a two-column grid: text and a 280px annotation column; column hidden when there are no annotations and no selection), tests (VM + render).
 
-- [ ] Red→green: selecting text exposes the action; asking creates an annotation with the heading; the passage renders highlighted; a Needs-review annotation shows the flag; `Remove` deletes it. Capture `margin-questions-*`. Commit: `feat: margin questions`.
+- [x] Red→green: selecting text exposes the action; asking creates an annotation with the heading; the passage renders highlighted; a Needs-review annotation shows the flag; `Remove` deletes it. Capture `margin-questions-*`. Commit: `feat: margin questions`.
 
 ### Task F4: Linked source generalization and the folder source
 

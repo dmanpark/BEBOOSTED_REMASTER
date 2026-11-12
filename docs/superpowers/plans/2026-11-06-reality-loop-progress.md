@@ -14,8 +14,8 @@ Read this file first when resuming.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
-- **Current slice and task:** F3. F1 (`954fd9c`) and F2 (`0b64f99`) are committed, reviewed (approved with minors) and ticked. The Slice F spec was approved by the owner on 2026-11-12 with five amendments and one allowed F3 fallback (`865a087`). The Slice E flake is fixed (`7437a6c`, `6649744`).
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. Migration 0018 (`answer_anchors`) is taken; next free migration is **0019**.
+- **Current slice and task:** F4 (four parts: F4a migration 0019 and domain; F4b one open path; F4c folder sync; F4d UI). F1 `954fd9c`, F2 `0b64f99`, F3 `2cc0e47` + `d98ab90`, `fe3472a` + `1146b36` are committed, reviewed and ticked. Spec approved 2026-11-12 with amendments (`865a087`).
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). Next free migration: 0019. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
 - **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
@@ -41,6 +41,7 @@ Read this file first when resuming.
 | 2026-11-12 | F1 `954fd9c`: migration 0018, `PassageAnchor`, `Annotation`, `GetAnnotations`, `Delete` (review: approved with minors). |
 | 2026-11-12 | F2 `0b64f99`: `AskAboutPassageAsync`, `IAiProvider.AnswerPassageAsync` with a default body, the question-led heuristic, the router member, `AddWithAnswer` (review: approved with minors). |
 | 2026-11-12 | F3a `2cc0e47` (view models, placement, `AiService.GetAnnotations`/`RemoveAnnotation`) plus one fix round `d98ab90` (offset-first test, pin guard by reference, culture and tie-break tests); re-review approved. F3b (the view) started. |
+| 2026-11-12 | F3b `fe3472a` (the view: selectable note with lime-wash runs, header-row and context-menu Ask about this, 280px column with cards placed level with their passages, captures) plus one fix round `1146b36`; re-review approved. F3 ticked. |
 
 ## Baseline
 
@@ -103,6 +104,7 @@ Controller rulings (made while executing; each can be overturned):
 
 - F2: `AskAboutPassageAsync(ProjectId, Resource note, passage, offset, question)` takes the note the view rendered, not its id. The offset refers to the text the user saw, and `AiService` keeps its five dependencies. Provenance and answer are written in one transaction (`AddWithAnswer`). An anchored answer is not listed under its own note in the provenance panel. Refusals: wrong kind, blank question or passage, and a mismatched offset are `ArgumentException`; an over-long passage is the spec sentence.
 - F3: two commits, view model then view, like E3. Margin ask and remove go through `ProjectsViewModel`'s guard via internal pass-throughs, so failures reach `INoticeSink`. They announce no `DataChanged`, which carries calendar data. The ask runs off the UI thread because the heuristic is synchronous. Citations are shown and opened in title order. A failed annotation read when the selection changes is logged and shows no cards.
+- F3b (controller): while the margin column shows, the File view's list/pane split goes from 1.15 : 1 to 1 : 2. Beside a 280px column the note was 128px wide at 1280. An unannotated note keeps today's split. The header-row `Ask about this` button takes no keyboard focus, because focusing it cleared the note's selection; the keyboard route is the note's context menu. Card placement used text-layout positions; the fallback was not needed. Resource titles in the reading pane now wrap for every kind.
 ## Plan corrections
 
 Applied to the plan document:
@@ -159,6 +161,7 @@ Corrections to paths and assumptions in the plan (code wins):
 - E2: a failed trail read reports through the guard's existing failure sentence ("That didn't save…"), which speaks of saving; a read has no sentence of its own. Needs a sentence from the owner, or keep it.
 - E3: a week's project sort cannot be redone when nothing is new (the spec's Re-sort rule); the spec's Known limitations do not list it.
 - Machine: the Slice C gate's first two disposable launches took 42.6 s and 29.7 s to show a window (machine at about 71% CPU with Unity compiling); the third took 1.8 s.
+- F3b: moving between an annotated and an unannotated note changes the list column's width (the split widens the pane while the margin column shows). The header `Ask about this` button is not in the Tab order; the keyboard route is the context menu. Both are controller rulings, reported to the owner.
 
 ## Deferred
 
