@@ -611,7 +611,7 @@ View: chips row under the input (`ItemsControl`, horizontal `WrapPanel`), each c
 
 **Interfaces:** `public IReadOnlyList<RankTrailEntry> GetDecisionTrail(PlanningPeriod period, TaskId taskId)`; `RankTrailEntry(TaskId Other, TrailRelation Relation)` with `TrailRelation { Above, Below, Tied }`, from `IPrioritizationRepository`'s decisions for the period that involve the task, most recent decision per pair wins.
 
-- [ ] Red→green: three decisions produce three entries with the right relation from the task's side; a later decision on the same pair supersedes; no decisions → empty. Commit: `feat: decision trail per rank`.
+- [x] Red→green: three decisions produce three entries with the right relation from the task's side; a later decision on the same pair supersedes; no decisions → empty. Commit: `feat: decision trail per rank`.
 
 ### Task E2: Rank flyout on Inbox and Daily rows
 
@@ -621,7 +621,9 @@ View: chips row under the input (`ItemsControl`, horizontal `WrapPanel`), each c
 
 **Interfaces:** rows gain `ObservableCollection<RankTrailRowViewModel> Trail` loaded lazily on flyout open (`LoadTrailCommand`), `string TrailHeading`, `bool HasTrail`, `string TrailEmptyText`; `RerankCommand` moves into the flyout. Titles resolve through the task repository.
 
-- [ ] Red→green: flyout lists the trail in the Copy's wording; empty state sentence; Re-rank still opens the re-rank session. Capture `rank-flyout-*`. Commit: `feat: a rank explains itself`.
+- [x] Red→green: flyout lists the trail in the Copy's wording; empty state sentence; Re-rank still opens the re-rank session. Capture `rank-flyout-*`. Commit: `feat: a rank explains itself`.
+
+*Correction (2026-11-11):* the heading's label is `Today` / `This week` only for the current period; a navigated day reads its short date (`Tue, Nov 4`) and a navigated week `Week of {MMM d}` (copy beyond the table). `RankTrailRowViewModel` is new. `InboxViewModel` takes `PrioritySortService` (for the trail) and `ITaskRepository` (for titles) as new dependencies, and `ShellViewModel` passes the planning period to the Inbox's ranks.
 
 ### Task E3: Project Sort (after spec approval)
 
@@ -630,17 +632,21 @@ View: chips row under the input (`ItemsControl`, horizontal `WrapPanel`), each c
 - Modify: `DeterministicScheduler.Plan` gains optional `IReadOnlyDictionary<ProjectId, PlanningTier>? projectTiers` used **only** as a tie-break after rank (before coverage shortfall)
 - Test: engine extraction keeps every `ComparisonSessionTests` fact green unchanged; project session tests mirror the task ones; scheduler never reorders ranked tasks by project tier
 
-- [ ] Red→green per bullet. Commit: `feat: project-level sort as a scheduler tie-break`.
+- [x] Red→green per bullet. Commit: `feat: project-level sort as a scheduler tie-break`.
+
+*Correction (2026-11-11):* E3 shipped as two commits for review size: the back end and scheduler (`feat: project-level sort as a scheduler tie-break`) and the Desktop surface (`feat: the project sort surface`). The scheduler's order is rank → project tier → deadline → (unranked only) shortfall → created; the spec's list put shortfall before deadline, and the code's order since B3 wins. The sort view binds a shared `SortSurfaceViewModel` that both sorts derive from; the project card is `ProjectSortCardViewModel` (`ProjectCardViewModel` already names the Projects index card).
 
 ### Task E4: Week proportion bar (if approved)
 
 **Files:** `CalendarViewModel.cs` (`WeekAllocation` list of `(ProjectName, Minutes, Brush)` from the visible week's occurrences), `CalendarView.axaml` (a 4px bar under the Week header; segments proportional via the converter from B2; mono labels beneath, pencil gray).
 
-- [ ] Red→green: segments sum to scheduled minutes; tasks without a project form a graphite segment labeled `No project`; the bar is absent on Today. Capture `week-allocation-*`. Commit: `feat: week allocation bar`.
+- [x] Red→green: segments sum to scheduled minutes; tasks without a project form a graphite segment labeled `No project`; the bar is absent on Today. Capture `week-allocation-*`. Commit: `feat: week allocation bar`.
+
+*Correction (2026-11-11):* the accessible name follows the approved spec, not the Copy table: durations spelled out and `no project` in lower case (`Scheduled hours by project: DECA 6 hours, Thesis 4 hours, no project 2 hours`). The bar shares the row E3 added under the Week header, with `Sort projects` at its right, so the Week canvas does not move between an empty and a scheduled week. The B2 converter was generalized into `ShareWidthConverter`, which `CoverageWidthConverter` now uses.
 
 ### Slice E gate
 
-- [ ] As before; migration 17. Record under "Slice E".
+- [x] As before; migration 17. Record under "Slice E".
 
 ---
 

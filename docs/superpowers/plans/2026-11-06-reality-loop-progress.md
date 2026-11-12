@@ -13,10 +13,12 @@ Read this file first when resuming.
 - **Slice B is closed** (2026-11-10). B1 (`18fc231`), B2 (`13f0739`, `7ad009e`, `ad3d0a2`), B3 (`f8b6ac9`), and B4 (`928f460`, `44e1e0b`) are committed, reviewed, and ticked; the gate passed at `44e1e0b`; the verification record has the counts and the capture review.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
-- **Current slice and task:** E, Task E1, from the Slice D docs commit. The Slice E spec is approved; its four open points are settled as listed under Decisions.
-- **Counts at `206dabc` (Slice E baseline):** `BeBoosted.Tests` 961 passed; `BeBoosted.Desktop.Tests` 982 passed / 10 skipped. Migration 0016 (`session_notes`) is taken; next free migration is **0017**.
+- **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
+- **Current slice and task:** F, its one-page design spec, from the Slice E docs commit. The spec is written and committed, then the program stops for the owner's approval.
+- **Counts at `1a4ca5d` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1051 passed / 13 skipped. Migration 0017 (`project_ranks`) is taken; next free migration is **0018**.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is written and approved (2026-11-10). Slices F and G still begin with a spec and a stop for approval.
+- **Gate note:** the Slice E gate's first Desktop run failed one test that passed on the immediate rerun; its name was not captured. Capture the full failure output on every gate run from now on.
 
 ## History
 
@@ -34,6 +36,7 @@ Read this file first when resuming.
 | 2026-11-10/11 | Slice C: C1 `4d59ebc` (review clean); C2 `0b2f37c` plus `40875d5` (an older editor-save defect the review found) and `db25aad` (re-review clean); C3 `8b9bdea` plus one fix round `188064c` (re-review clean); C4 stopped once on the File view (owner chose a reading-only column), then `5418389` plus fix rounds `ef3e2d0` and `4403eff` (an older flyout-click defect; re-review clean). |
 | 2026-11-11 | Slice C gate passed at `4403eff`; Slice C closed. |
 | 2026-11-11 | Slice D: D1 `eb9a9d8` (review clean); D2 `702483b` plus one fix round `5c382fb` (re-review clean); D3 `206dabc` (review clean). Gate passed at `206dabc`; Slice D closed. |
+| 2026-11-11 | Slice E: E1 `f3f27c2` plus a test fix `5172b89`; E2 `e1805c5` plus a test fix `e1711f6`; E3 in two parts, `49e83c7` (review clean) and `4eceb0b` plus one fix round `0d21ccc` (a failed save could not be retried); E4 `9a2eced` plus one fix round `1a4ca5d` (constant row height, stale bar on a failed read). Gate passed at `1a4ca5d` (one Desktop test failed once, unidentified, and passed on rerun); Slice E closed. |
 
 ## Baseline
 
@@ -87,7 +90,10 @@ Controller rulings (made while executing; each can be overturned):
 - C4, the Desk's right column (user's ruling, 2026-11-11): the plan says the Desk hosts "the existing `FileDetailViewModel` and its view, unchanged", but the code has no reusable File view. Its template is inline in `ProjectsView.axaml`, and the view model's Back, Delete, Rename and Drive-sync refresh all act on the File open in Projects. The user chose a reading-only view: the File's title in the serif, its resources listed flat, note text in the serif, `Open` for links and stored files, and `Open in Projects` for anything more. No editing, no sync, and no change to `FileDetailViewModel`. The Desk's folio cards are its own, in the Projects folio's look. `Button.folio` moves unchanged from `ProjectsView.axaml` into `Styles/Controls.axaml`. New copy beyond the plan's table: `Open in Projects`, `Open`, `No resources in this File yet.`
 - C4 (to be built): the Desk records outcomes only through the calendar's existing funnels; Escape order is editor → Sort → Desk → chat → drawer; a cited row opens its File; the now-dot shows only while now is inside the session; the scope line has no year (Copy table over mockup C1).
 - After a subagent's test run is stopped for low memory, the controller re-runs that one suite in the foreground once about 5 GB is available, under the owner's "run it in pieces" instruction. Cost if wrong: the owner wanted to be asked each time.
-- Slice E open points, to settle at E: the bar's accessible name follows the spec (hours spelled out); a week's project sort cannot be redone when nothing is new (ship as the spec says, list as a limitation); the Why PRIORITY wording for a Can-wait project that wins over an untiered one is decided at E3; the save-failure sentence is verbatim copy.
+- E2: the flyout heading's label is `Today` / `This week` for the current period, the short date or `Week of {MMM d}` for a navigated one; titles within a group in title order; a deleted task's decision is skipped; the chip's accessible name is the heading plus the title.
+- E3: two commits (back end, then Desktop); scheduler order rank → tier → deadline → shortfall → created; the tier is the week's for every draft; the Why line names the project only when the tier ordered the pair; a failed project-sort save puts the last question back so "Try again." works; `TestShell.Create` builds a real `ProjectSortService`.
+- E4: sums scheduled local session minutes in the visible week (any outcome; no external events, no proposals); `No project` last in graphite; the accessible name follows the spec; the bar shares E3's row and the row's height does not change with the bar; `Sort projects` sits at the row's right on every week.
+- Slice E open points, settled at E (were: the bar's accessible name follows the spec (hours spelled out); a week's project sort cannot be redone when nothing is new (ship as the spec says, list as a limitation); the Why PRIORITY wording for a Can-wait project that wins over an untiered one is decided at E3; the save-failure sentence is verbatim copy).
 
 ## Plan corrections
 
@@ -104,6 +110,9 @@ Applied to the plan document:
 - B3: the unranked order reads rank → deadline → (unranked only) larger shortfall → created.
 - B4: a task that still has another pending session is not re-slotted and gets no notice.
 - C4: the Desk's right column is a reading-only `DeskFileViewModel`; Materials and Cited are Desk-owned card view models; `Button.folio` moved into `Styles/Controls.axaml`; added copy `Open in Projects`, `Open`, `No resources in this File yet.` (owner's ruling).
+- E2: navigated-period heading labels (copy beyond the table); `RankTrailRowViewModel` is new; `InboxViewModel` takes `PrioritySortService` and `ITaskRepository`.
+- E3: two commits; scheduler order (code over the spec's list); `SortSurfaceViewModel` shared by both sorts; the project card is `ProjectSortCardViewModel`.
+- E4: accessible name per the spec (hours spelled out, lower-case `no project`); the bar shares E3's row; `ShareWidthConverter` generalizes the B2 converter.
 - D2: dismissals are applied inside `AiService.ExtractTasksAsync` (new optional `dismissed` set), before auto-add, not in the view model after the call; a dismissed project falls back to the scoped project. `ChatViewModel` takes three new dependencies (`CaptureModelSettings`, `IProjectRepository`, `ISettingsStore`), not two.
 
 Corrections to the owner's A7 SQL as written (the intent is unchanged):
@@ -138,6 +147,8 @@ Corrections to paths and assumptions in the plan (code wins):
 - Saving the whole-task editor on an open task used to clear every Done session, its ledger row, and its note (since `9bbf2d9`); fixed in `40875d5`. Told the owner; if the old behavior was wanted, it is one condition to remove.
 - Flyout action buttons on Today rows and Week blocks (Didn't happen, Needs more time Save, Remove from calendar, approve or remove a proposal) closed their flyout before their command ran, so in the installed app they most likely do nothing when clicked (since `8562aff` / `9bbf2d9`). Fixed in `4403eff`. Not observed live; a click on Didn't happen in the installed app would confirm.
 - C2 rulings: notes follow the ledger on clear and on move; a blank note leaves a stored note alone; an over-length note refuses the whole outcome; "earlier" means calendar time. C3: the tab is placed per loaded range, so Today and Week can tab different sessions.
+- E2: a failed trail read reports through the guard's existing failure sentence ("That didn't save…"), which speaks of saving; a read has no sentence of its own. Needs a sentence from the owner, or keep it.
+- E3: a week's project sort cannot be redone when nothing is new (the spec's Re-sort rule); the spec's Known limitations do not list it.
 - Machine: the Slice C gate's first two disposable launches took 42.6 s and 29.7 s to show a window (machine at about 71% CPU with Unity compiling); the third took 1.8 s.
 
 ## Deferred
@@ -168,11 +179,17 @@ For the final whole-branch review:
 - D1: `Spoken()` casts minutes unchecked; a project with an empty name gives a zero-length hint (as the old matching did); no direct `90 min` → `1 h 30` test.
 - D2: one dismissal clears that attribute on every draft of a multi-sentence capture; a dismissed estimate is null rather than the heuristic's default; an empty Enter keeps dismissals; `PreferenceWriteGuard`'s doc says ten call sites (now eleven); the project-read failure logs on every keystroke; `ComposerDiscoverabilityTests` submits without awaiting; no test separates the context date from the clock date or covers plan/question routes clearing dismissals.
 - D3: `IconReturn` lives in `MainWindow.axaml` rather than `Styles/Icons.axaml`; the collapsed `preview` tag and keyboard dismissal have no tests; Send precedes the input in Tab order (older than D3); the `×` focus ring overlaps the next chip; the expanded input draws the Fluent focus border inside its box (older than D3).
+- E1: none beyond the test fix.
+- E2: no keyboard-open test for the flyout; about 40 lines of flyout XAML and a presenter style are duplicated across the Inbox and Today views; the Today marker's tooltip lost the tier words (the accessible name keeps them).
+- E3: "tier decided" means the tier ordered the pair, not that it changed the outcome; Advance next losing to Protect now still reads "advancing"; old project rank rows are kept when nothing is new; `decided_at` text ordering across DST (as the task repository); `ProjectComparisonDecision` lives in `ProjectRank.cs`.
+- E3 part 2: `1 comparisons` on both sorts' result status (pluralize both together); `CanStartProjectSort` and the action-label refresh read the database outside a guard (as the task sort's gate does); `LiveProjectIds` and `ProjectSortCandidates` both compute projects with an open task; focus does not move onto a card when either sort opens; the retry undo also runs when the save succeeded and only the reload threw (add `&& !IsFinished`); the gate re-ask test's Inbox-count clause does not isolate that trigger.
+- E4: widen `TestShell.CreateCalendarViewModel`'s projects parameter to `IProjectRepository` and drop the copied rig in `WeekAllocationTests`; a very small share can round to a 0 px segment (the accessible name still lists it); the converter's clamp at 0 has no test.
 
 ## Carry-forward notes for later slices
 
 - B4 (done): the re-slot calls `DeterministicScheduler.Plan` with the calibration lookup, so the one-sided band applies to the remainder block; the label and source still state the user's remaining time.
 - C3 adds a note field to the outcome flyout that B4's Needs-more-time path also passes through; `CalendarViewModel.RecordOutcome` is the single funnel for both.
+- E3 is migration 0017; Slice F starts at 0018.
 - C1 is migration 0016. `Migration0015Tests` now asserts that version 15 is recorded rather than that it is the maximum.
 - Commit trailers on every commit from this session on:
   `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` and

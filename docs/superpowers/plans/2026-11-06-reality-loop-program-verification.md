@@ -359,3 +359,89 @@ Differences from the mockup: chip and button text is at the 11px meta size and t
 
 - `CapturePhraseParser` is the one home of the capture phrase rules; the heuristic provider and the composer both call it.
 - `AiService.ExtractTasksAsync` takes an optional set of dismissed hint kinds and applies it before auto-add.
+
+## Slice E
+
+Date closed: 2026-11-11
+Head verified: `1a4ca5d` (gate); captures at `24ab00c`, which only adds the 1100×720 size to the project-sort capture test.
+Commits: `f3f27c2`, `5172b89` (E1 and its test fix), `e1805c5`, `e1711f6` (E2 and its test fix), `49e83c7` (E3 part 1), `4eceb0b`, `0d21ccc` (E3 part 2 and its fix round), `9a2eced`, `1a4ca5d` (E4 and its fix round), `24ab00c` (capture size).
+
+Tasks E1–E4 are implemented. A rank chip on Inbox and Today rows opens a flyout that lists the comparisons behind the rank, with Re-rank at the bottom. A weekly project sort writes a project tier that the scheduler uses as a tie-break after rank. The Week view gets a thin bar of scheduled hours per project. The spec (`docs/superpowers/specs/2026-11-10-project-level-sort-design.md`) was approved by the owner on 2026-11-10. Migration 0017 (`project_ranks`) is added.
+
+### Gate at `1a4ca5d`
+
+Run as separate commands, one at a time, in the foreground.
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **1009 passed**, 0 failed, 0 skipped. |
+| `dotnet test tests/BeBoosted.Desktop.Tests` | First run: 1050 passed, **1 failed**, 13 skipped. The failing test's name was not captured: the output was cut to its last lines. Immediate rerun, no change in between: PASS, **1051 passed**, 0 failed, **13 skipped** (the opt-in screenshot captures). Recorded as an unidentified intermittent failure; see "Not verified". |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, exit 0, into the git-ignored `publish\win-x64`. |
+| Disposable-profile launch of the published `BeBoosted.exe` | PASS. Fresh scratch `BEBOOSTED_DATA_DIR`; the window appeared after 11.2 s; ran 5 s; **exit code 0**. Log: `Applied migration 17 project_ranks` (after 1–16); no warning, error, or fatal lines; no process left behind. The live profile was not touched. |
+| Screenshots | Twelve captures in `docs/implementation/screenshots/E/`, reviewed (below). |
+
+**Baseline for Slice F: `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1051 passed / 13 skipped. Next free migration: 0018.**
+
+### Test counts through the slice
+
+| Head | `BeBoosted.Tests` | `BeBoosted.Desktop.Tests` | Measured by |
+| --- | --- | --- | --- |
+| `206dabc` (Slice D gate) | 961 passed | 982 passed / 10 skipped | gate run |
+| `f3f27c2` (E1) | 973 passed | 982 passed / 10 skipped | implementer |
+| `e1805c5` (E2) | 974 passed | 1000 passed / 11 skipped | implementer |
+| `49e83c7` (E3 part 1) | 1009 passed | 1001 passed / 11 skipped | implementer |
+| `e1711f6` (E2 test fix) | 1009 passed | 1002 passed / 11 skipped | implementer |
+| `4eceb0b` (E3 part 2) | 1009 passed | 1026 passed / 12 skipped | implementer |
+| `0d21ccc` (E3 part 2 fix) | 1009 passed | 1028 passed / 12 skipped | implementer |
+| `9a2eced` (E4) | 1009 passed | 1046 passed / 13 skipped | implementer |
+| `1a4ca5d` (E4 fix) | 1009 passed | 1051 passed / 13 skipped | gate run |
+
+### Review
+
+| Task | Outcome |
+| --- | --- |
+| E1 | Approved with minors, then a test-only fix (`5172b89`): the ordering tests now use an insertion-order stub, so they check the service's own sort rather than the SQLite repository's. |
+| E2 | Approved with minors, then a test-only fix (`e1711f6`): the Inbox trail reads the navigated week, not the clock's week. |
+| E3 part 1 | Approved with minors. `ComparisonSessionTests` 19 of 19 pass with no edit to that file. |
+| E3 part 2 | Changes required: after a failed save, the sentence said "Try again." but every control was dead. Fixed in `0d21ccc` (the last question comes back, and answering it saves once); re-review approved with minors. The 29 existing Priority Sort tests pass unedited, and the task-sort captures are byte-identical before and after. |
+| E4 | Approved with minors, then one fix round (`1a4ca5d`): the row is the same height with and without the bar (26 px both, measured; it was 32 with the bar); the bar clears at the start of each reload, so a failed read leaves it empty; accessibility asserted through the automation peer; tie-break, missing-project and single-read tests. Re-review approved. |
+
+### As built
+
+- **Rank flyout.** Heading `Why #{n} · Today` / `This week` for the current period, the short date or `Week of {MMM d}` for a navigated one. Rows are `Above`, `Tied with`, `Below`, then by title; tied rows carry a lime-wash bar. The trail is read when the flyout opens. A ranked task with no trail shows `Placed from an earlier sort; no comparisons this time.` Re-rank closes the flyout (posted) and opens the existing re-rank session.
+- **Project sort.** `Sort projects` / `Re-sort projects` under the Week header, Week only. Enabled when no sort is open, at least two projects have an open task, and something is new since the week's saved order. Prompt and status are verbatim. Cards show the project name with an accent edge and `{n} open tasks · {6 h} scheduled`. Escape writes nothing. Completing writes once (decisions and ranks in one transaction) and reloads once. A storage failure shows `Couldn't save the project order — nothing was changed. Try again.` and keeps the previous order. Opening a sort closes the Desk.
+- **Scheduler.** Order is rank → project tier → deadline → (unranked only) shortfall → created. The tier never moves a ranked task past a task of another rank. When the tier decided a placement, the Why line reads `{Project} protected this week` or `{Project} advancing this week`.
+- **Allocation bar.** Scheduled local session minutes in the visible week, any outcome, excluding external events and proposals. Segments run by minutes, `No project` last in graphite. Mono labels show only where they fit. Accessible name `Scheduled hours by project: DECA 6 hours, Thesis 4 hours, Lab 2 hours, no project 2 hours`. Hidden on Today and on an empty week. No total, percentage or target.
+
+### Screenshot review
+
+Captured at `24ab00c` with `BEBOOSTED_SCREENSHOT_DIR` set (`RankFlyoutTests.CaptureRankFlyoutScreens`, `ProjectSortUiTests.CaptureProjectSortScreens`, `WeekAllocationUiTests.CaptureWeekAllocationScreens`):
+
+- `rank-flyout-1440x960.png`, `rank-flyout-1280x800.png`, `rank-flyout-today-1280x800.png`
+- `project-sort-1440x960.png`, `project-sort-1280x800.png`, `project-sort-1100x720.png`, `project-sort-result-1280x800.png`
+- `project-sort-week-1440x960.png`, `project-sort-week-1280x800.png`, `project-sort-week-1100x720.png`
+- `week-allocation-1440x960.png`, `week-allocation-1280x800.png`
+
+Against mockup E1 (`E1-inbox-rank-flyout.png`): the Inbox drawer with the `#2` chip's flyout, heading `Why #2 · This week`, rows `Above Email Ms. Rivera`, `Tied with Read 1 paper` (lime-wash bar), `Below Draft §2.1`, and Re-rank across the bottom. The Today capture shows the same flyout from the row's priority marker.
+
+Against mockup E2 (`E2-project-sort-allocation-bar.png`, whose January dates were never regenerated):
+- **Top half.** The prompt (wrapped onto two lines; one line overflows the 760 px prompt width), two cards with the name large and mono metadata, `Too tough to decide [T]`, the mono status line, and the lime progress strip. It holds at 1100×720 with no clipping.
+- **Differences, all from reusing the task-sort surface.** The status sits top-right rather than under the tie button. The progress strip runs along the window's bottom. The cards keep their `←` / `→` hints. The accent is a 4 px edge stripe inside the card rather than a full accent border, so the task card's style is unchanged.
+- **Result stage.** `Protect now` / `Advance next` with `#1 DECA`, `#2 Thesis`; its status reads `1 comparisons` (deferred).
+- **Bottom half.** The bar runs end to end in the project accents with `No project` last in graphite and the labels under each segment's start. It sits in the header row above the day headers, with `Sort projects` at its right, rather than below the day headers as the mockup draws it.
+
+No clipping or horizontal overflow at any size; nothing under 11 px.
+
+### Not verified
+
+- The Desktop suite failed one test on its first gate run and passed in full on the immediate rerun; which test failed is unknown. The next gate run captures the full failure output so it can be named.
+- Keyboard focus does not move onto a card when either sort opens (the task sort behaves the same way, and this predates the slice); arrow keys work once focus is inside.
+- The bar's row height was measured at scale 1 only; at 150% and 200% it is reasoned, not measured.
+
+### Design rulings carried forward
+
+- The tier used for any draft is the week's (`PlanningPeriod.ForWeek` of the draft's start), for Week, Today and the B4 re-slot alike.
+- A week's project sort cannot be redone when nothing is new: the action is disabled, as the spec's Re-sort paragraph says. The spec's Known limitations do not list it; it is recorded here and in the progress file as a limitation.
+- Both sorts render through one `PrioritySortView` bound to `SortSurfaceViewModel`; a third sort would add a card type and a template, not a view.
