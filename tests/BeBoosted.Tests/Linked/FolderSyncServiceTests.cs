@@ -1,9 +1,12 @@
+using System.Diagnostics;
 using BeBoosted.Application.Ai;
 using BeBoosted.Application.Drive;
 using BeBoosted.Application.Linked;
 using BeBoosted.Application.Projects;
 using BeBoosted.Domain;
+using BeBoosted.Domain.Ai;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Infrastructure.Ai;
 using BeBoosted.Infrastructure.Linked;
 using BeBoosted.Tests.Support;
 
@@ -40,7 +43,7 @@ public sealed class FolderSyncServiceTests : IDisposable
 
         public DriveSyncProblem? Failure { get; set; }
 
-        public async Task<IReadOnlyList<LinkedEntry>> ReadAsync(string root, CancellationToken ct)
+        public async Task<FolderRead> ReadAsync(string root, CancellationToken ct)
         {
             Interlocked.Increment(ref _reads);
             if (Gate is { } gate)
@@ -106,6 +109,66 @@ public sealed class FolderSyncServiceTests : IDisposable
     }
 
     private static string Rel(params string[] parts) => Path.Combine(parts);
+
+    /// <summary>
+    /// Denies the current user the right to list <paramref name="folder"/> with a real ACL
+    /// entry, as a folder whose permissions are briefly wrong would; dispose lifts it.
+    /// </summary>
+    private static IDisposable DenyListing(string folder)
+    {
+        var user = $"{Environment.UserDomainName}\\{Environment.UserName}";
+        Run("icacls", folder, "/deny", $"{user}:(RD)");
+        return new Lift(() => Run("icacls", folder, "/remove:d", user));
+    }
+
+    /// <summary>A directory junction at <paramref name="link"/>, made as a user would, without elevation.</summary>
+    private static void Junction(string link, string target)
+    {
+        Run("cmd", "/c", "mklink", "/J", link, target);
+        Assert.True(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
+    }
+
+    private static void Run(string program, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"{program} {string.Join(' ', arguments)} failed: {output}");
+    }
+
+    private sealed class Lift(Action lift) : IDisposable
+    {
+        public void Dispose() => lift();
+    }
+
+    /// <summary>Directory.Move, retried briefly: an antivirus scan can hold a fresh folder for a moment.</summary>
+    private static void MoveWithRetry(string from, string to)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(from, to);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 5)
+            {
+                Thread.Sleep(100);
+            }
+        }
+    }
 
     [Fact]
     public async Task FirstSync_MirrorsTwoLooseFilesAndOneGroup()
@@ -205,12 +268,14 @@ public sealed class FolderSyncServiceTests : IDisposable
     [Fact]
     public async Task SecondSync_WithNoChanges_PlansNothing()
     {
-        _folder.Write("Syllabus.md", "verbs", T0);
-        _folder.Write(Rel("Week 1", "Reading.txt"), "chapter", T0);
+        // Sub-second, as real NTFS times are: the stored time must round-trip to the tick.
+        var stamp = T0.AddTicks(1_234_567);
+        _folder.Write("Syllabus.md", "verbs", stamp);
+        _folder.Write(Rel("Week 1", "Reading.txt"), "chapter", stamp);
         await Sync();
 
-        var entries = await new LocalFolderSource().ReadAsync(_folder.Root, Ct);
-        var plan = FolderSyncPlanner.Plan(_f.Groups.GetForFile(_fileId), _f.Resources.GetForFile(_fileId), entries);
+        var read = await new LocalFolderSource().ReadAsync(_folder.Root, Ct);
+        var plan = FolderSyncPlanner.Plan(_f.Groups.GetForFile(_fileId), _f.Resources.GetForFile(_fileId), read);
         Assert.True(plan.IsEmpty);
 
         var before = _f.Resources.GetForFile(_fileId).Select(r => (r.Id, r.ModifiedAt)).ToList();
@@ -264,9 +329,11 @@ public sealed class FolderSyncServiceTests : IDisposable
         await Sync();
         var syncedAt = _f.Now;
         var before = _f.Resources.GetForFile(_fileId).Select(r => r.Id.Value).Order().ToList();
-        Directory.Move(_folder.Root, _folder.Root + "-moved");
+        var moved = _folder.Root + "-moved";
         try
         {
+            MoveWithRetry(_folder.Root, moved);
+
             _f.Now = _f.Now.AddMinutes(5);
 
             Assert.Equal(DriveSyncOutcome.Failed, await Sync());
@@ -279,7 +346,18 @@ public sealed class FolderSyncServiceTests : IDisposable
         }
         finally
         {
-            Directory.Move(_folder.Root + "-moved", _folder.Root);
+            // Back where TempFolder cleans up, or deleted here: the moved folder never leaks.
+            if (Directory.Exists(moved))
+            {
+                try
+                {
+                    MoveWithRetry(moved, _folder.Root);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Directory.Delete(moved, recursive: true);
+                }
+            }
         }
     }
 
@@ -415,11 +493,16 @@ public sealed class FolderSyncServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LockedTextFile_IsSkipped_AndTheSyncSucceeds()
+    public async Task LockedTextFile_KeepsItsRowAndText_AndIsReadAgainOnceFree()
     {
         _folder.Write("Open.txt", "visible", T0);
         var locked = _folder.Write("Locked.md", "busy", T0);
+        await Sync();
+        var row = ByPath("Locked.md");
 
+        // Changed, then locked by another app before the sync can read it.
+        _folder.Write("Locked.md", "busy again", T1);
+        _f.Now = _f.Now.AddMinutes(5);
         DriveSyncOutcome outcome;
         using (new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
@@ -427,7 +510,132 @@ public sealed class FolderSyncServiceTests : IDisposable
         }
 
         Assert.Equal(DriveSyncOutcome.Synced, outcome);
-        Assert.Equal("Open.txt", Assert.Single(_f.Resources.GetForFile(_fileId)).Title);
         Assert.Equal(DriveSyncProblem.None, FolderFile().Folder!.Problem);
+        Assert.Equal(2, _f.Resources.GetForFile(_fileId).Count);
+        var kept = ByPath("Locked.md");
+        Assert.Equal(row.Id, kept.Id);
+        Assert.Equal(new DateTimeOffset(T0), kept.Folder!.ModifiedTime);
+        Assert.Equal("Locked.md\nbusy", IndexText(row.Id));
+        Assert.Empty(_invalidator.Calls);
+
+        // Free again: the stored time still differs from the file's, so the text is re-read.
+        _f.Now = _f.Now.AddMinutes(5);
+        Assert.Equal(DriveSyncOutcome.Synced, await Sync());
+
+        var reread = ByPath("Locked.md");
+        Assert.Equal(row.Id, reread.Id);
+        Assert.Equal(new DateTimeOffset(T1), reread.Folder!.ModifiedTime);
+        Assert.Equal("Locked.md\nbusy again", IndexText(row.Id));
+        Assert.Equal([row.Id], _invalidator.Calls);
     }
+
+    /// <summary>
+    /// A real ACL deny on a top-level subfolder and on a deeper one: neither can be listed, so
+    /// everything stored at or below them stays exactly as it was, and nothing new appears.
+    /// </summary>
+    [Fact]
+    public async Task UnlistableSubfolders_KeepEverythingBelowThem_AndAddNothing()
+    {
+        _folder.Write("Syllabus.md", "verbs", T0);
+        _folder.Write(Rel("Week 1", "Reading.txt"), "chapter", T0);
+        _folder.Write(Rel("Week 2", "Intro.txt"), "intro", T0);
+        _folder.Write(Rel("Week 2", "Deep", "More.md"), "more", T0);
+        await Sync();
+        var rowsBefore = Rows();
+        var groupsBefore = Groups();
+
+        // Added while unreadable: nothing beneath a folder that cannot be listed may appear,
+        // and a new top-level folder that cannot be listed gets no group.
+        _folder.Write(Rel("Week 1", "Late.txt"), "late", T1);
+        _folder.Write(Rel("Week 2", "Deep", "Late.md"), "late", T1);
+        _folder.Write(Rel("Week 0", "Early.txt"), "early", T1);
+        _f.Now = _f.Now.AddMinutes(5);
+        DriveSyncOutcome outcome;
+        using (DenyListing(_folder.PathOf("Week 1")))
+        using (DenyListing(_folder.PathOf(Rel("Week 2", "Deep"))))
+        using (DenyListing(_folder.PathOf("Week 0")))
+        {
+            outcome = await Sync();
+        }
+
+        Assert.Equal(DriveSyncOutcome.Synced, outcome);
+        Assert.Equal(DriveSyncProblem.None, FolderFile().Folder!.Problem);
+        Assert.Equal(rowsBefore, Rows());
+        Assert.Equal(groupsBefore, Groups());
+        Assert.Empty(_invalidator.Calls);
+    }
+
+    [Fact]
+    public async Task AnnotationOnALockedFile_SurvivesTheSync()
+    {
+        var path = _folder.Write("Essay.md", "Led three DECA teams.", T0);
+        await Sync();
+        var essay = ByPath("Essay.md");
+        var answers = new SqliteAiProvenanceRepository(_f.Database.Factory);
+        var provenance = AiProvenance.Create(AiOperationKind.ProjectAnswer, [essay.Id], _f.Now);
+        answers.Add(provenance);
+        answers.AddAnswer(new AiAnswer(
+            Guid.NewGuid(), provenance.Id, _f.Project.Id, "What did I lead?", "Three teams.", _f.Now,
+            new PassageAnchor(essay.Id, "DECA", 10)));
+
+        _f.Now = _f.Now.AddMinutes(5);
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(DriveSyncOutcome.Synced, await Sync());
+        }
+
+        Assert.Equal(essay.Id, ByPath("Essay.md").Id);
+        var annotation = Assert.Single(answers.GetAnnotations(essay.Id));
+        Assert.Equal(new PassageAnchor(essay.Id, "DECA", 10), annotation.Answer.Anchor);
+        Assert.False(annotation.NeedsReview);
+        Assert.NotNull(answers.GetAnswerByProvenance(provenance.Id));
+    }
+
+    [Fact]
+    public async Task Junctions_AreNotFollowed()
+    {
+        _folder.Write("Syllabus.md", "verbs", T0);
+        _folder.Write(Rel("Week 1", "Reading.txt"), "chapter", T0);
+        var outside = new TempFolder();
+        var links = new[] { _folder.PathOf("Linked"), _folder.PathOf(Rel("Week 1", "Linked")) };
+        try
+        {
+            outside.Write("Elsewhere.txt", "outside", T0);
+            outside.Write(Rel("Sub", "Deeper.txt"), "outside", T0);
+            foreach (var link in links)
+            {
+                Junction(link, outside.Root);
+            }
+
+            Assert.Equal(DriveSyncOutcome.Synced, await Sync());
+
+            Assert.Equal(
+                ["Syllabus.md", Rel("Week 1", "Reading.txt")],
+                _f.Resources.GetForFile(_fileId).Select(r => r.Folder!.RelativePath).Order(StringComparer.Ordinal));
+            Assert.Equal("Week 1", Assert.Single(_f.Groups.GetForFile(_fileId)).FolderItemPath);
+            Assert.Empty(_f.Resources.SearchInProject(_f.Project.Id, "outside"));
+        }
+        finally
+        {
+            // The junctions themselves first, so nothing reaches through them into the target.
+            foreach (var link in links.Where(Directory.Exists))
+            {
+                Directory.Delete(link);
+            }
+
+            outside.Dispose();
+        }
+    }
+
+    private List<(ResourceId Id, string Title, ResourceGroupId? GroupId, DateTimeOffset? Modified, DateTimeOffset At, string? Text)> Rows()
+        => _f.Resources.GetForFile(_fileId)
+            .Select(r => (r.Id, r.Title, r.GroupId, r.Folder?.ModifiedTime, r.ModifiedAt, IndexText(r.Id)))
+            .OrderBy(r => r.Id.Value)
+            .ToList();
+
+    private List<(ResourceGroupId Id, string Title, int SortOrder, string? Key)> Groups()
+        => _f.Groups.GetForFile(_fileId)
+            .Select(g => (g.Id, g.Title, g.SortOrder, g.FolderItemPath))
+            .OrderBy(g => g.Id.Value)
+            .ToList();
 }

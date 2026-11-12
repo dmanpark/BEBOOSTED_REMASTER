@@ -58,10 +58,10 @@ public sealed class FolderSyncService(
                 return DriveSyncOutcome.Throttled;
             }
 
-            IReadOnlyList<LinkedEntry> entries;
+            FolderRead read;
             try
             {
-                entries = await source.ReadAsync(link.Root, ct);
+                read = await source.ReadAsync(link.Root, ct);
             }
             catch (FolderSourceException e) when (!ct.IsCancellationRequested)
             {
@@ -79,7 +79,7 @@ public sealed class FolderSyncService(
             }
 
             var existingGroups = groups.GetForFile(fileId);
-            var plan = FolderSyncPlanner.Plan(existingGroups, resources.GetForFile(fileId), entries);
+            var plan = FolderSyncPlanner.Plan(existingGroups, resources.GetForFile(fileId), read);
             var shared = Shared;
             if (!shared.Apply(project, fileId, existingGroups, plan, new FolderRows(link.Root)))
             {

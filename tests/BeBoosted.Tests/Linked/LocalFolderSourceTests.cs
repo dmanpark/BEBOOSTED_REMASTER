@@ -16,7 +16,7 @@ public sealed class LocalFolderSourceTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private Task<IReadOnlyList<LinkedEntry>> Read() => new LocalFolderSource().ReadAsync(_folder.Root, Ct);
+    private async Task<IReadOnlyList<LinkedEntry>> Read() => (await new LocalFolderSource().ReadAsync(_folder.Root, Ct)).Entries;
 
     private static string Rel(params string[] parts) => Path.Combine(parts);
 
@@ -69,6 +69,45 @@ public sealed class LocalFolderSourceTests : IDisposable
 
         Assert.Equal("AtLimit.TXT\n" + atLimit, items["AtLimit.TXT"].IndexText);
         Assert.Equal("Over.md", items["Over.md"].IndexText);
+    }
+
+    [Fact]
+    public async Task TextFileHeldOpenForWriting_IsStillIndexed()
+    {
+        var path = _folder.Write("Log.txt", "appending", T0);
+
+        // Another app appending to the file, letting others read and write alongside it.
+        using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+        var entries = await Read();
+
+        Assert.Equal("Log.txt\nappending", Assert.Single(entries).IndexText);
+    }
+
+    [Fact]
+    public async Task WhileATextFileIsRead_AnotherAppCanStillOpenItForWriting()
+    {
+        _folder.Write("Notes.md", "draft", T0);
+        var reads = 0;
+        Exception? refused = null;
+        var source = new LocalFolderSource(whileReading: path =>
+        {
+            reads++;
+            try
+            {
+                // How an editor saves: write access, sharing only reads.
+                using var editor = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+            }
+            catch (IOException e)
+            {
+                refused = e;
+            }
+        });
+
+        var read = await source.ReadAsync(_folder.Root, Ct);
+
+        Assert.Equal(1, reads);
+        Assert.Null(refused);
+        Assert.Equal("Notes.md\ndraft", Assert.Single(read.Entries).IndexText);
     }
 
     [Fact]

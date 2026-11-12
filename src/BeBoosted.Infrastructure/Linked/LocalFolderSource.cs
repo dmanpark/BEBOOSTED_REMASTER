@@ -15,7 +15,9 @@ namespace BeBoosted.Infrastructure.Linked;
 ///
 /// A root that is missing or cannot be listed fails the read. Anything below it that cannot
 /// be read — a subfolder that cannot be listed, or a text file that cannot be opened — is
-/// left out of the list, and the rest is returned.
+/// reported as unreadable rather than listed, so the sync keeps what it stored for it, and
+/// the rest is returned. Text files are opened sharing read, write and delete, so an app
+/// writing to one neither blocks the read nor is blocked by it.
 /// </summary>
 public sealed class LocalFolderSource : IFolderSource
 {
@@ -33,7 +35,16 @@ public sealed class LocalFolderSource : IFolderSource
         ReturnSpecialDirectories = false,
     };
 
-    public Task<IReadOnlyList<LinkedEntry>> ReadAsync(string root, CancellationToken ct)
+    /// <summary>Called with a text file's path while the walk holds it open; tests use it to act during the read.</summary>
+    private readonly Action<string>? _whileReading;
+
+    public LocalFolderSource()
+    {
+    }
+
+    internal LocalFolderSource(Action<string> whileReading) => _whileReading = whileReading;
+
+    public Task<FolderRead> ReadAsync(string root, CancellationToken ct)
         => Task.Run(() => Read(root, ct), ct);
 
     /// <summary>The walk's filter: hidden, system and reparse-point entries are never listed or entered.</summary>
@@ -46,7 +57,7 @@ public sealed class LocalFolderSource : IFolderSource
         _ => DriveSyncProblem.NoAccess,
     };
 
-    private static IReadOnlyList<LinkedEntry> Read(string root, CancellationToken ct)
+    private FolderRead Read(string root, CancellationToken ct)
     {
         if (!Directory.Exists(root))
         {
@@ -64,34 +75,36 @@ public sealed class LocalFolderSource : IFolderSource
         }
 
         var entries = new List<LinkedEntry>();
+        var unreadable = new List<string>();
         foreach (var child in children)
         {
             ct.ThrowIfCancellationRequested();
             if (child is DirectoryInfo folder)
             {
                 var below = new List<LinkedEntry>();
-                if (TryWalkTopFolder(root, folder, below, ct))
+                if (TryWalkTopFolder(root, folder, below, unreadable, ct))
                 {
                     entries.Add(new LinkedEntry(Path.GetRelativePath(root, folder.FullName),
                         LinkedSyncPlanner.NormalizeTitle(folder.Name), true, null, null, null, folder.FullName, null));
                     entries.AddRange(below);
                 }
             }
-            else if (child is FileInfo file && TryItem(root, file, topFolderKey: null) is { } item)
+            else if (child is FileInfo file && TryItem(root, file, topFolderKey: null, unreadable) is { } item)
             {
                 entries.Add(item);
             }
         }
 
-        return entries;
+        return new FolderRead(entries, unreadable);
     }
 
     /// <summary>
     /// Every file below a top-level subfolder, breadth-first. False when the subfolder itself
-    /// cannot be listed: it is left out, group and all. A deeper folder that cannot be listed
-    /// is left out on its own.
+    /// cannot be listed: it is reported unreadable and left out, group and all. A deeper
+    /// folder that cannot be listed is reported unreadable on its own.
     /// </summary>
-    private static bool TryWalkTopFolder(string root, DirectoryInfo top, List<LinkedEntry> into, CancellationToken ct)
+    private bool TryWalkTopFolder(
+        string root, DirectoryInfo top, List<LinkedEntry> into, List<string> unreadable, CancellationToken ct)
     {
         var topKey = Path.GetRelativePath(root, top.FullName);
         var queue = new Queue<DirectoryInfo>();
@@ -107,6 +120,7 @@ public sealed class LocalFolderSource : IFolderSource
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                unreadable.Add(Path.GetRelativePath(root, folder.FullName));
                 if (folder == top)
                 {
                     return false;
@@ -121,7 +135,7 @@ public sealed class LocalFolderSource : IFolderSource
                 {
                     queue.Enqueue(sub);
                 }
-                else if (child is FileInfo file && TryItem(root, file, topKey) is { } item)
+                else if (child is FileInfo file && TryItem(root, file, topKey, unreadable) is { } item)
                 {
                     into.Add(item);
                 }
@@ -135,8 +149,8 @@ public sealed class LocalFolderSource : IFolderSource
     private static List<FileSystemInfo> List(DirectoryInfo folder)
         => folder.EnumerateFileSystemInfos("*", OneLevel).Where(i => !IsSkipped(i.Attributes)).ToList();
 
-    /// <summary>The entry for a file, or null when its text should be read and cannot be.</summary>
-    private static LinkedEntry? TryItem(string root, FileInfo file, string? topFolderKey)
+    /// <summary>The entry for a file, or null, reported unreadable, when its text should be read and cannot be.</summary>
+    private LinkedEntry? TryItem(string root, FileInfo file, string? topFolderKey, List<string> unreadable)
     {
         var relative = Path.GetRelativePath(root, file.FullName);
         var title = LinkedSyncPlanner.NormalizeTitle(file.Name);
@@ -146,16 +160,46 @@ public sealed class LocalFolderSource : IFolderSource
         {
             try
             {
-                text = File.ReadAllText(file.FullName, Encoding.UTF8);
+                text = ReadText(file.FullName);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                unreadable.Add(relative);
                 return null;
             }
         }
 
         return new LinkedEntry(relative, title, false, topFolderKey, path,
             new DateTimeOffset(file.LastWriteTimeUtc), file.FullName, DriveIndexText.Build(title, path, text));
+    }
+
+    /// <summary>
+    /// A text file's content, read as UTF-8 with BOM detection, or null when it has grown past
+    /// <see cref="MaxIndexedBytes"/> since it was listed. Never more than one byte over the limit
+    /// is read, and the file stays open to other apps for reading, writing and deleting.
+    /// </summary>
+    private string? ReadText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        _whileReading?.Invoke(path);
+        using var content = new MemoryStream();
+        var chunk = new byte[81_920];
+        var remaining = MaxIndexedBytes + 1;
+        int read;
+        while (remaining > 0 && (read = stream.Read(chunk, 0, (int)Math.Min(chunk.Length, remaining))) > 0)
+        {
+            content.Write(chunk, 0, read);
+            remaining -= read;
+        }
+
+        if (content.Length > MaxIndexedBytes)
+        {
+            return null;
+        }
+
+        content.Position = 0;
+        using var reader = new StreamReader(content, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     private static bool IsIndexedByText(FileInfo file)
