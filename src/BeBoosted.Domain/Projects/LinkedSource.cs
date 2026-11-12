@@ -30,12 +30,14 @@ public sealed record FolderItem(
     string RelativePath,
     DateTimeOffset ModifiedTime);
 
-/// <summary>The one rule for a path inside a linked folder: present, and relative to that folder.</summary>
+/// <summary>
+/// The one rule for a path inside a linked folder: present, and relative to that folder. It is
+/// kept verbatim, never trimmed: a name may start with a space, and the path is the item's identity.
+/// </summary>
 internal static class FolderPaths
 {
     internal static string RequireRelative(string? relativePath, string refusal)
-    {
-        var trimmed = relativePath?.Trim() ?? string.Empty;
-        return trimmed.Length == 0 || Path.IsPathRooted(trimmed) ? throw new DomainException(refusal) : trimmed;
-    }
+        => string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath)
+            ? throw new DomainException(refusal)
+            : relativePath;
 }

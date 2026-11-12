@@ -257,7 +257,9 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
 
     private static ProjectFile Map(SqliteDataReader reader)
     {
-        var kind = LinkKindColumn.Read(reader, 11);
+        // A build older than migration 0019 can still write here, leaving link_kind NULL on a
+        // Drive row. Read it as Drive, as the migration did, or the next Update erases the link.
+        var kind = LinkKindColumn.Read(reader, 11) ?? (reader.IsDBNull(7) ? null : LinkedSourceKind.Drive);
         return ProjectFile.Rehydrate(
             ProjectFileId.Parse(reader.GetString(0)),
             ProjectId.Parse(reader.GetString(1)),

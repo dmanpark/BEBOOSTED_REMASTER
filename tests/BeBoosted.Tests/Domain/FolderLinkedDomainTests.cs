@@ -173,6 +173,32 @@ public sealed class FolderLinkedDomainTests
     public static TheoryData<string> BadRelativePaths()
         => new() { "", "   ", NotesPath, @"\Week 1\notes.md", "/Week 1/notes.md" };
 
+    /// <summary>
+    /// A file or folder name may start with a space. The relative path is the item's identity,
+    /// so it is kept exactly as given: trimming it would disagree with the Url and could collide
+    /// with a real sibling of the trimmed name.
+    /// </summary>
+    [Fact]
+    public void CreateFromFolder_KeepsALeadingSpaceInTheRelativePath()
+    {
+        var item = new FolderItem(" notes.md", Now);
+
+        var resource = Resource.CreateFromFolder(
+            ProjectFileId.New(), "notes", Path.Combine(Root, " notes.md"), item, null, Now);
+
+        Assert.Equal(" notes.md", resource.Folder?.RelativePath);
+    }
+
+    [Fact]
+    public void UpdateFromFolder_KeepsALeadingSpaceInTheRelativePath()
+    {
+        var resource = Resource.CreateFromFolder(ProjectFileId.New(), "notes", NotesPath, Item, null, Now);
+
+        resource.UpdateFromFolder("notes", Path.Combine(Root, " notes.md"), new FolderItem(" notes.md", T1), null, T1);
+
+        Assert.Equal(" notes.md", resource.Folder?.RelativePath);
+    }
+
     [Fact]
     public void UpdateFromFolder_ChangesInPlaceAndKeepsId()
     {
@@ -254,9 +280,9 @@ public sealed class FolderLinkedDomainTests
     [Fact]
     public void CreateForFolder_CarriesTheRelativePathAndAnUnclaimedSegment()
     {
-        var group = ResourceGroup.CreateForFolder(ProjectFileId.New(), " Week 1 ", 2, " Week 1 ", Now);
+        var group = ResourceGroup.CreateForFolder(ProjectFileId.New(), " Week 1 ", 2, " Week 1", Now);
 
-        Assert.Equal("Week 1", group.FolderItemPath);
+        Assert.Equal(" Week 1", group.FolderItemPath);
         Assert.Null(group.DriveFolderId);
         Assert.Equal("Week 1", group.Title);
         Assert.Equal(2, group.SortOrder);

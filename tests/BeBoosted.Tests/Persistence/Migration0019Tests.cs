@@ -101,8 +101,10 @@ public sealed class Migration0019Tests : IDisposable
         MigratedWorld();
         InsertFolderResource("b7000000-0000-0000-0000-000000000001", PlainFileId, "Week 1/notes.md");
 
-        Assert.Throws<SqliteException>(
+        var rejected = Assert.Throws<SqliteException>(
             () => InsertFolderResource("b7000000-0000-0000-0000-000000000002", PlainFileId, "Week 1/notes.md"));
+
+        AssertFolderPathConflict(rejected);
     }
 
     [Fact]
@@ -122,8 +124,10 @@ public sealed class Migration0019Tests : IDisposable
         MigratedWorld();
         InsertFolderGroup("b8000000-0000-0000-0000-000000000001", PlainFileId, "Week 1", "Week 1");
 
-        Assert.Throws<SqliteException>(
+        var rejected = Assert.Throws<SqliteException>(
             () => InsertFolderGroup("b8000000-0000-0000-0000-000000000002", PlainFileId, "Week 1", "Week 1 (2)"));
+
+        AssertFolderPathConflict(rejected);
     }
 
     [Fact]
@@ -180,6 +184,13 @@ public sealed class Migration0019Tests : IDisposable
                                          folder_item_path)
             VALUES ('{id}', '{fileId}', 'Week 1', '{segment}', 0, '{Stamp}', '{Stamp}', '{path}');
             """);
+
+    /// <summary>A constraint failure (SQLite code 19) on the folder-path index, not on anything else.</summary>
+    private static void AssertFolderPathConflict(SqliteException rejected)
+    {
+        Assert.Equal(19, rejected.SqliteErrorCode);
+        Assert.Contains("folder_item_path", rejected.Message, StringComparison.Ordinal);
+    }
 
     private long Index(string name, string table)
         => Scalar<long>(

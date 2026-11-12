@@ -1,3 +1,4 @@
+using System.Globalization;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Tests.Support;
@@ -84,6 +85,45 @@ public sealed class FolderColumnsRoundTripTests : IDisposable
         Assert.Equal(["drive", null, "folder-1"], FileColumns(file.Id, "link_kind", "folder_root", "drive_folder_id"));
     }
 
+    /// <summary>
+    /// A build older than migration 0019 can still write to this database, and its Drive rows
+    /// carry a folder id but no kind. Such a row reads as Drive, the migration's own rule, and the
+    /// next write names its kind instead of erasing the link.
+    /// </summary>
+    [Fact]
+    public void DriveRowWithoutAKind_ReadsAsDrive_AndARenameNamesTheKind()
+    {
+        var id = ProjectFileId.New();
+        var stamp = _f.Now.ToString("O", CultureInfo.InvariantCulture);
+        using (var connection = _f.Database.Factory.Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                """
+                INSERT INTO project_files (id, project_id, title, folder_segment, created_at, modified_at,
+                                           drive_folder_id)
+                VALUES ($id, $projectId, 'Legacy', 'Legacy', $stamp, $stamp, 'legacy-folder');
+                """;
+            command.Parameters.AddWithValue("$id", id.ToString());
+            command.Parameters.AddWithValue("$projectId", _f.Project.Id.ToString());
+            command.Parameters.AddWithValue("$stamp", stamp);
+            command.ExecuteNonQuery();
+        }
+
+        var read = _f.Files.GetById(id)!;
+
+        Assert.True(read.IsLinked);
+        Assert.Equal(LinkedSourceKind.Drive, read.LinkKind);
+        Assert.Equal("legacy-folder", read.Drive?.FolderId);
+        Assert.Null(read.Folder);
+
+        read.Rename("Legacy renamed", _f.Now.AddMinutes(1));
+        _f.Files.Update(read);
+
+        Assert.Equal(
+            ["Legacy renamed", "drive", "legacy-folder"], FileColumns(id, "title", "link_kind", "drive_folder_id"));
+    }
+
     [Fact]
     public void OrdinaryFile_WritesNoLinkKind()
     {
@@ -155,6 +195,21 @@ public sealed class FolderColumnsRoundTripTests : IDisposable
         Assert.Equal(movedPath, updated.Url);
         Assert.Null(updated.GroupId);
         Assert.Equal("moved", updated.Title);
+    }
+
+    [Fact]
+    public void FolderPathsWithALeadingSpace_RoundTripUnchanged()
+    {
+        var group = ResourceGroup.CreateForFolder(_f.File.Id, "Week 1", 0, " Week 1", _f.Now);
+        group.RelocateTo("Week 1", _f.Now);
+        _f.Groups.Add(group);
+        var item = new FolderItem(Path.Combine(" Week 1", " notes.md"), _f.Now);
+        var resource = Resource.CreateFromFolder(
+            _f.File.Id, "notes", Path.Combine(Root, " Week 1", " notes.md"), item, group.Id, _f.Now);
+        _f.Resources.Add(resource);
+
+        Assert.Equal(" Week 1", _f.Groups.GetById(group.Id)?.FolderItemPath);
+        Assert.Equal(item, _f.Resources.GetById(resource.Id)?.Folder);
     }
 
     [Fact]
