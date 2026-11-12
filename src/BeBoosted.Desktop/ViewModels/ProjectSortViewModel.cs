@@ -116,7 +116,13 @@ public sealed class ProjectSortViewModel : SortSurfaceViewModel
         if (_session.IsComplete)
         {
             // Runs from a comparison command long after construction, so it guards itself.
-            TryMutate(Finish);
+            if (!TryMutate(Finish))
+            {
+                // Nothing was saved: put the last question back, so answering it again is
+                // the "Try again." the sentence promises.
+                _session.Undo();
+                RefreshQuestion();
+            }
         }
         else
         {

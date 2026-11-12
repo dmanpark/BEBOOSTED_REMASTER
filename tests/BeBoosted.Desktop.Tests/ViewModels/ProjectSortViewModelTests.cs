@@ -387,6 +387,57 @@ public sealed class ShellProjectSortTests
     }
 
     [Fact]
+    public void AFailedSave_PutsTheLastQuestionBack_AndAnsweringItAgainSaves()
+    {
+        // "Try again." must be something the person can do: in a two-project sort (one
+        // question) the failed save has to leave that question answerable.
+        var inner = new InMemoryProjectPrioritizationRepository();
+        var store = new FailingProjectRanks(inner);
+        var scene = Create(ranks: store);
+        var sort = Open(scene);
+        var pair = (sort.LeftCard?.Title, sort.RightCard?.Title);
+        var reloads = 0;
+        scene.Shell.Calendar.Days.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                reloads++;
+            }
+        };
+        var sentences = 0;
+        scene.Shell.Failures.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FailureNotice.Message) && scene.Shell.Failures.Message == SaveFailed)
+            {
+                sentences++;
+            }
+        };
+        store.FailNextSave = true;
+
+        Finish(sort, "DECA", maxAnswers: 1);
+
+        Assert.Equal(SaveFailed, scene.Shell.Failures.Message);
+        Assert.Equal(1, sentences);
+        Assert.False(sort.IsFinished);
+        Assert.Equal(pair, (sort.LeftCard?.Title, sort.RightCard?.Title));
+        Assert.True(sort.Progress < 1);
+        Assert.Equal("Project Sort · This week · Comparison 1", sort.StatusLabel);
+        Assert.Equal(0, inner.SaveCount);
+        Assert.Equal(0, reloads);
+
+        Finish(sort, "DECA", maxAnswers: 1);
+
+        Assert.True(sort.IsFinished);
+        Assert.Equal(1, inner.SaveCount);
+        Assert.Equal(1, reloads);
+        Assert.Equal(1, sentences);
+        Assert.Equal(
+            [("Protect now", "#1 DECA"), ("Advance next", "#2 Thesis")],
+            sort.ResultGroups.SelectMany(g => g.Entries.Select(e => (g.TierLabel, $"{e.RankText} {e.Title}"))));
+        Assert.Equal(PlanningTier.ProtectNow, inner.GetRanks(sort.Period.Key).Single(r => r.ProjectId == scene.Deca.Id).Tier);
+    }
+
+    [Fact]
     public void ASessionThatArrivesCompleteAndFailsToSave_ReportsTheSentence_AndOpensNothing()
     {
         // Two projects, one already in the saved order: the session has a seed of one and one

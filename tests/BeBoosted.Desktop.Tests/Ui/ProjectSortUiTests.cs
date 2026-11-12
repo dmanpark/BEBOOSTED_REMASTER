@@ -179,6 +179,37 @@ public sealed class ProjectSortUiTests
     }
 
     [AvaloniaFact]
+    public void D_IsIgnored_WhileTheProjectSortIsOpen()
+    {
+        // Focus stays behind the overlay, so a block focused before the sort opened still
+        // receives the key: the Desk must not open over the sort.
+        var scene = ShellProjectSortTests.Create();
+        var slides = scene.Tasks.GetAll().Single(t => t.Title == "DECA slides");
+        var session = CalendarBlock.CreateTaskSession(
+            slides.Id, TestShell.DesignDate, new TimeOnly(15, 0), new TimeOnly(16, 0), scene.Clock.Now);
+        scene.Blocks.Add(session);
+        scene.Shell.Calendar.Reload();
+        var shown = Show(scene);
+        var block = shown.Window.GetVisualDescendants().OfType<CalendarBlockView>()
+            .Single(view => view.DataContext is CalendarBlockViewModel { IsProposal: false } b && b.Id == session.Id);
+        Assert.True(Assert.IsType<CalendarBlockViewModel>(block.DataContext).CanOpenDesk);
+        block.Focus();
+        Render(shown.Window);
+        scene.Shell.StartProjectSortCommand.Execute(null);
+        Render(shown.Window);
+        Assert.NotNull(scene.Shell.ActiveProjectSort);
+        Assert.Same(block, shown.Window.FocusManager?.GetFocusedElement());
+
+        shown.Window.KeyPress(Key.D, RawInputModifiers.None, PhysicalKey.D, "d");
+        Render(shown.Window);
+
+        Assert.Null(scene.Shell.ActiveDesk);
+        Assert.False(scene.Shell.IsDeskActive);
+        Assert.NotNull(scene.Shell.ActiveProjectSort);
+        shown.Window.Close();
+    }
+
+    [AvaloniaFact]
     public void TheTaskSortCards_StillRenderTheTaskMarkup()
     {
         var clock = new FakeClock(TestShell.DesignDate);
