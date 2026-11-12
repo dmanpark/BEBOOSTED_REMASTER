@@ -1464,6 +1464,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     public void Reload()
     {
+        // A read below that fails leaves the bar empty, never the previous range's.
+        ApplyWeekAllocation([]);
         var (from, to) = ViewKind == CalendarViewKind.Week
             ? WeekRange(VisibleDate)
             : (VisibleDate, VisibleDate);
@@ -1600,6 +1602,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             }
         }
 
+        ApplyWeekAllocation(segments);
+    }
+
+    private void ApplyWeekAllocation(IReadOnlyList<WeekAllocationSegmentViewModel> segments)
+    {
         WeekAllocation = segments;
         WeekAllocationAccessibleName = segments.Count == 0
             ? string.Empty

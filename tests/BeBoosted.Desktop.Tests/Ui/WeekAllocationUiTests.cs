@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -216,6 +217,12 @@ public sealed class WeekAllocationUiTests
             "Scheduled hours by project: DECA 6 hours, Thesis 4 hours, Lab 2 hours, no project 2 hours",
             AutomationProperties.GetName(bar));
         Assert.Equal(AccessibilityView.Content, AutomationProperties.GetAccessibilityView(bar));
+        // Through the peer a screen reader actually reaches, not just the attached properties.
+        var peer = ControlAutomationPeer.CreatePeerForElement(bar);
+        Assert.True(peer.IsContentElement(), "the bar is exposed as a content element");
+        Assert.Equal(
+            "Scheduled hours by project: DECA 6 hours, Thesis 4 hours, Lab 2 hours, no project 2 hours",
+            peer.GetName());
         Assert.All(Segments(scene.Window), s => Assert.Equal(AccessibilityView.Raw, AutomationProperties.GetAccessibilityView(s)));
         Assert.All(Labels(scene.Window), l => Assert.Equal(AccessibilityView.Raw, AutomationProperties.GetAccessibilityView(l)));
         scene.Window.Close();
@@ -229,6 +236,40 @@ public sealed class WeekAllocationUiTests
         Assert.False(Bar(scene.Window).IsEffectivelyVisible);
         Assert.True(WeekAction(scene.Window).IsEffectivelyVisible);
         scene.Window.Close();
+    }
+
+    /// <summary>The row under the Week header that holds the Sort projects action (and the bar).</summary>
+    private static Border WeekRow(Window window)
+        => WeekAction(window).GetVisualAncestors().OfType<Border>().First(b => b.GetVisualParent() is DockPanel);
+
+    [AvaloniaFact]
+    public void TheRow_KeepsOneHeight_WithAndWithoutTheBar_SoTheWeekCanvasDoesNotJump()
+    {
+        var empty = Show(deca: 0, thesis: 0, lab: 0, noProject: 0);
+        var emptyRow = WeekRow(empty.Window);
+        var emptyBottom = emptyRow.TranslatePoint(new Point(0, emptyRow.Bounds.Height), empty.Window);
+        Assert.False(Bar(empty.Window).IsEffectivelyVisible);
+
+        var scheduled = Show();
+        var scheduledRow = WeekRow(scheduled.Window);
+        var scheduledBottom = scheduledRow.TranslatePoint(new Point(0, scheduledRow.Bounds.Height), scheduled.Window);
+        Assert.True(Bar(scheduled.Window).IsEffectivelyVisible);
+
+        Assert.NotNull(emptyBottom);
+        Assert.NotNull(scheduledBottom);
+        // The row is the E3 action-only row on both weeks: what follows it starts at the same y.
+        Assert.Equal(emptyRow.Bounds.Height, scheduledRow.Bounds.Height, 3);
+        Assert.Equal(emptyBottom.Value.Y, scheduledBottom.Value.Y, 3);
+        // And the labels are whole inside it: none is clipped by the row.
+        var rowBottom = scheduledBottom.Value.Y - scheduledRow.Padding.Bottom;
+        Assert.All(Labels(scheduled.Window), label =>
+        {
+            var labelBottom = label.TranslatePoint(new Point(0, label.Bounds.Height), scheduled.Window);
+            Assert.NotNull(labelBottom);
+            Assert.True(labelBottom.Value.Y <= rowBottom + 0.001, $"label bottom {labelBottom.Value.Y} within row content bottom {rowBottom}");
+        });
+        empty.Window.Close();
+        scheduled.Window.Close();
     }
 
     [AvaloniaFact]

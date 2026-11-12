@@ -73,10 +73,12 @@
         </Button>
 
         <!-- Scheduled minutes per project, end to end in the project accents (No project in
-             graphite), mono labels beneath. Announced once: the bar carries the full list as
-             its name; the segments and the labels, some of which a narrow segment hides, are
-             raw-view only. -->
-        <StackPanel Name="WeekAllocationBar" Margin="0,4,24,0" Spacing="3"
+             graphite), mono labels beneath. Bar, gap and label line (4 + 1 + one 11px mono
+             line) come to the action's own height, so the row, and the Week canvas below it,
+             stay put whether or not the week has scheduled work. Announced once: the bar
+             carries the full list as its name; the segments and the labels, some of which a
+             narrow segment hides, are raw-view only. -->
+        <StackPanel Name="WeekAllocationBar" Margin="0,0,24,0"
                     IsVisible="{Binding HasWeekAllocation}"
                     AutomationProperties.AccessibilityView="Content"
                     AutomationProperties.Name="{Binding WeekAllocationAccessibleName}">
@@ -89,7 +91,7 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:WeekAllocationSegmentViewModel">
-                <StackPanel Name="Segment" Spacing="3">
+                <StackPanel Name="Segment" Spacing="1">
                   <StackPanel.Width>
                     <MultiBinding Converter="{x:Static views:ShareWidthConverter.Instance}">
                       <Binding Path="$parent[ItemsControl].Bounds.Width" />

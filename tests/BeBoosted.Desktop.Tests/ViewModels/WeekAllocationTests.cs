@@ -1,5 +1,8 @@
+using BeBoosted.Application.Ai;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Planning;
+using BeBoosted.Application.Prioritization;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Settings;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Tests.Support;
@@ -30,8 +33,34 @@ public sealed class WeekAllocationTests
         InMemoryCalendarBlockRepository Blocks,
         InMemoryPlanningProposalRepository Proposals,
         FakeClock Clock,
+        ObservedProjects Projects,
         Project Deca,
         Project Thesis);
+
+    /// <summary>
+    /// The project repository as the Calendar sees it: counts whole-list reads, and can be
+    /// made to fail the way a locked or broken database would.
+    /// </summary>
+    private sealed class ObservedProjects(InMemoryProjectRepository inner) : IProjectRepository
+    {
+        public int Reads { get; private set; }
+
+        public bool Fail { get; set; }
+
+        public void Add(Project project) => inner.Add(project);
+
+        public void Update(Project project) => inner.Update(project);
+
+        public void Delete(ProjectId id) => inner.Delete(id);
+
+        public Project? GetById(ProjectId id) => inner.GetById(id);
+
+        public IReadOnlyList<Project> GetAll()
+        {
+            Reads++;
+            return Fail ? throw new InvalidOperationException("database is locked") : inner.GetAll();
+        }
+    }
 
     private static Rig Create()
     {
@@ -45,15 +74,26 @@ public sealed class WeekAllocationTests
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blocks), ranks, service, mutations, clock);
-        var projects = new InMemoryProjectRepository();
+        var inner = new InMemoryProjectRepository();
+        var projects = new ObservedProjects(inner);
         var deca = Project.Create("DECA", "#C2803F", clock.Now);
         var thesis = Project.Create("Thesis", "#7B8FA6", clock.Now);
         projects.Add(deca);
         projects.Add(thesis);
-        var calendar = TestShell.CreateCalendarViewModel(
-            new InMemorySettingsStore(), clock, tasks, blocks, projects, service, planning, ranks);
+        // TestShell.CreateCalendarViewModel, with the observed repository in the Calendar's hands.
+        var store = new InMemorySettingsStore();
+        var ai = new AiService(
+            new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), inner),
+            new InMemoryAiProvenanceRepository(), tasks, new AiPermissionSettings(store), clock);
+        var calendar = new CalendarViewModel(
+            new AppSettings(store), clock, service, tasks, planning, projects,
+            new InboxQueryService(tasks, blocks),
+            new PrioritySortService(ranks, clock),
+            ai,
+            new CoverageService(blocks, completions, clock),
+            new StrictNoticeSink());
         calendar.ViewKind = CalendarViewKind.Week;
-        return new Rig(calendar, tasks, blocks, proposals, clock, deca, thesis);
+        return new Rig(calendar, tasks, blocks, proposals, clock, projects, deca, thesis);
     }
 
     private static TaskItem AddTask(Rig rig, string title, Project? project = null)
@@ -298,5 +338,77 @@ public sealed class WeekAllocationTests
 
         rig.Calendar.VisibleDate = Monday.AddDays(7); // the next week has nothing
         Assert.False(rig.Calendar.HasWeekAllocation);
+    }
+
+    [Fact]
+    public void ProjectsWithEqualMinutes_RunByName_IgnoringCase()
+    {
+        var rig = Create();
+        // Created before "alpha", and first by ordinal comparison: only a case-insensitive
+        // name tie-break puts "alpha" ahead.
+        var beta = Project.Create("Beta", "#8B9B6E", rig.Clock.Now.AddMinutes(1));
+        var alpha = Project.Create("alpha", "#A0705A", rig.Clock.Now.AddMinutes(2));
+        rig.Projects.Add(beta);
+        rig.Projects.Add(alpha);
+        Schedule(rig, AddTask(rig, "Beta work", beta), Monday, 9, 60);
+        Schedule(rig, AddTask(rig, "alpha work", alpha), Monday.AddDays(1), 9, 60);
+        Schedule(rig, AddTask(rig, "DECA slides", rig.Deca), Monday.AddDays(2), 9, 120);
+
+        rig.Calendar.Reload();
+
+        Assert.Equal([("DECA", 120), ("alpha", 60), ("Beta", 60)], Segments(rig));
+    }
+
+    [Fact]
+    public void ATaskWhoseProjectNoLongerExists_CountsUnderNoProject()
+    {
+        var rig = Create();
+        // tasks.project_id carries no foreign key: a project row can be gone while a task still names it.
+        var orphan = TaskItem.Create("Old club notes", rig.Clock.Now, projectId: ProjectId.New());
+        rig.Tasks.Add(orphan);
+        Schedule(rig, orphan, Monday, 9, 90);
+        Schedule(rig, AddTask(rig, "Laundry"), Monday.AddDays(1), 9, 30);
+        Schedule(rig, AddTask(rig, "DECA slides", rig.Deca), Monday.AddDays(2), 9, 60);
+
+        rig.Calendar.Reload();
+
+        Assert.Equal([("DECA", 60), ("No project", 120)], Segments(rig));
+        Assert.Equal(1d, rig.Calendar.WeekAllocation[^1].End);
+    }
+
+    [Fact]
+    public void TheProjects_AreReadOncePerReload_AndNotAtAllWithoutProjectMinutes()
+    {
+        var rig = Create();
+        Schedule(rig, AddTask(rig, "DECA slides", rig.Deca), Monday, 9, 60);
+        Schedule(rig, AddTask(rig, "Thesis §2.1", rig.Thesis), Monday.AddDays(1), 9, 60);
+        Schedule(rig, AddTask(rig, "Laundry"), Monday.AddDays(7), 9, 60);
+
+        var before = rig.Projects.Reads;
+        rig.Calendar.Reload();
+        Assert.Equal(1, rig.Projects.Reads - before);
+
+        before = rig.Projects.Reads;
+        rig.Calendar.VisibleDate = Monday.AddDays(7); // only unfiled work next week
+        Assert.Equal([("No project", 60)], Segments(rig));
+        Assert.Equal(0, rig.Projects.Reads - before);
+    }
+
+    [Fact]
+    public void AFailedProjectRead_LeavesTheBarEmpty_NotLastWeeks()
+    {
+        var rig = Create();
+        var slides = AddTask(rig, "DECA slides", rig.Deca);
+        Schedule(rig, slides, Monday, 9, 60);
+        Schedule(rig, slides, Monday.AddDays(7), 9, 120);
+        rig.Calendar.Reload();
+        Assert.Equal([("DECA", 60)], Segments(rig));
+
+        rig.Projects.Fail = true;
+        Assert.Throws<InvalidOperationException>(() => rig.Calendar.VisibleDate = Monday.AddDays(7));
+
+        Assert.False(rig.Calendar.HasWeekAllocation);
+        Assert.Empty(rig.Calendar.WeekAllocation);
+        Assert.Equal(string.Empty, rig.Calendar.WeekAllocationAccessibleName);
     }
 }
