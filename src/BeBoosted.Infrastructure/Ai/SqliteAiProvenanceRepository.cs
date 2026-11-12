@@ -10,6 +10,12 @@ namespace BeBoosted.Infrastructure.Ai;
 public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connectionFactory)
     : IAiProvenanceRepository
 {
+    private const string AnswerColumns =
+        "a.id, a.provenance_id, a.project_id, a.question, a.answer, a.created_at, "
+        + "a.anchor_resource_id, a.anchor_text, a.anchor_offset";
+
+    private const int AnswerColumnCount = 9;
+
     public void Add(AiProvenance provenance)
     {
         using var connection = connectionFactory.Open();
@@ -75,8 +81,10 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
         using var command = connection.CreateCommand();
         command.CommandText =
             """
-            INSERT INTO ai_answers (id, provenance_id, project_id, question, answer, created_at)
-            VALUES ($id, $provenanceId, $projectId, $question, $answer, $createdAt);
+            INSERT INTO ai_answers (id, provenance_id, project_id, question, answer, created_at,
+                                    anchor_resource_id, anchor_text, anchor_offset)
+            VALUES ($id, $provenanceId, $projectId, $question, $answer, $createdAt,
+                    $anchorResourceId, $anchorText, $anchorOffset);
             """;
         command.Parameters.AddWithValue("$id", answer.Id.ToString());
         command.Parameters.AddWithValue("$provenanceId", answer.ProvenanceId.ToString());
@@ -84,6 +92,11 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
         command.Parameters.AddWithValue("$question", answer.Question);
         command.Parameters.AddWithValue("$answer", answer.AnswerText);
         command.Parameters.AddWithValue("$createdAt", answer.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
+        var anchor = answer.Anchor;
+        command.Parameters.AddWithValue(
+            "$anchorResourceId", anchor is null ? DBNull.Value : anchor.ResourceId.ToString());
+        command.Parameters.AddWithValue("$anchorText", anchor is null ? DBNull.Value : anchor.Text);
+        command.Parameters.AddWithValue("$anchorOffset", anchor is null ? DBNull.Value : (long)anchor.Offset);
         command.ExecuteNonQuery();
     }
 
@@ -92,6 +105,49 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
 
     public AiAnswer? GetAnswerByProvenance(AiProvenanceId provenanceId)
         => LoadAnswers("WHERE provenance_id = $key", provenanceId.ToString()).FirstOrDefault();
+
+    public IReadOnlyList<Annotation> GetAnnotations(ResourceId resourceId)
+    {
+        using var connection = connectionFactory.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"""
+            SELECT {AnswerColumns}, p.needs_review
+            FROM ai_answers a
+            JOIN ai_provenance p ON p.id = a.provenance_id
+            WHERE a.anchor_resource_id = $key
+            ORDER BY a.anchor_offset, a.created_at, a.id;
+            """;
+        command.Parameters.AddWithValue("$key", resourceId.ToString());
+        var rows = new List<(AiAnswer Answer, bool NeedsReview)>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                rows.Add((ReadAnswer(reader), reader.GetInt64(AnswerColumnCount) == 1));
+            }
+        }
+
+        var annotations = new List<Annotation>(rows.Count);
+        foreach (var (answer, needsReview) in rows)
+        {
+            var citations = ReadSources(connection, answer.ProvenanceId)
+                .Where(source => source != resourceId)
+                .ToList();
+            annotations.Add(new Annotation(answer, needsReview, citations));
+        }
+
+        return annotations;
+    }
+
+    public void Delete(AiProvenanceId id)
+    {
+        using var connection = connectionFactory.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM ai_provenance WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        command.ExecuteNonQuery();
+    }
 
     private List<AiProvenance> Load(SqliteConnection connection, string whereClause, string key)
     {
@@ -115,24 +171,27 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
         var results = new List<AiProvenance>(records.Count);
         foreach (var record in records)
         {
-            using var sources = connection.CreateCommand();
-            sources.CommandText =
-                "SELECT resource_id FROM ai_provenance_sources WHERE provenance_id = $provenanceId;";
-            sources.Parameters.AddWithValue("$provenanceId", record.Id.ToString());
-            var resourceIds = new List<ResourceId>();
-            using (var reader = sources.ExecuteReader())
-            {
-                while (reader.Read())
-                {
-                    resourceIds.Add(ResourceId.Parse(reader.GetString(0)));
-                }
-            }
-
             results.Add(AiProvenance.Rehydrate(
-                record.Id, record.Op, resourceIds, record.NeedsReview, record.Created));
+                record.Id, record.Op, ReadSources(connection, record.Id), record.NeedsReview, record.Created));
         }
 
         return results;
+    }
+
+    private static List<ResourceId> ReadSources(SqliteConnection connection, AiProvenanceId provenanceId)
+    {
+        using var sources = connection.CreateCommand();
+        sources.CommandText =
+            "SELECT resource_id FROM ai_provenance_sources WHERE provenance_id = $provenanceId;";
+        sources.Parameters.AddWithValue("$provenanceId", provenanceId.ToString());
+        var resourceIds = new List<ResourceId>();
+        using var reader = sources.ExecuteReader();
+        while (reader.Read())
+        {
+            resourceIds.Add(ResourceId.Parse(reader.GetString(0)));
+        }
+
+        return resourceIds;
     }
 
     private List<AiAnswer> LoadAnswers(string whereClause, string key)
@@ -140,21 +199,31 @@ public sealed class SqliteAiProvenanceRepository(SqliteConnectionFactory connect
         using var connection = connectionFactory.Open();
         using var command = connection.CreateCommand();
         command.CommandText =
-            $"SELECT id, provenance_id, project_id, question, answer, created_at FROM ai_answers {whereClause} ORDER BY created_at;";
+            $"SELECT {AnswerColumns} FROM ai_answers a {whereClause} ORDER BY created_at;";
         command.Parameters.AddWithValue("$key", key);
         using var reader = command.ExecuteReader();
         var answers = new List<AiAnswer>();
         while (reader.Read())
         {
-            answers.Add(new AiAnswer(
-                Guid.Parse(reader.GetString(0)),
-                AiProvenanceId.Parse(reader.GetString(1)),
-                ProjectId.Parse(reader.GetString(2)),
-                reader.GetString(3),
-                reader.GetString(4),
-                DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture)));
+            answers.Add(ReadAnswer(reader));
         }
 
         return answers;
+    }
+
+    /// <summary>Reads the <see cref="AnswerColumns"/> at the start of the current row.</summary>
+    private static AiAnswer ReadAnswer(SqliteDataReader reader)
+    {
+        var anchor = reader.IsDBNull(6)
+            ? null
+            : new PassageAnchor(ResourceId.Parse(reader.GetString(6)), reader.GetString(7), reader.GetInt32(8));
+        return new AiAnswer(
+            Guid.Parse(reader.GetString(0)),
+            AiProvenanceId.Parse(reader.GetString(1)),
+            ProjectId.Parse(reader.GetString(2)),
+            reader.GetString(3),
+            reader.GetString(4),
+            DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
+            anchor);
     }
 }

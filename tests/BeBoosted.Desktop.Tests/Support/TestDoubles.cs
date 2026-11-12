@@ -720,6 +720,32 @@ public sealed class InMemoryAiProvenanceRepository : IAiProvenanceRepository
 
     public AiAnswer? GetAnswerByProvenance(AiProvenanceId provenanceId)
         => _answers.FirstOrDefault(a => a.ProvenanceId == provenanceId);
+
+    public IReadOnlyList<Annotation> GetAnnotations(ResourceId resourceId)
+    {
+        var annotations = new List<Annotation>();
+        foreach (var answer in _answers
+            .Where(a => a.Anchor?.ResourceId == resourceId)
+            .OrderBy(a => a.Anchor?.Offset)
+            .ThenBy(a => a.CreatedAt)
+            .ThenBy(a => a.Id.ToString(), StringComparer.Ordinal))
+        {
+            if (_records.TryGetValue(answer.ProvenanceId, out var record))
+            {
+                annotations.Add(new Annotation(
+                    answer, record.NeedsReview, [.. record.SourceResourceIds.Where(id => id != resourceId)]));
+            }
+        }
+
+        return annotations;
+    }
+
+    /// <summary>Mirrors the cascade: the provenance goes, and its answers with it.</summary>
+    public void Delete(AiProvenanceId id)
+    {
+        _records.Remove(id);
+        _answers.RemoveAll(a => a.ProvenanceId == id);
+    }
 }
 
 public sealed class FakeFileReveal : BeBoosted.Desktop.Platform.IFileRevealService
