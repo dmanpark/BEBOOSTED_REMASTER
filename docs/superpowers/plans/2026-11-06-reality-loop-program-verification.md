@@ -436,7 +436,7 @@ No clipping or horizontal overflow at any size; nothing under 11 px.
 
 ### Not verified
 
-- The Desktop suite failed one test on its first gate run and passed in full on the immediate rerun; which test failed is unknown. The next gate run captures the full failure output so it can be named.
+- The Desktop suite failed one test on its first gate run and passed in full on the immediate rerun; which test failed is unknown at the gate. Identified and fixed afterwards: see "The intermittent Desktop failure (follow-up, 2026-11-12)" below.
 - Keyboard focus does not move onto a card when either sort opens (the task sort behaves the same way, and this predates the slice); arrow keys work once focus is inside.
 - The bar's row height was measured at scale 1 only; at 150% and 200% it is reasoned, not measured.
 
@@ -445,3 +445,29 @@ No clipping or horizontal overflow at any size; nothing under 11 px.
 - The tier used for any draft is the week's (`PlanningPeriod.ForWeek` of the draft's start), for Week, Today and the B4 re-slot alike.
 - A week's project sort cannot be redone when nothing is new: the action is disabled, as the spec's Re-sort paragraph says. The spec's Known limitations do not list it; it is recorded here and in the progress file as a limitation.
 - Both sorts render through one `PrioritySortView` bound to `SortSurfaceViewModel`; a third sort would add a card type and a template, not a view.
+
+### The intermittent Desktop failure (follow-up, 2026-11-12)
+
+The owner asked for two more standalone runs of `BeBoosted.Desktop.Tests` with `--logger trx` before F1, and a fix if it failed again. At `865a087` (Slice E code unchanged since the gate):
+
+| Run | Result |
+| --- | --- |
+| 1 | PASS, 1051 passed / 13 skipped (1 m 8 s). |
+| 2 | **FAIL**, 1050 passed, 1 failed / 13 skipped (5 m 4 s): `UnifiedTaskUiTests.WeekHeaderClick_DoesNotOpenNewTask`, reported as `[Test Case Cleanup Failure] InvalidOperationException: The calling thread cannot access this object because a different thread owns it`, thrown from `DefaultRenderLoop.Add` → `Dispatcher.UIThread.VerifyAccess()` inside `HeadlessUnitTestSession.EnsureIsolatedApplication()` → `AppBuilder.SetupUnsafe()`. The test's own body was not what failed. |
+
+**Cause** (read in the Avalonia 12.1.1 source):
+1. Between tests, the headless session resets the dispatcher's global state, which clears `Dispatcher.UIThread`.
+2. The next `Dispatcher` constructed, on any thread, becomes `UIThread` (`s_uiThread ??= this`).
+3. Every `AvaloniaObject` reads `Dispatcher.CurrentDispatcher`, which constructs a dispatcher for the calling thread.
+4. Plain `[Fact]` tests run in parallel on pool threads beside the headless session. Since E4, every `CalendarViewModel.Reload` builds the allocation segments with `ProjectsViewModel.BrushFor`, a `new SolidColorBrush`.
+5. A reload landing just after a reset made a pool thread the "UI thread", so the next UI test's setup threw.
+
+Before E4, `BrushFor` ran only from lazy `AccentBrush` getters that bindings read on the UI thread. This is why the failure arrived with Slice E.
+
+**Fix** (`7437a6c`; review approved with minors, one taken in `6649744`: the test keeps the rig alive past the check): `BrushFor` returns an `ImmutableSolidColorBrush`, which is not an `AvaloniaObject` and belongs to no thread. It was red first: the new `WeekAllocationTests.Reload_OffTheUiThread_GivesThatThreadNoDispatcher` reloads on a dedicated thread and asserts that thread got no dispatcher. It failed before the change and passes after.
+
+**After the fix**: format clean, build 0 warnings / 0 errors, and two full standalone Desktop runs with TRX. Both PASS, **1052 passed / 13 skipped** (5 m 25 s and 5 m 15 s, the slow, loaded pace of the failing run). A temporary first-chance diagnostic, never committed, logged nothing during either run.
+
+The failure rate before the fix was about one in three runs, so two clean runs support the fix but do not prove it. The deterministic test is what shows the mechanism is gone. TRX files are kept in the session scratchpad, not the repository.
+
+**Baseline for Slice F, revised: `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped.**

@@ -14,11 +14,11 @@ Read this file first when resuming.
 - **Slice C is closed** (2026-11-11). C1 (`4d59ebc`), C2 (`0b2f37c`, `40875d5`, `db25aad`), C3 (`8b9bdea`, `188064c`) and C4 (`5418389`, `ef3e2d0`, `4403eff`) are committed, reviewed, and ticked; the gate passed at `4403eff`; the verification record has the counts and the capture review.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
-- **Current slice and task:** F. The spec (`docs/superpowers/specs/2026-11-11-margin-questions-design.md`) was approved by the owner on 2026-11-12 — all seven decisions as recommended — with five amendments and one allowed F3 fallback, folded into the spec before F1. Before F1: two more standalone Desktop-suite runs with `--logger trx` to chase the Slice E flake. Then F1.
-- **Counts at `1a4ca5d` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1051 passed / 13 skipped. Migration 0017 (`project_ranks`) is taken; next free migration is **0018**.
+- **Current slice and task:** F1. The Slice F spec was approved by the owner on 2026-11-12, with every recommendation, five amendments and one allowed F3 fallback, all folded in (`865a087`). The Slice E flake was reproduced in the owner-requested reruns, its cause found, and fixed (`7437a6c`; see Decisions and the verification record).
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. Migration 0017 (`project_ranks`) is taken; next free migration is **0018**.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
-- **Gate note:** the Slice E gate's first Desktop run failed one test that passed on the immediate rerun; its name was not captured. Capture the full failure output on every gate run from now on.
+- **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
 
 ## History
 
@@ -37,6 +37,7 @@ Read this file first when resuming.
 | 2026-11-11 | Slice C gate passed at `4403eff`; Slice C closed. |
 | 2026-11-11 | Slice D: D1 `eb9a9d8` (review clean); D2 `702483b` plus one fix round `5c382fb` (re-review clean); D3 `206dabc` (review clean). Gate passed at `206dabc`; Slice D closed. |
 | 2026-11-11 | Slice E: E1 `f3f27c2` plus a test fix `5172b89`; E2 `e1805c5` plus a test fix `e1711f6`; E3 in two parts, `49e83c7` (review clean) and `4eceb0b` plus one fix round `0d21ccc` (a failed save could not be retried); E4 `9a2eced` plus one fix round `1a4ca5d` (constant row height, stale bar on a failed read). Gate passed at `1a4ca5d` (one Desktop test failed once, unidentified, and passed on rerun); Slice E closed. |
+| 2026-11-12 | Slice F spec approved with five amendments, folded in at `865a087`; B3 deadline-before-shortfall confirmed. Owner-requested flake reruns: run 1 passed, run 2 failed (`UnifiedTaskUiTests.WeekHeaderClick_DoesNotOpenNewTask`, headless setup "a different thread owns it"). Cause: E4's `SolidColorBrush` made on pool threads by plain tests. Fixed red→green in `7437a6c`; two full reruns passed. |
 
 ## Baseline
 
@@ -94,6 +95,7 @@ Controller rulings (made while executing; each can be overturned):
 - E3: two commits (back end, then Desktop); scheduler order rank → tier → deadline → shortfall → created; the tier is the week's for every draft; the Why line names the project only when the tier ordered the pair; a failed project-sort save puts the last question back so "Try again." works; `TestShell.Create` builds a real `ProjectSortService`.
 - E4: sums scheduled local session minutes in the visible week (any outcome; no external events, no proposals); `No project` last in graphite; the accessible name follows the spec; the bar shares E3's row and the row's height does not change with the bar; `Sort projects` sits at the row's right on every week.
 - Slice E open points, settled at E (were: the bar's accessible name follows the spec (hours spelled out); a week's project sort cannot be redone when nothing is new (ship as the spec says, list as a limitation); the Why PRIORITY wording for a Can-wait project that wins over an untiered one is decided at E3; the save-failure sentence is verbatim copy).
+- Flake (2026-11-12): `ProjectsViewModel.BrushFor` returns `ImmutableSolidColorBrush`. This is outside E4's named files, but it is the one place every accent brush is made, and the owner asked for the flake to be fixed before F1.
 
 ## Plan corrections
 
