@@ -62,7 +62,9 @@ public sealed class DefaultFileRevealService : IFileRevealService
 
     /// <summary>
     /// Every launch goes through here, and a program without its full path never starts. The
-    /// refusal is the backstop for a launch added later; none of the three above can reach it.
+    /// refusal is the backstop for a launch added later. Of the three above, only Show in folder
+    /// on Windows can reach it: when the Windows folder cannot be looked up, Explorer's path is
+    /// its bare name, and that launch is refused rather than run by the bare name.
     /// </summary>
     internal void Launch(ProcessStartInfo command)
     {

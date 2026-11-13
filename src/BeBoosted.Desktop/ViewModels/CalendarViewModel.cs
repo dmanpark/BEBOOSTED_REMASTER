@@ -2017,6 +2017,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return waiting;
         }
 
+        // The sessions this reload already holds: a note written on one that does not repeat
+        // names its day without a read of the exception store.
+        var held = new Dictionary<CalendarBlockId, CalendarBlock>();
+        foreach (var occurrence in occurrences)
+        {
+            held.TryAdd(occurrence.Block.Id, occurrence.Block);
+        }
+
         var placed = new HashSet<TaskId>();
         foreach (var occurrence in occurrences.OrderBy(o => o.Date).ThenBy(o => o.StartTime))
         {
@@ -2043,7 +2051,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
             if (_calendar.GetHandoffFor(block.Id, occurrence.OriginalDate) is { } note)
             {
-                waiting[(block.Id, occurrence.OriginalDate)] = WaitingHandoff.For(note, _calendar);
+                waiting[(block.Id, occurrence.OriginalDate)] =
+                    WaitingHandoff.For(note, _calendar, held.GetValueOrDefault(note.BlockId));
                 placed.Add(taskId);
             }
         }

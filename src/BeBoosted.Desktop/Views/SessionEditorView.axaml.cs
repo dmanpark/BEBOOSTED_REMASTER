@@ -134,9 +134,11 @@ public partial class SessionEditorView : UserControl
     /// <summary>
     /// The specification's explicit Tab order (spec "Keyboard traversal
     /// order"): schedule fields in visual order → occurrence checkbox
-    /// (repeating) → Repeats toggle → weekday chips → Remove this session /
-    /// Remove schedule → Edit whole task → Cancel → Save, with Close as the
-    /// final extra stop. A prompt or gate cycles over exactly its own actions.
+    /// (repeating) → Skip (or Restore) → Move only this occurrence → its
+    /// DATE, START and END while they show → Repeats toggle → weekday chips →
+    /// Remove this session / Remove schedule → Edit whole task → Cancel →
+    /// Save, with Close as the final extra stop. A hidden control is never a
+    /// stop. A prompt or gate cycles over exactly its own actions.
     /// </summary>
     private IReadOnlyList<InputElement> TabOrder()
     {
@@ -162,6 +164,12 @@ public partial class SessionEditorView : UserControl
             this.FindControl<TimePicker>("SessionStartPicker"),
             this.FindControl<TimePicker>("SessionEndPicker"),
             this.FindControl<CheckBox>("SessionOccurrenceBox"),
+            this.FindControl<Button>("SessionSkipLink"),
+            this.FindControl<Button>("SessionRestoreLink"),
+            this.FindControl<CheckBox>("SessionMoveBox"),
+            this.FindControl<DatePicker>("MoveDatePicker"),
+            this.FindControl<TimePicker>("MoveStartPicker"),
+            this.FindControl<TimePicker>("MoveEndPicker"),
             this.FindControl<CheckBox>("SessionRepeatsBox"),
         };
         EditorTabCycle.AddItemToggles(order, this.FindControl<ItemsControl>("SessionDaysList"));

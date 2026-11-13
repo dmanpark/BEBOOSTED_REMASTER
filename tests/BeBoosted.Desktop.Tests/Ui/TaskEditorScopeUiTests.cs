@@ -1050,7 +1050,7 @@ public sealed class TaskEditorScopeUiTests
         var occurrence = editor.OccurrenceCheckboxText;
         var expected = new List<string>
         {
-            "End time", occurrence, "Repeats",
+            "End time", occurrence, "Skip this occurrence", "Move only this occurrence", "Repeats",
             "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
             "Remove schedule", "Edit whole task",
             "SessionCancelButton", "SessionSaveButton",
@@ -1066,7 +1066,7 @@ public sealed class TaskEditorScopeUiTests
             "Close", "SessionSaveButton", "SessionCancelButton",
             "Edit whole task", "Remove schedule",
             "Saturday", "Friday", "Thursday", "Wednesday", "Tuesday", "Monday", "Sunday",
-            "Repeats", occurrence, "End time", "Start time",
+            "Repeats", "Move only this occurrence", "Skip this occurrence", occurrence, "End time", "Start time",
         };
         Assert.Equal(reversed, TabStops(scene, reversed.Count, backwards: true));
     }

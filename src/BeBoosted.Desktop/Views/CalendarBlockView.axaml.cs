@@ -309,32 +309,32 @@ public partial class CalendarBlockView : UserControl
         switch (e.Key)
         {
             case Key.Up when Vm.CanMove && !e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                surface?.RememberFocus(Vm.Id);
+                surface?.RememberFocus(Vm);
                 Vm.Nudge(-step);
                 e.Handled = true;
                 return;
             case Key.Down when Vm.CanMove && !e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                surface?.RememberFocus(Vm.Id);
+                surface?.RememberFocus(Vm);
                 Vm.Nudge(step);
                 e.Handled = true;
                 return;
             case Key.Up when Vm.CanResize && e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                surface?.RememberFocus(Vm.Id);
+                surface?.RememberFocus(Vm);
                 Vm.ResizeBy(-step);
                 e.Handled = true;
                 return;
             case Key.Down when Vm.CanResize && e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                surface?.RememberFocus(Vm.Id);
+                surface?.RememberFocus(Vm);
                 Vm.ResizeBy(step);
                 e.Handled = true;
                 return;
             case Key.Left when Vm.CanMove:
-                surface?.RememberFocus(Vm.Id);
+                surface?.RememberFocus(Vm);
                 Vm.NudgeDays(-1);
                 e.Handled = true;
                 return;
             case Key.Right when Vm.CanMove:
-                surface?.RememberFocus(Vm.Id);
+                surface?.RememberFocus(Vm);
                 Vm.NudgeDays(1);
                 e.Handled = true;
                 return;
@@ -355,7 +355,7 @@ public partial class CalendarBlockView : UserControl
                 // editor - reopening stays a deliberate click or a Tab into the block.
                 if (Vm.ShowCompletionControl && !Vm.IsDone)
                 {
-                    surface?.RememberFocus(Vm.Id);
+                    surface?.RememberFocus(Vm);
                     Vm.ToggleSessionDoneCommand.Execute(null);
                     e.Handled = true;
                 }
@@ -367,7 +367,7 @@ public partial class CalendarBlockView : UserControl
                 // the already-done exception above applies here word for word.
                 else if (Vm.ShowOccurrenceCompletionControl && !Vm.IsDone)
                 {
-                    surface?.RememberFocus(Vm.Id);
+                    surface?.RememberFocus(Vm);
                     Vm.ToggleOccurrenceDoneCommand.Execute(null);
                     e.Handled = true;
                 }

@@ -23,7 +23,7 @@ public partial class TimelineSurfaceView : UserControl
     public const int VisibleEndHour = 24;
     public const double DefaultHourHeight = 56;
 
-    private CalendarBlockId? _refocusBlockId;
+    private (CalendarBlockId Id, DateOnly? OriginalDate)? _refocusBlock;
     private bool _initialScrollDone;
     private CalendarBlockView? _dragPreview;
 
@@ -123,8 +123,14 @@ public partial class TimelineSurfaceView : UserControl
     public DateOnly DateForColumn(int column)
         => Days.Count == 0 ? default : Days[Math.Clamp(column, 0, Days.Count - 1)].Date;
 
-    /// <summary>Restores focus to the block after the reload triggered by a keyboard move.</summary>
-    public void RememberFocus(CalendarBlockId id) => _refocusBlockId = id;
+    /// <summary>
+    /// Restores focus to the block after the reload triggered by a keyboard move: the same
+    /// occurrence. Every occurrence of a repeating session has the session's id, so one is
+    /// named by its original date too, which no move changes. A one-off session, an external
+    /// event and a proposal are named by their id alone.
+    /// </summary>
+    public void RememberFocus(CalendarBlockViewModel block)
+        => _refocusBlock = (block.Id, block.IsRecurring ? block.OriginalDate : null);
 
     private void OnDaysAreaLayoutUpdated(object? sender, EventArgs e)
     {
@@ -169,17 +175,19 @@ public partial class TimelineSurfaceView : UserControl
 
     private void RestoreFocus()
     {
-        if (_refocusBlockId is not { } id)
+        if (_refocusBlock is not { } remembered)
         {
             return;
         }
 
         var target = DaysArea.GetVisualDescendants()
             .OfType<CalendarBlockView>()
-            .FirstOrDefault(view => (view.DataContext as CalendarBlockViewModel)?.Id == id);
+            .FirstOrDefault(view => view.DataContext is CalendarBlockViewModel block
+                && block.Id == remembered.Id
+                && (remembered.OriginalDate is null || block.OriginalDate == remembered.OriginalDate));
         if (target is not null)
         {
-            _refocusBlockId = null;
+            _refocusBlock = null;
             Dispatcher.UIThread.Post(() => target.Focus());
         }
     }

@@ -13,15 +13,24 @@ namespace BeBoosted.Desktop.ViewModels;
 /// </summary>
 internal sealed record WaitingHandoff(string Text, string FromText)
 {
-    public static WaitingHandoff For(SessionNote note, CalendarService calendar)
-        => new(note.Note, "FROM " + ShownDateOf(note, calendar).ToString("ddd, MMM d", CultureInfo.CurrentCulture));
+    /// <param name="noteSession">
+    /// The session the note was written on, when the caller already holds it. A one-off session
+    /// has no occurrence to skip or move, so its note's day is its own and the exception store is
+    /// not read. Without it the store is asked, as for a repeating session.
+    /// </param>
+    public static WaitingHandoff For(SessionNote note, CalendarService calendar, CalendarBlock? noteSession = null)
+        => new(
+            note.Note,
+            "FROM " + ShownDateOf(note, calendar, noteSession).ToString("ddd, MMM d", CultureInfo.CurrentCulture));
 
     /// <summary>The NOTE tab's accessible name: the label, the FROM line, then the note.</summary>
     public string AccessibleName => $"NOTE {FromText} {Text}";
 
-    private static DateOnly ShownDateOf(SessionNote note, CalendarService calendar)
-        => calendar.GetOccurrenceException(note.BlockId, note.OccurrenceDate)
-            is { Kind: OccurrenceExceptionKind.Moved, MovedDate: { } shown }
-                ? shown
-                : note.OccurrenceDate;
+    private static DateOnly ShownDateOf(SessionNote note, CalendarService calendar, CalendarBlock? noteSession)
+        => noteSession is { Recurrence: null } oneOff && oneOff.Id == note.BlockId
+            ? note.OccurrenceDate
+            : calendar.GetOccurrenceException(note.BlockId, note.OccurrenceDate)
+                is { Kind: OccurrenceExceptionKind.Moved, MovedDate: { } shown }
+                    ? shown
+                    : note.OccurrenceDate;
 }

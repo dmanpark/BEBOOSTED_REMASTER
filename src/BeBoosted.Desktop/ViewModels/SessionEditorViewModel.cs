@@ -40,6 +40,8 @@ public sealed partial class SessionEditorViewModel : ViewModelBase
     private bool _savedMoving;
     private (DateTimeOffset? Date, TimeSpan? Start, TimeSpan? End) _savedMove;
     private bool _moveFieldsFilled;
+    // The series' times while a moved occurrence's own stand in them (Repeats unticked).
+    private (TimeSpan? Start, TimeSpan? End)? _seriesTimesBeforeConversion;
     private Action? _pendingConfirmedAction;
     // What the gate continues with: promotion, Skip, or Restore.
     private Action? _pendingGatedAction;
@@ -135,9 +137,17 @@ public sealed partial class SessionEditorViewModel : ViewModelBase
             {
                 if (Mode == SessionEditorMode.Repeating && !Schedule.RepeatsWeekly)
                 {
-                    // The prospective one-off date is the opened occurrence — a
-                    // temporary conversion value, never the series anchor.
-                    if (OccurrenceDate is { } occurrence)
+                    // The prospective one-off is the opened occurrence where it sits now — a
+                    // temporary conversion value, never the series anchor. A moved occurrence
+                    // brings its own date and times; the series' times wait for a recheck.
+                    if (_savedMoving && _savedMove is ({ } movedDate, { } movedStart, { } movedEnd))
+                    {
+                        _seriesTimesBeforeConversion = (Schedule.Start, Schedule.End);
+                        Schedule.Date = movedDate;
+                        Schedule.Start = movedStart;
+                        Schedule.End = movedEnd;
+                    }
+                    else if (OccurrenceDate is { } occurrence)
                     {
                         Schedule.Date = new DateTimeOffset(occurrence.ToDateTime(TimeOnly.MinValue));
                     }
@@ -153,6 +163,14 @@ public sealed partial class SessionEditorViewModel : ViewModelBase
                     // Rechecking Repeats returns to the series: the persisted
                     // anchor comes back, never a silent rebase to the occurrence.
                     Schedule.Date = new DateTimeOffset(anchor.ToDateTime(TimeOnly.MinValue));
+                    // So do the series' times a moved occurrence's own replaced: never a
+                    // silent change of the series to one occurrence's times.
+                    if (_seriesTimesBeforeConversion is { } series)
+                    {
+                        _seriesTimesBeforeConversion = null;
+                        Schedule.Start = series.Start;
+                        Schedule.End = series.End;
+                    }
                 }
 
                 OnPropertyChanged(nameof(ShowOccurrenceSection));

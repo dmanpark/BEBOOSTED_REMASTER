@@ -223,7 +223,8 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
                 : IsDone ? ", done"
                 : NeedsOutcome ? ", needs an outcome"
                 : IsLocked ? ", synced event — locked, BeBoosted never edits it"
-                : IsRecurring ? ", repeating task"
+                // A moved occurrence's keys act on it alone, so its name says it is moved.
+                : IsRecurring ? (IsMoved ? $", repeating task, {MovedChipText}" : ", repeating task")
                 : string.Empty;
 
             // The tab is not focusable, and a block too short for it hides it: the block

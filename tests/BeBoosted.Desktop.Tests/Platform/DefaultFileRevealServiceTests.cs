@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using BeBoosted.Desktop.Platform;
 
 namespace BeBoosted.Desktop.Tests.Platform;
@@ -27,11 +28,17 @@ public sealed class DefaultFileRevealServiceTests
         return (service, launched);
     }
 
-    /// <summary>Every method the reveal service has, on both platforms. A method added later joins by itself.</summary>
+    /// <summary>The class's own public instance methods, whether or not the interface has them.</summary>
+    private const BindingFlags OwnPublicMethods = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+
+    /// <summary>
+    /// Every public method the reveal service declares, on both platforms: the interface's and any
+    /// other. A method added later joins by itself.
+    /// </summary>
     public static TheoryData<string, bool> EveryLaunch()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var method in typeof(IFileRevealService).GetMethods())
+        foreach (var method in typeof(DefaultFileRevealService).GetMethods(OwnPublicMethods))
         {
             data.Add(method.Name, false);
             data.Add(method.Name, true);
@@ -45,17 +52,19 @@ public sealed class DefaultFileRevealServiceTests
     public void EveryLaunch_ThatNamesAProgram_NamesItByItsFullPath(string methodName, bool isMacOS)
     {
         var (service, launched) = Create(isMacOS);
-        var method = typeof(IFileRevealService).GetMethod(methodName)
+        var method = typeof(DefaultFileRevealService).GetMethod(methodName, OwnPublicMethods)
             ?? throw new InvalidOperationException($"{methodName} is not on the reveal service.");
         var parameter = Assert.Single(method.GetParameters());
         Assert.Equal(typeof(string), parameter.ParameterType);
+        var sample = isMacOS ? MacFile : WindowsFile;
 
-        method.Invoke(service, [isMacOS ? MacFile : WindowsFile]);
+        method.Invoke(service, [sample]);
 
         var command = Assert.Single(launched);
         if (command.UseShellExecute)
         {
-            // Handed to the shell: the target itself, with no program named and nothing after it.
+            // Handed to the shell: the target the caller passed, with no program named and nothing after it.
+            Assert.EndsWith(sample, command.FileName, StringComparison.Ordinal);
             Assert.Empty(command.Arguments);
             Assert.Empty(command.ArgumentList);
         }

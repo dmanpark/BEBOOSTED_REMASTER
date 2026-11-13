@@ -218,13 +218,17 @@
                   <TextBlock Classes="metaLabel" Text="{Binding OccurrenceSectionLabel}"
                              VerticalAlignment="Center" />
                   <!-- The Week block's Needs outcome / moved chip treatment, drawn upper-case
-                       beside the label; its accessible name stays lower-case. -->
+                       beside the label; its accessible name stays lower-case. The chip is the
+                       content element and carries that name; the upper-case text is raw-view only,
+                       so a screen reader reads the lower-case word. -->
                   <Border Name="OccurrenceChip" Background="{StaticResource BrushWorkbenchCream}"
                           BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                           CornerRadius="3" Padding="4,0" VerticalAlignment="Center"
                           IsVisible="{Binding HasOccurrenceChip}"
+                          AutomationProperties.AccessibilityView="Content"
                           AutomationProperties.Name="{Binding OccurrenceChip}">
-                    <TextBlock Classes="meta" Text="{Binding OccurrenceChipLabel}" />
+                    <TextBlock Classes="meta" Text="{Binding OccurrenceChipLabel}"
+                               AutomationProperties.AccessibilityView="Raw" />
                   </Border>
                 </StackPanel>
                 <Border Classes="focusRing" HorizontalAlignment="Left"
