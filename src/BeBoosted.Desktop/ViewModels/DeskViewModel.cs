@@ -517,8 +517,8 @@ public sealed partial class DeskFileViewModel(
 }
 
 /// <summary>
-/// One resource on the Desk's reading surface. It opens through the same
-/// <see cref="ResourceOpener"/> as the File view's rows, with the same wording.
+/// One resource on the Desk's reading surface. It opens, or is shown in its folder, through the
+/// same <see cref="ResourceOpener"/> as the File view's rows, with the same wording.
 /// </summary>
 public sealed partial class DeskResourceViewModel(
     Resource resource, string? storedAbsolutePath, IFileRevealService opener) : ViewModelBase
@@ -566,10 +566,33 @@ public sealed partial class DeskResourceViewModel(
 
     public bool HasOpenNotice => OpenNotice is not null;
 
+    /// <summary>
+    /// Show in folder, in Open's place on a mirrored folder item that has no Open (its type is
+    /// off the open list), so no row is left with a title and no action. Every other resource,
+    /// and a folder item that has Open, offers nothing more here. Revealing reads; it changes
+    /// nothing.
+    /// </summary>
+    public bool CanRevealInFolder
+        => Resource.Folder is not null && !CanOpen && _opener.CanReveal(Resource, storedAbsolutePath);
+
     [RelayCommand]
-    private void Open()
+    private void Open() => Report(_opener.Open(Resource, storedAbsolutePath));
+
+    [RelayCommand]
+    private void RevealInFolder()
     {
-        var result = _opener.Open(Resource, storedAbsolutePath);
+        if (CanRevealInFolder)
+        {
+            Report(_opener.Reveal(Resource, storedAbsolutePath));
+        }
+    }
+
+    /// <summary>
+    /// As the File view's row: a launch clears the notice; a missing file or a failed launch
+    /// says so; anything else leaves it.
+    /// </summary>
+    private void Report(OpenResult result)
+    {
         switch (result.Outcome)
         {
             case OpenOutcome.Launched:

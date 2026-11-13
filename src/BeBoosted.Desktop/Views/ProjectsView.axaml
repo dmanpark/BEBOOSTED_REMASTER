@@ -999,7 +999,7 @@
                 </StackPanel>
 
                 <!-- folder item: its path inside the mirrored folder where a link shows its URL,
-                     opened on this computer and never in a browser. An executable has no Open. -->
+                     opened on this computer and never in a browser. A type off the open list has no Open. -->
                 <StackPanel IsVisible="{Binding IsFolderItem}" Spacing="10">
                   <Border Background="{StaticResource BrushWorkbenchCream}"
                           BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"

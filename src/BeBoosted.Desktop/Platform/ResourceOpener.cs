@@ -58,7 +58,7 @@ public sealed class ResourceOpener(IFileRevealService reveal)
     public bool CanOpen(Resource resource, string? storedAbsolutePath) => resource switch
     {
         { Kind: ResourceKind.Note } => false,
-        { Folder: not null } => !IsRefusedFolderItem(resource) && resource.Url is not null,
+        { Folder: { } folder, Url: var location } => location is not null && !IsRefused(folder, location),
         { Kind: ResourceKind.Link } => resource.Url is not null,
         _ => storedAbsolutePath is not null,
     };
@@ -69,15 +69,17 @@ public sealed class ResourceOpener(IFileRevealService reveal)
 
     public OpenResult Open(Resource resource, string? storedAbsolutePath)
     {
-        if (resource.Folder is not null)
+        if (resource.Folder is { } folder)
         {
-            if (IsRefusedFolderItem(resource))
+            // Read once: the string that is checked is the string that is launched.
+            var location = resource.Url;
+            if (IsRefused(folder, location))
             {
                 return new OpenResult(OpenOutcome.Refused);
             }
 
-            return resource.Url is { } path
-                ? LaunchLocal(path, reveal.OpenFile)
+            return location is not null
+                ? LaunchLocal(location, reveal.OpenFile)
                 : new OpenResult(OpenOutcome.NothingToOpen);
         }
 
@@ -106,11 +108,11 @@ public sealed class ResourceOpener(IFileRevealService reveal)
 
     /// <summary>
     /// A folder item that is never opened: its path inside the folder, or the stored location it
-    /// would launch, is not openable. It opens only when both are.
+    /// would launch, is not openable. It opens only when both are. The caller passes the location
+    /// it read, so that what is judged here is what it launches.
     /// </summary>
-    private static bool IsRefusedFolderItem(Resource resource)
-        => resource.Folder is { } folder
-            && (!IsOpenable(folder.RelativePath) || (resource.Url is { } url && !IsOpenable(url)));
+    private static bool IsRefused(FolderItem folder, string? location)
+        => !IsOpenable(folder.RelativePath) || (location is not null && !IsOpenable(location));
 
     /// <summary>
     /// A name whose type is on <see cref="OpenableFolderItems.Extensions"/>, and which names no

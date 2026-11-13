@@ -385,6 +385,27 @@ public sealed class DeskUiTests
         scene.Window.Close();
     }
 
+    /// <summary>
+    /// Show in folder on the Desk is for a mirrored item with no Open only: in the File being
+    /// read, the link keeps its one Open, the note has no action, and nothing shows in a folder.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheReadingColumn_ANoteAndALink_AreUnchanged_AndOfferNoShowInFolder()
+    {
+        var scene = Show(CalendarViewKind.Today, openFile: true);
+        var desk = DeskView(scene.Window);
+        var visible = desk.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+
+        Assert.Equal(
+            ["Jane Eyre — Ch. 9–12 notes", "Study guide"],
+            scene.Shell.ActiveDesk?.OpenFile?.Resources.Select(r => r.Title));
+        Assert.DoesNotContain(visible, b => b.Content is "Show in folder");
+        var open = Assert.Single(visible, b => b.DataContext is DeskResourceViewModel);
+        Assert.Equal("Open", open.Content);
+        Assert.Equal("Open Study guide", AutomationProperties.GetName(open));
+        scene.Window.Close();
+    }
+
     [AvaloniaFact]
     public void RecordingFromTheOutcomeFlyout_MovesFocusToTheWhereIStoppedField()
     {

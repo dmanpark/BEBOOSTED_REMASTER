@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -286,6 +287,174 @@ public sealed class FolderLinkedFileUiTests : IDisposable
         Assert.Equal([_folder.PathOf("setup.exe")], fixture.Reveal.Revealed);
         Assert.Empty(fixture.Reveal.OpenedFiles);
         Assert.Empty(fixture.Reveal.OpenedUrls);
+    }
+
+    // ---- the folder File on the Desk ---------------------------------------------------
+
+    private sealed record DeskScene(
+        MainWindow Window, ShellViewModel Shell, FakeFileReveal Reveal, BeBoosted.Domain.CalendarBlockId Session)
+    {
+        public FileDetailViewModel File => Shell.Projects.FileDetail!;
+
+        public DeskView Desk => Window.GetVisualDescendants().OfType<DeskView>().Single();
+
+        public IReadOnlyList<DeskResourceViewModel> Rows => Shell.ActiveDesk?.OpenFile?.Resources ?? [];
+    }
+
+    /// <summary>
+    /// The seeded folder linked as a File in Biology and shown in Projects, with a Biology
+    /// session today whose Desk <see cref="OpenDesk"/> opens on that File.
+    /// </summary>
+    private DeskScene LinkTheFolderWithASession()
+    {
+        SeedFolder();
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var reveal = new FakeFileReveal();
+        var shell = TestShell.Create(
+            tasks: tasks, blocks: blocks, reveal: reveal, folderSource: new ImmediateFolderSource());
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.NewProjectName = "Biology";
+        Assert.True(shell.Projects.TryCreateProject());
+        var project = shell.Projects.Detail!;
+        Assert.True(project.TryLinkLocalFolder(_folder.Root));
+        window.CaptureRenderedFrame();
+        window.CaptureRenderedFrame();
+
+        var now = new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(14, 10)));
+        var task = BeBoosted.Domain.Tasks.TaskItem.Create(
+            "Read the syllabus", now, estimatedDuration: TimeSpan.FromMinutes(60), projectId: project.Project.Id);
+        tasks.Add(task);
+        var session = BeBoosted.Domain.Calendar.CalendarBlock.CreateTaskSession(
+            task.Id, TestShell.DesignDate, new TimeOnly(15, 0), new TimeOnly(16, 0), now);
+        blocks.Add(session);
+        return new DeskScene(window, shell, reveal, session.Id);
+    }
+
+    private static void OpenDesk(DeskScene scene)
+    {
+        scene.Shell.OpenDesk(scene.Session, TestShell.DesignDate);
+        var desk = Assert.IsType<DeskViewModel>(scene.Shell.ActiveDesk);
+        desk.OpenMaterialCommand.Execute(desk.Materials.Single());
+        Dispatcher.UIThread.RunJobs();
+        scene.Window.CaptureRenderedFrame();
+    }
+
+    /// <summary>The visible buttons on one resource's row of the Desk's reading column.</summary>
+    private static List<Button> RowButtons(DeskScene scene, string title)
+        => [.. VisibleButtons(scene.Desk).Where(b => b.DataContext is DeskResourceViewModel row && row.Title == title)];
+
+    private static string? PeerName(Control control) => ControlAutomationPeer.CreatePeerForElement(control).GetName();
+
+    private static IInputElement? Focused(Window window) => window.FocusManager?.GetFocusedElement();
+
+    private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physical, keySymbol: null);
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+    }
+
+    /// <summary>
+    /// On the Desk an item off the open list gets the File view's Show in folder in place of
+    /// Open: the same words, and the same accessible name read through each button's
+    /// automation peer. A click reveals that item's location and opens nothing.
+    /// </summary>
+    [AvaloniaFact]
+    public void OnTheDesk_AnOffListItem_ShowsTheFileViewsShowInFolder_AndAClickRevealsIt()
+    {
+        var scene = LinkTheFolderWithASession();
+        scene.File.SelectResource(scene.File.Resources.Single(r => r.Title == "setup.exe").Resource.Id);
+        scene.Window.CaptureRenderedFrame();
+        var inTheFileView = Assert.Single(VisibleButtons(scene.Window), b => b.Content is "Show in folder");
+        var fileViewName = PeerName(inTheFileView);
+        Assert.Equal("Show in folder", fileViewName);
+
+        OpenDesk(scene);
+
+        var show = Assert.Single(RowButtons(scene, "setup.exe"));
+        Assert.Equal("Show in folder", show.Content);
+        Assert.Equal(fileViewName, PeerName(show));
+
+        Click(scene.Window, show);
+
+        Assert.Equal([_folder.PathOf("setup.exe")], scene.Reveal.Revealed);
+        Assert.Empty(scene.Reveal.OpenedFiles);
+        Assert.Empty(scene.Reveal.OpenedUrls);
+        Assert.Null(scene.Rows.Single(r => r.Title == "setup.exe").OpenNotice);
+        scene.Window.Close();
+    }
+
+    /// <summary>Each row on the Desk offers one action: Open where the type is listed, Show in folder where it is not.</summary>
+    [AvaloniaFact]
+    public void OnTheDesk_AListedItemKeepsOpen_AndGainsNoShowInFolder()
+    {
+        var scene = LinkTheFolderWithASession();
+        OpenDesk(scene);
+
+        Assert.Equal(5, scene.Rows.Count);
+        foreach (var row in scene.Rows)
+        {
+            var action = Assert.Single(RowButtons(scene, row.Title));
+            if (row.Title == "setup.exe")
+            {
+                Assert.Equal("Show in folder", action.Content);
+            }
+            else
+            {
+                Assert.Equal("Open", action.Content);
+                Assert.Equal($"Open {row.Title}", PeerName(action));
+            }
+        }
+
+        Click(scene.Window, Assert.Single(RowButtons(scene, "Syllabus.md")));
+
+        Assert.Equal([_folder.PathOf("Syllabus.md")], scene.Reveal.OpenedFiles);
+        Assert.Empty(scene.Reveal.Revealed);
+        scene.Window.Close();
+    }
+
+    /// <summary>
+    /// Show in folder stands in the Tab order where Open would have been: Tab moves from one
+    /// row's action to the next in the order the rows are read, and Enter on it reveals the item.
+    /// </summary>
+    [AvaloniaFact]
+    public void OnTheDesk_ShowInFolder_TakesOpensPlaceInTheTabOrder_AndEnterRevealsTheItem()
+    {
+        var scene = LinkTheFolderWithASession();
+        OpenDesk(scene);
+        var window = scene.Window;
+        var actions = scene.Rows.Select(row => Assert.Single(RowButtons(scene, row.Title))).ToList();
+        var show = Assert.Single(actions, b => b.Content is "Show in folder");
+        var openInProjects = Assert.Single(VisibleButtons(scene.Desk), b => b.Content is "Open in Projects");
+        openInProjects.Focus(NavigationMethod.Tab);
+        Dispatcher.UIThread.RunJobs();
+
+        for (var steps = 0; !ReferenceEquals(Focused(window), actions[0]); steps++)
+        {
+            Assert.True(steps < 10, "Tab from Open in Projects never reached the first row's action");
+            Press(window, Key.Tab, PhysicalKey.Tab);
+        }
+
+        foreach (var next in actions.Skip(1))
+        {
+            Press(window, Key.Tab, PhysicalKey.Tab);
+            Assert.Same(next, Focused(window));
+        }
+
+        for (var steps = 0; !ReferenceEquals(Focused(window), show); steps++)
+        {
+            Assert.True(steps < actions.Count, "Shift+Tab never came back to Show in folder");
+            Press(window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        }
+
+        Press(window, Key.Enter, PhysicalKey.Enter);
+
+        Assert.Equal([_folder.PathOf("setup.exe")], scene.Reveal.Revealed);
+        Assert.Empty(scene.Reveal.OpenedFiles);
+        window.Close();
     }
 
     // ---- captures ----------------------------------------------------------------------

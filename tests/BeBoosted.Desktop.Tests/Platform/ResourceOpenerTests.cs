@@ -18,12 +18,15 @@ public sealed class ResourceOpenerTests
 
     private static readonly ProjectFileId FileId = ProjectFileId.New();
 
-    /// <summary>The owner's open list of 2026-11-13, written out here as the ruling gives it.</summary>
+    /// <summary>
+    /// The owner's open list of 2026-11-13, written out here as the ruling gives it, with the
+    /// four the second ruling dropped (<c>.xml</c>, <c>.doc</c>, <c>.xls</c>, <c>.ppt</c>).
+    /// </summary>
     private static readonly string[] Openable =
     [
         // Documents
-        ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md", ".rtf",
-        ".odt", ".ods", ".odp", ".tex", ".json", ".xml", ".yaml", ".yml", ".log", ".ipynb",
+        ".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".txt", ".md", ".rtf",
+        ".odt", ".ods", ".odp", ".tex", ".json", ".yaml", ".yml", ".log", ".ipynb",
 
         // Images
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
@@ -131,8 +134,8 @@ public sealed class ResourceOpenerTests
     [Fact]
     public void TheOpenList_IsExactlyTheOwnersList()
     {
-        Assert.Equal(33, Openable.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(33, OpenableFolderItems.Extensions.Count);
+        Assert.Equal(29, Openable.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(29, OpenableFolderItems.Extensions.Count);
         Assert.Equal(Openable.Order(StringComparer.Ordinal), OpenableFolderItems.Extensions.Order(StringComparer.Ordinal));
     }
 
@@ -355,6 +358,39 @@ public sealed class ResourceOpenerTests
     }
 
     /// <summary>
+    /// The four the owner dropped from the list: <c>.xml</c> can be a web page under another
+    /// extension, and <c>.doc</c>, <c>.xls</c> and <c>.ppt</c> can carry macros as a <c>.docm</c>
+    /// can. In upper case as in lower, they have no Open, the dispatcher refuses them with no
+    /// call, and they are still shown in their folder.
+    /// </summary>
+    [Theory]
+    [InlineData("lecture.xml")]
+    [InlineData("LECTURE.XML")]
+    [InlineData("Old notes.doc")]
+    [InlineData("OLD NOTES.DOC")]
+    [InlineData("marks.xls")]
+    [InlineData("MARKS.XLS")]
+    [InlineData("Week 2 slides.ppt")]
+    [InlineData("WEEK 2 SLIDES.PPT")]
+    [InlineData("Week 2 slides.Ppt")]
+    public void ATypeTheOwnerDroppedFromTheList_HasNoOpen_IsRefused_AndCanStillBeRevealed(string name)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path);
+
+        Assert.False(opener.CanOpen(item));
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+
+        Assert.True(opener.CanReveal(item));
+        Assert.Equal(OpenOutcome.Launched, opener.Reveal(item, storedAbsolutePath: null).Outcome);
+        Assert.Equal([disk.Path], reveal.Revealed);
+        Assert.Empty(reveal.OpenedFiles);
+    }
+
+    /// <summary>
     /// Trailing dots and spaces are trimmed before the type is read, as Windows trims them. The
     /// item's path inside the folder keeps them verbatim; its stored location is the domain's
     /// (which trims whitespace), and that is what is launched.
@@ -375,9 +411,15 @@ public sealed class ResourceOpenerTests
         Assert.Equal(item.Url, Assert.Single(reveal.OpenedFiles));
     }
 
+    /// <summary>
+    /// A stream is refused for naming a stream, not for its type: the last two name a stream
+    /// whose own name ends in a listed type, which the type check alone would let through.
+    /// </summary>
     [Theory]
     [InlineData("notes.txt", "::$DATA")]
     [InlineData("a.pdf", ":stream")]
+    [InlineData("setup.exe", ":notes.pdf")]
+    [InlineData("notes.txt", ":a.pdf")]
     public void AListedTypeNamingAStream_IsRefused_WithNoCall(string name, string stream)
     {
         using var disk = new TempFile(name);

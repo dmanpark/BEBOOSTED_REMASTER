@@ -11,8 +11,8 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 /// <summary>
 /// One open path for resources: every surface that launches a resource — the File row, the
 /// Desk material, and the rows a margin card's Open source or a chat citation chip lands on —
-/// opens a folder item's local path through OpenFile, never OpenUrl, and never opens an
-/// executable one.
+/// opens a folder item's local path through OpenFile, never OpenUrl, and never opens one whose
+/// type is off the open list.
 /// </summary>
 public sealed class ResourceOpenPathTests
 {
@@ -343,6 +343,101 @@ public sealed class ResourceOpenPathTests
         Assert.Empty(rig.Reveal.Opened);
         Assert.Null(row.OpenNotice);
         Assert.False(row.CanOpen);
+    }
+
+    /// <summary>
+    /// An item with no Open gets the File view's Show in folder in its place: a read, which
+    /// reveals the item's own location, launches nothing, and changes nothing in the store.
+    /// </summary>
+    [Theory]
+    [InlineData("analysis.py")]
+    [InlineData("backup.zip")]
+    [InlineData("README")]
+    [InlineData("Week 2 slides.ppt")]
+    public void DeskMaterial_AnUnlistedFolderItem_OffersShowInFolder_WhichRevealsItsLocation_AndChangesNothing(string name)
+    {
+        using var disk = new TempFile(name);
+        var rig = new DeskRig();
+        var item = FolderItem(rig.File.Id, "file", disk.Path);
+        rig.Resources.Add(item);
+        var row = Assert.Single(rig.OpenMaterial());
+
+        Assert.False(row.CanOpen);
+        Assert.True(row.CanRevealInFolder);
+        row.RevealInFolderCommand.Execute(null);
+
+        Assert.Equal([disk.Path], rig.Reveal.Revealed);
+        Assert.Empty(rig.Reveal.OpenedFiles);
+        Assert.Empty(rig.Reveal.OpenedUrls);
+        Assert.Null(row.OpenNotice);
+        var stored = Assert.Single(rig.Resources.GetForFile(rig.File.Id));
+        Assert.Equal(
+            (item.Id, item.Title, item.Url, item.Folder, item.GroupId, item.ModifiedAt),
+            (stored.Id, stored.Title, stored.Url, stored.Folder, stored.GroupId, stored.ModifiedAt));
+    }
+
+    /// <summary>An item with Open keeps Open and gains nothing.</summary>
+    [Theory]
+    [InlineData("Lab report.pdf")]
+    [InlineData("Syllabus.md")]
+    [InlineData("Lecture.mp4")]
+    public void DeskMaterial_AListedFolderItem_KeepsOpen_AndGainsNoShowInFolder(string name)
+    {
+        using var disk = new TempFile(name);
+        var rig = new DeskRig();
+        rig.Resources.Add(FolderItem(rig.File.Id, "file", disk.Path));
+        var row = Assert.Single(rig.OpenMaterial());
+
+        Assert.True(row.CanOpen);
+        Assert.False(row.CanRevealInFolder);
+        row.RevealInFolderCommand.Execute(null);
+
+        Assert.Empty(rig.Reveal.Opened);
+    }
+
+    /// <summary>A failed reveal (the file has gone) is handled as the File row handles it: the same words, nothing revealed.</summary>
+    [Fact]
+    public void DeskMaterial_ShowInFolderOnAnItemMissingFromDisk_SaysSoAsTheFileRowDoes_AndRevealsNothing()
+    {
+        var gone = Path.Combine(Path.GetTempPath(), $"beboosted-nowhere-{Guid.NewGuid():N}", "analysis.py");
+        var desk = new DeskRig();
+        desk.Resources.Add(FolderItem(desk.File.Id, "analysis", gone));
+        var deskRow = Assert.Single(desk.OpenMaterial());
+        var files = new FileRig();
+        var fileRow = files.Row(files.AddFolderItem("analysis", gone).Id);
+
+        Assert.True(deskRow.CanRevealInFolder);
+        deskRow.RevealInFolderCommand.Execute(null);
+        fileRow.RevealInFolderCommand.Execute(null);
+
+        Assert.Equal("The stored file for 'analysis' is missing from disk.", deskRow.OpenNotice);
+        Assert.Equal(fileRow.OpenNotice, deskRow.OpenNotice);
+        Assert.Empty(desk.Reveal.Opened);
+        Assert.Empty(files.Reveal.Opened);
+    }
+
+    /// <summary>A note, a link and a stored document on the Desk are as they were: no Show in folder.</summary>
+    [Fact]
+    public void DeskMaterial_ANoteALinkAndAStoredDocument_GainNoShowInFolder()
+    {
+        var rig = new DeskRig();
+        rig.Resources.Add(Resource.CreateNote(rig.File.Id, "Ch. 9 notes", "Rochester arrives.", Now));
+        rig.Resources.Add(Resource.CreateLink(rig.File.Id, "Study guide", "https://example.org/guide", Now.AddMinutes(1)));
+        rig.Resources.Add(Resource.CreateStored(
+            rig.File.Id, ResourceKind.Document, "Syllabus", "syllabus.pdf", "Schoolwork/Reading notes/syllabus.pdf",
+            Now.AddMinutes(2)));
+        var rows = rig.OpenMaterial();
+
+        Assert.Equal(["Ch. 9 notes", "Study guide", "Syllabus"], rows.Select(row => row.Title));
+        Assert.Equal([false, true, true], rows.Select(row => row.CanOpen));
+        Assert.Equal([false, false, false], rows.Select(row => row.CanRevealInFolder));
+        foreach (var row in rows)
+        {
+            row.RevealInFolderCommand.Execute(null);
+        }
+
+        Assert.Empty(rig.Reveal.Opened);
+        Assert.All(rows, row => Assert.Null(row.OpenNotice));
     }
 
     // ---- Surface 3: the margin card's Open source ----
