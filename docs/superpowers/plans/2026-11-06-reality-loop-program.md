@@ -716,7 +716,7 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 - An online-only file (`Offline`, `RecallOnOpen` 0x40000 or `RecallOnDataAccess` 0x400000) is listed by title and path only and never opened (`964fd7c`).
 - `What's in the folder appears here after a sync.` and `This folder is empty.` are approved.
 
-*Correction (2026-11-13, owner ruling):* the extension list is an allowlist, not a denylist: Open is offered only for 29 document, image, audio and video types, and everything else offers `Show in folder` (`e0b7db8`; narrowed from 33 by `0dc49c7`, which takes `.xml`, `.doc`, `.xls` and `.ppt` off it). This replaces the 31-entry list. On the Desk an off-list item offers `Show in folder` in place of Open.
+*Correction (2026-11-13, owner ruling):* the extension list is an allowlist, not a denylist: Open is offered only for 29 document, image, audio and video types, and everything else offers `Show in folder` (`e0b7db8`; narrowed from 33 by `0dc49c7`, which takes `.xml`, `.doc`, `.xls` and `.ppt` off it). This replaces the 31-entry list. On the Desk an off-list item offers `Show in folder` in place of Open. `Show in folder` starts Explorer by its full path (`cdf4662`); a reveal refused for want of that path reads `Couldn't show '{name}' in its folder.` (`def09fb`, copy approved 2026-11-13).
 
 ### Slice F gate
 
