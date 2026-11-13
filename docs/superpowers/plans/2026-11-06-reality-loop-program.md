@@ -744,7 +744,7 @@ A drawer like the Inbox, opened from a top-bar chip (`Wk 45 · 4 deadlines`) or 
 
 **Files:** `HorizonViewModel.cs`, `HorizonWeekViewModel.cs`, `HorizonDeadlineViewModel.cs`; `ShellViewModel` (`IsHorizonOpen`, `HorizonChipText`, Escape layering: Horizon closes before the Inbox drawer); tests.
 
-- [ ] Red→green: eight weeks from the visible date; deadlines bucketed by Monday-start week; coverage attached; chip text variants. Commit: `feat: horizon read model`.
+- [x] Red→green: eight weeks from the visible date; deadlines bucketed by Monday-start week; coverage attached; chip text variants. Commit: `feat: horizon read model`.
 
 **Visual decision (from mockups `A1` and `G1`):** the Horizon reuses Slice B's coverage control unchanged: a 2px rule, graphite for the scheduled share, hatched for the shortfall, mono label beneath. `G1-horizon-drawer.png` draws a thicker bar; `A1-today-coverage-reslot.png` is canonical.
 
@@ -752,7 +752,7 @@ A drawer like the Inbox, opened from a top-bar chip (`Wk 45 · 4 deadlines`) or 
 
 **Files:** `HorizonDrawerView.axaml`, `MainWindow.axaml` (sibling of the Inbox drawer, same scrim), top-bar chip in `CalendarView.axaml`; render tests and screenshots `horizon-*`.
 
-- [ ] Red→green: chip opens the drawer; week rows and ticks render; the current week carries the lime chip; Escape closes. Commit: `feat: the Horizon drawer`.
+- [x] Red→green: chip opens the drawer; week rows and ticks render; the current week carries the lime chip; Escape closes. Commit: `feat: the Horizon drawer`.
 
 ### Task G3: Drag a deadline (if approved)
 
