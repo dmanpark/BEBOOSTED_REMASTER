@@ -111,6 +111,27 @@ public sealed class LocalFolderSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task OnlineOnlyTextFile_IsListedByTitleAndPath_AndNeverOpened()
+    {
+        var local = _folder.Write("Notes.md", "draft", T0);
+        var cloud = _folder.Write(Rel("A", "Cloud.md"), "marker-cloud", T0);
+        File.SetAttributes(cloud, FileAttributes.Offline);
+        Assert.Equal(FileAttributes.Offline, File.GetAttributes(cloud));
+
+        // The hook runs for every text file the walk holds open; the local one shows it live.
+        var opened = new List<string>();
+        var read = await new LocalFolderSource(whileReading: opened.Add).ReadAsync(_folder.Root, Ct);
+
+        Assert.Equal([local], opened);
+        Assert.Empty(read.Unreadable);
+        var item = Assert.Single(read.Entries, e => e.Key == Rel("A", "Cloud.md"));
+        Assert.Equal(
+            new LinkedEntry(Rel("A", "Cloud.md"), "Cloud.md", false, "A", "A", new DateTimeOffset(T0), cloud, "Cloud.md\nA"),
+            item);
+        Assert.DoesNotContain("marker-cloud", item.IndexText);
+    }
+
+    [Fact]
     public async Task MissingRoot_IsSourceMissing()
     {
         var missing = _folder.PathOf("nowhere");
@@ -148,6 +169,22 @@ public sealed class LocalFolderSourceTests : IDisposable
     [InlineData(FileAttributes.ReadOnly | FileAttributes.Archive)]
     public void Filter_KeepsOrdinaryEntries(FileAttributes attributes)
         => Assert.False(LocalFolderSource.IsSkipped(attributes));
+
+    [Theory]
+    [InlineData(FileAttributes.Offline)]
+    [InlineData((FileAttributes)0x40000)] // RECALL_ON_OPEN
+    [InlineData((FileAttributes)0x400000)] // RECALL_ON_DATA_ACCESS
+    [InlineData(FileAttributes.Archive | FileAttributes.Offline | (FileAttributes)0x400000)]
+    [InlineData(FileAttributes.ReadOnly | (FileAttributes)0x40000 | (FileAttributes)0x400000)]
+    public void OnlineOnly_IsAnyOfflineOrRecallFlag(FileAttributes attributes)
+        => Assert.True(LocalFolderSource.IsOnlineOnly(attributes));
+
+    [Theory]
+    [InlineData(FileAttributes.Normal)]
+    [InlineData(FileAttributes.Archive)]
+    [InlineData(FileAttributes.ReadOnly)]
+    public void OnlineOnly_IsFalseForALocalFile(FileAttributes attributes)
+        => Assert.False(LocalFolderSource.IsOnlineOnly(attributes));
 
     [Fact]
     public void Classify_NamesTheRootProblem()

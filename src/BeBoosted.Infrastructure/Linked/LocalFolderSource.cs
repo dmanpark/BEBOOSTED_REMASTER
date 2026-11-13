@@ -11,7 +11,9 @@ namespace BeBoosted.Infrastructure.Linked;
 ///
 /// Top-level subfolders become groups; deeper folders flatten into their top-level group,
 /// their chain kept as <c>"A / B"</c>; files in the root are loose. Hidden and system
-/// entries are skipped, and a reparse point (a symlink or junction) is never followed.
+/// entries are skipped, and a reparse point (a symlink or junction) is never followed. A file
+/// whose content is not on this computer (a OneDrive online-only file) is never opened: it is
+/// listed by title and path only, so a sync never downloads it.
 ///
 /// A root that is missing or cannot be listed fails the read. Anything below it that cannot
 /// be read — a subfolder that cannot be listed, or a text file that cannot be opened — is
@@ -25,6 +27,14 @@ public sealed class LocalFolderSource : IFolderSource
     public const long MaxIndexedBytes = 1_048_576;
 
     private const FileAttributes Refused = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint;
+
+    // FILE_ATTRIBUTE_RECALL_ON_OPEN and FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: the file's content
+    // is in the cloud (a OneDrive online-only file), and opening or reading it downloads it.
+    // .NET's FileAttributes has no members for them.
+    private const FileAttributes RecallOnOpen = (FileAttributes)0x40000;
+    private const FileAttributes RecallOnDataAccess = (FileAttributes)0x400000;
+
+    private const FileAttributes OnlineOnly = FileAttributes.Offline | RecallOnOpen | RecallOnDataAccess;
 
     private static readonly EnumerationOptions OneLevel = new()
     {
@@ -49,6 +59,12 @@ public sealed class LocalFolderSource : IFolderSource
 
     /// <summary>The walk's filter: hidden, system and reparse-point entries are never listed or entered.</summary>
     internal static bool IsSkipped(FileAttributes attributes) => (attributes & Refused) != 0;
+
+    /// <summary>
+    /// Whether a file's content is not on this computer: offline, or recalled from the cloud when
+    /// opened or read. Such a file is never opened; it is listed by title and path only.
+    /// </summary>
+    internal static bool IsOnlineOnly(FileAttributes attributes) => (attributes & OnlineOnly) != 0;
 
     /// <summary>Why the root could not be read: gone (moved, deleted, or its drive unplugged), or refused.</summary>
     internal static DriveSyncProblem Classify(Exception e) => e switch
@@ -202,8 +218,13 @@ public sealed class LocalFolderSource : IFolderSource
         return reader.ReadToEnd();
     }
 
+    /// <summary>
+    /// A <c>.txt</c> or <c>.md</c> file within the limit whose content is on this computer. The
+    /// attributes come from the listing, and reading them recalls nothing.
+    /// </summary>
     private static bool IsIndexedByText(FileInfo file)
-        => (file.Extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)
+        => !IsOnlineOnly(file.Attributes)
+            && (file.Extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)
                 || file.Extension.Equals(".md", StringComparison.OrdinalIgnoreCase))
             && file.Length <= MaxIndexedBytes;
 }

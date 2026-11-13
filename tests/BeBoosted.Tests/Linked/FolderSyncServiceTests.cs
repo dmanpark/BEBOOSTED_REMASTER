@@ -250,6 +250,34 @@ public sealed class FolderSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task OnlineOnlyTextFile_IsMirroredByTitleAndPath_WithNoContentText()
+    {
+        _folder.Write("Notes.md", "marker-local", T0);
+        var cloud = _folder.Write(Rel("Week 1", "Cloud.md"), "marker-cloud", T0);
+        File.SetAttributes(cloud, FileAttributes.Offline);
+        Assert.Equal(FileAttributes.Offline, File.GetAttributes(cloud));
+
+        Assert.Equal(DriveSyncOutcome.Synced, await Sync());
+
+        var row = ByPath(Rel("Week 1", "Cloud.md"));
+        Assert.Equal("Cloud.md", row.Title);
+        Assert.Equal(new DateTimeOffset(T0), row.Folder!.ModifiedTime);
+        Assert.Equal("Cloud.md\nWeek 1", IndexText(row.Id));
+        Assert.Empty(_f.Resources.SearchInProject(_f.Project.Id, "marker-cloud"));
+        Assert.Single(_f.Resources.SearchInProject(_f.Project.Id, "marker-local"));
+
+        // Changed in the cloud: listed again with its new time, not kept back as unreadable, still no text.
+        File.SetLastWriteTimeUtc(cloud, T1);
+        _f.Now = _f.Now.AddMinutes(5);
+        Assert.Equal(DriveSyncOutcome.Synced, await Sync());
+
+        var relisted = ByPath(Rel("Week 1", "Cloud.md"));
+        Assert.Equal(row.Id, relisted.Id);
+        Assert.Equal(new DateTimeOffset(T1), relisted.Folder!.ModifiedTime);
+        Assert.Equal("Cloud.md\nWeek 1", IndexText(row.Id));
+    }
+
+    [Fact]
     public async Task HiddenAndSystemEntries_AreSkipped()
     {
         _folder.Write("Visible.txt", "v", T0);
