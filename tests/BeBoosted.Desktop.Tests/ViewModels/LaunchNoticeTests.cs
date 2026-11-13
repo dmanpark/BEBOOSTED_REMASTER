@@ -4,6 +4,7 @@ using System.Diagnostics;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
@@ -17,7 +18,9 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 /// What the user reads when Open or Show in folder does not happen, on the File view and on the
 /// Desk. A notice never carries the platform's words or a developer's: a launch that failed, and
 /// one the reveal service refused, each read as one plain sentence, and the detail goes to the
-/// log. These tests replace the process-wide logger to read what was logged.
+/// log. The log, in turn, never holds a file's path or a web address past its host: a log is what
+/// people attach to a bug report. These tests replace the process-wide logger to read what was
+/// logged.
 /// </summary>
 [Collection(GlobalLoggerCollection.Name)]
 public sealed class LaunchNoticeTests
@@ -145,14 +148,37 @@ public sealed class LaunchNoticeTests
         var text = refusal.RenderMessage();
         Assert.Contains("explorer.exe", text, StringComparison.Ordinal);
         Assert.Contains("Windows folder lookup", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            logged, e => e.MessageTemplate.Text.StartsWith("A launch failed", StringComparison.Ordinal));
     }
 
-    /// <summary>The platform's words went to the log, with the exception, once.</summary>
-    private static void AssertTheSystemTextIsLogged(List<LogEvent> logged)
+    /// <summary>
+    /// One error for the failed launch: which resource, its kind, the exception's type and the
+    /// system's error code. No exception is attached, and neither the platform's text nor any of
+    /// the given strings appears anywhere in the event: the platform writes the launch target into
+    /// its message, so the file's path or the web address would ride along with it.
+    /// </summary>
+    private static LogEvent AssertTheFailureIsLogged(
+        List<LogEvent> logged, Resource resource, params string[] mustNotAppear)
     {
-        var failure = Assert.Single(logged, e => e.Level == LogEventLevel.Error);
-        Assert.NotNull(failure.Exception);
-        Assert.Equal(SystemText, failure.Exception.Message);
+        var failure = Assert.Single(
+            logged,
+            e => e.Level == LogEventLevel.Error
+                && e.MessageTemplate.Text.StartsWith("A launch failed", StringComparison.Ordinal));
+        Assert.Null(failure.Exception);
+        var text = failure.RenderMessage();
+        Assert.Contains(resource.Id.Value.ToString(), text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(resource.Kind.ToString(), text, StringComparison.Ordinal);
+        Assert.Contains(nameof(Win32Exception), text, StringComparison.Ordinal);
+        Assert.Contains("system error 5", text, StringComparison.Ordinal);
+        var everything = text + " " + string.Join(" ", failure.Properties.Values.Select(value => value.ToString()));
+        Assert.DoesNotContain(SystemText, everything, StringComparison.Ordinal);
+        foreach (var hidden in mustNotAppear)
+        {
+            Assert.DoesNotContain(hidden, everything, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return failure;
     }
 
     // ---- Show in folder refused: Explorer has no full path to start from ----
@@ -197,7 +223,7 @@ public sealed class LaunchNoticeTests
         var logged = Logged(() => row.RevealInFolderCommand.Execute(null));
 
         Assert.Equal("Couldn't show 'setup.exe' in its folder.", row.OpenNotice);
-        AssertTheSystemTextIsLogged(logged);
+        AssertTheFailureIsLogged(logged, row.Resource, disk.Path, System.IO.Path.GetFileName(disk.Path));
     }
 
     [Fact]
@@ -209,7 +235,7 @@ public sealed class LaunchNoticeTests
         var logged = Logged(() => row.RevealInFolderCommand.Execute(null));
 
         Assert.Equal("Couldn't show 'setup.exe' in its folder.", row.OpenNotice);
-        AssertTheSystemTextIsLogged(logged);
+        AssertTheFailureIsLogged(logged, row.Resource, disk.Path, System.IO.Path.GetFileName(disk.Path));
     }
 
     // ---- Open failed: the platform threw ----
@@ -223,7 +249,7 @@ public sealed class LaunchNoticeTests
         var logged = Logged(() => row.OpenExternallyCommand.Execute(null));
 
         Assert.Equal("Couldn't open 'Week 3 reading'.", row.OpenNotice);
-        AssertTheSystemTextIsLogged(logged);
+        AssertTheFailureIsLogged(logged, row.Resource, disk.Path, System.IO.Path.GetFileName(disk.Path));
     }
 
     [Fact]
@@ -236,7 +262,27 @@ public sealed class LaunchNoticeTests
         var logged = Logged(() => row.OpenCommand.Execute(null));
 
         Assert.Equal("Couldn't open 'Week 3 reading'.", row.OpenNotice);
-        AssertTheSystemTextIsLogged(logged);
+        AssertTheFailureIsLogged(logged, row.Resource, disk.Path, System.IO.Path.GetFileName(disk.Path));
+    }
+
+    // ---- What the log keeps of a web address ----
+
+    [Fact]
+    public void AFailedLinkOpen_LogsTheSchemeAndHost_AndNothingElseOfTheAddress()
+    {
+        var link = Resource.CreateLink(
+            ProjectFileId.New(),
+            "Group notes",
+            "https://docs.example.com/document/d/1AbC-shared-TOKEN/edit?usp=sharing&key=SECRET#heading",
+            Now);
+        var opener = new ResourceOpener(new FailingReveal());
+
+        var logged = Logged(
+            () => Assert.Equal(OpenOutcome.CouldNotOpen, opener.Open(link, storedAbsolutePath: null).Outcome));
+
+        var failure = AssertTheFailureIsLogged(
+            logged, link, "1AbC-shared-TOKEN", "SECRET", "usp=", "document/d", "heading", "Group notes");
+        Assert.Contains("https://docs.example.com", failure.RenderMessage(), StringComparison.Ordinal);
     }
 
     // ---- Open refused: cannot happen today, and has its sentence all the same ----

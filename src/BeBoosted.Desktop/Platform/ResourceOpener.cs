@@ -92,17 +92,17 @@ public sealed class ResourceOpener(IFileRevealService reveal)
             }
 
             return location is not null
-                ? LaunchLocal(location, reveal.OpenFile, OpenOutcome.CouldNotOpen)
+                ? LaunchLocal(resource, location, reveal.OpenFile, OpenOutcome.CouldNotOpen)
                 : new OpenResult(OpenOutcome.NothingToOpen);
         }
 
         if (resource.Kind == ResourceKind.Link && resource.Url is { } url)
         {
-            return Launch(url, reveal.OpenUrl, OpenOutcome.CouldNotOpen);
+            return Launch(resource, url, reveal.OpenUrl, OpenOutcome.CouldNotOpen, isWebAddress: true);
         }
 
         return storedAbsolutePath is { } stored
-            ? LaunchLocal(stored, reveal.OpenFile, OpenOutcome.CouldNotOpen)
+            ? LaunchLocal(resource, stored, reveal.OpenFile, OpenOutcome.CouldNotOpen)
             : new OpenResult(OpenOutcome.NothingToOpen);
     }
 
@@ -111,7 +111,7 @@ public sealed class ResourceOpener(IFileRevealService reveal)
     {
         var path = RevealPath(resource, storedAbsolutePath);
         return path is not null
-            ? LaunchLocal(path, reveal.RevealInFolder, OpenOutcome.CouldNotReveal)
+            ? LaunchLocal(resource, path, reveal.RevealInFolder, OpenOutcome.CouldNotReveal)
             : new OpenResult(OpenOutcome.NothingToOpen);
     }
 
@@ -141,18 +141,20 @@ public sealed class ResourceOpener(IFileRevealService reveal)
     private static bool NamesAStream(string path) => Path.GetFileName(path).Contains(':');
 
     /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
-    private static OpenResult LaunchLocal(string path, Action<string> launch, OpenOutcome otherwise)
+    private static OpenResult LaunchLocal(
+        Resource resource, string path, Action<string> launch, OpenOutcome otherwise)
         => File.Exists(path)
-            ? Launch(path, launch, otherwise)
+            ? Launch(resource, path, launch, otherwise)
             : new OpenResult(OpenOutcome.Missing);
 
     /// <summary>
     /// Runs one launch. Whatever stops it becomes <paramref name="otherwise"/>, an outcome with no
-    /// message: a launch the platform fails is logged here with its exception, and one the reveal
-    /// service refuses was logged where it was refused. Neither reaches the failure backstop, and
-    /// neither puts the platform's words in front of the user.
+    /// message: a launch the platform fails is logged here, and one the reveal service refuses was
+    /// logged where it was refused. Neither reaches the failure backstop, and neither puts the
+    /// platform's words in front of the user.
     /// </summary>
-    private static OpenResult Launch(string target, Action<string> launch, OpenOutcome otherwise)
+    private static OpenResult Launch(
+        Resource resource, string target, Action<string> launch, OpenOutcome otherwise, bool isWebAddress = false)
     {
         try
         {
@@ -169,8 +171,49 @@ public sealed class ResourceOpener(IFileRevealService reveal)
             or InvalidOperationException
             or PlatformNotSupportedException)
         {
-            Log.Error(exception, "A launch failed ({Outcome})", otherwise);
+            LogFailure(resource, otherwise, exception, isWebAddress ? OriginOf(target) : null);
             return new OpenResult(otherwise);
         }
+    }
+
+    /// <summary>
+    /// What a failed launch leaves in the log: which resource, its kind, the exception's type and
+    /// the system's error code. Never the exception itself, because the platform writes the launch
+    /// target into its message, and a log is what people attach to a bug report: a file's path
+    /// carries folder names, and a web address can carry a document id or a key. So a path is
+    /// left out altogether, and an address is cut down to its scheme and host.
+    /// </summary>
+    private static void LogFailure(Resource resource, OpenOutcome outcome, Exception exception, string? origin)
+    {
+        var errorCode = exception is System.ComponentModel.Win32Exception win32
+            ? win32.NativeErrorCode
+            : exception.HResult;
+        if (origin is null)
+        {
+            Log.Error(
+                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}): {ExceptionType}, system error {ErrorCode}",
+                outcome, resource.Id.Value, resource.Kind, exception.GetType().Name, errorCode);
+        }
+        else
+        {
+            Log.Error(
+                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}) at {Origin}: {ExceptionType}, system error {ErrorCode}",
+                outcome, resource.Id.Value, resource.Kind, origin, exception.GetType().Name, errorCode);
+        }
+    }
+
+    /// <summary>
+    /// The scheme and host of a web address and nothing after them, read the way
+    /// <see cref="IFileRevealService.OpenUrl"/> reads it (an address with no scheme is https).
+    /// Null when it does not parse, so nothing of it is logged.
+    /// </summary>
+    private static string? OriginOf(string address)
+    {
+        var hasScheme = address.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || address.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        return Uri.TryCreate(hasScheme ? address : "https://" + address, UriKind.Absolute, out var uri)
+            && uri.Host.Length > 0
+            ? $"{uri.Scheme}://{uri.Host}"
+            : null;
     }
 }
