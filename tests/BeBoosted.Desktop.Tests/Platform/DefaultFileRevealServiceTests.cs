@@ -168,9 +168,35 @@ public sealed class DefaultFileRevealServiceTests
     {
         var (service, launched) = Create(isMacOS);
 
-        Assert.Throws<InvalidOperationException>(
+        var refused = Assert.Throws<LaunchRefusedException>(
             () => service.Launch(new ProcessStartInfo(program) { UseShellExecute = false }));
 
+        Assert.Equal(program, refused.Program);
+        Assert.Empty(launched);
+    }
+
+    /// <summary>
+    /// The one way a launch here can be refused in practice: Windows does not say where its own
+    /// folder is, so Explorer has no full path. Nothing starts, and the refusal is its own
+    /// exception type, so a caller can tell it from a launch that failed.
+    /// </summary>
+    [Fact]
+    public void OnWindows_WhenTheWindowsFolderCannotBeLookedUp_ShowInFolderIsRefused_AndNothingStarts()
+    {
+        var launched = new List<ProcessStartInfo>();
+        var service = new DefaultFileRevealService(
+            isMacOS: false,
+            command =>
+            {
+                launched.Add(command);
+                return null;
+            },
+            windowsFolder: () => string.Empty);
+
+        var refused = Assert.Throws<LaunchRefusedException>(() => service.RevealInFolder(WindowsFile));
+
+        Assert.Equal("explorer.exe", refused.Program);
+        Assert.Contains("Windows folder lookup", refused.Message, StringComparison.Ordinal);
         Assert.Empty(launched);
     }
 }

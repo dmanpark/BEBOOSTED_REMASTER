@@ -15,6 +15,12 @@ public enum OpenOutcome
     /// <summary>The file it points at is not on disk; nothing was launched.</summary>
     Missing,
 
+    /// <summary>
+    /// Show in folder could not start the file manager, because it had no full path to start it
+    /// from. Nothing was launched, and the detail is in the log.
+    /// </summary>
+    CouldNotReveal,
+
     /// <summary>A mirrored folder item whose type is not on the open list: never opened, only shown in its folder.</summary>
     Refused,
 
@@ -94,12 +100,29 @@ public sealed class ResourceOpener(IFileRevealService reveal)
             : new OpenResult(OpenOutcome.NothingToOpen);
     }
 
+    /// <summary>
+    /// Shows the resource in its folder. A reveal the platform service refuses for want of a full
+    /// path to the file manager is its own outcome, with no message: the service has logged the
+    /// detail, and the user reads one plain sentence. <see cref="Open"/> has no such arm, because
+    /// no launch that opens a file can be refused; if one ever is, it is a defect for the app's
+    /// failure backstop, not a notice.
+    /// </summary>
     public OpenResult Reveal(Resource resource, string? storedAbsolutePath)
     {
         var path = RevealPath(resource, storedAbsolutePath);
-        return path is not null
-            ? LaunchLocal(path, reveal.RevealInFolder)
-            : new OpenResult(OpenOutcome.NothingToOpen);
+        if (path is null)
+        {
+            return new OpenResult(OpenOutcome.NothingToOpen);
+        }
+
+        try
+        {
+            return LaunchLocal(path, reveal.RevealInFolder);
+        }
+        catch (LaunchRefusedException)
+        {
+            return new OpenResult(OpenOutcome.CouldNotReveal);
+        }
     }
 
     /// <summary>A folder item reveals its own path; anything else its resolved stored path.</summary>

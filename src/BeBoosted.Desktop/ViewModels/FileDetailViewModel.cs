@@ -1355,6 +1355,9 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
             case OpenOutcome.Failed:
                 OpenNotice = $"Couldn't open '{Title}': {result.FailureMessage}";
                 break;
+            case OpenOutcome.CouldNotReveal:
+                OpenNotice = $"Couldn't show '{Title}' in its folder.";
+                break;
         }
     }
 
