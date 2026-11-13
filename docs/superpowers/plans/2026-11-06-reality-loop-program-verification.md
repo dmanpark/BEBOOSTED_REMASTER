@@ -645,3 +645,125 @@ No clipping or horizontal overflow at any size, and nothing under 11 px.
 - Every launch of a resource goes through `ResourceOpener`, and a new surface binds to its `CanOpen` / `CanReveal`.
 - A linked File's rows are never removed because of a read failure, since anchored answers cascade with them.
 - A Drive File row with a NULL `link_kind` reads as Drive.
+
+## Slice G
+
+Date closed: 2026-11-12
+Head verified: `23288fd`.
+
+Commits:
+- Spec: `d33537d`, with the owner's conditions folded in at `b672e14`.
+- Owner rulings applied before G1: `5b3e019`, `964fd7c`, `0f8f941`, `d6e0559`.
+- G1: `7b7ee1a`, plus its fix `420eb59`
+- G2: `f9e7e00`, plus its fix `da03438` and the controller's follow-up `f12ef81`
+- G3: `5022ac3`, plus its fix `23288fd`
+
+The spec is `docs/superpowers/specs/2026-11-12-horizon-drawer-design.md`. The owner approved it on 2026-11-12: all five decisions as recommended, with four conditions and one clarification.
+
+Tasks G1–G3 are implemented:
+- **The Horizon.** A drawer of eight Monday-start weeks from the visible week, opened from a chip in the calendar header (`Wk 45 · 6 deadlines`) or with `Ctrl+Shift+H`. Each deadline is its own line: title, project chip, a tick at its weekday, and Slice B's coverage rule. Clicking a title opens the whole-task editor.
+- **Moving a deadline.** Dragging a line to another week moves the deadline to the same weekday there. A toast offers `Undo`; `Ctrl+Z` does the same.
+- **One undo list.** Approvals and deadline moves are both `IUndoEntry` entries on one stack, which Slice H's session ledger builds on.
+- **Migrations:** none.
+
+### Gate at `23288fd`
+
+Each check ran as a separate command, one at a time, in the foreground.
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **1184 passed**, 0 failed, 0 skipped. |
+| `dotnet test tests/BeBoosted.Desktop.Tests` | PASS on the first run: **1422 passed**, 0 failed, **18 skipped** (the opt-in screenshot captures). TRX kept. |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, exit 0. |
+| Disposable-profile launch of the freshly published `BeBoosted.exe` | PASS on the second run: the window appeared after 1.5 s, ran 5 s, and the app exited with **code 0** (6.9 s in all). Details below the table. |
+| Screenshots | Seven captures in `docs/implementation/screenshots/G/`, reviewed below. |
+
+The launch check, against a fresh scratch `BEBOOSTED_DATA_DIR` each time:
+- **First run:** the first start of the new build was slow. Migrations were logged 7 s after the process started, so there was no window to close at the 5 s mark. The instance was closed afterwards through its window and exited with code 0.
+- **Second run:** the script waited for the window, then 5 s, then closed it. Exit code 0.
+- Both logs show migrations 1–19 applied, ending with `Applied migration 19 linked_source_kind`. Slice G adds none.
+- Neither log has a warning, error, or fatal line.
+- Only the instance started from the publish folder was closed (matched by its path). The scratch folders were deleted afterwards, and the live profile was not touched.
+
+**Baseline for Slice H:**
+- `BeBoosted.Tests`: 1184 passed.
+- `BeBoosted.Desktop.Tests`: 1422 passed / 18 skipped.
+- Next free migration: 0020.
+
+### Test counts through the slice
+
+| Head | `BeBoosted.Tests` | `BeBoosted.Desktop.Tests` | Measured by |
+| --- | --- | --- | --- |
+| `0334fa3` (Slice F gate) | 1167 passed | 1215 passed / 15 skipped | gate run |
+| `d6e0559` (owner rulings before G1) | 1184 passed | 1302 passed / 15 skipped | controller |
+| `7b7ee1a` (G1) | 1184 passed | 1336 passed / 15 skipped | implementer |
+| `f9e7e00` (G2) | 1184 passed | 1360 passed / 16 skipped | controller (the implementer's run was killed for memory) |
+| `420eb59` (G1 fix) | 1184 passed | 1365 passed / 16 skipped | implementer |
+| `da03438` (G2 fix) | 1184 passed | 1 failed | controller (the implementer's run was killed for memory) |
+| `f12ef81` (tick columns) | 1184 passed | 1376 passed / 16 skipped | controller |
+| `5022ac3` (G3) | 1184 passed | 1401 passed / 17 skipped | implementer |
+| `23288fd` (G3 fix) | 1184 passed | 1422 passed / 18 skipped | implementer, then this gate |
+
+The one failure at `da03438` was real: after the label column changed width, the weekday tick sat 1.4px off its place. `f12ef81` fixes it by giving the lines a fixed 245px column, seven whole 35px weekday columns.
+
+### Review
+
+Every task had an independent review of its diff, and a scoped re-review of its fix.
+
+| Task | First verdict | What the fix round changed | Re-review |
+| --- | --- | --- | --- |
+| G1 | Approved with minors | A failed Horizon read is logged and stays quiet at all three reload sites; tests for the inclusive lower bound, the id tie-break and the chip's notifications. | Approved |
+| G2 | Changes required | `Ctrl+Shift+H` and the chip are off while the task editor or a sort is open (it used to open the drawer behind them); focus falls back to a visible control; week labels in the primary ink. | Approved |
+| G3 | Changes required | A deadline can be moved only while the Calendar section shows (elsewhere the move had no toast); a press whose release is lost no longer leaves a drag armed; `Ctrl+Z` is off while the task editor or a sort is open; a long notice wraps inside the toast; a drop that writes nothing reloads the Horizon; 21 more tests. | Approved with minors |
+
+The G3 reviewer compared approval undo line by line with the code before G3 and found it unchanged on every path that succeeds. The twelve approval-undo and toast test classes pass unedited, 172 passed and 3 skipped before and after.
+
+### As built
+
+- **Chip and shortcut.** The chip reads `Wk {n} · {k} deadlines` (`1 deadline`, `no deadlines`). Both are off while the task editor, the task sort or the project sort is open.
+- **Weeks.** Eight weeks from the visible week's Monday. A deadline before that Monday is left out; an overdue one earlier in the current week still shows in week 1.
+- **Width.** The drawer is 440px: 165px of week label and a fixed 245px of lines.
+- **Reloads.** On every data change, on a change of visible date or view, and on open. A failed read is logged and the drawer keeps what it last showed.
+- **The move.** Same weekday in the target week. A drop on the deadline's own week, or one that would land before today, does nothing. The write goes through the guard; one reload and one announcement.
+- **Where it works.** Only while the Calendar section is showing. Over Projects and Settings the drawer opens, scrolls and opens the editor, and a drag does nothing.
+- **Undo.** The entry holds the task id and the two dates. Undo re-reads the task and restores only the date. If the task is gone, complete, or its deadline has changed, it refuses with `That deadline has changed since, so the move can't be undone.` and the entry leaves the list. After a storage failure the entry stays for a retry.
+- **Toast.** Its button is named `Undo`. While the Horizon is open the toast centres in the room left of the drawer, and a long notice wraps.
+- **Drag payload.** Its own format, `beboosted-deadline`. The Week grid ignores it, and an Inbox task dragged over the Horizon does nothing.
+
+### Screenshot review
+
+All seven were regenerated at `23288fd` and looked at. The mockup is `docs/design/mockups/reality-loop/G1-horizon-drawer.png`.
+
+| Capture | What it shows | Against the mockup |
+| --- | --- | --- |
+| `horizon-1440x960.png` | Eight weeks; WK 45 on the lime chip; six deadlines, each on its own line with its tick; the coverage rule under `Draft §2.1`; `—` on the four empty weeks. | The mockup draws one rule per week with titles at their ticks. The owner's condition replaced that with one line per deadline, so two deadlines on neighbouring days never collide. Labels, chip, tick and coverage rule match. |
+| `horizon-1280x800.png` | The same at the middle size; all eight weeks fit. | As above. |
+| `horizon-1100x720.png` | The same at the smallest size; the drawer scrolls, with WK 52 below the fold. | As above. |
+| `horizon-with-inbox-1100x720.png` | The Inbox and the Horizon open together. They do not overlap; about 200px of calendar shows between them. | The owner's fourth condition. No mockup. |
+| `horizon-empty-1280x800.png` | `No deadlines in the next eight weeks.` and the chip `Wk 45 · no deadlines`. | Matches the copy table. |
+| `horizon-drag-1280x800.png` | A drag in progress: a dashed chip `Draft §2.1 · Thesis` over a dashed tick at Friday in WK 47, lined up with the Friday tick in WK 45. | The mockup's ghost hangs on the week's shared rule. Here it sits in a strip at the top of the week, which grows by the ghost's height while the drag is over it. |
+| `horizon-toast-both-drawers-1100x720.png` | Both drawers open with `Deadline moved to Wed, Dec 2` and `Undo`, clear of both. | No mockup. Added for the review's finding on the toast. |
+
+### Not verified
+
+- **The real Windows drag.** No test runs the operating system's drag loop; the tests replace it and drive the drop targets through Avalonia's own hit-testing. One live check with the installed build is still owed: drag one deadline to another week, and press on a line and then Alt+Tab away.
+- **200% scaling.** The captures are at 100%.
+- **Screen readers.** Accessible names are asserted through automation peers, not heard.
+
+### Limitations
+
+- A deadline cannot be moved from the keyboard (the spec's own limitation); the editor's deadline field is the route.
+- A deadline cannot be moved while Projects or Settings is showing.
+- The drawer does not scroll during a drag. At the smallest window a week below the fold takes two drags, or the editor.
+- An approval whose undo can no longer succeed (its draft was discarded) stays on top of the undo list, and `Ctrl+Z` cannot reach a deadline move under it until the next plan draft clears it. Slice H's per-row Undo removes this.
+- `Ctrl+Z` after the toast has gone undoes the newest entry with nothing on screen naming it, as it already did for approvals.
+- `Ctrl+Z` no longer undoes anything while the task editor or a sort is open. Before G3 it could undo an approval from a non-text control there.
+- At 1100×720 with both drawers open, a full Inbox, and the composer's hint row showing, the Inbox covers the toast's text and the left third of `Undo`. `Ctrl+Z` still works.
+- The expanded chat covers the toast.
+
+### Design rulings carried forward
+
+- The owner's conditions: one line per deadline; undo re-reads the task; the stack is `IUndoEntry`; the Horizon-with-Inbox capture.
+- The controller's rulings, reported to the owner: a failed Horizon read is silent; the Horizon cannot be toggled behind the editor or a sort; moves only on the Calendar section; a storage failure keeps a deadline undo entry for a retry; a stale drop writes nothing and reloads the Horizon; the toast re-centres beside the open Horizon; `Ctrl+Z` stands aside under the editor and the sorts.

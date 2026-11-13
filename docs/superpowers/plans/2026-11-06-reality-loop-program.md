@@ -758,11 +758,13 @@ A drawer like the Inbox, opened from a top-bar chip (`Wk 45 · 4 deadlines`) or 
 
 **Files:** drag source on the tick (reuse `TaskDragData` with a `Deadline` payload kind), drop target on week rows, `TaskService.UpdateDetails` through `TryMutate`, undo entry on the existing toast stack.
 
-- [ ] Red→green: dropping on a week moves the deadline to the same weekday; Undo restores it; a drop on the current week is a no-op. Commit: `feat: move a deadline on the Horizon`.
+- [x] Red→green: dropping on a week moves the deadline to the same weekday; Undo restores it; a drop on the current week is a no-op. Commit: `feat: move a deadline on the Horizon`.
+
+*Correction (2026-11-12):* the payload is its own format, `beboosted-deadline`, beside `TaskDragData`; the write is `CalendarService.UpdateTaskDetails` (there is no `TaskService`); the undo stack is a list of `IUndoEntry` (the owner's condition); "the current week" is the deadline's own week, and a target before today is a no-op too; a deadline can be moved only while the Calendar section shows.
 
 ### Slice G gate
 
-- [ ] As before. Record under "Slice G".
+- [x] As before. Record under "Slice G".
 
 ---
 
