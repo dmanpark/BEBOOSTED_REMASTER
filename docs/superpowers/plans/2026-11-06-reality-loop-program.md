@@ -225,6 +225,8 @@ Windows (named constants in `CalibrationService`): `ForWeekday` covers the `Trai
 - [x] **Step 2: Implement.**
 - [x] **Step 3:** Suite green. Commit: `feat: the planner sizes sessions by realized outcomes and says so`.
 
+*Correction (2026-11-12, owner ruling):* the plain (uncalibrated) Why DURATION line also uses the shared duration formatter: `1 h 30`, and `2 sessions · 2 h total` (`5b3e019`).
+
 ### Task A6: Editor margin note and draft reality line
 
 **Files:**
@@ -344,6 +346,8 @@ View: under the row content, a `Grid` with `ColumnDefinitions="{Fraction}*,{1−
 - [x] **Step 3: Implement.**
 - [x] **Step 4:** Commit: `feat: coverage rule and label on task rows`.
 
+*Correction (2026-11-12, owner ruling):* inside the coverage label the day reads `today` / `tomorrow` in lower case (`0 min of 45 min before today`), and an overdue task shows no coverage rule at all. The fully hatched rule on an unscheduled task due within 14 days stays (`d6e0559`).
+
 ### Task B3: Unranked tie-break by shortfall
 
 **Files:**
@@ -376,6 +380,8 @@ Behavior: if `GetActiveDraft()` is a live draft → `DraftAlreadyOpen`, nothing 
 - [x] **Step 2: Failing VM tests.** Recording Needs more time on a Daily row yields a Proposal row with the re-slot label on the same day when open time exists; with a draft open the notice sink receives the exact skipped sentence and no second draft exists.
 - [x] **Step 3: Implement.**
 - [x] **Step 4:** Gates, screenshots `daily-reslot-*`. Commit: `feat: Needs more time proposes the remainder in place`.
+
+*Correction (2026-11-12, owner ruling):* the two "stays in your Inbox" sentences show in the Calendar's neutral toast (`ShowNotice`), not through `INoticeSink`. An informational sentence in the failure accent reads as an error (`d6e0559`).
 
 ### Slice B gate
 
@@ -625,6 +631,8 @@ View: chips row under the input (`ItemsControl`, horizontal `WrapPanel`), each c
 
 *Correction (2026-11-11):* the heading's label is `Today` / `This week` only for the current period; a navigated day reads its short date (`Tue, Nov 4`) and a navigated week `Week of {MMM d}` (copy beyond the table). `RankTrailRowViewModel` is new. `InboxViewModel` takes `PrioritySortService` (for the trail) and `ITaskRepository` (for titles) as new dependencies, and `ShellViewModel` passes the planning period to the Inbox's ranks.
 
+*Correction (2026-11-12, owner ruling):* a failed trail read says `Couldn't load the comparisons for this rank.` (`GuardedViewModelBase.TryRead`), not the guard's save sentence (`d6e0559`).
+
 ### Task E3: Project Sort (after spec approval)
 
 **Files:**
@@ -635,6 +643,8 @@ View: chips row under the input (`ItemsControl`, horizontal `WrapPanel`), each c
 - [x] Red→green per bullet. Commit: `feat: project-level sort as a scheduler tie-break`.
 
 *Correction (2026-11-11):* E3 shipped as two commits for review size: the back end and scheduler (`feat: project-level sort as a scheduler tie-break`) and the Desktop surface (`feat: the project sort surface`). The scheduler's order is rank → project tier → deadline → (unranked only) shortfall → created; the spec's list put shortfall before deadline, and the code's order since B3 wins. The sort view binds a shared `SortSurfaceViewModel` that both sorts derive from; the project card is `ProjectSortCardViewModel` (`ProjectCardViewModel` already names the Projects index card).
+
+*Correction (2026-11-12, owner ruling):* `Re-sort projects` is never disabled for want of something new. With nothing new it starts a full sort from scratch, and completing it replaces the week's comparisons and ranks in one transaction (`d6e0559`). This supersedes the Slice E spec's Re-sort rule.
 
 ### Task E4: Week proportion bar (if approved)
 
@@ -699,6 +709,12 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 **Files:** `0019_linked_source_kind.sql` (`ALTER TABLE project_files ADD COLUMN link_kind TEXT; UPDATE project_files SET link_kind = 'drive' WHERE drive_folder_id IS NOT NULL;`), `ILinkedSource` (+ `DriveLinkedSource` adapter over `IDriveClient`, `LocalFolderLinkedSource` over `System.IO`), `LinkedSyncPlanner` (renamed from `DriveSyncPlanner`; the entry record gains `SourceKind`), `LinkedSyncService` (renamed; the 2-minute throttle and one-sync rule unchanged), `ProjectService.CreateLinkedFile(projectId, title, LinkedSourceKind, root)`, the New File flyout gains the folder option, `FileDetailViewModel` status text per kind.
 
 - [x] Red→green: every existing Drive planner and service test passes through the renamed types with no behavior change (assert by running them first); a folder with two files and a subfolder mirrors to two loose rows and one group; a `.md` file's text is indexed; a moved root records the folder-not-found problem and keeps the list; the reconciler ignores folder-linked Files. Capture `folder-linked-file-*`. Commit: `feat: a File can mirror a local folder`.
+
+*Correction (2026-11-12, owner rulings):*
+- The executable list is one constant of 31 extensions: the first 11, plus `.hta .cpl .pif .jse .vbe .wsh .msp .reg .url .appref-ms .application .jar .msc .scf .settingcontent-ms`, plus `.msix .msixbundle .appx .appxbundle .appinstaller` (`0f8f941`).
+- A root that contains the data directory says `That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.` A root inside it, or equal to it, says `That folder is part of BeBoosted's own data, so it can't be linked.` (`d6e0559`).
+- An online-only file (`Offline`, `RecallOnOpen` 0x40000 or `RecallOnDataAccess` 0x400000) is listed by title and path only and never opened (`964fd7c`).
+- `What's in the folder appears here after a sync.` and `This folder is empty.` are approved.
 
 ### Slice F gate
 

@@ -16,9 +16,9 @@ Read this file first when resuming.
 - **Slice F is closed** (2026-11-12). F1 (`954fd9c`), F2 (`0b64f99`), F3 (`2cc0e47`, `d98ab90`, `fe3472a`, `1146b36`) and F4 (`3e15c45`, `525a2bb`, `f3ac320`, `7d71503`, `bb425c8`, `84104a8`, `fe4fd21`, `2b54197`) are committed, reviewed, and ticked; the gate passed at `0334fa3`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
 - **Current slice and task:** the owner's pre-G1 commits (plain Why line; OneDrive online-only check; executable list; `fix: owner rulings from the open list`), then G1. Slice F is closed. Slice G's spec was approved by the owner on 2026-11-12 with four conditions and one clarification, folded into the spec.
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. At `d6e0559` (owner rulings before G1): 1184; 1302 / 15. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
-- **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
+- **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G's is approved with four conditions and one clarification (2026-11-12).
 - **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
 
 ## History
@@ -48,6 +48,8 @@ Read this file first when resuming.
 | 2026-11-12 | F4c `bb425c8` (`LinkedSyncPlanner`/`LinkedSyncApply` core, Drive as adapter, `IFolderSource`/`LocalFolderSource`, `FolderSyncService`; Drive tests unedited, 129 → 129) plus one fix round `84104a8` (reads share with writers; unreadable children keep their rows; junction, ACL and six Drive regression tests); re-review approved. |
 | 2026-11-12 | F4d `fe4fd21` (link a folder from New File; `FOLDER` badge, status, guard and delete wording; folder item panel with Open / Show in folder) plus one fix round `2b54197` (refusals reach the notice bar; stale link errors cleared; composition test); re-review approved. F4 ticked. |
 | 2026-11-12 | Slice F gate passed at `0334fa3`: format, build, Tests 1167, Desktop 1215 / 15 (first run), publish, launch exit 0 with migrations 18 and 19 logged, six captures. Slice F closed. |
+| 2026-11-12 | Owner approved the Slice G spec with four conditions and one clarification (folded in at `b672e14`) and settled the open list. |
+| 2026-11-12 | Owner rulings applied before G1: `5b3e019` (plain Why durations), `964fd7c` (online-only files never indexed), `0f8f941` (executable list of 31), `d6e0559` (`fix: owner rulings from the open list`: re-sort from scratch, B4 notices to the toast, trail-read sentence, coverage label rule, two data-folder sentences). Both reviews: approved with minors. |
 
 ## Baseline
 
@@ -130,6 +132,13 @@ Controller rulings (made while executing; each can be overturned):
   - **Sync:** folder sync runs through `DriveServices.FolderSync`.
   - **Folder items:** they get their own panel with `Open` and `Show in folder`, and their Desk chip shows the file extension.
   - **Not caught:** an 8.3 short name, or a symlink spelling of the data directory, gets past the root check.
+- Owner rulings before G1 (2026-11-12), as built:
+  - **Re-sort from scratch.** `ProjectSortService.StartFullSession`; the session carries `IsFromScratch`; `IProjectPrioritizationRepository.ReplaceSessionResult` deletes the week's project comparisons and ranks and writes the new ones in one transaction. Escape writes nothing.
+  - **B4 notices** use `ShowNotice`. The toast has one slot, so a B4 sentence shown within 10 s of an approval replaces that approval's Undo toast; `Ctrl+Z` still undoes. On the Desk the toast is covered, and the Desk's own notice line repeats the sentence.
+  - **Trail read.** `GuardedViewModelBase.TryRead(read, failureSentence)` logs and reports the sentence; a `DomainException` passes unchanged. `TryMutate` is untouched.
+  - **Coverage.** The lower-case day and the hidden overdue rule are display only (`CoverageDisplay`); `CoverageService` and the planner's numbers are unchanged.
+  - **Data-folder checks,** in order: not qualified or missing → `That folder can't be read.`; unknown data directory → the same; equal to or inside the data directory → "is part of"; containing it → "contains".
+  - **Online-only files** are treated as not indexed by text, not as unreadable, so no later sync retries the read.
 ## Plan corrections
 
 Applied to the plan document:
@@ -171,7 +180,15 @@ Corrections to paths and assumptions in the plan (code wins):
 - F2: the plan said `RoutedAiProvider` compiles unchanged. It gains one member delegating `AnswerPassageAsync` to the heuristic, because production uses the router and would otherwise skip the owner's question-led ranking. The `AskAboutPassageAsync` signature differs from the spec's sketch (see Decisions).
 ## Open with the owner
 
-Nothing is waiting on the owner. The owner read this list on 2026-11-12 and settled it; the rulings are below.
+The owner settled this list on 2026-11-12; the rulings are below. Asked since then, no answer yet:
+
+- **Executable list.** The 31 ruled entries are in. A review named more types common blocklists refuse (`.chm .inf .msu .ps1xml .psd1 .sct .wsc .website .diagcab .xll .iso .vhd .vhdx`). Asked the owner: add these 13, or switch to an allowlist (Open only for known-safe types, Show in folder for the rest), which is the only form that is a guarantee.
+- **Online-only, then kept on the device.** A file first listed while online-only is not content-indexed after it is downloaded, until it is edited or renamed (its modified time does not change). Follows from the ruling; told the owner.
+- **`UnplacedReason`** (`no open slot … fits 90 min`) still builds its duration by hand. The ruling named only the Why line; told the owner.
+- **Toast slot.** A B4 sentence can replace an approval's Undo toast (Decisions). Told the owner.
+- **Specs that the rulings supersede** (not edited, because approved specs are frozen): `2026-11-10-project-level-sort-design.md` lines 75, 170 and 178 (the Re-sort rule and the trail read's failure path); `2026-11-11-margin-questions-design.md` line 127 and its executable list (the data-folder sentences and the 31 extensions). The plan carries correction notes. Asked the owner whether to annotate the specs.
+
+The rulings from 2026-11-12:
 
 ### Owner rulings, 2026-11-12
 
@@ -251,6 +268,8 @@ For the final whole-branch review:
 - E3 part 2: `1 comparisons` on both sorts' result status (pluralize both together); `CanStartProjectSort` and the action-label refresh read the database outside a guard (as the task sort's gate does); `LiveProjectIds` and `ProjectSortCandidates` both compute projects with an open task; focus does not move onto a card when either sort opens; the retry undo also runs when the save succeeded and only the reload threw (add `&& !IsFinished`); the gate re-ask test's Inbox-count clause does not isolate that trigger.
 - E4: widen `TestShell.CreateCalendarViewModel`'s projects parameter to `IProjectRepository` and drop the copied rig in `WeekAllocationTests`; a very small share can round to a 0 px segment (the accessible name still lists it); the converter's clamp at 0 has no test.
 - F4d M7: the document and image panels still show Open and Reveal unconditionally; only the folder panel binds to availability.
+- G0a review: no test for a file indexed while local that then goes online-only (M3); the never-opened proof depends on the one open site, and holding the file with `FileShare.None` during the walk would prove it regardless (N1). A live check with the OneDrive client running is still outstanding.
+- G0b review: `ProjectComparisonSession.IsFromScratch` is a public `init`; a factory with a private setter would stop a seeded session being marked from-scratch (1.1). No test that a project with no open task stays out of a from-scratch sort (1.2). No test pins the look-alike folder case, `C:\Data` vs `C:\Database` (5.1). After a failed trail read the flyout still says `Placed from an earlier sort; no comparisons this time.`
 
 ## Carry-forward notes for later slices
 
