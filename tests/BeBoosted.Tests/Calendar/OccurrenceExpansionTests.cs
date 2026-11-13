@@ -79,6 +79,70 @@ public sealed class OccurrenceExpansionTests
     }
 
     [Fact]
+    public void Expand_ARangeThatEndsOnTheLastDate_StopsThere()
+    {
+        var series = Tuesdays();
+        var lastTuesday = DateOnly.MaxValue.AddDays(
+            -(((int)DateOnly.MaxValue.DayOfWeek - (int)DayOfWeek.Tuesday + 7) % 7));
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Move(series, lastTuesday, DateOnly.MaxValue, Nine, Ten),
+        ];
+
+        var expanded = OccurrenceExpansion.Expand(
+            series, exceptions, lastTuesday.AddDays(-7), DateOnly.MaxValue);
+
+        Assert.Equal(
+            new[]
+            {
+                new ExpandedOccurrence(lastTuesday.AddDays(-7), lastTuesday.AddDays(-7), Four, Five, IsMoved: false),
+                new ExpandedOccurrence(lastTuesday, DateOnly.MaxValue, Nine, Ten, IsMoved: true),
+            },
+            expanded.ToArray());
+    }
+
+    [Fact]
+    public void At_PutsAMovedOccurrenceWhereItSits_AndAnyOtherWhereTheSeriesPutsIt()
+    {
+        var series = Tuesdays();
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Move(series, Tuesday.AddDays(-7), Tuesday.AddDays(1), Nine, new TimeOnly(9, 45)),
+            OccurrenceException.Skip(series, Tuesday),
+        ];
+
+        Assert.Equal(
+            new ExpandedOccurrence(Tuesday.AddDays(-7), Tuesday.AddDays(1), Nine, new TimeOnly(9, 45), IsMoved: true),
+            OccurrenceExpansion.At(series, exceptions, Tuesday.AddDays(-7)));
+        Assert.Equal(
+            new ExpandedOccurrence(Tuesday, Tuesday, Four, Five, IsMoved: false),
+            OccurrenceExpansion.At(series, exceptions, Tuesday));
+        Assert.Equal(
+            new ExpandedOccurrence(Tuesday.AddDays(7), Tuesday.AddDays(7), Four, Five, IsMoved: false),
+            OccurrenceExpansion.At(series, exceptions, Tuesday.AddDays(7)));
+    }
+
+    [Fact]
+    public void At_IgnoresAMoveThatDoesNotApplyToTheBlock()
+    {
+        var series = Tuesdays();
+        var other = Tuesdays();
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Move(other, Tuesday, Tuesday.AddDays(1), Nine, Ten),
+            OccurrenceException.Rehydrate(
+                series.Id, Tuesday.AddDays(1), OccurrenceExceptionKind.Moved, Tuesday.AddDays(2), Nine, Ten),
+        ];
+
+        Assert.Equal(
+            new ExpandedOccurrence(Tuesday, Tuesday, Four, Five, IsMoved: false),
+            OccurrenceExpansion.At(series, exceptions, Tuesday));
+        Assert.Equal(
+            new ExpandedOccurrence(Tuesday.AddDays(1), Tuesday.AddDays(1), Four, Five, IsMoved: false),
+            OccurrenceExpansion.At(series, exceptions, Tuesday.AddDays(1)));
+    }
+
+    [Fact]
     public void ExpandedOccurrence_MeasuresItsOwnLength()
         => Assert.Equal(
             TimeSpan.FromMinutes(45),

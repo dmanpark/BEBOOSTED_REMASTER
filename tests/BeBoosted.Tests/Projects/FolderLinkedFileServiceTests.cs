@@ -115,6 +115,7 @@ public sealed class FolderLinkedFileServiceTests : IDisposable
             new BeBoosted.Infrastructure.Tasks.SqliteTaskRepository(_f.Database.Factory),
             new BeBoosted.Infrastructure.Calendar.SqliteCalendarBlockRepository(_f.Database.Factory),
             new BeBoosted.Infrastructure.Calendar.SqliteOccurrenceCompletionRepository(_f.Database.Factory),
+            new BeBoosted.Infrastructure.Calendar.SqliteOccurrenceExceptionRepository(_f.Database.Factory),
             _f, _f.Groups);
 
         var e = Assert.Throws<DomainException>(

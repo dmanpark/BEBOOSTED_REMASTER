@@ -1164,7 +1164,9 @@ public sealed class CalendarService(
             return null;
         }
 
-        var (date, start) = PlaceOf(block, occurrenceDate, _exceptions.Get(blockId, occurrenceDate));
+        // A one-off session has no occurrence of its own to skip or move.
+        var exception = block.Recurrence is null ? null : _exceptions.Get(blockId, occurrenceDate);
+        var (date, start) = PlaceOf(block, occurrenceDate, exception);
         return LatestEarlierNote(LoadTaskNotes(taskId), date, start);
     }
 

@@ -108,7 +108,8 @@ public sealed class ResourceGroupFixture : IDisposable, IAppDataPaths, IClock
             new SimpleLocalIndexer(Resources, bytes, this),
             new SqliteTaskRepository(Database.Factory),
             new SqliteCalendarBlockRepository(Database.Factory),
-            new SqliteOccurrenceCompletionRepository(Database.Factory), this, groupRows,
+            new SqliteOccurrenceCompletionRepository(Database.Factory),
+            new SqliteOccurrenceExceptionRepository(Database.Factory), this, groupRows,
             invalidator, Reconciler(bytes, groups: groupRows), dataPaths: this);
     }
 

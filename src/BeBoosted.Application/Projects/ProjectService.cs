@@ -20,6 +20,7 @@ public sealed class ProjectService(
     ITaskRepository tasks,
     ICalendarBlockRepository blocks,
     IOccurrenceCompletionRepository completions,
+    IOccurrenceExceptionRepository exceptions,
     IClock clock,
     IResourceGroupRepository groups,
     IProvenanceInvalidator? provenanceInvalidator = null,
@@ -777,11 +778,11 @@ public sealed class ProjectService(
         var active = rows
             .Where(row => row.State != ProjectBlockState.Done)
             .OrderBy(row => row.Date)
-            .ThenBy(row => row.Block.StartTime);
+            .ThenBy(row => row.StartTime);
         var completed = rows
             .Where(row => row.State == ProjectBlockState.Done)
             .OrderByDescending(row => row.Date)
-            .ThenByDescending(row => row.Block.StartTime)
+            .ThenByDescending(row => row.StartTime)
             .Take(RecentlyCompletedLimit);
         return active.Concat(completed).ToList();
     }
@@ -812,48 +813,54 @@ public sealed class ProjectService(
         // recently completed occurrences, and — only when the most recent elapsed
         // occurrence is still incomplete — one Overdue row for it. Completing that
         // occurrence lets the older ones go quietly instead of resurfacing them.
-        DateOnly? latestElapsed = null;
+        // Occurrences are where they sit now: a skipped one is not listed, a moved one is
+        // listed at its shown date and times, and completion is read by the original date.
+        ExpandedOccurrence? latestElapsed = null;
         var latestElapsedDone = false;
-        DateOnly? nextUpcoming = null;
-        for (var date = today.AddDays(-RecurringWindowDays);
-             date <= today.AddDays(RecurringWindowDays);
-             date = date.AddDays(1))
+        ExpandedOccurrence? nextUpcoming = null;
+        foreach (var occurrence in OccurrenceExpansion.Expand(
+                     block, exceptions.GetForBlock(block.Id),
+                     today.AddDays(-RecurringWindowDays), today.AddDays(RecurringWindowDays)))
         {
-            if (!block.OccursOn(date))
-            {
-                continue;
-            }
-
-            var isDone = completions.Get(block.Id, date) is not null;
+            var isDone = completions.Get(block.Id, occurrence.OriginalDate) is not null;
             if (isDone)
             {
-                yield return new ProjectScheduledBlock(block, date, title, ProjectBlockState.Done);
+                yield return OccurrenceRow(block, title, occurrence, ProjectBlockState.Done);
             }
 
-            if (IsUpcoming(date, block.EndTime, today, nowTime))
+            if (IsUpcoming(occurrence.Date, occurrence.EndTime, today, nowTime))
             {
                 if (!isDone)
                 {
-                    nextUpcoming ??= date;
+                    nextUpcoming ??= occurrence;
                 }
             }
             else
             {
-                latestElapsed = date;
+                latestElapsed = occurrence;
                 latestElapsedDone = isDone;
             }
         }
 
         if (latestElapsed is { } overdue && !latestElapsedDone)
         {
-            yield return new ProjectScheduledBlock(block, overdue, title, ProjectBlockState.Overdue);
+            yield return OccurrenceRow(block, title, overdue, ProjectBlockState.Overdue);
         }
 
         if (nextUpcoming is { } upcoming)
         {
-            yield return new ProjectScheduledBlock(block, upcoming, title, ProjectBlockState.Upcoming);
+            yield return OccurrenceRow(block, title, upcoming, ProjectBlockState.Upcoming);
         }
     }
+
+    private static ProjectScheduledBlock OccurrenceRow(
+        CalendarBlock block, string title, ExpandedOccurrence occurrence, ProjectBlockState state)
+        => new(block, occurrence.Date, title, state)
+        {
+            OriginalDate = occurrence.OriginalDate,
+            StartTime = occurrence.StartTime,
+            EndTime = occurrence.EndTime,
+        };
 
     private static bool IsUpcoming(DateOnly date, TimeOnly endTime, DateOnly today, TimeOnly now)
         => date > today || (date == today && endTime > now);

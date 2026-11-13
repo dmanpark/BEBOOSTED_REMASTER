@@ -47,6 +47,12 @@ public static class OccurrenceExpansion
             {
                 occurrences.Add(new(date, date, block.StartTime, block.EndTime, IsMoved: false));
             }
+
+            // A range may end on the last date there is; there is no day after it.
+            if (date == DateOnly.MaxValue)
+            {
+                break;
+            }
         }
 
         foreach (var exception in applying.Values)
@@ -63,5 +69,28 @@ public static class OccurrenceExpansion
             .ThenBy(occurrence => occurrence.StartTime)
             .ThenBy(occurrence => occurrence.OriginalDate)
             .ToList();
+    }
+
+    /// <summary>
+    /// One occurrence of <paramref name="block"/>, named by its original date, as it stands
+    /// now: a moved one at its shown date and its own times, any other where the series puts
+    /// it. For what is already stored about an occurrence (a completion, a ledger row), which
+    /// is keyed by the original date: a skip does not move it, so what was recorded about an
+    /// occurrence that was skipped afterwards stays on its original date.
+    /// </summary>
+    public static ExpandedOccurrence At(
+        CalendarBlock block, IEnumerable<OccurrenceException> exceptions, DateOnly originalDate)
+    {
+        foreach (var exception in exceptions)
+        {
+            if (exception is { Kind: OccurrenceExceptionKind.Moved, MovedDate: { } shown, MovedStart: { } start, MovedEnd: { } end }
+                && exception.OccurrenceDate == originalDate
+                && exception.AppliesTo(block))
+            {
+                return new(originalDate, shown, start, end, IsMoved: true);
+            }
+        }
+
+        return new(originalDate, originalDate, block.StartTime, block.EndTime, IsMoved: false);
     }
 }

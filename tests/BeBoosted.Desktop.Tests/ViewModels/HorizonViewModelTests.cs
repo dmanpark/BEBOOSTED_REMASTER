@@ -149,7 +149,7 @@ public sealed class HorizonViewModelTests
         /// <summary>What the shell's move answers.</summary>
         public bool MoveResult { get; set; } = true;
 
-        public CoverageService Coverage => new(BlockStore, Completions, Clock);
+        public CoverageService Coverage => new(BlockStore, Completions, new InMemoryOccurrenceExceptionRepository(BlockStore), Clock);
 
         public TaskItem AddTask(
             string title, DateOnly? deadline, int? minutes = null, ProjectId? projectId = null)
@@ -168,7 +168,7 @@ public sealed class HorizonViewModelTests
             => new(
                 tasks ?? Store,
                 projects ?? ProjectStore,
-                new CoverageService(blocks ?? BlockStore, Completions, Clock),
+                new CoverageService(blocks ?? BlockStore, Completions, new InMemoryOccurrenceExceptionRepository(BlockStore), Clock),
                 Clock,
                 () => VisibleDate,
                 Opened.Add,

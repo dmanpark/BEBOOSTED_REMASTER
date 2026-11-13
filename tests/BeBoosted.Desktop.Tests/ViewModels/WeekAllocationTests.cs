@@ -90,7 +90,7 @@ public sealed class WeekAllocationTests
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks, clock),
             ai,
-            new CoverageService(blocks, completions, clock),
+            new CoverageService(blocks, completions, mutations.Exceptions, clock),
             new StrictNoticeSink());
         calendar.ViewKind = CalendarViewKind.Week;
         return new Rig(calendar, tasks, blocks, proposals, clock, projects, deca, thesis);

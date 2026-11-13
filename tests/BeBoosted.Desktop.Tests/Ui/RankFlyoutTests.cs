@@ -144,7 +144,7 @@ public sealed class RankFlyoutTests
         var sort = new PrioritySortService(ranks, clock);
         var inbox = new InboxViewModel(
             new TaskService(tasks, clock), calendar, new InboxQueryService(tasks, blocks), projects, ai,
-            new CoverageService(blocks, completions, clock), sort, tasks, clock, notices);
+            new CoverageService(blocks, completions, mutations.Exceptions, clock), sort, tasks, clock, notices);
         inbox.SetRanks(period, sort.GetRankLookup(period));
         return inbox;
     }
@@ -169,7 +169,7 @@ public sealed class RankFlyoutTests
         var calendar = new CalendarViewModel(
             new AppSettings(store), clock, service, tasks, planning, projects, inboxQuery,
             new PrioritySortService(ranks, clock), ai,
-            new CoverageService(blocks, completions, clock), notices)
+            new CoverageService(blocks, completions, mutations.Exceptions, clock), notices)
         {
             ViewKind = CalendarViewKind.Today,
         };

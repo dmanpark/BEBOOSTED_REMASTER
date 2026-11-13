@@ -41,7 +41,7 @@ public sealed class InboxViewModelTests
         return new Context(
             new InboxViewModel(
                 new TaskService(repo, clock), calendar, query, projectRepo, ai,
-                new CoverageService(blocks, completions, clock),
+                new CoverageService(blocks, completions, exceptions, clock),
                 new BeBoosted.Application.Prioritization.PrioritySortService(
                     new InMemoryPrioritizationRepository(), clock),
                 repo, clock, notices),

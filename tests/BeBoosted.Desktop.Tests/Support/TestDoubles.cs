@@ -943,16 +943,21 @@ public static class TestShell
     /// <summary>Tuesday, August 11, 2026 — the date used across the design frames.</summary>
     public static readonly DateOnly DesignDate = new(2026, 8, 11);
 
-    /// <summary>A CalendarService over in-memory doubles with its own completion store.</summary>
+    /// <summary>
+    /// A CalendarService over in-memory doubles with its own completion store. Pass
+    /// <paramref name="exceptions"/> to give the services built beside it (the coverage of
+    /// <see cref="CreateCalendarViewModel"/>) the exception store this one writes to.
+    /// </summary>
     public static CalendarService CreateCalendarService(
         InMemoryCalendarBlockRepository blocks,
         InMemoryTaskRepository tasks,
         IClock clock,
-        InMemoryPlanningProposalRepository? proposals = null)
+        InMemoryPlanningProposalRepository? proposals = null,
+        IOccurrenceExceptionRepository? exceptions = null)
     {
         blocks.Tasks = tasks;
         var completions = new InMemoryOccurrenceCompletionRepository();
-        var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
+        var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals, exceptions: exceptions);
         return new CalendarService(
             blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
     }
@@ -972,7 +977,8 @@ public static class TestShell
         InMemoryPrioritizationRepository? ranks = null,
         INoticeSink? notices = null,
         CalibrationService? calibration = null,
-        InMemoryOccurrenceCompletionRepository? completions = null)
+        InMemoryOccurrenceCompletionRepository? completions = null,
+        IOccurrenceExceptionRepository? exceptions = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -983,7 +989,9 @@ public static class TestShell
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
-            new CoverageService(blocks, completions ?? new InMemoryOccurrenceCompletionRepository(), clock),
+            new CoverageService(
+                blocks, completions ?? new InMemoryOccurrenceCompletionRepository(),
+                exceptions ?? new InMemoryOccurrenceExceptionRepository(blocks), clock),
             notices ?? new StrictNoticeSink(),
             calibration);
     }
@@ -1009,7 +1017,8 @@ public static class TestShell
         IClock? clock = null,
         IProjectPrioritizationRepository? projectRanks = null,
         BeBoosted.Application.Linked.IFolderSource? folderSource = null,
-        ITaskRepository? deskTasks = null)
+        ITaskRepository? deskTasks = null,
+        IOccurrenceExceptionRepository? exceptions = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1022,17 +1031,22 @@ public static class TestShell
         var taskService = new TaskService(repository, clock);
         var proposalRepository = new InMemoryPlanningProposalRepository();
         var calendarMutations = new InMemoryCalendarMutations(
-            blockRepository, completionRepository, repository, proposalRepository, ledgerRepository, notes);
+            blockRepository, completionRepository, repository, proposalRepository, ledgerRepository, notes,
+            exceptions);
+
+        // One exception store: the calendar writes it, and coverage, calibration and the
+        // project rows read the same one.
+        var exceptionStore = calendarMutations.Exceptions;
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock,
-            calendarMutations.Notes, calendarMutations.Exceptions);
+            calendarMutations.Notes, exceptionStore);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
-        var coverage = new CoverageService(blockRepository, completionRepository, clock);
+        var coverage = new CoverageService(blockRepository, completionRepository, exceptionStore, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();
         var prioritySort = new PrioritySortService(prioritization, clock);
         var projectRepo = projects ?? new InMemoryProjectRepository();
         var calibration = new CalibrationService(
-            ledgerRepository, blockRepository, completionRepository, clock);
+            ledgerRepository, blockRepository, completionRepository, exceptionStore, clock);
         // The real service, so a shell's drafts plan with the week's project tier as the app's do.
         var projectSort = new ProjectSortService(
             projectRanks ?? new InMemoryProjectPrioritizationRepository(), clock);
@@ -1061,7 +1075,7 @@ public static class TestShell
             projectMutations
                 ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
-            completionRepository, clock, groupRepo, aiService, dataPaths: new FakeAppDataPaths());
+            completionRepository, exceptionStore, clock, groupRepo, aiService, dataPaths: new FakeAppDataPaths());
         // One shared sink: every guarded view model reports into it, and it is the same
         // instance the shell exposes as Failures — so a test can assert on the message a
         // guard produced no matter which surface routed the failed mutation.

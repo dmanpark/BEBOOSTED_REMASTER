@@ -66,13 +66,14 @@ public sealed class PlanningServiceTests : IDisposable
             new SqliteSessionNoteRepository(_database.Factory),
             new SqliteOccurrenceExceptionRepository(_database.Factory));
         var calibration = new CalibrationService(
-            _ledger, _blocks, _completions, _clock);
+            _ledger, _blocks, _completions, new SqliteOccurrenceExceptionRepository(_database.Factory), _clock);
         _service = new PlanningService(
             _proposals, _inbox,
             new SqlitePrioritizationRepository(_database.Factory), _calendar,
             new SqliteCalendarMutations(_database.Factory), _clock,
             calibration, _projects,
-            new CoverageService(_blocks, _completions, _clock),
+            new CoverageService(
+                _blocks, _completions, new SqliteOccurrenceExceptionRepository(_database.Factory), _clock),
             new ProjectSortService(_projectRanks, _clock));
     }
 

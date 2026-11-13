@@ -55,6 +55,37 @@ public sealed class OccurrenceExceptionScheduleEditTests : IDisposable
     }
 
     [Fact]
+    public void ASaveThatCompletesAnAlreadyMovedOccurrence_RecordsItsMovedLength()
+    {
+        var series = _world.AddSeries(Anchor, Four, Five, DayOfWeek.Tuesday);
+        _world.Service.MoveOccurrence(series.Id, Tuesday, Tuesday.AddDays(2), Nine, new TimeOnly(9, 45));
+
+        _world.Service.UpdateSessionSchedule(
+            TaskOf(series), series.Id, Weekly(Four, Five, DayOfWeek.Tuesday),
+            new TaskCompletionRequest(Tuesday, Completed: true));
+
+        var record = Assert.Single(_world.Ledger.GetForTask(TaskOf(series)));
+        Assert.Equal(Tuesday, record.OccurrenceDate);
+        Assert.Equal(45, record.PlannedMinutes);
+    }
+
+    [Fact]
+    public void ASaveThatRestoresAndCompletesTheOpenedOccurrence_RecordsTheSeriesLength()
+    {
+        var series = _world.AddSeries(Anchor, Four, Five, DayOfWeek.Tuesday);
+        _world.Service.MoveOccurrence(series.Id, Tuesday, Tuesday.AddDays(2), Nine, new TimeOnly(9, 45));
+
+        _world.Service.UpdateSessionSchedule(
+            TaskOf(series), series.Id, Weekly(Four, Five, DayOfWeek.Tuesday),
+            new TaskCompletionRequest(Tuesday, Completed: true),
+            OccurrenceExceptionRequest.Restore(Tuesday));
+
+        var record = Assert.Single(_world.Ledger.GetForTask(TaskOf(series)));
+        Assert.Equal(Tuesday, record.OccurrenceDate);
+        Assert.Equal(60, record.PlannedMinutes);
+    }
+
+    [Fact]
     public void ASave_RestoresTheOpenedOccurrence()
     {
         var series = _world.AddSeries(Anchor, Four, Five, DayOfWeek.Tuesday);

@@ -71,7 +71,8 @@ public sealed class AiServiceTests : IDisposable
             new SqliteProjectMutations(_database.Factory),
             new SimpleLocalIndexer(_resources, storage, _clock),
             _tasks, new SqliteCalendarBlockRepository(_database.Factory),
-            new SqliteOccurrenceCompletionRepository(_database.Factory), _clock,
+            new SqliteOccurrenceCompletionRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
             _groups, _service);
 
         _project = _projectService.CreateProject("College Admissions");

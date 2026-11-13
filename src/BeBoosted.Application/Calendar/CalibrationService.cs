@@ -24,6 +24,7 @@ public sealed class CalibrationService(
     ISessionOutcomeLedger ledger,
     ICalendarBlockRepository blocks,
     IOccurrenceCompletionRepository completions,
+    IOccurrenceExceptionRepository exceptions,
     IClock clock)
 {
     public const int MinimumSample = 3;
@@ -86,13 +87,14 @@ public sealed class CalibrationService(
     /// <summary>
     /// Average planned and realized minutes on one weekday across the
     /// <see cref="WeekdayWindowDays"/> days ending yesterday, over the weeks that had that
-    /// weekday scheduled; null under <see cref="MinimumWeeks"/>.
+    /// weekday scheduled; null under <see cref="MinimumWeeks"/>. A moved occurrence is planned,
+    /// and its run realized, on the weekday it was moved to.
     /// </summary>
     public WeekdayRealization? ForWeekday(DayOfWeek day)
     {
         var window = WeekdayWindow();
-        var recorded = ledger.GetBetween(window.From, window.To);
-        var occurrences = ScheduledOccurrences(window.From, window.To, recorded)
+        var evidence = ReadWindow(window.From, window.To);
+        var occurrences = ScheduledOccurrences(evidence)
             .Where(occurrence => occurrence.Date.DayOfWeek == day)
             .ToList();
         var sampledWeeks = occurrences
@@ -104,10 +106,10 @@ public sealed class CalibrationService(
             return null;
         }
 
-        var realized = RealizedMinutes(window.From, window.To, recorded)
-            .Where(item => item.Key.Date.DayOfWeek == day
-                && sampledWeeks.Contains(WeekStart(item.Key.Date)))
-            .Sum(item => item.Value);
+        var realized = RealizedMinutes(evidence)
+            .Where(item => item.Date.DayOfWeek == day
+                && sampledWeeks.Contains(WeekStart(item.Date)))
+            .Sum(item => item.Minutes);
         return new WeekdayRealization(
             day,
             Average(occurrences.Sum(occurrence => occurrence.Minutes), sampledWeeks.Count),
@@ -118,13 +120,14 @@ public sealed class CalibrationService(
     /// <summary>
     /// Average planned and realized minutes per week across the last
     /// <see cref="TrailingWeeks"/> complete weeks (<see cref="CompleteWeeksWindowDays"/>),
-    /// over the weeks that had anything scheduled; null under <see cref="MinimumWeeks"/>.
+    /// over the weeks that had anything scheduled; null under <see cref="MinimumWeeks"/>. A
+    /// moved occurrence is planned, and its run realized, in the week it was moved to.
     /// </summary>
     public (int PlannedMinutes, int RealizedMinutes, int Weeks)? ForWeeks()
     {
         var window = CompleteWeeksWindow();
-        var recorded = ledger.GetBetween(window.From, window.To);
-        var occurrences = ScheduledOccurrences(window.From, window.To, recorded).ToList();
+        var evidence = ReadWindow(window.From, window.To);
+        var occurrences = ScheduledOccurrences(evidence).ToList();
         var sampledWeeks = occurrences
             .Select(occurrence => WeekStart(occurrence.Date))
             .Distinct()
@@ -134,9 +137,9 @@ public sealed class CalibrationService(
             return null;
         }
 
-        var realized = RealizedMinutes(window.From, window.To, recorded)
-            .Where(item => sampledWeeks.Contains(WeekStart(item.Key.Date)))
-            .Sum(item => item.Value);
+        var realized = RealizedMinutes(evidence)
+            .Where(item => sampledWeeks.Contains(WeekStart(item.Date)))
+            .Sum(item => item.Minutes);
         return (
             Average(occurrences.Sum(occurrence => occurrence.Minutes), sampledWeeks.Count),
             Average(realized, sampledWeeks.Count),
@@ -169,28 +172,53 @@ public sealed class CalibrationService(
             : record.PlannedMinutes;
 
     /// <summary>
-    /// Every occurrence of a local session in the window that counts as planned work. A
-    /// one-off session resolved Done with no ledger row is left out: whole-task completion
-    /// resolved it before it ran, so it is neither planned nor realized. Pending,
-    /// Didn't-happen, and Needs-more-time sessions, and Done sessions with a row, all count.
+    /// What one window's figures read. The sessions include a series that lies outside the
+    /// window but has an occurrence moved into it. The ledger and the completions are keyed by
+    /// an occurrence's original date, so they are read from the earliest to the latest original
+    /// date of any exception in the window: a run moved in from outside it is found, and one
+    /// moved out of it is placed where it went.
     /// </summary>
-    private IEnumerable<ScheduledOccurrence> ScheduledOccurrences(
-        DateOnly from,
-        DateOnly to,
-        IReadOnlyList<SessionOutcomeRecord> recorded)
+    private WindowEvidence ReadWindow(DateOnly from, DateOnly to)
     {
-        var withEvidence = recorded
+        var windowExceptions = exceptions.GetBetween(from, to);
+        var sessions = blocks.GetCandidatesBetween(from, to).ToDictionary(block => block.Id);
+        foreach (var exception in windowExceptions)
+        {
+            if (!sessions.ContainsKey(exception.BlockId) && blocks.GetById(exception.BlockId) is { } block)
+            {
+                sessions[block.Id] = block;
+            }
+        }
+
+        var readFrom = windowExceptions.Select(exception => exception.OccurrenceDate).Append(from).Min();
+        var readTo = windowExceptions.Select(exception => exception.OccurrenceDate).Append(to).Max();
+        return new WindowEvidence(
+            from, to, sessions, windowExceptions.ToLookup(exception => exception.BlockId),
+            ledger.GetBetween(readFrom, readTo), completions.GetBetween(readFrom, readTo));
+    }
+
+    /// <summary>
+    /// Every occurrence of a local session in the window that counts as planned work, where it
+    /// sits now: a skipped occurrence is not planned work, and a moved one is planned at its
+    /// shown date with its own length. A one-off session resolved Done with no ledger row is
+    /// left out: whole-task completion resolved it before it ran, so it is neither planned nor
+    /// realized. Pending, Didn't-happen, and Needs-more-time sessions, and Done sessions with a
+    /// row, all count.
+    /// </summary>
+    private static IEnumerable<ScheduledOccurrence> ScheduledOccurrences(WindowEvidence evidence)
+    {
+        var withEvidence = evidence.Recorded
             .Select(record => (record.BlockId, record.OccurrenceDate))
             .ToHashSet();
-        foreach (var block in blocks.GetCandidatesBetween(from, to)
+        foreach (var block in evidence.Sessions.Values
                      .Where(block => block is { Kind: BlockKind.TaskSession, IsExternal: false }))
         {
-            for (var date = from; date <= to; date = date.AddDays(1))
+            foreach (var occurrence in OccurrenceExpansion.Expand(
+                         block, evidence.Exceptions[block.Id], evidence.From, evidence.To))
             {
-                if (block.OccursOn(date) && !CompletedAheadOfTime(block, date, withEvidence))
+                if (!CompletedAheadOfTime(block, occurrence.OriginalDate, withEvidence))
                 {
-                    yield return new ScheduledOccurrence(
-                        block.Id, date, checked((int)block.Duration.TotalMinutes));
+                    yield return new ScheduledOccurrence(block.Id, occurrence.Date, Minutes(occurrence.Duration));
                 }
             }
         }
@@ -204,28 +232,41 @@ public sealed class CalibrationService(
         => block is { Recurrence: null, Outcome: BlockOutcome.Done }
             && !withEvidence.Contains((block.Id, date));
 
-    private IReadOnlyDictionary<(CalendarBlockId BlockId, DateOnly Date), int> RealizedMinutes(
-        DateOnly from,
-        DateOnly to,
-        IReadOnlyList<SessionOutcomeRecord> recorded)
+    /// <summary>
+    /// Every run realized in the window, on the date it actually happened on (the owner's
+    /// ruling of 2026-11-13). A Done ledger row counts its planned minutes as stored; a
+    /// completion with no row counts the occurrence's own length. Both are keyed by the
+    /// original date, so a moved run is placed at its shown date. A run skipped after it was
+    /// done still counts, on its original date: it happened.
+    /// </summary>
+    private static IEnumerable<(DateOnly Date, int Minutes)> RealizedMinutes(WindowEvidence evidence)
     {
-        var realized = recorded
+        var realized = evidence.Recorded
             .Where(record => record.Outcome == BlockOutcome.Done)
             .ToDictionary(
                 record => (record.BlockId, record.OccurrenceDate),
                 record => record.PlannedMinutes);
-        var blockById = blocks.GetCandidatesBetween(from, to).ToDictionary(block => block.Id);
-        foreach (var completion in completions.GetBetween(from, to))
+        foreach (var completion in evidence.Completed)
         {
-            if (blockById.TryGetValue(completion.BlockId, out var block))
+            if (evidence.Sessions.TryGetValue(completion.BlockId, out var block))
             {
                 realized.TryAdd(
                     (completion.BlockId, completion.OccurrenceDate),
-                    checked((int)block.Duration.TotalMinutes));
+                    Minutes(OccurrenceExpansion.At(
+                        block, evidence.Exceptions[block.Id], completion.OccurrenceDate).Duration));
             }
         }
 
-        return realized;
+        foreach (var ((blockId, originalDate), minutes) in realized)
+        {
+            var date = evidence.Sessions.TryGetValue(blockId, out var block)
+                ? OccurrenceExpansion.At(block, evidence.Exceptions[blockId], originalDate).Date
+                : originalDate;
+            if (date >= evidence.From && date <= evidence.To)
+            {
+                yield return (date, minutes);
+            }
+        }
     }
 
     /// <summary>The <see cref="CompleteWeeksWindowDays"/> ending the Sunday before this week.</summary>
@@ -250,7 +291,18 @@ public sealed class CalibrationService(
     private static int Average(int total, int count)
         => checked((int)Math.Round(total / (double)count, MidpointRounding.AwayFromZero));
 
+    private static int Minutes(TimeSpan duration) => checked((int)duration.TotalMinutes);
+
     private sealed record ScheduledOccurrence(CalendarBlockId BlockId, DateOnly Date, int Minutes);
+
+    /// <summary>What one window's figures read; see <see cref="ReadWindow"/>.</summary>
+    private sealed record WindowEvidence(
+        DateOnly From,
+        DateOnly To,
+        IReadOnlyDictionary<CalendarBlockId, CalendarBlock> Sessions,
+        ILookup<CalendarBlockId, OccurrenceException> Exceptions,
+        IReadOnlyList<SessionOutcomeRecord> Recorded,
+        IReadOnlyList<OccurrenceCompletion> Completed);
 
     private sealed class ProjectRatioLookup : IReadOnlyDictionary<ProjectId?, double>
     {

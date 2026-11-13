@@ -49,7 +49,8 @@ public sealed class CalibrationServiceTests : IDisposable
         _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
         _ledger = new SqliteSessionOutcomeLedger(_database.Factory);
         _projects = new SqliteProjectRepository(_database.Factory);
-        _service = new CalibrationService(_ledger, _blocks, _completions, _clock);
+        _service = new CalibrationService(
+            _ledger, _blocks, _completions, new SqliteOccurrenceExceptionRepository(_database.Factory), _clock);
     }
 
     [Fact]

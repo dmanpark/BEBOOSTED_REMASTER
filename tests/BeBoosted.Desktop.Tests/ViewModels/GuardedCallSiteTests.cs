@@ -814,7 +814,7 @@ public sealed class GuardedCallSiteTests
         var notices = new FailureNotice();
         var taskService = new TaskService(failingTasks, clock);
         var inbox = new InboxViewModel(
-            taskService, calendarService, inboxQuery, projects, aiService, new CoverageService(blocks, completions, clock),
+            taskService, calendarService, inboxQuery, projects, aiService, new CoverageService(blocks, completions, mutations.Exceptions, clock),
             new PrioritySortService(new InMemoryPrioritizationRepository(), clock), innerTasks, clock, notices);
 
         inbox.CaptureText = "Buy milk";

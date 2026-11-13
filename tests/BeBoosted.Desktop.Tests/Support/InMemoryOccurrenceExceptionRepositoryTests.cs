@@ -1,3 +1,4 @@
+using BeBoosted.Application.Calendar;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Scheduling;
@@ -59,6 +60,23 @@ public sealed class InMemoryOccurrenceExceptionRepositoryTests
     }
 
     [Fact]
+    public void DeletingTheSessionThroughAWrappingRepository_RemovesItsExceptionsAtTheNextUse_ForGood()
+    {
+        var wrapper = new DelegatingBlocks(_blocks);
+        var store = new InMemoryOccurrenceExceptionRepository(wrapper);
+        var session = AddTuesdays();
+        store.Upsert(OccurrenceException.Skip(session, Tuesday));
+
+        wrapper.Delete(session.Id);
+
+        Assert.Null(store.Get(session.Id, Tuesday));
+        wrapper.Add(session);
+        Assert.Null(store.Get(session.Id, Tuesday));
+        Assert.Empty(store.GetForBlock(session.Id));
+        Assert.Empty(store.GetBetween(Tuesday, Tuesday));
+    }
+
+    [Fact]
     public void GetBetween_OrdersByOriginalDate_ThenByBlockId()
     {
         var store = new InMemoryOccurrenceExceptionRepository(_blocks);
@@ -73,5 +91,29 @@ public sealed class InMemoryOccurrenceExceptionRepositoryTests
         Assert.Equal(
             new[] { (high.Id, Tuesday.AddDays(-7)), (low.Id, Tuesday), (high.Id, Tuesday) },
             between.Select(e => (e.BlockId, e.OccurrenceDate)).ToArray());
+    }
+
+    /// <summary>A block repository that wraps the in-memory one and announces no deletions, as the editor rigs' do.</summary>
+    private sealed class DelegatingBlocks(InMemoryCalendarBlockRepository inner) : ICalendarBlockRepository
+    {
+        public void Add(CalendarBlock block) => inner.Add(block);
+
+        public void Update(CalendarBlock block) => inner.Update(block);
+
+        public void Delete(CalendarBlockId id) => inner.Delete(id);
+
+        public CalendarBlock? GetById(CalendarBlockId id) => inner.GetById(id);
+
+        public IReadOnlyList<CalendarBlock> GetAll() => inner.GetAll();
+
+        public IReadOnlyList<CalendarBlock> GetCandidatesBetween(DateOnly from, DateOnly to)
+            => inner.GetCandidatesBetween(from, to);
+
+        public IReadOnlyList<CalendarBlock> GetForTask(TaskId taskId) => inner.GetForTask(taskId);
+
+        public IReadOnlyList<CalendarBlock> GetElapsedWithoutOutcome(DateOnly today, TimeOnly now)
+            => inner.GetElapsedWithoutOutcome(today, now);
+
+        public IReadOnlySet<TaskId> GetTaskIdsWithPendingBlocks() => inner.GetTaskIdsWithPendingBlocks();
     }
 }

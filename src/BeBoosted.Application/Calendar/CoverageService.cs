@@ -7,12 +7,13 @@ namespace BeBoosted.Application.Calendar;
 
 /// <summary>
 /// Answers "is enough time on the calendar before this is due?" for open tasks with a
-/// deadline and an estimate. Reads session outcomes and occurrence completions only,
-/// never the outcome ledger.
+/// deadline and an estimate. Reads session outcomes, occurrence completions and occurrence
+/// exceptions, never the outcome ledger.
 /// </summary>
 public sealed class CoverageService(
     ICalendarBlockRepository blocks,
     IOccurrenceCompletionRepository completions,
+    IOccurrenceExceptionRepository exceptions,
     IClock clock)
 {
     /// <summary>An uncovered task due within this many days (or overdue) is underfunded.</summary>
@@ -23,7 +24,9 @@ public sealed class CoverageService(
     /// the estimate less the Done minutes recorded after the most recent Needs-more-time
     /// outcome (all of them when there is none); pending is the unresolved one-off sessions
     /// dated on or before the deadline plus the uncompleted repeating occurrences from today
-    /// through the deadline.
+    /// through the deadline. A repeating occurrence counts as it sits now: a skipped one is
+    /// absent, a moved one counts its own length at its shown date, and a completed one is
+    /// found by its original date and counts its own length as done.
     /// </summary>
     public Coverage? For(TaskItem task)
     {
@@ -57,10 +60,14 @@ public sealed class CoverageService(
         {
             var completed = completions.GetForBlock(block.Id)
                 .ToDictionary(completion => completion.OccurrenceDate);
+            var blockExceptions = exceptions.GetForBlock(block.Id);
             doneMinutes += completed.Values
                 .Where(completion => IsAfter(completion.CompletedAt, lastNeedsMoreTime))
-                .Sum(_ => Minutes(block));
-            pendingMinutes += Minutes(block) * UncompletedOccurrences(block, deadline, completed);
+                .Sum(completion => Minutes(
+                    OccurrenceExpansion.At(block, blockExceptions, completion.OccurrenceDate).Duration));
+            pendingMinutes += OccurrenceExpansion.Expand(block, blockExceptions, clock.Today, deadline)
+                .Where(occurrence => !completed.ContainsKey(occurrence.OriginalDate))
+                .Sum(occurrence => Minutes(occurrence.Duration));
         }
 
         return new Coverage(
@@ -92,31 +99,11 @@ public sealed class CoverageService(
         return result;
     }
 
-    private int UncompletedOccurrences(
-        CalendarBlock block,
-        DateOnly deadline,
-        Dictionary<DateOnly, OccurrenceCompletion> completed)
-    {
-        var count = 0;
-        for (var date = clock.Today; date <= deadline; date = date.AddDays(1))
-        {
-            if (block.OccursOn(date) && !completed.ContainsKey(date))
-            {
-                count++;
-            }
-
-            if (date == DateOnly.MaxValue)
-            {
-                break;
-            }
-        }
-
-        return count;
-    }
-
     /// <summary>Everything counts when no Needs-more-time instant bounds it.</summary>
     private static bool IsAfter(DateTimeOffset? recorded, DateTimeOffset? boundary)
         => boundary is not { } instant || recorded > instant;
 
-    private static int Minutes(CalendarBlock block) => checked((int)block.Duration.TotalMinutes);
+    private static int Minutes(CalendarBlock block) => Minutes(block.Duration);
+
+    private static int Minutes(TimeSpan duration) => checked((int)duration.TotalMinutes);
 }

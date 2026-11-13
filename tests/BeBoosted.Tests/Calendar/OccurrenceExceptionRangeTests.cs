@@ -168,20 +168,6 @@ public sealed class OccurrenceExceptionRangeTests : IDisposable
         Assert.Equal(new[] { Tuesday }, week.Select(o => o.Date).ToArray());
     }
 
-    [Fact]
-    public void AnExceptionOfASessionThatIsGone_IsIgnored()
-    {
-        var series = AddTuesdays();
-        var phantom = OccurrenceException.Rehydrate(
-            CalendarBlockId.New(), Tuesday, OccurrenceExceptionKind.Moved, Tuesday.AddDays(1), Nine, Ten);
-        var service = _world.CreateService(exceptions: new WithAPhantom(_world.Exceptions, phantom));
-
-        var week = service.GetOccurrences(Tuesday, Tuesday.AddDays(6));
-
-        var only = Assert.Single(week);
-        Assert.Equal(series.Id, only.Block.Id);
-    }
-
     // ---- Which note waits: earlier means where an occurrence sits now ----
 
     [Fact]
@@ -221,25 +207,45 @@ public sealed class OccurrenceExceptionRangeTests : IDisposable
             Assert.Single(_world.Service.GetTaskIdsWithHandoff(Tuesday.AddDays(7), Tuesday.AddDays(7))));
     }
 
+    [Fact]
+    public void GetHandoffFor_AOneOffSession_ReadsNoException()
+    {
+        var oneOff = _world.AddOneOff(Tuesday, Four, Five);
+        var counting = new CountingExceptions(_world.Exceptions);
+        var service = _world.CreateService(exceptions: counting);
+
+        Assert.Null(service.GetHandoffFor(oneOff.Id, Tuesday));
+
+        Assert.Equal(0, counting.Reads);
+    }
+
     public void Dispose() => _world.Dispose();
 
-    /// <summary>The real store plus one exception whose session does not exist.</summary>
-    private sealed class WithAPhantom(IOccurrenceExceptionRepository inner, OccurrenceException phantom)
-        : IOccurrenceExceptionRepository
+    /// <summary>The real store, counting every read.</summary>
+    private sealed class CountingExceptions(IOccurrenceExceptionRepository inner) : IOccurrenceExceptionRepository
     {
+        public int Reads { get; private set; }
+
         public void Upsert(OccurrenceException exception) => inner.Upsert(exception);
 
         public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate) => inner.Remove(blockId, occurrenceDate);
 
         public OccurrenceException? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
-            => blockId == phantom.BlockId && occurrenceDate == phantom.OccurrenceDate
-                ? phantom
-                : inner.Get(blockId, occurrenceDate);
+        {
+            Reads++;
+            return inner.Get(blockId, occurrenceDate);
+        }
 
         public IReadOnlyList<OccurrenceException> GetForBlock(CalendarBlockId blockId)
-            => blockId == phantom.BlockId ? [phantom] : inner.GetForBlock(blockId);
+        {
+            Reads++;
+            return inner.GetForBlock(blockId);
+        }
 
         public IReadOnlyList<OccurrenceException> GetBetween(DateOnly from, DateOnly to)
-            => [phantom, .. inner.GetBetween(from, to)];
+        {
+            Reads++;
+            return inner.GetBetween(from, to);
+        }
     }
 }

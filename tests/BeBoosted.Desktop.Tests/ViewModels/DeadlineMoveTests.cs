@@ -220,7 +220,7 @@ public sealed class DeadlineMoveTests
                 proposals, new InboxQueryService(Tasks, Blocks),
                 new InMemoryPrioritizationRepository(), Service, mutations, Clock);
             Calendar = failableReads
-                ? CalendarReadingThrough(Reads, planning, completions)
+                ? CalendarReadingThrough(Reads, planning, completions, mutations.Exceptions)
                 : TestShell.CreateCalendarViewModel(
                     new InMemorySettingsStore(), Clock, Tasks, Blocks, Projects, Service, planning,
                     notices: Notices, completions: completions);
@@ -277,7 +277,8 @@ public sealed class DeadlineMoveTests
         /// own task reads go through <paramref name="tasks"/>; everything else reads the store.
         /// </summary>
         private CalendarViewModel CalendarReadingThrough(
-            ITaskRepository tasks, PlanningService planning, InMemoryOccurrenceCompletionRepository completions)
+            ITaskRepository tasks, PlanningService planning, InMemoryOccurrenceCompletionRepository completions,
+            IOccurrenceExceptionRepository exceptions)
         {
             var store = new InMemorySettingsStore();
             var ai = new AiService(
@@ -287,7 +288,7 @@ public sealed class DeadlineMoveTests
                 new AppSettings(store), Clock, Service, tasks, planning, Projects,
                 new InboxQueryService(Tasks, Blocks),
                 new PrioritySortService(new InMemoryPrioritizationRepository(), Clock),
-                ai, new CoverageService(Blocks, completions, Clock), Notices);
+                ai, new CoverageService(Blocks, completions, exceptions, Clock), Notices);
         }
     }
 

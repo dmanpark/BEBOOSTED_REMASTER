@@ -101,7 +101,8 @@ public sealed class ResourceGroupServiceTests
             new SimpleLocalIndexer(f.Resources, f.Storage, f),
             new SqliteTaskRepository(f.Database.Factory),
             new SqliteCalendarBlockRepository(f.Database.Factory),
-            new SqliteOccurrenceCompletionRepository(f.Database.Factory), f, f.Groups,
+            new SqliteOccurrenceCompletionRepository(f.Database.Factory),
+            new SqliteOccurrenceExceptionRepository(f.Database.Factory), f, f.Groups,
             provenanceInvalidator: null, reconciler: reconciler);
 
     /// <summary>

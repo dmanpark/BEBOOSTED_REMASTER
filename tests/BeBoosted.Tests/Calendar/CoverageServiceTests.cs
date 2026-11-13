@@ -37,7 +37,8 @@ public sealed class CoverageServiceTests : IDisposable
         _tasks = new SqliteTaskRepository(_database.Factory);
         _blocks = new SqliteCalendarBlockRepository(_database.Factory);
         _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
-        _service = new CoverageService(_blocks, _completions, _clock);
+        _service = new CoverageService(
+            _blocks, _completions, new SqliteOccurrenceExceptionRepository(_database.Factory), _clock);
     }
 
     [Fact]

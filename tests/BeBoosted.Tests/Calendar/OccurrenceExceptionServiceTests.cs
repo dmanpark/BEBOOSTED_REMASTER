@@ -364,5 +364,20 @@ public sealed class OccurrenceExceptionServiceTests : IDisposable
         Assert.False(only.IsMoved);
     }
 
+    [Fact]
+    public void GetSkippedOccurrences_ReportsASkippedOccurrenceThatWasCompleted_AsCompleted()
+    {
+        var series = AddTuesdays();
+        _world.Service.SetOccurrenceCompletion(series.Id, Tuesday, completed: true);
+        _world.Service.SkipOccurrence(series.Id, Tuesday);
+        _world.Service.SkipOccurrence(series.Id, Tuesday.AddDays(7));
+
+        var skipped = _world.Service.GetSkippedOccurrences(Tuesday, Tuesday.AddDays(7));
+
+        Assert.Equal(
+            new[] { (Tuesday, true), (Tuesday.AddDays(7), false) },
+            skipped.Select(o => (o.Date, o.IsCompleted)).ToArray());
+    }
+
     public void Dispose() => _world.Dispose();
 }

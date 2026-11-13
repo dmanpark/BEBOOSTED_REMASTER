@@ -410,7 +410,8 @@ public sealed class CalendarServiceLedgerTests : IDisposable
         var task = AddTask("Lab report");
         AddSession(task, Date.AddDays(-1), new TimeOnly(9, 0), new TimeOnly(10, 0));
         var upcoming = AddSession(task, Date, new TimeOnly(13, 0), new TimeOnly(14, 0));
-        var calibration = new CalibrationService(_ledger, _blocks, _completions, _clock);
+        var calibration = new CalibrationService(
+            _ledger, _blocks, _completions, new SqliteOccurrenceExceptionRepository(_database.Factory), _clock);
 
         SetLocalNow(Date, new TimeOnly(12, 0));
         Assert.True(_service.CompleteTask(task.Id));
