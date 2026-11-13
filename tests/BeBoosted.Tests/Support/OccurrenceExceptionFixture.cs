@@ -83,10 +83,24 @@ public sealed class OccurrenceExceptionFixture : IDisposable, IClock
     }
 
     public CalendarBlock AddOneOff(DateOnly date, TimeOnly start, TimeOnly end)
+        => AddOneOff(AddTask(), date, start, end);
+
+    /// <summary>A one-off session of <paramref name="task"/>.</summary>
+    public CalendarBlock AddOneOff(TaskItem task, DateOnly date, TimeOnly start, TimeOnly end)
     {
-        var session = CalendarBlock.CreateTaskSession(AddTask().Id, date, start, end, Now);
+        var session = CalendarBlock.CreateTaskSession(task.Id, date, start, end, Now);
         Blocks.Add(session);
         return session;
+    }
+
+    /// <summary>A synced, one-off event from another calendar at the given times.</summary>
+    public CalendarBlock AddExternal(DateOnly date, TimeOnly start, TimeOnly end)
+    {
+        var external = CalendarBlock.Rehydrate(
+            CalendarBlockId.New(), null, "Orchestra", date, start, end,
+            BlockKind.ExternalEvent, null, "google", $"evt-{Guid.NewGuid():N}", 0, BlockOutcome.None, null, Now, Now);
+        Blocks.Add(external);
+        return external;
     }
 
     /// <summary>A synced event from another calendar, repeating when given a rule.</summary>

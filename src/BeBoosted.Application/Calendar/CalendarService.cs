@@ -713,18 +713,31 @@ public sealed class CalendarService(
         var block = Require(id);
         var move = OccurrenceException.Move(block, occurrenceDate, newDate, start, end);
         var existing = _exceptions.Get(id, occurrenceDate);
-        if (IsWhereTheSeriesPutsIt(block, move))
-        {
-            return RemoveException(id, occurrenceDate, existing);
-        }
-
-        if (existing == move)
+        if (IsWhereTheSeriesPutsIt(block, move) ? existing is null : existing == move)
         {
             return false;
         }
 
-        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => exceptionRepo.Upsert(move));
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => WriteOccurrenceMove(exceptionRepo, block, move));
         return true;
+    }
+
+    /// <summary>
+    /// Writes one occurrence's move inside a transaction, through that transaction's own
+    /// repository: a move to where the series puts it is a restore and removes the exception;
+    /// any other move stores it. <see cref="MoveOccurrence"/>, a swap and a push share it.
+    /// </summary>
+    private static void WriteOccurrenceMove(
+        IOccurrenceExceptionRepository exceptionRepo, CalendarBlock block, OccurrenceException move)
+    {
+        if (IsWhereTheSeriesPutsIt(block, move))
+        {
+            exceptionRepo.Remove(block.Id, move.OccurrenceDate);
+        }
+        else
+        {
+            exceptionRepo.Upsert(move);
+        }
     }
 
     /// <summary>Puts one occurrence back where the series puts it. Returns false when it was there already.</summary>
@@ -987,6 +1000,432 @@ public sealed class CalendarService(
         }
 
         noteRepo.Upsert(new SessionNote(block.Id, block.Date, written[0].Note, written[0].WrittenAt));
+    }
+
+    // ---- Swap or push on drop ----
+    // A session is named by a SessionRef: an occurrence of a repeating session by its original
+    // date, a one-off by its own date. Each choice, and each undo, is one transaction. A one-off
+    // moves as MoveBlock moves it; an occurrence moves through its exception, so the series
+    // never changes. External events, pending proposals and sessions that already have an
+    // outcome never move.
+
+    /// <summary>The last minute a session may end on: sessions never cross midnight.</summary>
+    private static readonly TimeSpan LastMinuteOfTheDay = new(23, 59, 0);
+
+    /// <summary>
+    /// The sessions a session already on the calendar would overlap, dropped on
+    /// <paramref name="date"/> at <paramref name="start"/> with its own length, that a swap or a
+    /// push may move (<see cref="IsDisplaceable"/>), in start order, ties by id. The dragged
+    /// session is never among them; another occurrence of its series can be. Empty when the
+    /// dragged session no longer exists.
+    /// </summary>
+    public IReadOnlyList<DisplaceableSession> GetDisplaceableSessions(SessionRef dragged, DateOnly date, TimeOnly start)
+    {
+        if (blocks.GetById(dragged.Id) is not { } block)
+        {
+            return [];
+        }
+
+        var length = block.Recurrence is null ? block.Duration : OccurrenceLength(block, dragged.OccurrenceDate);
+        return Overlapping(DisplaceableOn(date, Named(block, dragged)), start, ClampEnd(start, length));
+    }
+
+    /// <summary>
+    /// The same for an Inbox task dropped on the calendar, measured as scheduling it measures
+    /// it: its estimate, else <see cref="DefaultTaskBlockDuration"/>. Empty when the task no
+    /// longer exists.
+    /// </summary>
+    public IReadOnlyList<DisplaceableSession> GetDisplaceableSessions(TaskId taskId, DateOnly date, TimeOnly start)
+        => tasks.GetById(taskId) is { } task
+            ? Overlapping(
+                DisplaceableOn(date, self: null),
+                start,
+                ClampEnd(start, task.EstimatedDuration ?? DefaultTaskBlockDuration))
+            : [];
+
+    /// <summary>
+    /// Swaps two sessions in one transaction: each takes the other's date and start and keeps
+    /// its own length, so the dragged session lands at the target's start. A one-off that has an
+    /// outcome and changes date takes its ledger row and note with it; an occurrence that lands
+    /// exactly on its series' place loses its exception. The target must be one a drop may
+    /// displace. Refused, with nothing written, when either would end after 23:59.
+    /// </summary>
+    public SwapOrPushRecord SwapSessions(SessionRef dragged, SessionRef target)
+    {
+        var from = Locate(dragged);
+        var other = Locate(target);
+        if (!IsDisplaceable(other.Block, other.HasOutcome, TaskOf(other.Block)))
+        {
+            throw new InvalidOperationException("A swap only moves a session that a drop may displace.");
+        }
+
+        var draggedEnd = other.Place.StartTime.ToTimeSpan() + from.Place.Duration;
+        var targetEnd = from.Place.StartTime.ToTimeSpan() + other.Place.Duration;
+        if (draggedEnd > LastMinuteOfTheDay || targetEnd > LastMinuteOfTheDay)
+        {
+            throw new DomainException("Not enough room before midnight to swap these sessions.");
+        }
+
+        var now = clock.Now;
+        return Rearrange(
+            [
+                PlanMove(from, new(other.Place.Date, other.Place.StartTime, TimeOnly.FromTimeSpan(draggedEnd)), now),
+                PlanMove(other, new(from.Place.Date, from.Place.StartTime, TimeOnly.FromTimeSpan(targetEnd)), now),
+            ],
+            created: null);
+    }
+
+    /// <summary>
+    /// Puts a session already on the calendar at <paramref name="date"/> and
+    /// <paramref name="start"/>, keeping its length as a move does, and pushes the sessions it
+    /// runs into later (<see cref="PlanPushChain"/>), in one transaction. Refused, with nothing
+    /// written, when a pushed session would end after 23:59.
+    /// </summary>
+    public SwapOrPushRecord PushLater(SessionRef dragged, DateOnly date, TimeOnly start)
+    {
+        var from = Locate(dragged);
+        var placed = new SessionPlace(date, start, ClampEnd(start, from.Place.Duration));
+        var chain = PlanPushChain(placed, from.Session).Select(link => (Session: Locate(link.Session), link.To)).ToList();
+        var now = clock.Now;
+        return Rearrange(
+            [PlanMove(from, placed, now), .. chain.Select(link => PlanMove(link.Session, link.To, now))],
+            created: null);
+    }
+
+    /// <summary>
+    /// An Inbox drop's push: schedules the task at <paramref name="date"/> and
+    /// <paramref name="start"/> as dropping it there does (its estimate, else
+    /// <see cref="DefaultTaskBlockDuration"/>) and pushes the sessions it runs into later, creating
+    /// the session in the same transaction. Refused, creating nothing, when a pushed session would
+    /// end after 23:59.
+    /// </summary>
+    public SwapOrPushRecord PushLater(TaskId taskId, DateOnly date, TimeOnly start)
+    {
+        var task = RequireTask(taskId);
+        if (task.IsCompleted)
+        {
+            throw new DomainException(
+                "That task is already complete — reopen it before scheduling more work.");
+        }
+
+        var placed = new SessionPlace(
+            date, start, ClampEnd(start, task.EstimatedDuration ?? DefaultTaskBlockDuration));
+        var chain = PlanPushChain(placed, self: null).Select(link => (Session: Locate(link.Session), link.To)).ToList();
+        var now = clock.Now;
+        var session = CalendarBlock.CreateTaskSession(taskId, date, placed.StartTime, placed.EndTime, now);
+        return Rearrange([.. chain.Select(link => PlanMove(link.Session, link.To, now))], session);
+    }
+
+    /// <summary>
+    /// Undoes a swap or a push in one transaction: every session it moved goes back where it was
+    /// (a one-off with its ledger row and note, as a move takes them; an occurrence to exactly the
+    /// exception it had before, or to none), and a session it created for an Inbox drop is
+    /// removed. Every session is re-read first: when any is gone, has an outcome it did not have,
+    /// or is no longer where the choice left it, nothing changes and the refusal says so.
+    /// </summary>
+    public void UndoSwapOrPush(SwapOrPushRecord record)
+    {
+        var refusal = new DomainException("Those sessions have changed since, so the move can't be undone.");
+        var restores = new List<(MovedSession Entry, CalendarBlock Block)>();
+        foreach (var entry in record.Moved)
+        {
+            restores.Add((entry, StillWhereLeft(entry) ?? throw refusal));
+        }
+
+        var created = record.Created is { } made ? StillWhereLeft(made) ?? throw refusal : null;
+        var now = clock.Now;
+        var writes = restores.Select(restore => PlanUndo(restore.Entry, restore.Block, now)).ToList();
+        mutations.Execute((blockRepo, completionRepo, _, _, ledger, noteRepo, exceptionRepo) =>
+        {
+            foreach (var write in writes)
+            {
+                write(blockRepo, ledger, noteRepo, exceptionRepo);
+            }
+
+            if (created is not null)
+            {
+                RemoveSession(blockRepo, completionRepo, created);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Whether a swap or a push may move a session: a local one-off session with no outcome
+    /// whose task is open, or an uncompleted occurrence of a local repeating session.
+    /// <paramref name="completed"/> is the occurrence's completion. A pending proposal is never
+    /// one, because proposals are not on the calendar until they are approved.
+    /// </summary>
+    private static bool IsDisplaceable(CalendarBlock block, bool completed, TaskItem? task)
+        => block is { IsExternal: false, Kind: BlockKind.TaskSession }
+            && task is not null
+            && (block.Recurrence is null
+                ? block.Outcome == BlockOutcome.None && !task.IsCompleted
+                : !completed);
+
+    /// <summary>
+    /// The sessions on <paramref name="date"/> a swap or a push may move, other than
+    /// <paramref name="self"/>, where they sit now: in start order, ties by id (then by original
+    /// date, for two occurrences of one series).
+    /// </summary>
+    private List<DisplaceableSession> DisplaceableOn(DateOnly date, SessionRef? self)
+    {
+        var tasksById = new Dictionary<TaskId, TaskItem?>();
+        var displaceable = new List<DisplaceableSession>();
+        foreach (var occurrence in GetOccurrences(date, date))
+        {
+            var session = SessionRef.Of(occurrence);
+            if (session == self || occurrence.Block.TaskId is not { } taskId)
+            {
+                continue;
+            }
+
+            if (!tasksById.TryGetValue(taskId, out var task))
+            {
+                task = tasks.GetById(taskId);
+                tasksById[taskId] = task;
+            }
+
+            if (task is not null && IsDisplaceable(occurrence.Block, occurrence.IsCompleted, task))
+            {
+                displaceable.Add(new DisplaceableSession(
+                    session,
+                    occurrence.Block.Title ?? task.Title,
+                    new SessionPlace(occurrence.Date, occurrence.StartTime, occurrence.EndTime)));
+            }
+        }
+
+        return displaceable
+            .OrderBy(candidate => candidate.Place.StartTime)
+            .ThenBy(candidate => candidate.Session.Id.ToString(), StringComparer.Ordinal)
+            .ThenBy(candidate => candidate.Session.OccurrenceDate)
+            .ToList();
+    }
+
+    /// <summary>Those of <paramref name="candidates"/> that overlap [start, end); touching is not overlapping.</summary>
+    private static List<DisplaceableSession> Overlapping(
+        IEnumerable<DisplaceableSession> candidates, TimeOnly start, TimeOnly end)
+        => candidates
+            .Where(candidate => candidate.Place.StartTime < end && start < candidate.Place.EndTime)
+            .ToList();
+
+    /// <summary>
+    /// Where a push puts each session it moves once <paramref name="placed"/> sits where it was
+    /// dropped. The sessions on that date a push may move are taken in start order, ties by id:
+    /// each that runs into the placed session, or into the one pushed before it, starts where that
+    /// one ends, keeping its length and its date; the chain stops at the first that starts at or
+    /// after that end. Everything that never moves stays where it is, left overlapping, and is
+    /// never stepped past. Refused, before anything is written, when any would end after 23:59.
+    /// </summary>
+    private List<(SessionRef Session, SessionPlace To)> PlanPushChain(SessionPlace placed, SessionRef? self)
+    {
+        var chain = new List<(SessionRef Session, SessionPlace To)>();
+        var end = placed.EndTime.ToTimeSpan();
+        foreach (var candidate in DisplaceableOn(placed.Date, self))
+        {
+            if (candidate.Place.EndTime <= placed.StartTime)
+            {
+                continue;
+            }
+
+            if (candidate.Place.StartTime.ToTimeSpan() >= end)
+            {
+                break;
+            }
+
+            var pushedEnd = end + candidate.Place.Duration;
+            if (pushedEnd > LastMinuteOfTheDay)
+            {
+                throw new DomainException("Not enough room before midnight to push these sessions.");
+            }
+
+            chain.Add((candidate.Session, new SessionPlace(
+                placed.Date, TimeOnly.FromTimeSpan(end), TimeOnly.FromTimeSpan(pushedEnd))));
+            end = pushedEnd;
+        }
+
+        return chain;
+    }
+
+    /// <summary>
+    /// A session, or one occurrence, as it stands now: checked as one a swap or a push can move.
+    /// It must exist and be local, and an occurrence must be one its series has and not skipped
+    /// (a skipped occurrence is not on the calendar). A one-off is named by its own date.
+    /// </summary>
+    private Located Locate(SessionRef session)
+    {
+        var block = Require(session.Id);
+        if (block.IsExternal || block.Kind != BlockKind.TaskSession)
+        {
+            throw new DomainException("External events are never edited by BeBoosted.");
+        }
+
+        if (block.Recurrence is null)
+        {
+            return new(block, Named(block, session), PlaceNow(block), null, block.Outcome != BlockOutcome.None);
+        }
+
+        OccurrenceException.EnsureOccurrence(block, session.OccurrenceDate);
+        var exception = _exceptions.Get(block.Id, session.OccurrenceDate);
+        if (exception is { Kind: OccurrenceExceptionKind.Skip })
+        {
+            throw new InvalidOperationException("A skipped occurrence is not on the calendar to swap or push.");
+        }
+
+        return new(
+            block, session, PlaceNow(block, session.OccurrenceDate, exception), exception,
+            completions.Get(block.Id, session.OccurrenceDate) is not null);
+    }
+
+    /// <summary>
+    /// One session's move to <paramref name="to"/>, checked and prepared before the transaction
+    /// and written inside it: a one-off is rescheduled as <see cref="MoveBlock"/> reschedules it
+    /// and written with its ledger row and note; an occurrence gets its exception.
+    /// </summary>
+    private PlannedMove PlanMove(Located session, SessionPlace to, DateTimeOffset now)
+    {
+        var record = new MovedSession(
+            session.Session, session.IsOccurrence, session.Place, to, session.HasOutcome, session.Exception);
+        if (session.IsOccurrence)
+        {
+            var move = OccurrenceException.Move(
+                session.Block, session.Session.OccurrenceDate, to.Date, to.StartTime, to.EndTime);
+            return new(record, (_, _, _, exceptionRepo) => WriteOccurrenceMove(exceptionRepo, session.Block, move));
+        }
+
+        var block = session.Block;
+        var previousDate = block.Date;
+        block.Reschedule(to.Date, to.StartTime, to.EndTime, now);
+        return new(record, (blockRepo, ledger, noteRepo, _) =>
+        {
+            blockRepo.Update(block);
+            MoveOutcomeRowWithBlock(ledger, noteRepo, block, previousDate);
+        });
+    }
+
+    /// <summary>Writes a swap's or a push's moves, and the session an Inbox drop creates, in one transaction.</summary>
+    private SwapOrPushRecord Rearrange(IReadOnlyList<PlannedMove> moves, CalendarBlock? created)
+    {
+        mutations.Execute((blockRepo, _, _, _, ledger, noteRepo, exceptionRepo) =>
+        {
+            if (created is not null)
+            {
+                blockRepo.Add(created);
+            }
+
+            foreach (var move in moves)
+            {
+                move.Write(blockRepo, ledger, noteRepo, exceptionRepo);
+            }
+        });
+        return new SwapOrPushRecord(
+            [.. moves.Select(move => move.Record)],
+            created is null ? null : new CreatedSession(created.Id, PlaceNow(created)));
+    }
+
+    /// <summary>
+    /// The session an undo would move back, re-read: null when it is gone, is no longer the kind
+    /// of session it was, has an outcome it did not have, or is not where the choice left it.
+    /// </summary>
+    private CalendarBlock? StillWhereLeft(MovedSession entry)
+    {
+        if (blocks.GetById(entry.Session.Id) is not { IsExternal: false, Kind: BlockKind.TaskSession } block)
+        {
+            return null;
+        }
+
+        if (!entry.IsOccurrence)
+        {
+            return block.Recurrence is null
+                && (block.Outcome == BlockOutcome.None || entry.HadOutcome)
+                && PlaceNow(block) == entry.To
+                    ? block
+                    : null;
+        }
+
+        var occurrenceDate = entry.Session.OccurrenceDate;
+        if (block.Recurrence is null || !block.OccursOn(occurrenceDate))
+        {
+            return null;
+        }
+
+        var exception = _exceptions.Get(block.Id, occurrenceDate);
+        var completed = completions.Get(block.Id, occurrenceDate) is not null;
+        return exception is not { Kind: OccurrenceExceptionKind.Skip }
+            && (!completed || entry.HadOutcome)
+            && PlaceNow(block, occurrenceDate, exception) == entry.To
+                ? block
+                : null;
+    }
+
+    /// <summary>The session a push created, re-read: null unless it is still that one-off, unresolved, where it was put.</summary>
+    private CalendarBlock? StillWhereLeft(CreatedSession created)
+        => blocks.GetById(created.Id) is { IsExternal: false, Kind: BlockKind.TaskSession, Recurrence: null } block
+            && block.Outcome == BlockOutcome.None
+            && PlaceNow(block) == created.Place
+                ? block
+                : null;
+
+    /// <summary>
+    /// The write that puts one moved session back: a one-off where it came from, with its ledger
+    /// row and note; an occurrence to the exception it had before, or to none.
+    /// </summary>
+    private static SessionWrite PlanUndo(MovedSession entry, CalendarBlock block, DateTimeOffset now)
+    {
+        if (entry.IsOccurrence)
+        {
+            var before = entry.ExceptionBefore;
+            return (_, _, _, exceptionRepo) =>
+            {
+                if (before is null)
+                {
+                    exceptionRepo.Remove(entry.Session.Id, entry.Session.OccurrenceDate);
+                }
+                else
+                {
+                    exceptionRepo.Upsert(before);
+                }
+            };
+        }
+
+        var previousDate = block.Date;
+        block.Reschedule(entry.From.Date, entry.From.StartTime, entry.From.EndTime, now);
+        return (blockRepo, ledger, noteRepo, _) =>
+        {
+            blockRepo.Update(block);
+            MoveOutcomeRowWithBlock(ledger, noteRepo, block, previousDate);
+        };
+    }
+
+    /// <summary>A one-off session is named by its own date, whatever date it was named by.</summary>
+    private static SessionRef Named(CalendarBlock block, SessionRef session)
+        => block.Recurrence is null ? new(block.Id, block.Date) : session;
+
+    private static SessionPlace PlaceNow(CalendarBlock oneOff) => new(oneOff.Date, oneOff.StartTime, oneOff.EndTime);
+
+    /// <summary>Where one occurrence sits now, with its exception (if any) applied.</summary>
+    private static SessionPlace PlaceNow(CalendarBlock block, DateOnly occurrenceDate, OccurrenceException? exception)
+    {
+        var occurrence = OccurrenceExpansion.At(block, exception is null ? [] : [exception], occurrenceDate);
+        return new(occurrence.Date, occurrence.StartTime, occurrence.EndTime);
+    }
+
+    private TaskItem? TaskOf(CalendarBlock block) => block.TaskId is { } taskId ? tasks.GetById(taskId) : null;
+
+    /// <summary>One session's write inside a swap's, a push's or an undo's transaction, through its repositories.</summary>
+    private delegate void SessionWrite(
+        ICalendarBlockRepository blockRepo,
+        ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
+        IOccurrenceExceptionRepository exceptionRepo);
+
+    /// <summary>One move of a swap or a push: what it records for undo, and its write.</summary>
+    private readonly record struct PlannedMove(MovedSession Record, SessionWrite Write);
+
+    /// <summary>A session, or one occurrence, as a swap, a push or an undo reads it before writing.</summary>
+    private sealed record Located(
+        CalendarBlock Block, SessionRef Session, SessionPlace Place, OccurrenceException? Exception, bool HasOutcome)
+    {
+        public bool IsOccurrence => Block.Recurrence is not null;
     }
 
     public CalendarBlock? GetBlock(CalendarBlockId id) => blocks.GetById(id);
