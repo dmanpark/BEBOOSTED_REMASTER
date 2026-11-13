@@ -102,6 +102,45 @@ public sealed class OccurrenceExpansionTests
     }
 
     [Fact]
+    public void Enumerate_YieldsWhatExpandYields_ForASkipAMoveInAMoveOutAndAMoveWithin()
+    {
+        var series = Tuesdays();
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Skip(series, Tuesday.AddDays(-7)),
+
+            // In: from before the range into it.
+            OccurrenceException.Move(series, Tuesday.AddDays(-21), Tuesday.AddDays(1), Nine, Ten),
+
+            // Out: from the range to after it.
+            OccurrenceException.Move(series, Tuesday.AddDays(7), Tuesday.AddDays(22), Nine, Ten),
+
+            // Within: from one day of the range to an earlier one.
+            OccurrenceException.Move(series, Tuesday, Tuesday.AddDays(-13), Nine, Ten),
+        ];
+        var from = Tuesday.AddDays(-14);
+        var to = Tuesday.AddDays(14);
+
+        var expanded = OccurrenceExpansion.Expand(series, exceptions, from, to);
+        var enumerated = OccurrenceExpansion.Enumerate(series, exceptions, from, to).ToList();
+
+        Assert.Equal(
+            new[]
+            {
+                new ExpandedOccurrence(Tuesday.AddDays(-14), Tuesday.AddDays(-14), Four, Five, IsMoved: false),
+                new ExpandedOccurrence(Tuesday, Tuesday.AddDays(-13), Nine, Ten, IsMoved: true),
+                new ExpandedOccurrence(Tuesday.AddDays(-21), Tuesday.AddDays(1), Nine, Ten, IsMoved: true),
+                new ExpandedOccurrence(Tuesday.AddDays(14), Tuesday.AddDays(14), Four, Five, IsMoved: false),
+            },
+            expanded.ToArray());
+
+        // In no particular order; each occurrence is named once by its original date.
+        Assert.Equal(
+            expanded.OrderBy(occurrence => occurrence.OriginalDate),
+            enumerated.OrderBy(occurrence => occurrence.OriginalDate));
+    }
+
+    [Fact]
     public void At_PutsAMovedOccurrenceWhereItSits_AndAnyOtherWhereTheSeriesPutsIt()
     {
         var series = Tuesdays();

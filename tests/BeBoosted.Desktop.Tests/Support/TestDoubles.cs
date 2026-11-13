@@ -945,8 +945,8 @@ public static class TestShell
 
     /// <summary>
     /// A CalendarService over in-memory doubles with its own completion store. Pass
-    /// <paramref name="exceptions"/> to give the services built beside it (the coverage of
-    /// <see cref="CreateCalendarViewModel"/>) the exception store this one writes to.
+    /// <paramref name="exceptions"/> to choose the exception store it writes to; the coverage of
+    /// <see cref="CreateCalendarViewModel"/> reads the same one unless told otherwise.
     /// </summary>
     public static CalendarService CreateCalendarService(
         InMemoryCalendarBlockRepository blocks,
@@ -965,6 +965,9 @@ public static class TestShell
     /// <summary>
     /// A CalendarViewModel over shared in-memory repositories, wiring the Daily list's
     /// full dependency set (task capture/complete, inbox query, ranks, AI review flags).
+    /// Its coverage reads the exception store <paramref name="service"/> reads and writes,
+    /// unless <paramref name="exceptions"/> names another, so a rig cannot split the two by
+    /// leaving the argument out.
     /// </summary>
     public static CalendarViewModel CreateCalendarViewModel(
         InMemorySettingsStore store,
@@ -991,10 +994,21 @@ public static class TestShell
             aiService,
             new CoverageService(
                 blocks, completions ?? new InMemoryOccurrenceCompletionRepository(),
-                exceptions ?? new InMemoryOccurrenceExceptionRepository(blocks), clock),
+                exceptions ?? ExceptionStoreOf(service), clock),
             notices ?? new StrictNoticeSink(),
             calibration);
     }
+
+    /// <summary>
+    /// The exception store <paramref name="service"/> was built with (it keeps it private),
+    /// whichever store the rig handed it.
+    /// </summary>
+    private static IOccurrenceExceptionRepository ExceptionStoreOf(CalendarService service)
+        => typeof(CalendarService)
+                .GetField("_exceptions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?.GetValue(service) as IOccurrenceExceptionRepository
+            ?? throw new InvalidOperationException(
+                "CalendarService no longer keeps its exception store in _exceptions; update TestShell.ExceptionStoreOf.");
 
     public static ShellViewModel Create(
         ISettingsStore? store = null,

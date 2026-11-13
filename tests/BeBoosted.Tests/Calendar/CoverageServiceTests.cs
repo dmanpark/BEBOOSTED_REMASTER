@@ -127,6 +127,38 @@ public sealed class CoverageServiceTests : IDisposable
     }
 
     [Fact]
+    public void ADailySessionDueOnTheLastDate_IsCounted_WithoutBuildingAListOfItsOccurrences()
+    {
+        var task = AddTask(estimateMinutes: 600, deadlineOffset: DateOnly.MaxValue.DayNumber - Today.DayNumber);
+        AddSession(task, -10, 60, recurrence: RecurrenceRule.Daily());
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var coverage = _service.For(task);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // An hour every day from today through December 31, 9999: 2,912,134 days.
+        Assert.Equal(60 * (DateOnly.MaxValue.DayNumber - Today.DayNumber + 1), coverage?.PendingMinutes);
+
+        // A list of those occurrences, sorted, is about half a gigabyte.
+        Assert.True(allocated < 50_000_000, $"Coverage allocated {allocated} bytes.");
+    }
+
+    [Fact]
+    public void ADailySessionDueOnTheLastDate_WithMorePendingMinutesThanACoverageHolds_ReadsAsTheMost()
+    {
+        var task = AddTask(estimateMinutes: 600, deadlineOffset: DateOnly.MaxValue.DayNumber - Today.DayNumber);
+
+        // Fourteen hours every day through December 31, 9999: 2,446,192,560 minutes.
+        AddSession(task, -10, 14 * 60, recurrence: RecurrenceRule.Daily());
+
+        var coverage = _service.For(task);
+
+        Assert.NotNull(coverage);
+        Assert.Equal(int.MaxValue, coverage.PendingMinutes);
+        Assert.True(coverage.IsCovered);
+    }
+
+    [Fact]
     public void ACompletedRepeatingOccurrence_CountsAsDoneAndIsNotPending()
     {
         var task = AddTask(estimateMinutes: 600, deadlineOffset: 3);

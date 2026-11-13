@@ -81,6 +81,20 @@ public sealed class OccurrenceExceptionCoverageTests : IDisposable
     }
 
     [Fact]
+    public void AnOccurrenceMovedAcrossToday_IsPendingOnlyWhereItNowSits()
+    {
+        var (task, series) = AddTuesdaysDue(Tuesday.AddDays(14));
+
+        // Last Tuesday's, moved from before today to Thursday: pending.
+        _world.Service.MoveOccurrence(series.Id, Tuesday.AddDays(-7), Tuesday.AddDays(2), Nine, new TimeOnly(9, 30));
+        Assert.Equal(60 + 30 + 60 + 60, CoverageOf(task).PendingMinutes);
+
+        // Next Tuesday's, moved from after today to yesterday: no longer pending.
+        _world.Service.MoveOccurrence(series.Id, Tuesday.AddDays(7), Tuesday.AddDays(-1), Nine, new TimeOnly(9, 30));
+        Assert.Equal(60 + 30 + 60, CoverageOf(task).PendingMinutes);
+    }
+
+    [Fact]
     public void ACompletedMovedOccurrence_IsDoneAtItsOwnLength_AndIsNotPending()
     {
         var (task, series) = AddTuesdaysDue(Tuesday.AddDays(14));

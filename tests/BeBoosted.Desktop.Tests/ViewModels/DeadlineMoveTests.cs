@@ -223,7 +223,7 @@ public sealed class DeadlineMoveTests
                 ? CalendarReadingThrough(Reads, planning, completions, mutations.Exceptions)
                 : TestShell.CreateCalendarViewModel(
                     new InMemorySettingsStore(), Clock, Tasks, Blocks, Projects, Service, planning,
-                    notices: Notices, completions: completions);
+                    notices: Notices, completions: completions, exceptions: mutations.Exceptions);
             Calendar.DataChanged += () => Announcements++;
         }
 

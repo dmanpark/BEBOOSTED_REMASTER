@@ -127,6 +127,8 @@ public sealed class HorizonViewModelTests
 
     private sealed class Rig
     {
+        private InMemoryOccurrenceExceptionRepository? _exceptions;
+
         public Rig(DateOnly? today = null) => Clock = new FakeClock(today ?? Today);
 
         public FakeClock Clock { get; }
@@ -149,7 +151,10 @@ public sealed class HorizonViewModelTests
         /// <summary>What the shell's move answers.</summary>
         public bool MoveResult { get; set; } = true;
 
-        public CoverageService Coverage => new(BlockStore, Completions, new InMemoryOccurrenceExceptionRepository(BlockStore), Clock);
+        /// <summary>The rig's one exception store, read by every coverage it builds.</summary>
+        public InMemoryOccurrenceExceptionRepository Exceptions => _exceptions ??= new(BlockStore);
+
+        public CoverageService Coverage => new(BlockStore, Completions, Exceptions, Clock);
 
         public TaskItem AddTask(
             string title, DateOnly? deadline, int? minutes = null, ProjectId? projectId = null)
@@ -168,7 +173,7 @@ public sealed class HorizonViewModelTests
             => new(
                 tasks ?? Store,
                 projects ?? ProjectStore,
-                new CoverageService(blocks ?? BlockStore, Completions, new InMemoryOccurrenceExceptionRepository(BlockStore), Clock),
+                new CoverageService(blocks ?? BlockStore, Completions, Exceptions, Clock),
                 Clock,
                 () => VisibleDate,
                 Opened.Add,

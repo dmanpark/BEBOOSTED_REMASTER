@@ -810,39 +810,31 @@ public sealed class ProjectService(
         }
 
         // Repeating sessions stay sparse: the next incomplete upcoming occurrence,
-        // recently completed occurrences, and — only when the most recent elapsed
-        // occurrence is still incomplete — one Overdue row for it. Completing that
-        // occurrence lets the older ones go quietly instead of resurfacing them.
-        // Occurrences are where they sit now: a skipped one is not listed, a moved one is
-        // listed at its shown date and times, and completion is read by the original date.
-        ExpandedOccurrence? latestElapsed = null;
-        var latestElapsedDone = false;
+        // recently completed occurrences, and at most one Overdue row (see
+        // OverdueOccurrence). Occurrences are where they sit now: a skipped one is not
+        // listed, a moved one is listed at its shown date and times, and completion is read
+        // by the original date.
+        var blockExceptions = exceptions.GetForBlock(block.Id);
+        var occurrences = OccurrenceExpansion.Expand(
+            block, blockExceptions, today.AddDays(-RecurringWindowDays), today.AddDays(RecurringWindowDays));
+        var done = new Dictionary<DateOnly, bool>();
         ExpandedOccurrence? nextUpcoming = null;
-        foreach (var occurrence in OccurrenceExpansion.Expand(
-                     block, exceptions.GetForBlock(block.Id),
-                     today.AddDays(-RecurringWindowDays), today.AddDays(RecurringWindowDays)))
+        foreach (var occurrence in occurrences)
         {
             var isDone = completions.Get(block.Id, occurrence.OriginalDate) is not null;
+            done[occurrence.OriginalDate] = isDone;
             if (isDone)
             {
                 yield return OccurrenceRow(block, title, occurrence, ProjectBlockState.Done);
             }
 
-            if (IsUpcoming(occurrence.Date, occurrence.EndTime, today, nowTime))
+            if (!isDone && IsUpcoming(occurrence.Date, occurrence.EndTime, today, nowTime))
             {
-                if (!isDone)
-                {
-                    nextUpcoming ??= occurrence;
-                }
-            }
-            else
-            {
-                latestElapsed = occurrence;
-                latestElapsedDone = isDone;
+                nextUpcoming ??= occurrence;
             }
         }
 
-        if (latestElapsed is { } overdue && !latestElapsedDone)
+        if (OverdueOccurrence(block, blockExceptions, occurrences, done, today, nowTime) is { } overdue)
         {
             yield return OccurrenceRow(block, title, overdue, ProjectBlockState.Overdue);
         }
@@ -851,6 +843,77 @@ public sealed class ProjectService(
         {
             yield return OccurrenceRow(block, title, upcoming, ProjectBlockState.Upcoming);
         }
+    }
+
+    /// <summary>
+    /// A repeating session's one Overdue row, if it has one. It is decided by the most recent
+    /// occurrence whose place in the series (its original date at the series' end) has
+    /// elapsed, among every occurrence the series has in the window, skipped and moved ones
+    /// included. When that occurrence is complete, skipped, or moved to a time still ahead,
+    /// there is no row, and the older ones go quietly instead of resurfacing; otherwise the
+    /// row is that occurrence, where it sits now. An occurrence moved from a place still ahead
+    /// to a time already past decides at the time it sits at, unless a place that elapsed
+    /// after it decides instead.
+    /// </summary>
+    private ExpandedOccurrence? OverdueOccurrence(
+        CalendarBlock block,
+        IReadOnlyList<OccurrenceException> blockExceptions,
+        IReadOnlyList<ExpandedOccurrence> occurrences,
+        IReadOnlyDictionary<DateOnly, bool> done,
+        DateOnly today,
+        TimeOnly now)
+    {
+        // Every place the series has in the window, and every moved occurrence listed in it.
+        var originalDates = occurrences
+            .Where(occurrence => occurrence.IsMoved)
+            .Select(occurrence => occurrence.OriginalDate)
+            .ToHashSet();
+        var to = today.AddDays(RecurringWindowDays);
+        for (var date = today.AddDays(-RecurringWindowDays); date <= to; date = date.AddDays(1))
+        {
+            if (block.OccursOn(date))
+            {
+                originalDates.Add(date);
+            }
+        }
+
+        DateTime? decidedAt = null;
+        var decider = default(ExpandedOccurrence);
+        foreach (var originalDate in originalDates)
+        {
+            var sits = OccurrenceExpansion.At(block, blockExceptions, originalDate);
+            DateTime? at = !IsUpcoming(originalDate, block.EndTime, today, now)
+                ? originalDate.ToDateTime(block.EndTime)
+                : sits.IsMoved && !IsUpcoming(sits.Date, sits.EndTime, today, now)
+                    ? sits.Date.ToDateTime(sits.EndTime)
+                    : null;
+            if (at is { } point
+                && (decidedAt is not { } latest
+                    || point > latest
+                    || (point == latest && originalDate > decider.OriginalDate)))
+            {
+                decidedAt = point;
+                decider = sits;
+            }
+        }
+
+        if (decidedAt is null)
+        {
+            return null;
+        }
+
+        var skipped = blockExceptions.Any(exception => exception.Kind == OccurrenceExceptionKind.Skip
+            && exception.OccurrenceDate == decider.OriginalDate
+            && exception.AppliesTo(block));
+        if (skipped || IsUpcoming(decider.Date, decider.EndTime, today, now))
+        {
+            return null;
+        }
+
+        var isDone = done.TryGetValue(decider.OriginalDate, out var known)
+            ? known
+            : completions.Get(block.Id, decider.OriginalDate) is not null;
+        return isDone ? null : decider;
     }
 
     private static ProjectScheduledBlock OccurrenceRow(

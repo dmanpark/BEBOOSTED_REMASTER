@@ -25,10 +25,23 @@ public static class OccurrenceExpansion
 {
     /// <summary>
     /// The occurrences of <paramref name="block"/> in [<paramref name="from"/>, <paramref name="to"/>],
-    /// by shown date, then start. <paramref name="exceptions"/> may hold any exceptions; only
-    /// this block's that still apply are used.
+    /// by shown date, then start: <see cref="Enumerate"/>, sorted.
     /// </summary>
     public static IReadOnlyList<ExpandedOccurrence> Expand(
+        CalendarBlock block, IEnumerable<OccurrenceException> exceptions, DateOnly from, DateOnly to)
+        => Enumerate(block, exceptions, from, to)
+            .OrderBy(occurrence => occurrence.Date)
+            .ThenBy(occurrence => occurrence.StartTime)
+            .ThenBy(occurrence => occurrence.OriginalDate)
+            .ToList();
+
+    /// <summary>
+    /// The occurrences of <paramref name="block"/> in [<paramref name="from"/>, <paramref name="to"/>],
+    /// one at a time and in no particular order, so whatever only counts or sums them holds no
+    /// list however long the range. <paramref name="exceptions"/> may hold any exceptions; only
+    /// this block's that still apply are used.
+    /// </summary>
+    public static IEnumerable<ExpandedOccurrence> Enumerate(
         CalendarBlock block, IEnumerable<OccurrenceException> exceptions, DateOnly from, DateOnly to)
     {
         var applying = new Dictionary<DateOnly, OccurrenceException>();
@@ -40,12 +53,11 @@ public static class OccurrenceExpansion
             }
         }
 
-        var occurrences = new List<ExpandedOccurrence>();
         for (var date = from; date <= to; date = date.AddDays(1))
         {
             if (block.OccursOn(date) && !applying.ContainsKey(date))
             {
-                occurrences.Add(new(date, date, block.StartTime, block.EndTime, IsMoved: false));
+                yield return new(date, date, block.StartTime, block.EndTime, IsMoved: false);
             }
 
             // A range may end on the last date there is; there is no day after it.
@@ -60,15 +72,9 @@ public static class OccurrenceExpansion
             if (exception is { Kind: OccurrenceExceptionKind.Moved, MovedDate: { } shown, MovedStart: { } start, MovedEnd: { } end }
                 && shown >= from && shown <= to)
             {
-                occurrences.Add(new(exception.OccurrenceDate, shown, start, end, IsMoved: true));
+                yield return new(exception.OccurrenceDate, shown, start, end, IsMoved: true);
             }
         }
-
-        return occurrences
-            .OrderBy(occurrence => occurrence.Date)
-            .ThenBy(occurrence => occurrence.StartTime)
-            .ThenBy(occurrence => occurrence.OriginalDate)
-            .ToList();
     }
 
     /// <summary>

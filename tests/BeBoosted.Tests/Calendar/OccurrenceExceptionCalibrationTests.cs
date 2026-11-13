@@ -141,6 +141,41 @@ public sealed class OccurrenceExceptionCalibrationTests : IDisposable
     }
 
     [Fact]
+    public void AnOccurrenceMovedOutOfTheWindowBackwards_NoLongerCountsTowardItsSeriesWeekday()
+    {
+        var mondays = AddMondays();
+
+        // An hour every Monday afternoon too, so every Monday in the window stays sampled.
+        _world.AddSeries(LongAgo.AddDays(-1), new TimeOnly(13, 0), new TimeOnly(14, 0), DayOfWeek.Monday);
+        _world.Service.SetOccurrenceCompletion(mondays.Id, Tuesday.AddDays(-8), completed: true);
+
+        // Monday, September 21, the window's first Monday, done on Sunday, September 13, before both windows.
+        MoveAndComplete(mondays, Tuesday.AddDays(-50), Tuesday.AddDays(-58), Nine, HalfPastTen);
+
+        var mondaysFigure = WeekdayOf(DayOfWeek.Monday);
+        Assert.Equal(8, mondaysFigure.WeeksSampled);
+        Assert.Equal(139, mondaysFigure.AveragePlannedMinutes); // (7 × 90 + 8 × 60) / 8
+        Assert.Equal(11, mondaysFigure.AverageRealizedMinutes); // 90 / 8
+        Assert.Equal((139, 11, 8), _calibration.ForWeeks());
+    }
+
+    [Fact]
+    public void AnOccurrenceMovedOntoADayItsSeriesOccursOn_CountsBesideThatDaysOwn_BothCompleted()
+    {
+        var series = AddTuesdays();
+
+        // Tuesday, November 3, moved onto Tuesday, October 27, and both done.
+        MoveAndComplete(series, Tuesday.AddDays(-7), Tuesday.AddDays(-14), Nine, new TimeOnly(9, 45));
+        _world.Service.SetOccurrenceCompletion(series.Id, Tuesday.AddDays(-14), completed: true);
+
+        var tuesdays = WeekdayOf(DayOfWeek.Tuesday);
+        Assert.Equal(7, tuesdays.WeeksSampled);
+        Assert.Equal(66, tuesdays.AveragePlannedMinutes);  // (7 × 60 + 45) / 7
+        Assert.Equal(15, tuesdays.AverageRealizedMinutes); // (60 + 45) / 7
+        Assert.Equal((66, 15, 7), _calibration.ForWeeks());
+    }
+
+    [Fact]
     public void ForWeeks_CountsAMovedRunInTheWeekItHappenedIn()
     {
         var mondays = AddMondays();
@@ -178,6 +213,34 @@ public sealed class OccurrenceExceptionCalibrationTests : IDisposable
         _world.Completions.Add(new OccurrenceCompletion(series.Id, Tuesday.AddDays(-7), _world.Now));
 
         Assert.Equal(6, _calibration.ForWeeks()?.RealizedMinutes); // 45 / 8
+    }
+
+    [Fact]
+    public void ACompletedOccurrenceMovedAfterwards_IsRealizedAtTheMinutesItsRowStored()
+    {
+        var series = AddTuesdays();
+
+        // Tuesday, November 3, done as the hour it was; then moved to Wednesday, 9:00–9:45.
+        _world.Service.SetOccurrenceCompletion(series.Id, Tuesday.AddDays(-7), completed: true);
+        _world.Service.MoveOccurrence(series.Id, Tuesday.AddDays(-7), Tuesday.AddDays(-6), Nine, new TimeOnly(9, 45));
+
+        Assert.Equal((58, 8, 8), _calibration.ForWeeks()); // (7 × 60 + 45) / 8, 60 / 8
+    }
+
+    [Fact]
+    public void AMovedCompletedOccurrenceRestoredAfterwards_IsRealizedOnItsSeriesDay_AtTheMinutesItsRowStored()
+    {
+        var series = AddTuesdays();
+
+        // Tuesday, November 3, done on Wednesday, 9:00–9:45, then put back on the schedule.
+        MoveAndComplete(series, Tuesday.AddDays(-7), Tuesday.AddDays(-6), Nine, new TimeOnly(9, 45));
+        Assert.True(_world.Service.RestoreOccurrence(series.Id, Tuesday.AddDays(-7)));
+
+        var tuesdays = WeekdayOf(DayOfWeek.Tuesday);
+        Assert.Equal(8, tuesdays.WeeksSampled);
+        Assert.Equal(60, tuesdays.AveragePlannedMinutes);
+        Assert.Equal(6, tuesdays.AverageRealizedMinutes); // 45 / 8
+        Assert.Null(_calibration.ForWeekday(DayOfWeek.Wednesday));
     }
 
     public void Dispose() => _world.Dispose();

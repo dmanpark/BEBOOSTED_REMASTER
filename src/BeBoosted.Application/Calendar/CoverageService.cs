@@ -26,7 +26,9 @@ public sealed class CoverageService(
     /// dated on or before the deadline plus the uncompleted repeating occurrences from today
     /// through the deadline. A repeating occurrence counts as it sits now: a skipped one is
     /// absent, a moved one counts its own length at its shown date, and a completed one is
-    /// found by its original date and counts its own length as done.
+    /// found by its original date and counts its own length as done. Pending minutes past the
+    /// most a <see cref="Coverage"/> holds (a long session every day to a very distant
+    /// deadline) read as that most, which covers any estimate.
     /// </summary>
     public Coverage? For(TaskItem task)
     {
@@ -52,7 +54,7 @@ public sealed class CoverageService(
             .Where(block => block.Outcome == BlockOutcome.Done
                 && IsAfter(block.OutcomeRecordedAt, lastNeedsMoreTime))
             .Sum(Minutes);
-        var pendingMinutes = oneOffs
+        long pendingMinutes = oneOffs
             .Where(block => block.Outcome == BlockOutcome.None && block.Date <= deadline)
             .Sum(Minutes);
 
@@ -65,13 +67,14 @@ public sealed class CoverageService(
                 .Where(completion => IsAfter(completion.CompletedAt, lastNeedsMoreTime))
                 .Sum(completion => Minutes(
                     OccurrenceExpansion.At(block, blockExceptions, completion.OccurrenceDate).Duration));
-            pendingMinutes += OccurrenceExpansion.Expand(block, blockExceptions, clock.Today, deadline)
+            // Summed as they come: a sum needs no order, and no list of them is built.
+            pendingMinutes += OccurrenceExpansion.Enumerate(block, blockExceptions, clock.Today, deadline)
                 .Where(occurrence => !completed.ContainsKey(occurrence.OriginalDate))
-                .Sum(occurrence => Minutes(occurrence.Duration));
+                .Sum(occurrence => (long)Minutes(occurrence.Duration));
         }
 
         return new Coverage(
-            pendingMinutes,
+            (int)Math.Min(pendingMinutes, int.MaxValue),
             checked((int)estimate.TotalMinutes) - doneMinutes,
             deadline);
     }
