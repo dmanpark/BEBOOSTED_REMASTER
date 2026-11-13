@@ -1005,7 +1005,8 @@ public static class TestShell
             failureNotice,
             new DeskSources(
                 calendarService, repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
-                projectService, opener));
+                projectService, opener),
+            coverage);
     }
 
     /// <summary>

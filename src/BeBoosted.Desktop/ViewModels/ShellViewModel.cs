@@ -1,5 +1,6 @@
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
+using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Prioritization;
 using BeBoosted.Application.Settings;
 using BeBoosted.Domain;
@@ -31,12 +32,17 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         IClock clock,
         INoticeSink notices,
         FailureNotice failures,
-        DeskSources desk)
+        DeskSources desk,
+        CoverageService coverage)
         : base(notices)
     {
         _desk = desk;
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
         Calendar = calendar;
+        // The Horizon starts at the Calendar's visible week, and a title opens the same
+        // whole-task editor every other task row opens.
+        Horizon = new HorizonViewModel(
+            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate, Calendar.OpenTaskEditorForTask);
         Inbox = inbox;
         Projects = projects;
         Settings = settings;
@@ -112,6 +118,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
                 PlanCommand.NotifyCanExecuteChanged();
                 // So is the project sort's: another week can hold no project order yet.
                 RefreshProjectSortAction();
+                // The Horizon starts at the visible week, and its chip counts while closed.
+                Horizon.Reload();
             }
 
             if (e.PropertyName == nameof(CalendarViewModel.ViewKind))
@@ -133,6 +141,19 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         Calendar.DeskRequested += OpenDesk;
         Calendar.DataChanged += () => ActiveDesk?.Refresh();
         Calendar.NowRefreshed += () => ActiveDesk?.RefreshNow();
+        // The Horizon follows the same one announcement as the Inbox: every capture, edit,
+        // completion and deletion reaches it here (Inbox and Projects mutations announce
+        // through Calendar.NotifyTasksMutated, chat through onTasksChanged above). Subscribed
+        // last, so a failed Horizon read cannot keep the surfaces above from refreshing.
+        Calendar.DataChanged += Horizon.Reload;
+        Horizon.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(HorizonViewModel.IsoWeek) or nameof(HorizonViewModel.DeadlineCount))
+            {
+                OnPropertyChanged(nameof(HorizonChipText));
+                OnPropertyChanged(nameof(HorizonChipAccessibleName));
+            }
+        };
         Calendar.AttachProjectSort(StartProjectSortCommand);
         RefreshInboxRanks();
         RefreshProjectSortAction();
@@ -224,6 +245,45 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     [RelayCommand]
     private void CloseInbox() => IsInboxOpen = false;
+
+    // ---- The Horizon ----
+
+    /// <summary>Eight weeks of deadlines from the visible week; current whether or not the drawer is open.</summary>
+    public HorizonViewModel Horizon { get; }
+
+    /// <summary>A drawer like the Inbox, on the other side; the two can be open together.</summary>
+    [ObservableProperty]
+    public partial bool IsHorizonOpen { get; set; }
+
+    partial void OnIsHorizonOpenChanged(bool value)
+    {
+        if (value)
+        {
+            // As the Inbox does: the drawer opens under the Desk, so opening it — from the
+            // chip, which binds this directly, the shortcut, or the command — leaves the Desk.
+            CloseDesk();
+            Horizon.Reload();
+        }
+    }
+
+    /// <summary><c>Wk 45 · 4 deadlines</c>: the visible week's ISO number and the Horizon's count.</summary>
+    public string HorizonChipText => $"Wk {Horizon.IsoWeek} · {DeadlineCountText(Horizon.DeadlineCount)}";
+
+    /// <summary><c>Open the Horizon, 4 deadlines</c>.</summary>
+    public string HorizonChipAccessibleName => $"Open the Horizon, {DeadlineCountText(Horizon.DeadlineCount)}";
+
+    [RelayCommand]
+    private void ToggleHorizon() => IsHorizonOpen = !IsHorizonOpen;
+
+    [RelayCommand]
+    private void CloseHorizon() => IsHorizonOpen = false;
+
+    private static string DeadlineCountText(int count) => count switch
+    {
+        0 => "no deadlines",
+        1 => "1 deadline",
+        _ => $"{count} deadlines",
+    };
 
     // ---- Priority Sort ----
 
@@ -517,7 +577,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
-    /// expanded chat, then the drawer. A File open on the Desk does not get a step of its own.
+    /// expanded chat, the Horizon, then the Inbox. One press closes one thing. A File open on
+    /// the Desk does not get a step of its own.
     /// </summary>
     [RelayCommand]
     private void EscapePressed()
@@ -551,6 +612,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         if (Chat.IsExpanded)
         {
             Chat.IsExpanded = false;
+            return;
+        }
+
+        if (IsHorizonOpen)
+        {
+            // Both drawers can be open; the Horizon goes first, the Inbox on the next press.
+            IsHorizonOpen = false;
             return;
         }
 
