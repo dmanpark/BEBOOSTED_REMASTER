@@ -1,0 +1,146 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             xmlns:views="using:BeBoosted.Desktop.Views"
+             x:Class="BeBoosted.Desktop.Views.HorizonDrawerView"
+             x:DataType="vm:HorizonViewModel">
+
+  <UserControl.Styles>
+    <!-- A week's mono label. The current week's sits on the Week's lime today chip: the same
+         tokens as TimelineSurfaceView's Border.dayHeaderChip.today. -->
+    <Style Selector="Border.weekLabelChip">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="CornerRadius" Value="2" />
+    </Style>
+    <Style Selector="Border.weekLabelChip.current">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+    </Style>
+    <Style Selector="Border.weekLabelChip.current TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BrushGraphite}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- A deadline's title reads as text, flush with its line's left edge; it opens the
+         whole-task editor. -->
+    <Style Selector="Button.deadlineTitle">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusSmall}" />
+    </Style>
+    <Style Selector="Button.deadlineTitle:pointerover TextBlock">
+      <Setter Property="TextDecorations" Value="Underline" />
+    </Style>
+  </UserControl.Styles>
+
+  <Panel>
+
+    <!-- Empty horizon: the sentence in place of the week rows -->
+    <Border Name="HorizonEmpty" IsVisible="{Binding IsEmpty}"
+            Margin="14,0" Padding="2,16,2,12"
+            BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
+      <TextBlock Name="HorizonEmptyText" Text="{Binding EmptyText}"
+                 FontWeight="Medium" TextWrapping="Wrap" />
+    </Border>
+
+    <!-- Eight Monday-start weeks. Each week is one row: the mono label on the left spans the
+         week's lines on the right, and a fine rule separates it from the week before. Each
+         deadline is its own line (the owner's condition), so two deadlines on adjacent days,
+         or on the same day, never collide: the title, its project chip and its coverage rule
+         start at the line's left edge, and only the tick moves with the weekday. -->
+    <ScrollViewer Name="HorizonScroll" IsVisible="{Binding !IsEmpty}"
+                  HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl ItemsSource="{Binding Weeks}" Margin="14,0">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:HorizonWeekViewModel">
+            <Border Name="WeekRow" Padding="0,12"
+                    BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
+              <Grid ColumnDefinitions="148,*">
+
+                <Panel Name="WeekLabel" Grid.Column="0">
+                  <Border Name="WeekLabelChip" Classes="weekLabelChip"
+                          Classes.current="{Binding IsCurrentWeek}"
+                          HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <TextBlock Name="WeekLabelText" Classes="meta" Text="{Binding LabelText}"
+                               TextWrapping="Wrap" />
+                  </Border>
+                </Panel>
+
+                <ItemsControl Grid.Column="1" Margin="8,0,0,0"
+                              ItemsSource="{Binding Deadlines}"
+                              IsVisible="{Binding HasDeadlines}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Spacing="12" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HorizonDeadlineViewModel">
+                      <StackPanel Name="DeadlineLine" Spacing="2">
+                        <!-- The title, then " · " and the project chip; a long title wraps
+                             and pushes the chip onto the next row. The title carries the
+                             whole line's accessible name, project and date included, so the
+                             chip is raw-view only. -->
+                        <WrapPanel Name="TitleRow" LineSpacing="2">
+                          <Button Name="DeadlineTitle" Classes="deadlineTitle"
+                                  Command="{Binding OpenCommand}"
+                                  AutomationProperties.Name="{Binding AccessibleName}">
+                            <TextBlock Name="DeadlineTitleText" Text="{Binding Title}"
+                                       FontWeight="SemiBold" TextWrapping="Wrap" />
+                          </Button>
+                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                      IsVisible="{Binding HasProject}">
+                            <TextBlock Text=" · " FontWeight="SemiBold" VerticalAlignment="Center"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                            <Border Name="ProjectChip" VerticalAlignment="Center"
+                                    Background="{StaticResource BrushWorkbenchCream}"
+                                    CornerRadius="{StaticResource RadiusSmall}" Padding="6,1">
+                              <TextBlock Text="{Binding ProjectName}"
+                                         FontSize="{StaticResource TextSizeSmall}"
+                                         AutomationProperties.AccessibilityView="Raw" />
+                            </Border>
+                          </StackPanel>
+                        </WrapPanel>
+
+                        <!-- The line's own fine rule, with the tick at the deadline's weekday:
+                             seven equal columns put its centre at (weekday + 0.5) / 7. -->
+                        <Grid Name="TickRule" Height="12" ColumnDefinitions="*,*,*,*,*,*,*"
+                              AutomationProperties.AccessibilityView="Raw">
+                          <Border Grid.ColumnSpan="7" Height="1" VerticalAlignment="Center"
+                                  Background="{StaticResource BrushBorderStrong}" />
+                          <Border Name="Tick" Grid.Column="{Binding WeekdayIndex}"
+                                  Width="2" HorizontalAlignment="Center"
+                                  Background="{StaticResource BrushGraphite}" />
+                        </Grid>
+
+                        <!-- Slice B's rule, unchanged; it hides itself when there is none. -->
+                        <views:CoverageRuleView DataContext="{Binding Coverage}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- A week with no deadlines is one line: a rule, with a dash at its end. -->
+                <StackPanel Name="EmptyWeekLine" Grid.Column="1" Margin="8,0,0,0" Spacing="2"
+                            IsVisible="{Binding !HasDeadlines}">
+                  <TextBlock Name="EmptyWeekDash" Classes="meta" Text="—"
+                             HorizontalAlignment="Right" />
+                  <Grid Name="EmptyWeekRule" Height="12">
+                    <Border Height="1" VerticalAlignment="Center"
+                            Background="{StaticResource BrushBorderStrong}" />
+                  </Grid>
+                </StackPanel>
+
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
+  </Panel>
+
+</UserControl>

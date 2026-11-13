@@ -152,11 +152,14 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             {
                 OnPropertyChanged(nameof(HorizonChipText));
                 OnPropertyChanged(nameof(HorizonChipAccessibleName));
+                RefreshHorizonChip();
             }
         };
         Calendar.AttachProjectSort(StartProjectSortCommand);
+        Calendar.AttachHorizon(ToggleHorizonCommand);
         RefreshInboxRanks();
         RefreshProjectSortAction();
+        RefreshHorizonChip();
     }
 
     public CalendarViewModel Calendar { get; }
@@ -257,6 +260,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     partial void OnIsHorizonOpenChanged(bool value)
     {
+        // The chip in the Calendar header shows checked while the drawer is open.
+        Calendar.IsHorizonOpen = value;
         if (value)
         {
             // As the Inbox does: the drawer opens under the Desk, so opening it — from the
@@ -277,6 +282,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     [RelayCommand]
     private void CloseHorizon() => IsHorizonOpen = false;
+
+    /// <summary>The chip sits in the Calendar header, whose data context is the calendar: keep its copy current.</summary>
+    private void RefreshHorizonChip()
+    {
+        Calendar.HorizonChipText = HorizonChipText;
+        Calendar.HorizonChipAccessibleName = HorizonChipAccessibleName;
+    }
 
     private static string DeadlineCountText(int count) => count switch
     {

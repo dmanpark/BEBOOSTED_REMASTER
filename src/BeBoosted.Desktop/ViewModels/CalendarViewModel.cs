@@ -128,6 +128,31 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     }
 
     /// <summary>
+    /// The Horizon chip in the header's right-hand group, on Today and Week. The shell owns the
+    /// drawer, its state and its count; the header only hosts the entry point, as the Week does
+    /// the project sort's. The shell keeps the three values below in step.
+    /// </summary>
+    public IRelayCommand? HorizonCommand { get; private set; }
+
+    /// <summary><c>Wk 45 · 4 deadlines</c>: the shell's chip text.</summary>
+    [ObservableProperty]
+    public partial string HorizonChipText { get; internal set; } = string.Empty;
+
+    /// <summary><c>Open the Horizon, 4 deadlines</c>: the shell's accessible name for the chip.</summary>
+    [ObservableProperty]
+    public partial string HorizonChipAccessibleName { get; internal set; } = string.Empty;
+
+    /// <summary>The Horizon is open: the chip shows checked.</summary>
+    [ObservableProperty]
+    public partial bool IsHorizonOpen { get; internal set; }
+
+    internal void AttachHorizon(IRelayCommand toggle)
+    {
+        HorizonCommand = toggle;
+        OnPropertyChanged(nameof(HorizonCommand));
+    }
+
+    /// <summary>
     /// The Week allocation bar (Task E4): the visible week's scheduled minutes per project,
     /// largest first, with tasks that have no project as one last segment. Empty on Today
     /// and on a week with nothing scheduled.

@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -15,6 +16,7 @@ public partial class MainWindow : Window
 {
     private IInputElement? _taskEditorReturnFocus;
     private IInputElement? _drawerReturnFocus;
+    private IInputElement? _horizonReturnFocus;
     private (CalendarBlockId Id, DateOnly Date)? _deskInvoker;
     private readonly DispatcherTimer _failureBarTimer;
 
@@ -63,6 +65,38 @@ public partial class MainWindow : Window
                 }
 
                 InboxRailToggle.Focus();
+            });
+        };
+
+        // The Horizon does as the Inbox drawer does: on open, focus moves to its first
+        // deadline title (or its close button when it has none); on close, it goes back to the
+        // invoker when that survived, else to the header chip that owns the drawer.
+        HorizonDrawer.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty)
+            {
+                return;
+            }
+
+            if (e.NewValue is true)
+            {
+                _horizonReturnFocus = FocusManager?.GetFocusedElement();
+                PostFocus(FocusIntoHorizon);
+                return;
+            }
+
+            var invoker = _horizonReturnFocus as Control;
+            _horizonReturnFocus = null;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (invoker is { IsLoaded: true, IsEffectivelyVisible: true } && invoker.Focus())
+                {
+                    return;
+                }
+
+                this.GetVisualDescendants().OfType<ToggleButton>()
+                    .FirstOrDefault(toggle => toggle.Name == "HorizonChip" && toggle.IsEffectivelyVisible)
+                    ?.Focus();
             });
         };
 
@@ -268,6 +302,16 @@ public partial class MainWindow : Window
         return FirstFocusable(SectionHost)?.Focus() == true;
     }
 
+    /// <summary>
+    /// The first deadline title, or the close button when the Horizon has no deadlines. The
+    /// titles are rebuilt by the reload that opening runs, so until layout makes them this
+    /// reports false and <see cref="PostFocus"/> tries again.
+    /// </summary>
+    private bool FocusIntoHorizon()
+        => DataContext is ShellViewModel { Horizon.IsEmpty: true }
+            ? HorizonCloseButton.Focus()
+            : HorizonDrawerContent.FocusFirstTitle();
+
     private static Control? FirstFocusable(Visual within)
         => within.GetVisualDescendants().OfType<Control>()
             .FirstOrDefault(control => control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled);
@@ -316,6 +360,7 @@ public partial class MainWindow : Window
             CalendarBlockViewModel block => $"block:{block.Id}:{block.Date:yyyy-MM-dd}",
             TaskRowViewModel task => $"inbox-task:{task.Task.Id}",
             ProjectTaskRowViewModel projectTask => $"project-task:{projectTask.TaskId}",
+            HorizonDeadlineViewModel deadline => $"horizon-deadline:{deadline.TaskId}",
             _ => null,
         };
         if (domain is null)

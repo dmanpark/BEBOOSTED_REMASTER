@@ -335,4 +335,57 @@ public sealed class ShellHorizonTests
         var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
         Assert.Equal(task.Id, editor.TaskId);
     }
+
+    // ---- The chip's entry point on the Calendar (G2) ----
+    // The chip sits in the Calendar header, whose data context is the calendar; the shell owns
+    // the drawer. As with the project sort, the calendar hosts the entry point and the shell
+    // keeps it in step.
+
+    [Fact]
+    public void TheCalendarHostsTheChip_WithTheShellsToggleAndText_KeptInStep()
+    {
+        using var culture = new EnglishCulture();
+        var scene = new Scene(seed: s => s.AddTask("Draft §2.1", NextFriday));
+        var calendar = scene.Shell.Calendar;
+
+        Assert.Same(scene.Shell.ToggleHorizonCommand, calendar.HorizonCommand);
+        Assert.Equal("Wk 46 · 1 deadline", calendar.HorizonChipText);
+        Assert.Equal("Open the Horizon, 1 deadline", calendar.HorizonChipAccessibleName);
+
+        var raised = new List<string?>();
+        calendar.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        calendar.GoNextCommand.Execute(null);
+
+        Assert.Equal("Wk 47 · 1 deadline", calendar.HorizonChipText);
+        Assert.Contains(nameof(CalendarViewModel.HorizonChipText), raised);
+
+        calendar.GoNextCommand.Execute(null);
+
+        Assert.Equal("Wk 48 · no deadlines", calendar.HorizonChipText);
+        Assert.Equal("Open the Horizon, no deadlines", calendar.HorizonChipAccessibleName);
+        Assert.Contains(nameof(CalendarViewModel.HorizonChipAccessibleName), raised);
+    }
+
+    [Fact]
+    public void TheCalendarKnowsWhetherTheHorizonIsOpen_AndItsCommandTogglesTheShell()
+    {
+        var scene = new Scene();
+        var calendar = scene.Shell.Calendar;
+        Assert.False(calendar.IsHorizonOpen);
+        Assert.NotNull(calendar.HorizonCommand);
+
+        calendar.HorizonCommand.Execute(null);
+
+        Assert.True(scene.Shell.IsHorizonOpen);
+        Assert.True(calendar.IsHorizonOpen);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.False(calendar.IsHorizonOpen);
+
+        scene.Shell.IsHorizonOpen = true;
+        Assert.True(calendar.IsHorizonOpen);
+        scene.Shell.CloseHorizonCommand.Execute(null);
+        Assert.False(calendar.IsHorizonOpen);
+    }
 }

@@ -5,6 +5,45 @@
              x:Class="BeBoosted.Desktop.Views.CalendarView"
              x:DataType="vm:CalendarViewModel">
 
+  <UserControl.Styles>
+    <!-- The Horizon chip: a mono toggle shaped like the header's buttons, lime while its
+         drawer is open, as the rail's Inbox toggle is. -->
+    <Style Selector="ToggleButton.horizonChip">
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderEmphasis}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusButton}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_ChipBorder"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              Padding="{TemplateBinding Padding}"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ToggleButton.horizonChip:pointerover /template/ Border#PART_ChipBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="ToggleButton.horizonChip:checked /template/ Border#PART_ChipBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="ToggleButton.horizonChip:focus-visible /template/ Border#PART_ChipBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+      <Setter Property="BoxShadow" Value="0 0 0 3 #8CC8F24A" />
+    </Style>
+  </UserControl.Styles>
+
   <DockPanel>
 
     <!-- Compact top bar: date navigation and the Today/Week switch -->
@@ -38,6 +77,16 @@
 
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10"
                     HorizontalAlignment="Right" VerticalAlignment="Center">
+          <!-- Opens the Horizon. The shell owns the drawer and its count; the calendar
+               hosts the entry point and the shell keeps it in step, as with Sort projects. -->
+          <ToggleButton Name="HorizonChip" Classes="horizonChip"
+                        IsChecked="{Binding IsHorizonOpen, Mode=OneWay}"
+                        Command="{Binding HorizonCommand}"
+                        AutomationProperties.Name="{Binding HorizonChipAccessibleName}">
+            <TextBlock Classes="mono" Text="{Binding HorizonChipText}"
+                       FontSize="{StaticResource TextSizeSmall}" />
+          </ToggleButton>
+
           <Button Name="NewTaskButton" Height="28" Padding="12,0"
                   Content="New task"
                   Command="{Binding OpenNewTaskEditorCommand}"

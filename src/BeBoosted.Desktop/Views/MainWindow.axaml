@@ -18,6 +18,8 @@
     <KeyBinding Gesture="Meta+Z" Command="{Binding UndoApprovalCommand}" />
     <KeyBinding Gesture="Ctrl+J" Command="{Binding FocusComposerCommand}" />
     <KeyBinding Gesture="Meta+J" Command="{Binding FocusComposerCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+H" Command="{Binding ToggleHorizonCommand}" />
+    <KeyBinding Gesture="Meta+Shift+H" Command="{Binding ToggleHorizonCommand}" />
   </Window.KeyBindings>
 
   <Window.Resources>
@@ -179,14 +181,21 @@
 
       <ContentControl Grid.Row="0" Name="SectionHost" Content="{Binding CurrentSection}" />
 
-      <!-- Recedes the surface behind the open drawer so the duplicate list stops
-           competing with it. Deliberately light and non-blocking: the drawer is
-           dismissible and does not trap focus, so this must not read as a modal. -->
+      <!-- Recedes the surface behind an open drawer (the Inbox, the Horizon, or both) so
+           the duplicate list stops competing with it. Deliberately light and non-blocking:
+           the drawers are dismissible and do not trap focus, so this must not read as a
+           modal. -->
       <Border Grid.Row="0" Name="InboxScrim"
-              IsVisible="{Binding IsInboxOpen}"
               Background="{StaticResource BrushGraphite}"
               Opacity="0.12"
-              IsHitTestVisible="False" />
+              IsHitTestVisible="False">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.Or}">
+            <Binding Path="IsInboxOpen" />
+            <Binding Path="IsHorizonOpen" />
+          </MultiBinding>
+        </Border.IsVisible>
+      </Border>
 
       <!-- Inbox drawer: floats over the current surface, never reflows the calendar. -->
       <Border Grid.Row="0"
@@ -232,6 +241,44 @@
             </StackPanel>
           </Border>
           <views:InboxDrawerView Name="InboxDrawerContent" DataContext="{Binding Inbox}" Margin="0,0,0,12" />
+        </DockPanel>
+      </Border>
+
+      <!-- Horizon drawer: the Inbox's sibling, mirrored to the top-right under the same
+           scrim, so both can be open at once (Escape closes this one first). It floats over
+           the surface like the Inbox; its weeks scroll inside it, and it ends where the
+           surface does, above the composer. -->
+      <Border Grid.Row="0"
+              Name="HorizonDrawer"
+              IsVisible="{Binding IsHorizonOpen}"
+              Width="440"
+              HorizontalAlignment="Right" VerticalAlignment="Top"
+              Margin="0,74,14,0"
+              Background="{StaticResource BrushPaperWhite}"
+              BorderBrush="{StaticResource BrushBorderDefault}"
+              BorderThickness="1"
+              CornerRadius="{StaticResource RadiusDrawer}"
+              BoxShadow="{StaticResource ShadowDrawer}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="16,13,14,10">
+            <TextBlock Text="Horizon" FontSize="{StaticResource TextSizeHeading}" FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Classes="icon" Name="HorizonCloseButton"
+                    Command="{Binding CloseHorizonCommand}"
+                    AutomationProperties.Name="Close the Horizon">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
+            </Button>
+            <!-- The chip's text again, as a plain label: the header chip is the toggle. -->
+            <Border Name="HorizonHeaderChip" HorizontalAlignment="Right" VerticalAlignment="Center"
+                    Margin="0,0,10,0" Padding="6,2"
+                    BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                    CornerRadius="{StaticResource RadiusSmall}">
+              <TextBlock Classes="meta" Text="{Binding HorizonChipText}"
+                         Foreground="{StaticResource BrushGraphite}" />
+            </Border>
+          </DockPanel>
+          <views:HorizonDrawerView Name="HorizonDrawerContent" DataContext="{Binding Horizon}" Margin="0,0,0,12" />
         </DockPanel>
       </Border>
 
