@@ -313,11 +313,14 @@
                                     IsVisible="{Binding CanOpen}" Command="{Binding OpenCommand}"
                                     AutomationProperties.Name="{Binding OpenActionName}" />
                             <!-- In Open's place, and next in the Tab order, on a mirrored item with
-                                 no Open: the File view's Show in folder, named by its words as there. -->
+                                 no Open: the File view's Show in folder, named by its words as there.
+                                 Several rows can carry it, so the item's title rides as help text
+                                 for a screen reader to tell them apart. -->
                             <Button DockPanel.Dock="Right" Content="Show in folder" Height="26" Padding="10,0"
                                     Margin="10,0,0,0" FontSize="{StaticResource TextSizeSmall}"
                                     IsVisible="{Binding CanRevealInFolder}"
-                                    Command="{Binding RevealInFolderCommand}" />
+                                    Command="{Binding RevealInFolderCommand}"
+                                    AutomationProperties.HelpText="{Binding Title}" />
                             <Border DockPanel.Dock="Left" Width="40" Padding="0,2"
                                     BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                                     CornerRadius="3" VerticalAlignment="Center">

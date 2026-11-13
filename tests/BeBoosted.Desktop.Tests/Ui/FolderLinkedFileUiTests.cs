@@ -387,6 +387,24 @@ public sealed class FolderLinkedFileUiTests : IDisposable
         scene.Window.Close();
     }
 
+    /// <summary>
+    /// Several rows off the open list would each read "Show in folder, button". The item's title
+    /// rides as the button's help text, so a screen reader can tell them apart; the name stays
+    /// the File view's.
+    /// </summary>
+    [AvaloniaFact]
+    public void OnTheDesk_ShowInFolder_CarriesItsItemsTitleAsHelpText()
+    {
+        var scene = LinkTheFolderWithASession();
+        OpenDesk(scene);
+
+        var show = Assert.Single(RowButtons(scene, "setup.exe"));
+
+        Assert.Equal("Show in folder", PeerName(show));
+        Assert.Equal("setup.exe", ControlAutomationPeer.CreatePeerForElement(show).GetHelpText());
+        scene.Window.Close();
+    }
+
     /// <summary>Each row on the Desk offers one action: Open where the type is listed, Show in folder where it is not.</summary>
     [AvaloniaFact]
     public void OnTheDesk_AListedItemKeepsOpen_AndGainsNoShowInFolder()
