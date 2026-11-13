@@ -70,7 +70,7 @@ public sealed class OccurrenceExceptionMutationTests : IDisposable
             _session, Tuesday.AddDays(7), Tuesday.AddDays(8), new TimeOnly(9, 0), new TimeOnly(10, 0));
         ICalendarMutations mutations = new SqliteCalendarMutations(_database.Factory);
 
-        Assert.Throws<InvalidOperationException>(() => mutations.Execute((blocks, _, _, _, _, _, exceptions) =>
+        var error = Assert.Throws<InvalidOperationException>(() => mutations.Execute((blocks, _, _, _, _, _, exceptions) =>
         {
             exceptions.Remove(_session.Id, Tuesday);
             exceptions.Upsert(move);
@@ -78,6 +78,9 @@ public sealed class OccurrenceExceptionMutationTests : IDisposable
             blocks.Update(_session);
             throw new InvalidOperationException("injected failure");
         }));
+
+        // The injected failure, not a write that never took part in the transaction.
+        Assert.Equal("injected failure", error.Message);
 
         // Every write inside the transaction is gone, the exceptions with the rest.
         Assert.Null(_blocks.GetById(_session.Id)?.Title);

@@ -24,11 +24,12 @@ public sealed class InboxViewModelTests
         var blocks = new InMemoryCalendarBlockRepository { Tasks = repo };
         var query = new InboxQueryService(repo, blocks);
         var completions = new InMemoryOccurrenceCompletionRepository();
+        var exceptions = new InMemoryOccurrenceExceptionRepository(blocks);
         var calendar = new CalendarService(
             blocks, completions,
-            mutations ?? new InMemoryCalendarMutations(blocks, completions, repo),
+            mutations ?? new InMemoryCalendarMutations(blocks, completions, repo, exceptions: exceptions),
             repo, clock, new InMemorySessionNoteRepository(blocks),
-            new InMemoryOccurrenceExceptionRepository(blocks));
+            exceptions);
         var projectRepo = new InMemoryProjectRepository();
         var ai = new BeBoosted.Application.Ai.AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projectRepo),

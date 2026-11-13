@@ -22,6 +22,24 @@ public sealed record TaskScheduleRequest(
 /// </summary>
 public sealed record TaskCompletionRequest(DateOnly OpenedOccurrence, bool Completed);
 
+/// <summary>
+/// The session editor's staged change to the opened occurrence's exception, applied in the
+/// same save after everything else. <paramref name="OpenedOccurrence"/> is the occurrence's
+/// original date. <paramref name="MoveTo"/> moves it to that date, start and end; null
+/// restores it to the schedule. Leaving the exception as it is means sending no request.
+/// </summary>
+public sealed record OccurrenceExceptionRequest(
+    DateOnly OpenedOccurrence, (DateOnly Date, TimeOnly StartTime, TimeOnly EndTime)? MoveTo)
+{
+    /// <summary>Puts the opened occurrence back where the series puts it.</summary>
+    public static OccurrenceExceptionRequest Restore(DateOnly openedOccurrence) => new(openedOccurrence, null);
+
+    /// <summary>Moves the opened occurrence to <paramref name="date"/>, <paramref name="startTime"/> to <paramref name="endTime"/>.</summary>
+    public static OccurrenceExceptionRequest Move(
+        DateOnly openedOccurrence, DateOnly date, TimeOnly startTime, TimeOnly endTime)
+        => new(openedOccurrence, (date, startTime, endTime));
+}
+
 /// <summary>The details half of the Task editor: everything except the schedule.</summary>
 public sealed record TaskDetailsRequest(
     string Title, ProjectId? ProjectId, DateOnly? Deadline, TimeSpan? EstimatedDuration);
@@ -39,7 +57,8 @@ public sealed class CalendarService(
     ISessionNoteRepository notes,
     IOccurrenceExceptionRepository exceptions)
 {
-    // Stored for skipping and moving one occurrence; nothing reads an exception yet.
+    // Read only through this field; inside a mutation, exceptions are written through the
+    // transaction's own repository, never through this one.
     private readonly IOccurrenceExceptionRepository _exceptions = exceptions;
 
     /// <summary>Default length for scheduling a task without an estimate.</summary>
@@ -129,15 +148,18 @@ public sealed class CalendarService(
 
     /// <summary>
     /// The session editor's save: one block's schedule plus the staged occurrence
-    /// completion, atomically. Task detail fields are never touched here; the only
-    /// task effect is conversion reconciliation (a completed one-off converted to
-    /// repeating reopens the Task — a repeating task is never globally complete).
+    /// completion and the staged change to that occurrence's exception, atomically. Task
+    /// detail fields are never touched here; the only task effect is conversion
+    /// reconciliation (a completed one-off converted to repeating reopens the Task — a
+    /// repeating task is never globally complete). A series edit never touches a moved
+    /// occurrence, and removes the exceptions of every occurrence it takes away.
     /// </summary>
     public CalendarBlock UpdateSessionSchedule(
         TaskId taskId,
         CalendarBlockId sessionId,
         TaskScheduleRequest schedule,
-        TaskCompletionRequest? occurrenceCompletion = null)
+        TaskCompletionRequest? occurrenceCompletion = null,
+        OccurrenceExceptionRequest? occurrenceException = null)
     {
         var task = RequireTask(taskId);
         var session = Require(sessionId);
@@ -158,12 +180,22 @@ public sealed class CalendarService(
                 "That occurrence no longer exists after this change — untick Completed or keep its weekday.");
         }
 
+        // A staged move is checked against the schedule being saved, before anything changes.
+        if (occurrenceException is { MoveTo: { } target })
+        {
+            EnsureMoveFits(schedule, occurrenceException.OpenedOccurrence, target.StartTime, target.EndTime);
+        }
+
         var now = clock.Now;
         var previousDate = session.Date;
         var clearedOneOffOutcome = false;
         session.Reschedule(schedule.Date, schedule.StartTime, schedule.EndTime, now);
         session.SetRecurrence(schedule.Recurrence, now);
         session.Retitle(schedule.Title, now);
+        var exceptionChange = occurrenceException is null ? null : PlanExceptionChange(session, occurrenceException);
+        var completedLength = occurrenceCompletion is { } completion
+            ? LengthAfterSave(session, completion.OpenedOccurrence, occurrenceException)
+            : session.Duration;
 
         // Conversion reconciliation: a repeating schedule forbids global completion,
         // and a conversion never completes anything.
@@ -183,7 +215,7 @@ public sealed class CalendarService(
             }
         }
 
-        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo) =>
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
         {
             if (taskTouched)
             {
@@ -202,15 +234,75 @@ public sealed class CalendarService(
             }
 
             RemoveObsoleteCompletions(completionRepo, ledger, noteRepo, session);
+            RemoveObsoleteExceptions(exceptionRepo, session);
             if (occurrenceCompletion is { } request && session.Recurrence is not null
                 && session.OccursOn(request.OpenedOccurrence))
             {
                 ApplyOccurrenceCompletion(
                     completionRepo, ledger, noteRepo, task, session,
-                    request.OpenedOccurrence, request.Completed);
+                    request.OpenedOccurrence, request.Completed, completedLength);
+            }
+
+            if (exceptionChange is { } change)
+            {
+                change(exceptionRepo);
             }
         });
         return session;
+    }
+
+    /// <summary>
+    /// A staged move needs the saved schedule to repeat and to occur on the opened date, and
+    /// it must end after it starts on its one date: ruling 2's checks, in its order, against
+    /// the schedule as it will be. The session is local here, or the task check refused it.
+    /// </summary>
+    private static void EnsureMoveFits(
+        TaskScheduleRequest schedule, DateOnly openedOccurrence, TimeOnly start, TimeOnly end)
+    {
+        if (schedule.Recurrence is not { } recurrence || !recurrence.OccursOn(openedOccurrence, schedule.Date))
+        {
+            throw new DomainException("That repeating task has no occurrence on that date.");
+        }
+
+        if (end <= start)
+        {
+            throw new DomainException("A block must end after it starts.");
+        }
+    }
+
+    /// <summary>
+    /// The write a staged change makes once the session holds its saved schedule: a restore
+    /// removes the opened occurrence's exception; a move stores one, unless it puts the
+    /// occurrence exactly where the saved series does, which is a restore.
+    /// </summary>
+    private static Action<IOccurrenceExceptionRepository> PlanExceptionChange(
+        CalendarBlock session, OccurrenceExceptionRequest request)
+    {
+        if (request.MoveTo is not { } target)
+        {
+            return exceptionRepo => exceptionRepo.Remove(session.Id, request.OpenedOccurrence);
+        }
+
+        var move = OccurrenceException.Move(
+            session, request.OpenedOccurrence, target.Date, target.StartTime, target.EndTime);
+        return IsWhereTheSeriesPutsIt(session, move)
+            ? exceptionRepo => exceptionRepo.Remove(session.Id, request.OpenedOccurrence)
+            : exceptionRepo => exceptionRepo.Upsert(move);
+    }
+
+    /// <summary>
+    /// The length of the opened occurrence once the save is in: a staged move's own length,
+    /// the series' for a staged restore, and otherwise whatever the occurrence already has.
+    /// </summary>
+    private TimeSpan LengthAfterSave(
+        CalendarBlock session, DateOnly occurrenceDate, OccurrenceExceptionRequest? change)
+    {
+        if (change is null || change.OpenedOccurrence != occurrenceDate)
+        {
+            return OccurrenceLength(session, occurrenceDate);
+        }
+
+        return change.MoveTo is { } target ? target.EndTime - target.StartTime : session.Duration;
     }
 
     /// <summary>A new session for an existing task; the only entry that may create a second repeating schedule.</summary>
@@ -316,6 +408,22 @@ public sealed class CalendarService(
         }
     }
 
+    /// <summary>
+    /// Nor may a skipped or moved occurrence's exception: a series edit that takes away the
+    /// weekday of an exception's original date, or turns Repeats off, deletes it.
+    /// </summary>
+    private static void RemoveObsoleteExceptions(
+        IOccurrenceExceptionRepository exceptionRepo, CalendarBlock session)
+    {
+        foreach (var exception in exceptionRepo.GetForBlock(session.Id))
+        {
+            if (session.Recurrence is null || !session.OccursOn(exception.OccurrenceDate))
+            {
+                exceptionRepo.Remove(session.Id, exception.OccurrenceDate);
+            }
+        }
+    }
+
     private void ApplyOccurrenceCompletion(
         IOccurrenceCompletionRepository completionRepo,
         ISessionOutcomeLedger ledger,
@@ -323,14 +431,15 @@ public sealed class CalendarService(
         TaskItem task,
         CalendarBlock session,
         DateOnly occurrenceDate,
-        bool completed)
+        bool completed,
+        TimeSpan plannedLength)
     {
         var existing = completionRepo.Get(session.Id, occurrenceDate);
         if (completed && existing is null)
         {
             completionRepo.Add(OccurrenceCompletion.Create(session, occurrenceDate, clock.Now));
             ledger.Upsert(BuildOutcomeRecord(
-                session, task, occurrenceDate, BlockOutcome.Done, null, clock.Now));
+                session, task, occurrenceDate, BlockOutcome.Done, null, clock.Now, plannedLength));
         }
         else if (!completed && existing is not null)
         {
@@ -475,20 +584,26 @@ public sealed class CalendarService(
             || (session.Date == today && session.EndTime <= TimeOnly.FromDateTime(local));
     }
 
+    /// <summary>
+    /// One ledger row. Its planned minutes are <paramref name="plannedLength"/> when given (a
+    /// repeating occurrence's own length, so a moved one counts what it was moved to) and the
+    /// block's length otherwise.
+    /// </summary>
     private static SessionOutcomeRecord BuildOutcomeRecord(
         CalendarBlock block,
         TaskItem task,
         DateOnly occurrenceDate,
         BlockOutcome outcome,
         int? remainingMinutes,
-        DateTimeOffset recordedAt)
+        DateTimeOffset recordedAt,
+        TimeSpan? plannedLength = null)
         => new(
             block.Id,
             occurrenceDate,
             task.Id,
             task.ProjectId,
             outcome,
-            checked((int)block.Duration.TotalMinutes),
+            checked((int)(plannedLength ?? block.Duration).TotalMinutes),
             remainingMinutes,
             recordedAt);
 
@@ -521,7 +636,8 @@ public sealed class CalendarService(
         var now = clock.Now;
         var completion = OccurrenceCompletion.Create(block, occurrenceDate, now);
         var outcome = BuildOutcomeRecord(
-            block, task, occurrenceDate, BlockOutcome.Done, null, now);
+            block, task, occurrenceDate, BlockOutcome.Done, null, now,
+            OccurrenceLength(block, occurrenceDate));
         var note = BuildHandoffNote(id, occurrenceDate, handoffNote, now);
         mutations.Execute((_, completionRepo, _, _, ledger, noteRepo) =>
         {
@@ -567,6 +683,147 @@ public sealed class CalendarService(
 
     public bool IsOccurrenceCompleted(CalendarBlockId id, DateOnly occurrenceDate)
         => completions.Get(id, occurrenceDate) is not null;
+
+    // ---- One occurrence skipped, moved, or restored (repeating sessions) ----
+    // An occurrence is always named by its original date. The series itself never changes,
+    // and the occurrence's completion, ledger row, and note stay keyed where they are.
+
+    /// <summary>Skips one occurrence. Returns false when it was skipped already.</summary>
+    public bool SkipOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
+    {
+        var block = Require(id);
+        var skip = OccurrenceException.Skip(block, occurrenceDate);
+        if (_exceptions.Get(id, occurrenceDate) == skip)
+        {
+            return false;
+        }
+
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => exceptionRepo.Upsert(skip));
+        return true;
+    }
+
+    /// <summary>
+    /// Moves one occurrence to <paramref name="newDate"/>, <paramref name="start"/> to
+    /// <paramref name="end"/>. A move to where the series puts it is a restore. Returns false
+    /// when the occurrence is already there.
+    /// </summary>
+    public bool MoveOccurrence(
+        CalendarBlockId id, DateOnly occurrenceDate, DateOnly newDate, TimeOnly start, TimeOnly end)
+    {
+        var block = Require(id);
+        var move = OccurrenceException.Move(block, occurrenceDate, newDate, start, end);
+        var existing = _exceptions.Get(id, occurrenceDate);
+        if (IsWhereTheSeriesPutsIt(block, move))
+        {
+            return RemoveException(id, occurrenceDate, existing);
+        }
+
+        if (existing == move)
+        {
+            return false;
+        }
+
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => exceptionRepo.Upsert(move));
+        return true;
+    }
+
+    /// <summary>Puts one occurrence back where the series puts it. Returns false when it was there already.</summary>
+    public bool RestoreOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
+    {
+        var block = Require(id);
+        OccurrenceException.EnsureOccurrence(block, occurrenceDate);
+        return RemoveException(id, occurrenceDate, _exceptions.Get(id, occurrenceDate));
+    }
+
+    /// <summary>
+    /// The exception of one occurrence, named by its original date, while it still applies
+    /// to its session; null when there is none.
+    /// </summary>
+    public OccurrenceException? GetOccurrenceException(CalendarBlockId id, DateOnly occurrenceDate)
+        => _exceptions.Get(id, occurrenceDate) is { } exception
+            && blocks.GetById(id) is { } block
+            && exception.AppliesTo(block)
+                ? exception
+                : null;
+
+    /// <summary>
+    /// The occurrences in [from, to] that <see cref="GetOccurrences"/> leaves out because they
+    /// are skipped, at their series date and times; a skip that no longer applies is not one.
+    /// </summary>
+    public IReadOnlyList<BlockOccurrence> GetSkippedOccurrences(DateOnly from, DateOnly to)
+    {
+        var completed = CompletedBetween(from, to);
+        var sessions = new Dictionary<CalendarBlockId, CalendarBlock?>();
+        var skipped = new List<BlockOccurrence>();
+        foreach (var exception in _exceptions.GetBetween(from, to))
+        {
+            if (exception.Kind != OccurrenceExceptionKind.Skip
+                || exception.OccurrenceDate < from || exception.OccurrenceDate > to)
+            {
+                continue;
+            }
+
+            if (!sessions.TryGetValue(exception.BlockId, out var block))
+            {
+                block = blocks.GetById(exception.BlockId);
+                sessions[exception.BlockId] = block;
+            }
+
+            if (block is not null && exception.AppliesTo(block))
+            {
+                skipped.Add(new BlockOccurrence(
+                    block, exception.OccurrenceDate,
+                    completed.Contains((block.Id, exception.OccurrenceDate))));
+            }
+        }
+
+        return skipped
+            .OrderBy(o => o.Date)
+            .ThenBy(o => o.StartTime)
+            .ToList();
+    }
+
+    /// <summary>Removes the occurrence's stored exception; false, writing nothing, when it has none.</summary>
+    private bool RemoveException(CalendarBlockId id, DateOnly occurrenceDate, OccurrenceException? existing)
+    {
+        if (existing is null)
+        {
+            return false;
+        }
+
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => exceptionRepo.Remove(id, occurrenceDate));
+        return true;
+    }
+
+    /// <summary>Whether a move puts the occurrence on its own original date at the series' own times.</summary>
+    private static bool IsWhereTheSeriesPutsIt(CalendarBlock block, OccurrenceException move)
+        => move.MovedDate == move.OccurrenceDate
+            && move.MovedStart == block.StartTime
+            && move.MovedEnd == block.EndTime;
+
+    /// <summary>One occurrence's own length: a moved occurrence's, else the series'.</summary>
+    private TimeSpan OccurrenceLength(CalendarBlock block, DateOnly occurrenceDate)
+        => _exceptions.Get(block.Id, occurrenceDate) is { Kind: OccurrenceExceptionKind.Moved } exception
+            && exception.AppliesTo(block)
+            && exception.MovedEnd - exception.MovedStart is { } length
+                ? length
+                : block.Duration;
+
+    /// <summary>
+    /// Where one occurrence sits: a moved one at its own date and start, any other at its
+    /// original date and the series' start.
+    /// </summary>
+    private static (DateOnly Date, TimeOnly StartTime) PlaceOf(
+        CalendarBlock block, DateOnly occurrenceDate, OccurrenceException? exception)
+        => exception is { Kind: OccurrenceExceptionKind.Moved, MovedDate: { } date, MovedStart: { } start }
+            && exception.AppliesTo(block)
+                ? (date, start)
+                : (occurrenceDate, block.StartTime);
+
+    private HashSet<(CalendarBlockId BlockId, DateOnly OccurrenceDate)> CompletedBetween(DateOnly from, DateOnly to)
+        => completions.GetBetween(from, to)
+            .Select(c => (c.BlockId, c.OccurrenceDate))
+            .ToHashSet();
 
     // ---- Direct scheduling and movement ----
 
@@ -843,22 +1100,43 @@ public sealed class CalendarService(
         return true;
     }
 
-    /// <summary>Expands recurring blocks into concrete occurrences for the visible range.</summary>
+    /// <summary>
+    /// Expands recurring blocks into concrete occurrences for the visible range, with each
+    /// occurrence's exception applied: a skipped one is absent, and a moved one sits at its
+    /// shown date and its own times whenever that date is in the range, wherever its original
+    /// date is. Completion is read by the original date. Sorted by shown date, then start.
+    /// </summary>
     public IReadOnlyList<BlockOccurrence> GetOccurrences(DateOnly from, DateOnly to)
     {
-        var completed = completions.GetBetween(from, to)
-            .Select(c => (c.BlockId, c.OccurrenceDate))
-            .ToHashSet();
-        var occurrences = new List<BlockOccurrence>();
-        foreach (var block in blocks.GetCandidatesBetween(from, to))
+        var completed = CompletedBetween(from, to);
+        var exceptionsByBlock = _exceptions.GetBetween(from, to).ToLookup(e => e.BlockId);
+        var sessions = blocks.GetCandidatesBetween(from, to).ToList();
+
+        // A moved occurrence can sit in the range while its whole series lies outside it.
+        var candidates = sessions.Select(block => block.Id).ToHashSet();
+        foreach (var moved in exceptionsByBlock)
         {
-            for (var date = from; date <= to; date = date.AddDays(1))
+            if (!candidates.Contains(moved.Key) && blocks.GetById(moved.Key) is { } block)
             {
-                if (block.OccursOn(date))
+                sessions.Add(block);
+            }
+        }
+
+        var occurrences = new List<BlockOccurrence>();
+        foreach (var block in sessions)
+        {
+            foreach (var occurrence in OccurrenceExpansion.Expand(block, exceptionsByBlock[block.Id], from, to))
+            {
+                var isCompleted = occurrence.OriginalDate >= from && occurrence.OriginalDate <= to
+                    ? completed.Contains((block.Id, occurrence.OriginalDate))
+                    : completions.Get(block.Id, occurrence.OriginalDate) is not null;
+                occurrences.Add(new BlockOccurrence(block, occurrence.Date, isCompleted)
                 {
-                    occurrences.Add(new BlockOccurrence(
-                        block, date, completed.Contains((block.Id, date))));
-                }
+                    OriginalDate = occurrence.OriginalDate,
+                    StartTime = occurrence.StartTime,
+                    EndTime = occurrence.EndTime,
+                    IsMoved = occurrence.IsMoved,
+                });
             }
         }
 
@@ -872,16 +1150,23 @@ public sealed class CalendarService(
 
     /// <summary>
     /// The handoff waiting for one session or occurrence: the note of the latest earlier
-    /// session or occurrence of the same Task. Earlier is calendar time — (date, then the
-    /// block's start time) strictly before this one's — never when a note was written, so
-    /// the asked-for session's own note is never returned. Only an exact tie on date and
-    /// start time between two earlier sessions goes to the note written last. Null when
-    /// the block is gone, has no Task, or nothing earlier left a note.
+    /// session or occurrence of the same Task. Earlier is calendar time — (date, then start
+    /// time) strictly before this one's, where a moved occurrence counts at its shown date and
+    /// its own start — never when a note was written, so the asked-for session's own note is
+    /// never returned. Only an exact tie on date and start time between two earlier sessions
+    /// goes to the note written last. <paramref name="occurrenceDate"/> is the original date.
+    /// Null when the block is gone, has no Task, or nothing earlier left a note.
     /// </summary>
     public SessionNote? GetHandoffFor(CalendarBlockId blockId, DateOnly occurrenceDate)
-        => blocks.GetById(blockId) is { TaskId: { } taskId } block
-            ? LatestEarlierNote(LoadTaskNotes(taskId), occurrenceDate, block.StartTime)
-            : null;
+    {
+        if (blocks.GetById(blockId) is not { TaskId: { } taskId } block)
+        {
+            return null;
+        }
+
+        var (date, start) = PlaceOf(block, occurrenceDate, _exceptions.Get(blockId, occurrenceDate));
+        return LatestEarlierNote(LoadTaskNotes(taskId), date, start);
+    }
 
     /// <summary>
     /// Tasks with a handoff waiting in [from, to]: a task is in the set when any of its
@@ -922,10 +1207,16 @@ public sealed class CalendarService(
         return withHandoff;
     }
 
-    /// <summary>A handoff note with the current start time of the session it was written on.</summary>
-    private readonly record struct TaskNote(SessionNote Note, TimeOnly StartTime);
+    /// <summary>
+    /// A handoff note with where its session or occurrence sits now: the current date and
+    /// start time of the session it was written on, or a moved occurrence's own.
+    /// </summary>
+    private readonly record struct TaskNote(SessionNote Note, DateOnly Date, TimeOnly StartTime);
 
-    /// <summary>Every note on the task's sessions; the sessions are read only when there is one.</summary>
+    /// <summary>
+    /// Every note on the task's sessions; the sessions are read only when there is one, and a
+    /// repeating session's exceptions only when it has a note.
+    /// </summary>
     private IReadOnlyList<TaskNote> LoadTaskNotes(TaskId taskId)
     {
         var taskNotes = notes.GetForTask(taskId);
@@ -934,20 +1225,34 @@ public sealed class CalendarService(
             return [];
         }
 
-        var startTimes = blocks.GetForTask(taskId)
-            .ToDictionary(session => session.Id, session => session.StartTime);
-        return taskNotes
-            .Where(note => startTimes.ContainsKey(note.BlockId))
-            .Select(note => new TaskNote(note, startTimes[note.BlockId]))
-            .ToList();
+        var sessions = blocks.GetForTask(taskId).ToDictionary(session => session.Id);
+        var exceptionsByOccurrence = taskNotes
+            .Select(note => note.BlockId)
+            .Distinct()
+            .Where(id => sessions.TryGetValue(id, out var session) && session.Recurrence is not null)
+            .SelectMany(_exceptions.GetForBlock)
+            .ToDictionary(exception => (exception.BlockId, exception.OccurrenceDate));
+        var placed = new List<TaskNote>();
+        foreach (var note in taskNotes)
+        {
+            if (sessions.TryGetValue(note.BlockId, out var session))
+            {
+                var (date, start) = PlaceOf(
+                    session, note.OccurrenceDate,
+                    exceptionsByOccurrence.GetValueOrDefault((note.BlockId, note.OccurrenceDate)));
+                placed.Add(new TaskNote(note, date, start));
+            }
+        }
+
+        return placed;
     }
 
     private static SessionNote? LatestEarlierNote(
         IReadOnlyList<TaskNote> taskNotes, DateOnly date, TimeOnly startTime)
         => taskNotes
-            .Where(candidate => candidate.Note.OccurrenceDate < date
-                || (candidate.Note.OccurrenceDate == date && candidate.StartTime < startTime))
-            .OrderByDescending(candidate => candidate.Note.OccurrenceDate)
+            .Where(candidate => candidate.Date < date
+                || (candidate.Date == date && candidate.StartTime < startTime))
+            .OrderByDescending(candidate => candidate.Date)
             .ThenByDescending(candidate => candidate.StartTime)
             .ThenByDescending(candidate => candidate.Note.WrittenAt)
             .Select(candidate => candidate.Note)

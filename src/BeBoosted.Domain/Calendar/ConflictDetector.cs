@@ -2,14 +2,27 @@ namespace BeBoosted.Domain.Calendar;
 
 /// <summary>
 /// An occurrence of a block on a concrete date (recurrence expanded).
+/// <paramref name="Date"/> is where the occurrence sits (its shown date).
 /// <paramref name="IsCompleted"/> reflects a repeating session's per-occurrence
-/// completion; task blocks track completion through their outcome instead.
+/// completion, read by <see cref="OriginalDate"/>; task blocks track completion through
+/// their outcome instead.
 /// </summary>
 public sealed record BlockOccurrence(CalendarBlock Block, DateOnly Date, bool IsCompleted = false)
 {
-    public TimeOnly StartTime => Block.StartTime;
+    /// <summary>
+    /// The date the series puts this occurrence on, which keys everything stored about it
+    /// (completion, ledger row, note, its exception). The shown date unless it was moved.
+    /// </summary>
+    public DateOnly OriginalDate { get; init; } = Date;
 
-    public TimeOnly EndTime => Block.EndTime;
+    /// <summary>The occurrence's own start: the block's unless the occurrence was moved.</summary>
+    public TimeOnly StartTime { get; init; } = Block.StartTime;
+
+    /// <summary>The occurrence's own end: the block's unless the occurrence was moved.</summary>
+    public TimeOnly EndTime { get; init; } = Block.EndTime;
+
+    /// <summary>Whether this one occurrence was moved off the series' date and times.</summary>
+    public bool IsMoved { get; init; }
 }
 
 /// <summary>A dated interval participating in conflict detection (block or proposal).</summary>

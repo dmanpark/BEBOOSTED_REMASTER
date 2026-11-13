@@ -1,0 +1,86 @@
+using BeBoosted.Application.Calendar;
+using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Scheduling;
+
+namespace BeBoosted.Tests.Calendar;
+
+/// <summary>
+/// The one rule for a session's occurrences in a range, on plain objects: what the calendar,
+/// and the services that expand sessions on their own, get for one block and its exceptions.
+/// </summary>
+public sealed class OccurrenceExpansionTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 11, 10, 14, 10, 0, TimeSpan.FromHours(-8));
+    private static readonly DateOnly Tuesday = new(2026, 11, 10);
+    private static readonly TimeOnly Four = new(16, 0);
+    private static readonly TimeOnly Five = new(17, 0);
+    private static readonly TimeOnly Nine = new(9, 0);
+    private static readonly TimeOnly Ten = new(10, 0);
+
+    private static CalendarBlock Tuesdays()
+        => CalendarBlock.CreateTaskSession(
+            TaskId.New(), Tuesday.AddDays(-21), Four, Five, Now, RecurrenceRule.Weekly(1, DayOfWeek.Tuesday));
+
+    [Fact]
+    public void Expand_LeavesASkipOut_AndPutsAMoveAtItsShownDateAndOwnTimes()
+    {
+        var series = Tuesdays();
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Skip(series, Tuesday),
+            OccurrenceException.Move(series, Tuesday.AddDays(-7), Tuesday.AddDays(1), Nine, Ten),
+            OccurrenceException.Move(series, Tuesday.AddDays(7), Tuesday.AddDays(15), Nine, Ten),
+        ];
+
+        var expanded = OccurrenceExpansion.Expand(series, exceptions, Tuesday.AddDays(-14), Tuesday.AddDays(7));
+
+        Assert.Equal(
+            new[]
+            {
+                new ExpandedOccurrence(Tuesday.AddDays(-14), Tuesday.AddDays(-14), Four, Five, IsMoved: false),
+                new ExpandedOccurrence(Tuesday.AddDays(-7), Tuesday.AddDays(1), Nine, Ten, IsMoved: true),
+            },
+            expanded.ToArray());
+    }
+
+    [Fact]
+    public void Expand_IgnoresExceptionsThatDoNotApplyToTheBlock()
+    {
+        var series = Tuesdays();
+        var other = Tuesdays();
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Skip(other, Tuesday),
+            OccurrenceException.Rehydrate(
+                series.Id, Tuesday.AddDays(1), OccurrenceExceptionKind.Moved, Tuesday.AddDays(2), Nine, Ten),
+        ];
+
+        var expanded = OccurrenceExpansion.Expand(series, exceptions, Tuesday, Tuesday.AddDays(6));
+
+        Assert.Equal(
+            new[] { new ExpandedOccurrence(Tuesday, Tuesday, Four, Five, IsMoved: false) },
+            expanded.ToArray());
+    }
+
+    [Fact]
+    public void Expand_AOneOffSession_YieldsItsOwnDateOnly_AndIgnoresExceptions()
+    {
+        var oneOff = CalendarBlock.CreateTaskSession(TaskId.New(), Tuesday, Four, Five, Now);
+        OccurrenceException[] exceptions =
+        [
+            OccurrenceException.Rehydrate(oneOff.Id, Tuesday, OccurrenceExceptionKind.Skip, null, null, null),
+        ];
+
+        Assert.Equal(
+            new[] { new ExpandedOccurrence(Tuesday, Tuesday, Four, Five, IsMoved: false) },
+            OccurrenceExpansion.Expand(oneOff, exceptions, Tuesday.AddDays(-1), Tuesday.AddDays(1)).ToArray());
+        Assert.Empty(OccurrenceExpansion.Expand(oneOff, exceptions, Tuesday.AddDays(1), Tuesday.AddDays(6)));
+    }
+
+    [Fact]
+    public void ExpandedOccurrence_MeasuresItsOwnLength()
+        => Assert.Equal(
+            TimeSpan.FromMinutes(45),
+            new ExpandedOccurrence(Tuesday, Tuesday.AddDays(1), Nine, new TimeOnly(9, 45), IsMoved: true).Duration);
+}

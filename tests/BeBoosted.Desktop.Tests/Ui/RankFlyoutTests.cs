@@ -131,10 +131,11 @@ public sealed class RankFlyoutTests
         var clock = new FakeClock(Today);
         var blocks = new InMemoryCalendarBlockRepository { Tasks = tasks };
         var completions = new InMemoryOccurrenceCompletionRepository();
+        var mutations = new InMemoryCalendarMutations(blocks, completions, tasks);
         var calendar = new CalendarService(
-            blocks, completions, new InMemoryCalendarMutations(blocks, completions, tasks),
+            blocks, completions, mutations,
             tasks, clock, new InMemorySessionNoteRepository(blocks),
-            new InMemoryOccurrenceExceptionRepository(blocks));
+            mutations.Exceptions);
         var projects = new InMemoryProjectRepository();
         var ai = new AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projects),

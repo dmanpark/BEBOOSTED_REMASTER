@@ -100,17 +100,34 @@ public sealed record OccurrenceException
         return new(blockId, occurrenceDate, kind, movedDate, movedStart, movedEnd);
     }
 
-    /// <summary>A local session that repeats and occurs on the date, checked in that order.</summary>
-    private static void EnsureOccurrence(CalendarBlock block, DateOnly occurrenceDate)
+    /// <summary>
+    /// Whether this exception still applies to <paramref name="block"/>: it is that block's,
+    /// the block is a local session that still repeats, and the series still occurs on the
+    /// original date. One that does not apply is ignored wherever occurrences are read.
+    /// </summary>
+    public bool AppliesTo(CalendarBlock block)
+        => block.Id == BlockId && HasOccurrence(block, OccurrenceDate);
+
+    /// <summary>
+    /// The check every exception write makes, in this order: a local session, then repeating
+    /// and occurring on <paramref name="occurrenceDate"/>.
+    /// </summary>
+    public static void EnsureOccurrence(CalendarBlock block, DateOnly occurrenceDate)
     {
         if (block.IsExternal || block.Kind != BlockKind.TaskSession)
         {
             throw new DomainException("External events are never edited by BeBoosted.");
         }
 
-        if (block.Recurrence is null || !block.OccursOn(occurrenceDate))
+        if (!HasOccurrence(block, occurrenceDate))
         {
             throw new DomainException("That repeating task has no occurrence on that date.");
         }
     }
+
+    private static bool HasOccurrence(CalendarBlock block, DateOnly occurrenceDate)
+        => !block.IsExternal
+            && block.Kind == BlockKind.TaskSession
+            && block.Recurrence is not null
+            && block.OccursOn(occurrenceDate);
 }

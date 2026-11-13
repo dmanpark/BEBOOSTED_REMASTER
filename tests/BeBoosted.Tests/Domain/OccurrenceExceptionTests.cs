@@ -1,7 +1,6 @@
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Scheduling;
-using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Tests.Domain;
 

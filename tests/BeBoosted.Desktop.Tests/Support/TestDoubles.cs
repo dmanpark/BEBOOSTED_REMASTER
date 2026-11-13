@@ -14,6 +14,7 @@ using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.Support;
 
@@ -80,6 +81,9 @@ public sealed class InMemoryCalendarBlockRepository : ICalendarBlockRepository
     /// <summary>Mirrors the SQL join that hides sessions of completed tasks.</summary>
     public ITaskRepository? Tasks { get; set; }
 
+    /// <summary>Raised after a block is deleted, so a store can cascade as ON DELETE CASCADE does.</summary>
+    public event Action<CalendarBlockId>? Deleted;
+
     public void Add(CalendarBlock block) => _blocks.Add(block);
 
     public void Update(CalendarBlock block)
@@ -93,7 +97,11 @@ public sealed class InMemoryCalendarBlockRepository : ICalendarBlockRepository
         _blocks[index] = block;
     }
 
-    public void Delete(CalendarBlockId id) => _blocks.RemoveAll(b => b.Id == id);
+    public void Delete(CalendarBlockId id)
+    {
+        _blocks.RemoveAll(b => b.Id == id);
+        Deleted?.Invoke(id);
+    }
 
     public CalendarBlock? GetById(CalendarBlockId id) => _blocks.FirstOrDefault(b => b.Id == id);
 
@@ -217,42 +225,89 @@ public sealed class InMemorySessionNoteRepository(ICalendarBlockRepository block
 }
 
 /// <summary>
-/// One occurrence exception per (block, original date). Reads go through the block
-/// repository it is given: an exception whose block is gone is never returned, as the
-/// ON DELETE CASCADE guarantees in SQLite.
+/// One occurrence exception per (block, original date), as strict as the SQLite table: an
+/// upsert for a block the block repository does not hold is refused as the foreign key
+/// refuses it, and a deleted block's exceptions are deleted with it, for good, as ON DELETE
+/// CASCADE does (at once when the block repository is the in-memory one, else at the next
+/// use of this store). <see cref="GetBetween"/> orders as the SQL does.
 /// </summary>
-public sealed class InMemoryOccurrenceExceptionRepository(ICalendarBlockRepository blocks)
-    : IOccurrenceExceptionRepository
+public sealed class InMemoryOccurrenceExceptionRepository : IOccurrenceExceptionRepository
 {
+    private readonly ICalendarBlockRepository _blocks;
     private readonly Dictionary<(CalendarBlockId, DateOnly), OccurrenceException> _exceptions = [];
 
+    public InMemoryOccurrenceExceptionRepository(ICalendarBlockRepository blocks)
+    {
+        _blocks = blocks;
+        if (blocks is InMemoryCalendarBlockRepository memory)
+        {
+            memory.Deleted += Cascade;
+        }
+    }
+
     public void Upsert(OccurrenceException exception)
-        => _exceptions[(exception.BlockId, exception.OccurrenceDate)] = exception;
+    {
+        PurgeDeleted();
+        if (_blocks.GetById(exception.BlockId) is null)
+        {
+            throw new SqliteException("SQLite Error 19: 'FOREIGN KEY constraint failed'.", 19);
+        }
+
+        _exceptions[(exception.BlockId, exception.OccurrenceDate)] = exception;
+    }
 
     public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
-        => _exceptions.Remove((blockId, occurrenceDate));
+    {
+        PurgeDeleted();
+        _exceptions.Remove((blockId, occurrenceDate));
+    }
 
     public OccurrenceException? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
-        => blocks.GetById(blockId) is null
-            ? null
-            : _exceptions.GetValueOrDefault((blockId, occurrenceDate));
+    {
+        PurgeDeleted();
+        return _exceptions.GetValueOrDefault((blockId, occurrenceDate));
+    }
 
     public IReadOnlyList<OccurrenceException> GetForBlock(CalendarBlockId blockId)
-        => blocks.GetById(blockId) is null
-            ? []
-            : _exceptions.Values
-                .Where(exception => exception.BlockId == blockId)
-                .OrderBy(exception => exception.OccurrenceDate)
-                .ToList();
+    {
+        PurgeDeleted();
+        return _exceptions.Values
+            .Where(exception => exception.BlockId == blockId)
+            .OrderBy(exception => exception.OccurrenceDate)
+            .ToList();
+    }
 
     public IReadOnlyList<OccurrenceException> GetBetween(DateOnly from, DateOnly to)
-        => _exceptions.Values
-            .Where(exception => blocks.GetById(exception.BlockId) is not null)
+    {
+        PurgeDeleted();
+        return _exceptions.Values
             .Where(exception =>
                 (exception.OccurrenceDate >= from && exception.OccurrenceDate <= to)
                 || (exception.MovedDate is { } moved && moved >= from && moved <= to))
             .OrderBy(exception => exception.OccurrenceDate)
+            .ThenBy(exception => exception.BlockId.ToString(), StringComparer.Ordinal)
             .ToList();
+    }
+
+    private void Cascade(CalendarBlockId blockId)
+    {
+        foreach (var key in _exceptions.Keys.Where(key => key.Item1 == blockId).ToList())
+        {
+            _exceptions.Remove(key);
+        }
+    }
+
+    /// <summary>For a block repository that announces no deletions: drop what it no longer holds.</summary>
+    private void PurgeDeleted()
+    {
+        foreach (var blockId in _exceptions.Keys.Select(key => key.Item1).Distinct().ToList())
+        {
+            if (_blocks.GetById(blockId) is null)
+            {
+                Cascade(blockId);
+            }
+        }
+    }
 }
 
 /// <summary>
