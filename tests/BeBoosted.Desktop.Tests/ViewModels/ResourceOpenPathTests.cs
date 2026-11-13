@@ -195,6 +195,50 @@ public sealed class ResourceOpenPathTests
         Assert.Equal([disk.Path], rig.Reveal.Opened);
     }
 
+    [Theory]
+    [InlineData("Lab report.pdf")]
+    [InlineData("Essay.DOCX")]
+    [InlineData("Lecture.mp4")]
+    public void FileRow_AListedFolderItem_OffersOpenAndShowInFolder_AndOpensItsLocalPath(string name)
+    {
+        using var disk = new TempFile(name);
+        var rig = new FileRig();
+        var item = rig.AddFolderItem("file", disk.Path);
+        var row = rig.Row(item.Id);
+
+        Assert.True(row.CanOpenExternally);
+        Assert.True(row.CanRevealInFolder);
+        row.OpenExternallyCommand.Execute(null);
+
+        Assert.Equal([disk.Path], rig.Reveal.OpenedFiles);
+        Assert.Empty(rig.Reveal.OpenedUrls);
+    }
+
+    [Theory]
+    [InlineData("analysis.py")]
+    [InlineData("index.html")]
+    [InlineData("backup.zip")]
+    [InlineData("budget.xlsm")]
+    [InlineData("README")]
+    [InlineData("data.xyz")]
+    public void FileRow_AnUnlistedFolderItem_OffersOnlyShowInFolder_AndLaunchesNothing(string name)
+    {
+        using var disk = new TempFile(name);
+        var rig = new FileRig();
+        var item = rig.AddFolderItem("file", disk.Path);
+        var row = rig.Row(item.Id);
+
+        row.OpenExternallyCommand.Execute(null);
+
+        Assert.Empty(rig.Reveal.Opened);
+        Assert.Null(row.OpenNotice);
+        Assert.False(row.CanOpenExternally);
+        Assert.True(row.CanRevealInFolder);
+        row.RevealInFolderCommand.Execute(null);
+        Assert.Equal([disk.Path], rig.Reveal.Revealed);
+        Assert.Empty(rig.Reveal.OpenedFiles);
+    }
+
     [Fact]
     public void FileRow_AFolderItemMissingFromDisk_SaysSo_AndLaunchesNothing()
     {
@@ -260,6 +304,45 @@ public sealed class ResourceOpenPathTests
         row.OpenCommand.Execute(null);
 
         Assert.Empty(rig.Reveal.Opened);
+    }
+
+    [Theory]
+    [InlineData("Lab report.pdf")]
+    [InlineData("Essay.DOCX")]
+    [InlineData("Lecture.mp4")]
+    public void DeskMaterial_AListedFolderItem_Opens(string name)
+    {
+        using var disk = new TempFile(name);
+        var rig = new DeskRig();
+        rig.Resources.Add(FolderItem(rig.File.Id, "file", disk.Path));
+        var row = Assert.Single(rig.OpenMaterial());
+
+        Assert.True(row.CanOpen);
+        row.OpenCommand.Execute(null);
+
+        Assert.Equal([disk.Path], rig.Reveal.OpenedFiles);
+        Assert.Empty(rig.Reveal.OpenedUrls);
+    }
+
+    [Theory]
+    [InlineData("analysis.py")]
+    [InlineData("index.html")]
+    [InlineData("backup.zip")]
+    [InlineData("budget.xlsm")]
+    [InlineData("README")]
+    [InlineData("data.xyz")]
+    public void DeskMaterial_AnUnlistedFolderItem_CannotBeOpened_AndLaunchesNothing(string name)
+    {
+        using var disk = new TempFile(name);
+        var rig = new DeskRig();
+        rig.Resources.Add(FolderItem(rig.File.Id, "file", disk.Path));
+        var row = Assert.Single(rig.OpenMaterial());
+
+        row.OpenCommand.Execute(null);
+
+        Assert.Empty(rig.Reveal.Opened);
+        Assert.Null(row.OpenNotice);
+        Assert.False(row.CanOpen);
     }
 
     // ---- Surface 3: the margin card's Open source ----

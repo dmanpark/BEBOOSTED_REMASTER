@@ -1,4 +1,4 @@
-using System.Collections.Frozen;
+using BeBoosted.Application.Projects;
 using BeBoosted.Domain.Projects;
 
 namespace BeBoosted.Desktop.Platform;
@@ -15,7 +15,7 @@ public enum OpenOutcome
     /// <summary>The file it points at is not on disk; nothing was launched.</summary>
     Missing,
 
-    /// <summary>An executable in a mirrored folder: never opened, only shown in its folder.</summary>
+    /// <summary>A mirrored folder item whose type is not on the open list: never opened, only shown in its folder.</summary>
     Refused,
 
     /// <summary>The platform threw while launching a local file; <see cref="OpenResult.FailureMessage"/> says why.</summary>
@@ -29,29 +29,18 @@ public readonly record struct OpenResult(OpenOutcome Outcome, string? FailureMes
 /// The one place a <see cref="Resource"/> becomes a launch. A folder item's
 /// <see cref="Resource.Url"/> is an absolute local path, so it goes to
 /// <see cref="IFileRevealService.OpenFile"/> and never to <see cref="IFileRevealService.OpenUrl"/>
-/// (which would put <c>https://</c> in front of it), and an executable one is never opened.
+/// (which would put <c>https://</c> in front of it), and it is opened only when its type is on
+/// <see cref="OpenableFolderItems.Extensions"/>: anything else is only shown in its folder. A
+/// mirror lists whatever the folder holds, so the list says what may open, not what may not.
 /// Every other resource opens exactly as it always did: a link (Drive items included) through
 /// its URL, a stored document or image through its stored path, a note not at all.
 /// </summary>
 public sealed class ResourceOpener(IFileRevealService reveal)
 {
     /// <summary>
-    /// Extensions a mirrored folder item is never opened with, compared exactly, ignoring case:
-    /// programs and scripts, shortcuts, and installers. Imports are already limited to the
-    /// supported types; a mirror lists whatever the folder holds.
-    /// </summary>
-    internal static readonly FrozenSet<string> ExecutableExtensions = new[]
-    {
-        ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".lnk",
-        ".hta", ".cpl", ".pif", ".jse", ".vbe", ".wsh", ".msp", ".reg", ".url", ".appref-ms",
-        ".application", ".jar", ".msc", ".scf", ".settingcontent-ms",
-        ".msix", ".msixbundle", ".appx", ".appxbundle", ".appinstaller",
-    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
     /// Whether the resource has an Open action, judged from its stored relative path alone: false
-    /// for a note and for an executable folder item. A caller that has resolved the stored path
-    /// asks <see cref="CanOpen(Resource, string?)"/> instead.
+    /// for a note and for a folder item whose type is not on the open list. A caller that has
+    /// resolved the stored path asks <see cref="CanOpen(Resource, string?)"/> instead.
     /// </summary>
     public bool CanOpen(Resource resource) => CanOpen(resource, resource.StoredPath);
 
@@ -63,13 +52,13 @@ public sealed class ResourceOpener(IFileRevealService reveal)
 
     /// <summary>
     /// Whether <see cref="Open"/> would launch something, read from the same path it opens: a
-    /// folder item's own path unless it is an executable, a link's URL, or the resolved stored
-    /// path. Never true for a note, nor for a stored file whose path did not resolve.
+    /// folder item's own path when its type is on the open list, a link's URL, or the resolved
+    /// stored path. Never true for a note, nor for a stored file whose path did not resolve.
     /// </summary>
     public bool CanOpen(Resource resource, string? storedAbsolutePath) => resource switch
     {
         { Kind: ResourceKind.Note } => false,
-        { Folder: not null } => !IsExecutableFolderItem(resource) && resource.Url is not null,
+        { Folder: not null } => !IsRefusedFolderItem(resource) && resource.Url is not null,
         { Kind: ResourceKind.Link } => resource.Url is not null,
         _ => storedAbsolutePath is not null,
     };
@@ -82,7 +71,7 @@ public sealed class ResourceOpener(IFileRevealService reveal)
     {
         if (resource.Folder is not null)
         {
-            if (IsExecutableFolderItem(resource))
+            if (IsRefusedFolderItem(resource))
             {
                 return new OpenResult(OpenOutcome.Refused);
             }
@@ -116,17 +105,23 @@ public sealed class ResourceOpener(IFileRevealService reveal)
         => resource.Folder is not null ? resource.Url : storedAbsolutePath;
 
     /// <summary>
-    /// A folder item whose name ends in an executable extension, or names a stream. Windows
-    /// ignores trailing dots and spaces in a file name, so they do not hide one; a file name
-    /// cannot hold <c>:</c>, so one there names a stream (<c>a.exe::$DATA</c> is <c>a.exe</c>
-    /// itself) whose suffix would hide the extension.
+    /// A folder item that is never opened: its path inside the folder, or the stored location it
+    /// would launch, is not openable. It opens only when both are.
     /// </summary>
-    private static bool IsExecutableFolderItem(Resource resource)
+    private static bool IsRefusedFolderItem(Resource resource)
         => resource.Folder is { } folder
-            && (IsExecutable(folder.RelativePath) || (resource.Url is { } url && IsExecutable(url)));
+            && (!IsOpenable(folder.RelativePath) || (resource.Url is { } url && !IsOpenable(url)));
 
-    private static bool IsExecutable(string path)
-        => ExecutableExtensions.Contains(Path.GetExtension(path.TrimEnd('.', ' '))) || NamesAStream(path);
+    /// <summary>
+    /// A name whose type is on <see cref="OpenableFolderItems.Extensions"/>, and which names no
+    /// stream. Windows ignores trailing dots and spaces in a file name, so they are trimmed
+    /// before the extension is read; a file name cannot hold <c>:</c>, so one there names a
+    /// stream (<c>a.pdf::$DATA</c> is <c>a.pdf</c> itself) whose suffix would hide the
+    /// extension. A name with no extension has no type, and is not openable.
+    /// </summary>
+    private static bool IsOpenable(string path)
+        => !NamesAStream(path)
+            && OpenableFolderItems.Extensions.Contains(Path.GetExtension(path.TrimEnd('.', ' ')));
 
     private static bool NamesAStream(string path) => Path.GetFileName(path).Contains(':');
 

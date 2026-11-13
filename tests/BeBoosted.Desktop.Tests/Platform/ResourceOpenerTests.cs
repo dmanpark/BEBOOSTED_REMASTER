@@ -1,3 +1,4 @@
+using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Domain;
@@ -8,8 +9,8 @@ namespace BeBoosted.Desktop.Tests.Platform;
 
 /// <summary>
 /// The one dispatcher that turns a resource into a launch. A folder item opens its local
-/// path through OpenFile and is never handed to OpenUrl; an executable folder item is never
-/// opened; everything else keeps the behavior it had.
+/// path through OpenFile and is never handed to OpenUrl; a folder item whose type is not on
+/// the owner's open list is never opened; everything else keeps the behavior it had.
 /// </summary>
 public sealed class ResourceOpenerTests
 {
@@ -17,6 +18,21 @@ public sealed class ResourceOpenerTests
 
     private static readonly ProjectFileId FileId = ProjectFileId.New();
 
+    /// <summary>The owner's open list of 2026-11-13, written out here as the ruling gives it.</summary>
+    private static readonly string[] Openable =
+    [
+        // Documents
+        ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md", ".rtf",
+        ".odt", ".ods", ".odp", ".tex", ".json", ".xml", ".yaml", ".yml", ".log", ".ipynb",
+
+        // Images
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+
+        // Audio and video
+        ".mp3", ".wav", ".m4a", ".mp4", ".mov", ".mkv",
+    ];
+
+    /// <summary>The denylist the open list replaced: every entry stays refused.</summary>
     private static readonly string[] Executables =
     [
         ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".lnk",
@@ -113,11 +129,11 @@ public sealed class ResourceOpenerTests
     }
 
     [Fact]
-    public void TheExecutableSet_IsExactlyTheOwnersList()
+    public void TheOpenList_IsExactlyTheOwnersList()
     {
-        Assert.Equal(31, Executables.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(31, ResourceOpener.ExecutableExtensions.Count);
-        Assert.Equal(Executables.Order(StringComparer.Ordinal), ResourceOpener.ExecutableExtensions.Order(StringComparer.Ordinal));
+        Assert.Equal(33, Openable.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(33, OpenableFolderItems.Extensions.Count);
+        Assert.Equal(Openable.Order(StringComparer.Ordinal), OpenableFolderItems.Extensions.Order(StringComparer.Ordinal));
     }
 
     public static TheoryData<string> EveryExecutableInEveryCase()
@@ -170,21 +186,25 @@ public sealed class ResourceOpenerTests
         Assert.Empty(reveal.Opened);
     }
 
+    /// <summary>The list is matched exactly: a type that only resembles a listed one is not on it.</summary>
     [Theory]
-    [InlineData("data.json")]
     [InlineData("App.jsx")]
     [InlineData("mail.msg")]
     [InlineData("tweak.regx")]
-    public void ABenignNeighborOfAnExecutableExtension_Opens(string name)
+    [InlineData("report.pdfx")]
+    [InlineData("data.jsonl")]
+    [InlineData("Notes.mdx")]
+    public void ANearMissOfAListedType_IsRefused(string name)
     {
         using var disk = new TempFile(name);
         var reveal = new FakeFileReveal();
         var opener = new ResourceOpener(reveal);
         var item = FolderItem(FileId, "file", disk.Path);
 
-        Assert.True(opener.CanOpen(item));
-        Assert.Equal(OpenOutcome.Launched, opener.Open(item, storedAbsolutePath: null).Outcome);
-        Assert.Equal([disk.Path], reveal.OpenedFiles);
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
+        Assert.True(opener.CanReveal(item));
     }
 
     [Theory]
@@ -236,7 +256,6 @@ public sealed class ResourceOpenerTests
     [Theory]
     [InlineData("setup.exe.md")]
     [InlineData("notes.txt")]
-    [InlineData("README")]
     public void AFolderItemThatOnlyMentionsAnExecutable_Opens(string name)
     {
         using var disk = new TempFile(name);
@@ -247,6 +266,163 @@ public sealed class ResourceOpenerTests
         Assert.True(opener.CanOpen(item));
         Assert.Equal(OpenOutcome.Launched, opener.Open(item, storedAbsolutePath: null).Outcome);
         Assert.Equal([disk.Path], reveal.OpenedFiles);
+    }
+
+    // ---- The open list ----
+
+    public static TheoryData<string> EveryListedType()
+    {
+        var data = new TheoryData<string>();
+        foreach (var extension in Openable)
+        {
+            data.Add(extension);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryListedType))]
+    public void EveryListedType_HasOpen_AndReachesOpenFile(string extension)
+    {
+        using var disk = new TempFile($"Week 3 reading{extension}");
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "Week 3 reading", disk.Path);
+
+        Assert.True(opener.CanOpen(item));
+        Assert.True(opener.CanReveal(item));
+        Assert.Equal(OpenOutcome.Launched, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Equal([disk.Path], reveal.OpenedFiles);
+        Assert.Empty(reveal.OpenedUrls);
+    }
+
+    [Theory]
+    [InlineData("Syllabus.PDF")]
+    [InlineData("Essay.Docx")]
+    [InlineData("Lab photo.JPG")]
+    [InlineData("Lecture.Mp4")]
+    public void AListedTypeInUpperOrMixedCase_Opens(string name)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path);
+
+        Assert.True(opener.CanOpen(item));
+        Assert.Equal(OpenOutcome.Launched, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Equal([disk.Path], reveal.OpenedFiles);
+    }
+
+    /// <summary>
+    /// Anything not on the list has no Open and is refused by the dispatcher itself, with no
+    /// call, but is still shown in its folder: programs and shortcuts, scripts, web pages and
+    /// SVG, archives, macro-enabled Office files, a name with no extension, an unknown type.
+    /// </summary>
+    [Theory]
+    [InlineData("setup.exe")]
+    [InlineData("Shortcut.lnk")]
+    [InlineData("Site.url")]
+    [InlineData("analysis.py")]
+    [InlineData("app.js")]
+    [InlineData("tool.ps1")]
+    [InlineData("page.html")]
+    [InlineData("page.htm")]
+    [InlineData("diagram.svg")]
+    [InlineData("backup.zip")]
+    [InlineData("backup.7z")]
+    [InlineData("backup.rar")]
+    [InlineData("report.docm")]
+    [InlineData("budget.xlsm")]
+    [InlineData("deck.pptm")]
+    [InlineData("README")]
+    [InlineData("notes.xyz")]
+    public void AnUnlistedType_HasNoOpen_IsRefused_AndCanStillBeRevealed(string name)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path);
+
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
+        Assert.True(opener.CanReveal(item));
+
+        Assert.Equal(OpenOutcome.Launched, opener.Reveal(item, storedAbsolutePath: null).Outcome);
+        Assert.Equal([disk.Path], reveal.Revealed);
+        Assert.Empty(reveal.OpenedFiles);
+    }
+
+    /// <summary>
+    /// Trailing dots and spaces are trimmed before the type is read, as Windows trims them. The
+    /// item's path inside the folder keeps them verbatim; its stored location is the domain's
+    /// (which trims whitespace), and that is what is launched.
+    /// </summary>
+    [Theory]
+    [InlineData(".")]
+    [InlineData(" ")]
+    [InlineData(". .")]
+    public void ATrailingDotOrSpace_IsTrimmedBeforeTheTypeIsRead(string trailing)
+    {
+        using var disk = new TempFile("report.pdf");
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "report", disk.Path + trailing);
+
+        Assert.True(opener.CanOpen(item));
+        Assert.Equal(OpenOutcome.Launched, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Equal(item.Url, Assert.Single(reveal.OpenedFiles));
+    }
+
+    [Theory]
+    [InlineData("notes.txt", "::$DATA")]
+    [InlineData("a.pdf", ":stream")]
+    public void AListedTypeNamingAStream_IsRefused_WithNoCall(string name, string stream)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path + stream);
+
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
+        Assert.True(opener.CanReveal(item));
+    }
+
+    /// <summary>Only the last extension counts: a listed type in the middle of the name opens nothing.</summary>
+    [Theory]
+    [InlineData("evil.pdf.exe")]
+    [InlineData("notes.txt.py")]
+    [InlineData("photo.jpg.html")]
+    public void AListedTypeFollowedByAnUnlistedOne_IsRefused(string name)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path);
+
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
+    }
+
+    /// <summary>Both the item's path inside the folder and the path it would launch are judged; it opens only if both pass.</summary>
+    [Theory]
+    [InlineData("notes.txt", "analysis.py")]
+    [InlineData("analysis.py", "notes.txt")]
+    public void AFolderItem_IsRefused_UnlessBothItsPathAndItsLocationAreListed(string relativePath, string onDisk)
+    {
+        using var disk = new TempFile(onDisk);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = Resource.CreateFromFolder(
+            FileId, "notes", disk.Path, new FolderItem(relativePath, Now), groupId: null, Now);
+
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+        Assert.False(opener.CanOpen(item));
     }
 
     // ---- Everything else, as before ----

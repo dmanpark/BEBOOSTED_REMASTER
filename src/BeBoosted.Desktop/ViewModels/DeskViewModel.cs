@@ -553,8 +553,8 @@ public sealed partial class DeskResourceViewModel(
     public bool HasNoteContent => !string.IsNullOrWhiteSpace(NoteContent);
 
     /// <summary>
-    /// A link, a document or an image opens outside BeBoosted; a note is read here, and an
-    /// executable in a mirrored folder is never opened.
+    /// A link, a document or an image opens outside BeBoosted; a note is read here, and a
+    /// mirrored folder item whose type is not on the open list is never opened.
     /// </summary>
     public bool CanOpen => _opener.CanOpen(Resource, storedAbsolutePath);
 

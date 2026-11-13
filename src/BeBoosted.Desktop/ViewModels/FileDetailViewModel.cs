@@ -1326,8 +1326,9 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     private void Select() => _owner.Selected = this;
 
     /// <summary>
-    /// Whether this row offers Open: not for a note, nor for an executable in a mirrored folder,
-    /// nor for a stored file whose path did not resolve. Read from the path Open itself uses.
+    /// Whether this row offers Open: not for a note, nor for a mirrored folder item whose type is
+    /// not on the open list, nor for a stored file whose path did not resolve. Read from the path
+    /// Open itself uses.
     /// </summary>
     public bool CanOpenExternally => _opener.CanOpen(Resource, StoredAbsolutePath);
 
