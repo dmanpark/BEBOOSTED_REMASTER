@@ -767,3 +767,33 @@ All seven were regenerated at `23288fd` and looked at. The mockup is `docs/desig
 
 - The owner's conditions: one line per deadline; undo re-reads the task; the stack is `IUndoEntry`; the Horizon-with-Inbox capture.
 - The controller's rulings, reported to the owner: a failed Horizon read is silent; the Horizon cannot be toggled behind the editor or a sort; moves only on the Calendar section; a storage failure keeps a deadline undo entry for a retry; a stale drop writes nothing and reloads the Horizon; the toast re-centres beside the open Horizon; `Ctrl+Z` stands aside under the editor and the sorts.
+
+## Slice H
+
+In progress. The gate table, the counts and the capture review are added when the slice closes. This section already holds what the owner asked to have on record.
+
+### H1: six wrong writes that never left the branch
+
+Between `f7bd5fc` (H1d) and `defe898` (H1e) a user could move or skip one occurrence from the session editor or the Week grid, while Today and Projects still read an occurrence by the date it was shown on. The H1d review listed thirteen things that were wrong there until H1e. Six of them wrote wrong data:
+
+1. **Today, tick.** Ticking a moved occurrence's row, on a day its series also occurs on, completed that day's own occurrence, with its ledger row and note.
+2. **Today, untick.** Unticking a moved, completed row there removed the day's own occurrence's completion, ledger row and note.
+3. **Today, Desk.** The Desk opened from a moved row there opened the day's own occurrence, and wrote to it.
+4. **Projects, circle.** The circle on a moved occurrence's row there completed the day's own occurrence.
+5. **Projects, editor.** The row opened the session editor on the shown date, so Skip, Move and Complete landed on the day's own occurrence.
+6. **Projects, skipped.** Today's skipped occurrence still had a live circle, and ticking it stored a completion and a ledger row for a skipped occurrence.
+
+**All six lived only in unreleased code.**
+- Each needs a moved or skipped occurrence, and no build before `f7bd5fc` could create one. At `13a3475`, the commit the installed 1.1.0 build comes from, there is no `occurrence_exceptions` table, no service method and no UI for one: `git grep` under `src` at that commit for `occurrence_exceptions`, `MoveOccurrence`, `SkipOccurrence` and `OccurrenceException` finds nothing.
+- `defe898` fixed all six. Each has a test on the case that exposed it, an occurrence moved onto a day its series already occurs on, and the H1e review confirmed each test fails without its fix.
+- Nothing was installed between the two commits. No install has been made during this program.
+
+### A related defect that is in the installed 1.1.0 build
+
+Found while checking the above. It is not one of the six.
+
+- **Since** `4f16144` (2026-09-12), on the Week grid, by keyboard.
+- **What happens:** pressing Enter on a repeating occurrence that is not the first of its series in the visible week completes it correctly. Focus then moves to the series' first block in that week, because focus was restored by session id alone. A second Enter completes that occurrence too, unless it is already done.
+- **In the installed app:** it is visible when it happens (another block's circle fills and the focus ring moves), and unticking that circle reverses it.
+- **Fixed on this branch** by `7279e43`: focus is remembered by session id and original date, with real-key tests. It ships with 1.2.0.
+- The owner was told on 2026-11-13, before H2b.

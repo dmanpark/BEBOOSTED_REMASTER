@@ -716,7 +716,7 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 - An online-only file (`Offline`, `RecallOnOpen` 0x40000 or `RecallOnDataAccess` 0x400000) is listed by title and path only and never opened (`964fd7c`).
 - `What's in the folder appears here after a sync.` and `This folder is empty.` are approved.
 
-*Correction (2026-11-13, owner ruling):* the extension list is an allowlist, not a denylist: Open is offered only for 29 document, image, audio and video types, and everything else offers `Show in folder` (`e0b7db8`; narrowed from 33 by `0dc49c7`, which takes `.xml`, `.doc`, `.xls` and `.ppt` off it). This replaces the 31-entry list. On the Desk an off-list item offers `Show in folder` in place of Open. `Show in folder` starts Explorer by its full path (`cdf4662`); an Open or a Show in folder that does not happen reads `Couldn't open '{name}'.` or `Couldn't show '{name}' in its folder.`, with the platform's text in the log and never in the notice (`def09fb`, `97c6408`; copy approved 2026-11-13).
+*Correction (2026-11-13, owner ruling):* the extension list is an allowlist, not a denylist: Open is offered only for 29 document, image, audio and video types, and everything else offers `Show in folder` (`e0b7db8`; narrowed from 33 by `0dc49c7`, which takes `.xml`, `.doc`, `.xls` and `.ppt` off it). This replaces the 31-entry list. On the Desk an off-list item offers `Show in folder` in place of Open. `Show in folder` starts Explorer by its full path (`cdf4662`); an Open or a Show in folder that does not happen reads `Couldn't open '{name}'.` or `Couldn't show '{name}' in its folder.`, with the detail in the log and never in the notice; the log entry itself leaves out the file's path and keeps only the scheme and host of a web address (`f652670`) (`def09fb`, `97c6408`; copy approved 2026-11-13).
 
 ### Slice F gate
 
@@ -788,7 +788,7 @@ CREATE TABLE occurrence_exceptions (
 
 Copy: `Skip this occurrence` · `Move only this occurrence` · `Restore to the schedule` · chips `moved`, `skipped` · confirmation none (restore is one click).
 
-- [ ] Red→green on SQLite: skip hides exactly one date; move relocates one and the series is unchanged on other dates; completion and notes stay keyed to the original date; cascade. VM: the editor section, the Daily route, the Restore action. Capture `occurrence-exception-*`. Commit: `feat: skip or move one occurrence`.
+- [x] Red→green on SQLite: skip hides exactly one date; move relocates one and the series is unchanged on other dates; completion and notes stay keyed to the original date; cascade. VM: the editor section, the Daily route, the Restore action. Capture `occurrence-exception-*`. Commit: `feat: skip or move one occurrence`.
 
 *Correction (2026-11-13):* built as five commits, H1a to H1e, because an occurrence could not carry its own times and five places expanded a repeating session without `GetOccurrences` (progress file, Decisions). Today's repeating rows had no `Change time` action and no series edit; the action is added and moves that one occurrence. *Owner ruling (2026-11-13):* every weekday figure resolves a moved occurrence to its effective date when it reads, and its `planned_minutes` is the moved duration at outcome time.
 
