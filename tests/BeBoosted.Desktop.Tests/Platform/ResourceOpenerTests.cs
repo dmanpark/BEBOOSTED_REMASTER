@@ -18,7 +18,12 @@ public sealed class ResourceOpenerTests
     private static readonly ProjectFileId FileId = ProjectFileId.New();
 
     private static readonly string[] Executables =
-        [".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".lnk"];
+    [
+        ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".lnk",
+        ".hta", ".cpl", ".pif", ".jse", ".vbe", ".wsh", ".msp", ".reg", ".url", ".appref-ms",
+        ".application", ".jar", ".msc", ".scf", ".settingcontent-ms",
+        ".msix", ".msixbundle", ".appx", ".appxbundle", ".appinstaller",
+    ];
 
     private sealed class ThrowingReveal : IFileRevealService
     {
@@ -109,7 +114,11 @@ public sealed class ResourceOpenerTests
 
     [Fact]
     public void TheExecutableSet_IsExactlyTheOwnersList()
-        => Assert.Equal(Executables.Order(StringComparer.Ordinal), ResourceOpener.ExecutableExtensions.Order(StringComparer.Ordinal));
+    {
+        Assert.Equal(31, Executables.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(31, ResourceOpener.ExecutableExtensions.Count);
+        Assert.Equal(Executables.Order(StringComparer.Ordinal), ResourceOpener.ExecutableExtensions.Order(StringComparer.Ordinal));
+    }
 
     public static TheoryData<string> EveryExecutableInEveryCase()
     {
@@ -139,6 +148,43 @@ public sealed class ResourceOpenerTests
         Assert.True(opener.CanReveal(item));
         Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
         Assert.Empty(reveal.Opened);
+    }
+
+    [Theory]
+    [InlineData("Page.HTA")]
+    [InlineData("Shortcut.Url")]
+    [InlineData("Tweak.REG")]
+    [InlineData("Launcher.AppRef-MS")]
+    [InlineData("Panel.SettingContent-Ms")]
+    [InlineData("Tool.Jar")]
+    [InlineData("Installer.MsixBundle")]
+    [InlineData("Package.AppInstaller")]
+    public void AScriptShortcutOrInstallerInMixedCase_IsRefused(string name)
+    {
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "tool", NowhereFile(name));
+
+        Assert.False(opener.CanOpen(item));
+        Assert.Equal(OpenOutcome.Refused, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Empty(reveal.Opened);
+    }
+
+    [Theory]
+    [InlineData("data.json")]
+    [InlineData("App.jsx")]
+    [InlineData("mail.msg")]
+    [InlineData("tweak.regx")]
+    public void ABenignNeighborOfAnExecutableExtension_Opens(string name)
+    {
+        using var disk = new TempFile(name);
+        var reveal = new FakeFileReveal();
+        var opener = new ResourceOpener(reveal);
+        var item = FolderItem(FileId, "file", disk.Path);
+
+        Assert.True(opener.CanOpen(item));
+        Assert.Equal(OpenOutcome.Launched, opener.Open(item, storedAbsolutePath: null).Outcome);
+        Assert.Equal([disk.Path], reveal.OpenedFiles);
     }
 
     [Theory]

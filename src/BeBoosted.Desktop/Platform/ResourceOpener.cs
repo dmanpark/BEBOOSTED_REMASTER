@@ -36,12 +36,16 @@ public readonly record struct OpenResult(OpenOutcome Outcome, string? FailureMes
 public sealed class ResourceOpener(IFileRevealService reveal)
 {
     /// <summary>
-    /// Extensions a mirrored folder item is never opened with, compared ignoring case. Imports
-    /// are already limited to the supported types; a mirror lists whatever the folder holds.
+    /// Extensions a mirrored folder item is never opened with, compared exactly, ignoring case:
+    /// programs and scripts, shortcuts, and installers. Imports are already limited to the
+    /// supported types; a mirror lists whatever the folder holds.
     /// </summary>
     internal static readonly FrozenSet<string> ExecutableExtensions = new[]
     {
         ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".lnk",
+        ".hta", ".cpl", ".pif", ".jse", ".vbe", ".wsh", ".msp", ".reg", ".url", ".appref-ms",
+        ".application", ".jar", ".msc", ".scf", ".settingcontent-ms",
+        ".msix", ".msixbundle", ".appx", ".appxbundle", ".appinstaller",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
