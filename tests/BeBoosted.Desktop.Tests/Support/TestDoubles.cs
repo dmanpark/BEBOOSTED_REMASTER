@@ -342,6 +342,15 @@ public sealed class InMemoryProjectPrioritizationRepository : IProjectPrioritiza
         ReplaceRanks(periodKey, ranks);
     }
 
+    public void ReplaceSessionResult(
+        string periodKey, IReadOnlyList<ProjectComparisonDecision> decisions, IReadOnlyList<ProjectRank> ranks)
+    {
+        SaveCount++;
+        _decisions.RemoveAll(d => d.Period.Key == periodKey);
+        AppendDecisions(decisions);
+        ReplaceRanks(periodKey, ranks);
+    }
+
     public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions) => _decisions.AddRange(decisions);
 
     public IReadOnlyList<ProjectComparisonDecision> GetDecisions(string periodKey)

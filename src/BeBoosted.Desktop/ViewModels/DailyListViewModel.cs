@@ -580,7 +580,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The rank flyout's trail for the day shown, titles from the task store. A read: a
-    /// failure reports through the guard and leaves the trail empty.
+    /// failure reports the read's own sentence and leaves the trail empty.
     /// </summary>
     internal void LoadTrail(DailyRowViewModel row)
     {
@@ -591,8 +591,10 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
 
         IReadOnlyList<RankTrailRowViewModel> trail = [];
-        TryMutate(() => trail = RankTrailRowViewModel.Load(
-            _prioritySort, _tasks, PlanningPeriod.ForToday(row.Date), taskId));
+        TryRead(
+            () => trail = RankTrailRowViewModel.Load(
+                _prioritySort, _tasks, PlanningPeriod.ForToday(row.Date), taskId),
+            RankTrailRowViewModel.LoadFailedText);
         foreach (var entry in trail)
         {
             row.Trail.Add(entry);

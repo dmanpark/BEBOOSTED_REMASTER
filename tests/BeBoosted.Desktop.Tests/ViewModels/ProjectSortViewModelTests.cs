@@ -131,27 +131,30 @@ public sealed class ShellProjectSortTests
         Assert.False(scene.Shell.StartProjectSortCommand.CanExecute(null));
     }
 
+    /// <summary>
+    /// Changing which project matters this week is a normal mid-week move: with nothing new to
+    /// ask about, the action stays enabled and reads Re-sort.
+    /// </summary>
     [Fact]
-    public void TheAction_IsDisabled_WhenNothingIsNew_AndThenReadsReSort()
+    public void TheAction_StaysEnabled_WhenNothingIsNew_AndThenReadsReSort()
     {
         var scene = Create();
         Assert.Equal("Sort projects", scene.Shell.Calendar.ProjectSortActionText);
 
         Complete(scene, "DECA");
 
-        Assert.False(scene.Shell.StartProjectSortCommand.CanExecute(null));
+        Assert.True(scene.Shell.StartProjectSortCommand.CanExecute(null));
         Assert.Equal("Re-sort projects", scene.Shell.Calendar.ProjectSortActionText);
     }
 
     [Fact]
-    public void TheAction_IsEnabledAgain_WhenAProjectGainsItsFirstOpenTask_AndOnlyAsksAboutIt()
+    public void WhenAProjectGainsItsFirstOpenTask_TheReSortOnlyAsksAboutIt()
     {
         var scene = Create();
         Complete(scene, "DECA");
         var lab = Project.Create("Lab", "#5B8DEF", scene.Clock.Now);
         scene.Projects.Add(lab);
         scene.Shell.Calendar.NotifyTasksMutated();
-        Assert.False(scene.Shell.StartProjectSortCommand.CanExecute(null)); // a project with no task
 
         scene.Tasks.Add(TaskItem.Create("Lab report", scene.Clock.Now, projectId: lab.Id));
         scene.Shell.Calendar.NotifyTasksMutated();
@@ -532,7 +535,120 @@ public sealed class ShellProjectSortTests
         Assert.Equal("DECA protected this week", first.Why?.Priority);
     }
 
-    /// <summary>Delegates to an in-memory store; <c>SaveSessionResult</c> throws a SqliteException once while armed.</summary>
+    // ---- A re-sort from scratch ----
+
+    /// <summary>A third project with an open task, so a sort asks more than one question.</summary>
+    private static Project AddLab(Scene scene)
+    {
+        var lab = Project.Create("Lab", "#5B8DEF", scene.Clock.Now);
+        scene.Projects.Add(lab);
+        scene.Tasks.Add(TaskItem.Create("Lab report", scene.Clock.Now, projectId: lab.Id));
+        scene.Shell.Calendar.NotifyTasksMutated();
+        return lab;
+    }
+
+    [Fact]
+    public void WithASavedOrderAndNothingNew_ReSortingAsksAgainFromScratch_AndReplacesTheWeeksOrder()
+    {
+        var store = new InMemoryProjectPrioritizationRepository();
+        var scene = Create(ranks: store);
+        Complete(scene, "DECA");
+        var week = PlanningPeriod.ForWeek(Today);
+        Assert.Equal(PlanningTier.ProtectNow, store.GetRanks(week.Key).Single(r => r.ProjectId == scene.Deca.Id).Tier);
+        Assert.True(scene.Shell.StartProjectSortCommand.CanExecute(null));
+
+        var sort = Open(scene);
+
+        // Both projects were already ranked; the question is asked again all the same.
+        Assert.Equal(
+            ["DECA", "Thesis"],
+            new[] { sort.LeftCard?.Title, sort.RightCard?.Title }.OrderBy(title => title, StringComparer.Ordinal));
+        Assert.Equal("Project Sort · This week · Comparison 1", sort.StatusLabel);
+        var reloads = 0;
+        scene.Shell.Calendar.Days.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                reloads++;
+            }
+        };
+
+        Finish(sort, "Thesis");
+
+        Assert.True(sort.IsFinished);
+        Assert.Equal(1, reloads);
+        Assert.Equal(2, store.SaveCount);
+        var tiers = new ProjectSortService(store, scene.Clock).GetTierLookup(week);
+        Assert.Equal(PlanningTier.ProtectNow, tiers[scene.Thesis.Id]);
+        Assert.Equal(PlanningTier.AdvanceNext, tiers[scene.Deca.Id]);
+        // The earlier answer is gone; only the re-sort's own remains.
+        var decision = Assert.Single(store.GetDecisions(week.Key));
+        Assert.Equal(
+            [scene.Deca.Id, scene.Thesis.Id],
+            new[] { decision.LeftProjectId, decision.RightProjectId }.OrderBy(id => id == scene.Deca.Id ? 0 : 1));
+        Assert.Equal("Re-sort projects", scene.Shell.Calendar.ProjectSortActionText);
+
+        sort.CloseCommand.Execute(null);
+        Assert.True(scene.Shell.StartProjectSortCommand.CanExecute(null)); // and it can be redone again
+    }
+
+    [Fact]
+    public void EscapingAReSortFromScratch_KeepsTheEarlierOrderExactlyAsItWas()
+    {
+        var store = new InMemoryProjectPrioritizationRepository();
+        var scene = Create(ranks: store);
+        AddLab(scene);
+        Complete(scene, "DECA");
+        var key = PlanningPeriod.ForWeek(Today).Key;
+        var ranks = store.GetRanks(key);
+        var decisions = store.GetDecisions(key);
+        var sort = Open(scene);
+        sort.ChooseLeftCommand.Execute(null);
+        Assert.False(sort.IsFinished);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(scene.Shell.ActiveProjectSort);
+        Assert.Equal(1, store.SaveCount);
+        Assert.Equal(ranks, store.GetRanks(key));
+        Assert.Equal(decisions, store.GetDecisions(key));
+    }
+
+    [Fact]
+    public void AReSortFromScratchThatFailsToSave_KeepsTheEarlierOrder_AndAnsweringAgainSaves()
+    {
+        var inner = new InMemoryProjectPrioritizationRepository();
+        var store = new FailingProjectRanks(inner);
+        var scene = Create(ranks: store);
+        Complete(scene, "DECA");
+        var key = PlanningPeriod.ForWeek(Today).Key;
+        var ranks = store.GetRanks(key);
+        var decisions = store.GetDecisions(key);
+        var sort = Open(scene);
+        var pair = (sort.LeftCard?.Title, sort.RightCard?.Title);
+        store.FailNextSave = true;
+
+        Finish(sort, "Thesis", maxAnswers: 1);
+
+        Assert.Equal(SaveFailed, scene.Shell.Failures.Message);
+        Assert.False(sort.IsFinished);
+        Assert.Equal(pair, (sort.LeftCard?.Title, sort.RightCard?.Title));
+        Assert.Equal(ranks, store.GetRanks(key));
+        Assert.Equal(decisions, store.GetDecisions(key));
+        Assert.Equal(1, inner.SaveCount);
+
+        Finish(sort, "Thesis", maxAnswers: 1);
+
+        Assert.True(sort.IsFinished);
+        Assert.Equal(2, inner.SaveCount);
+        Assert.Equal(PlanningTier.ProtectNow, store.GetRanks(key).Single(r => r.ProjectId == scene.Thesis.Id).Tier);
+        Assert.Single(store.GetDecisions(key));
+    }
+
+    /// <summary>
+    /// Delegates to an in-memory store; a save (<c>SaveSessionResult</c> or, for a sort from
+    /// scratch, <c>ReplaceSessionResult</c>) throws a SqliteException once while armed.
+    /// </summary>
     internal sealed class FailingProjectRanks(InMemoryProjectPrioritizationRepository inner)
         : IProjectPrioritizationRepository
     {
@@ -541,13 +657,24 @@ public sealed class ShellProjectSortTests
         public void SaveSessionResult(
             string periodKey, IReadOnlyList<ProjectComparisonDecision> decisions, IReadOnlyList<ProjectRank> ranks)
         {
+            ThrowIfArmed();
+            inner.SaveSessionResult(periodKey, decisions, ranks);
+        }
+
+        public void ReplaceSessionResult(
+            string periodKey, IReadOnlyList<ProjectComparisonDecision> decisions, IReadOnlyList<ProjectRank> ranks)
+        {
+            ThrowIfArmed();
+            inner.ReplaceSessionResult(periodKey, decisions, ranks);
+        }
+
+        private void ThrowIfArmed()
+        {
             if (FailNextSave)
             {
                 FailNextSave = false;
                 throw new SqliteException("database is locked", 5);
             }
-
-            inner.SaveSessionResult(periodKey, decisions, ranks);
         }
 
         public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions)

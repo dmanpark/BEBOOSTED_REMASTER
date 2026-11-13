@@ -1312,7 +1312,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Re-slot on drift: the remainder of the session's task becomes a one-task draft in
     /// the nearest open slot this week, against the session's own date. A created draft
     /// reports nothing — the proposal row is the answer; the two ways it can come to
-    /// nothing are said plainly, since the user may have expected a proposal.
+    /// nothing are said plainly, since the user may have expected a proposal. They are
+    /// information, not failures, so they go to the neutral toast, never the failure notice.
     /// </summary>
     private void ProposeRemainder(CalendarBlockId sessionId, TimeSpan? remaining)
     {
@@ -1345,11 +1346,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 _lastUnplaced = null;
                 break;
             case RemainderDraftStatus.DraftAlreadyOpen:
-                _notices.Report(
+                ShowNotice(
                     $"A plan draft is open, so the remaining {DurationText.Format(result.Remaining)} stays in your Inbox.");
                 break;
             case RemainderDraftStatus.NoOpenTime:
-                _notices.Report(
+                ShowNotice(
                     $"No open time this week for the remaining {DurationText.Format(result.Remaining)}; it stays in your Inbox.");
                 break;
         }

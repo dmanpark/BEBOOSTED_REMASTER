@@ -119,6 +119,18 @@ public sealed class ReslotTests
         row.RecordNeedsMoreTimeCommand.Execute(null);
     }
 
+    /// <summary>
+    /// The sentence is information, not a failure: it shows in the calendar's neutral toast,
+    /// with no Undo to offer, and never in the failure notice.
+    /// </summary>
+    private static void AssertNeutralToast(Rig rig, string sentence)
+    {
+        Assert.Equal(sentence, rig.Calendar.UndoToastText);
+        Assert.True(rig.Calendar.IsUndoToastVisible);
+        Assert.False(rig.Calendar.IsUndoAvailable);
+        Assert.False(rig.Notices.HasMessage);
+    }
+
     [Fact]
     public void NeedsMoreTimeOnATodayRow_ProposesTheRemainderOnTheSameDay()
     {
@@ -176,9 +188,7 @@ public sealed class ReslotTests
 
         RecordNeedsMoreTime(rig, session);
 
-        Assert.Equal(
-            "A plan draft is open, so the remaining 40 min stays in your Inbox.",
-            rig.Notices.Message);
+        AssertNeutralToast(rig, "A plan draft is open, so the remaining 40 min stays in your Inbox.");
         Assert.Equal(open.Id, Assert.Single(rig.Proposals.GetAll()).Id);
         Assert.Equal(open.Id, rig.Proposals.GetActiveDraft()?.Id);
         Assert.DoesNotContain(rig.Calendar.Daily.ScheduledRows, row => row.SessionLabel == Label);
@@ -194,9 +204,7 @@ public sealed class ReslotTests
 
         RecordNeedsMoreTime(rig, session);
 
-        Assert.Equal(
-            "No open time this week for the remaining 40 min; it stays in your Inbox.",
-            rig.Notices.Message);
+        AssertNeutralToast(rig, "No open time this week for the remaining 40 min; it stays in your Inbox.");
         Assert.Empty(rig.Proposals.GetAll());
         Assert.False(rig.Calendar.HasDraft);
         Assert.Single(rig.Calendar.Daily.UnscheduledRows, row => row.TaskId == session.TaskId);
@@ -336,9 +344,7 @@ public sealed class ReslotTests
         Assert.Equal(2, reloads);
         Assert.Equal(2, announced);
         // The second was skipped because the first is open, not for any other reason.
-        Assert.Equal(
-            "A plan draft is open, so the remaining 40 min stays in your Inbox.",
-            rig.Notices.Message);
+        AssertNeutralToast(rig, "A plan draft is open, so the remaining 40 min stays in your Inbox.");
     }
 
     /// <summary>

@@ -123,7 +123,7 @@ public sealed class ProjectSortUiTests
             .Single(b => b.IsEffectivelyVisible && b.Content as string == "Done"));
         Assert.Null(shown.Scene.Shell.ActiveProjectSort);
         var action = WeekAction(shown.Window);
-        Assert.False(action.IsEffectivelyEnabled); // nothing new to ask about
+        Assert.True(action.IsEffectivelyEnabled); // nothing new, but the week can be re-sorted from scratch
         Assert.Contains(VisibleText(action), t => t.Text == "Re-sort projects");
         shown.Window.Close();
     }

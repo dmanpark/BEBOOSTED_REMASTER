@@ -39,9 +39,18 @@ public sealed class ProjectSortService(IProjectPrioritizationRepository reposito
     }
 
     /// <summary>
-    /// Persists a finished session in one transaction: its answers append to the period's
-    /// history and its ranking replaces the period's project order. A failure keeps both
-    /// exactly as they were.
+    /// A sort from scratch over every project in <paramref name="liveProjects"/>: it asks
+    /// every comparison again and uses none of the period's saved order or earlier answers.
+    /// Nothing is written until it completes.
+    /// </summary>
+    public ProjectComparisonSession StartFullSession(
+        PlanningPeriod period, IReadOnlyList<ProjectId> liveProjects)
+        => new(period, liveProjects.Distinct()) { IsFromScratch = true };
+
+    /// <summary>
+    /// Persists a finished session in one transaction: its ranking replaces the period's
+    /// project order, and its answers append to the period's history, or, for a sort from
+    /// scratch, replace it. A failure keeps both exactly as they were.
     /// </summary>
     public IReadOnlyList<ProjectRank> Complete(ProjectComparisonSession session)
     {
@@ -49,7 +58,15 @@ public sealed class ProjectSortService(IProjectPrioritizationRepository reposito
             .Select(d => new ProjectComparisonDecision(session.Period, d.Left, d.Right, d.Result, clock.Now))
             .ToList();
         var ranking = session.BuildRanking();
-        repository.SaveSessionResult(session.Period.Key, decisions, ranking);
+        if (session.IsFromScratch)
+        {
+            repository.ReplaceSessionResult(session.Period.Key, decisions, ranking);
+        }
+        else
+        {
+            repository.SaveSessionResult(session.Period.Key, decisions, ranking);
+        }
+
         return ranking;
     }
 

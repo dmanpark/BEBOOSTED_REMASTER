@@ -151,8 +151,9 @@ public sealed class ProjectService(
 
     /// <summary>
     /// The trimmed root when it names an existing local folder that neither lies inside the
-    /// app's data directory nor contains it; otherwise the flyout's sentence. Without a known
-    /// data directory nothing can be shown to be outside it, so every folder is refused.
+    /// app's data directory nor contains it; otherwise the flyout's sentence for why not. Without
+    /// a known data directory nothing can be shown to be outside it, so every folder is refused
+    /// as unreadable.
     /// </summary>
     private string RequireMirrorableFolder(string root)
     {
@@ -160,22 +161,27 @@ public sealed class ProjectService(
         var path = root?.Trim() ?? string.Empty;
         if (!Path.IsPathFullyQualified(path)
             || !Directory.Exists(path)
-            || dataPaths is not { } paths
-            || Overlaps(path, paths.DataDirectory))
+            || dataPaths is not { } paths)
         {
             throw new DomainException(Unreadable);
         }
 
-        return path;
-    }
+        // Compared as full paths, ignoring case, each ending in a separator so a sibling that
+        // merely shares a prefix ("BeBoosted2") is neither inside nor around the data.
+        var folder = WithTrailingSeparator(Path.GetFullPath(path));
+        var data = WithTrailingSeparator(Path.GetFullPath(paths.DataDirectory));
+        if (folder.StartsWith(data, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new DomainException("That folder is part of BeBoosted's own data, so it can't be linked.");
+        }
 
-    /// <summary>Either folder is the other or lies inside it, compared as full paths ignoring case.</summary>
-    private static bool Overlaps(string first, string second)
-    {
-        var a = WithTrailingSeparator(Path.GetFullPath(first));
-        var b = WithTrailingSeparator(Path.GetFullPath(second));
-        return a.StartsWith(b, StringComparison.OrdinalIgnoreCase)
-            || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
+        if (data.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new DomainException(
+                "That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.");
+        }
+
+        return path;
 
         static string WithTrailingSeparator(string path)
             => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;

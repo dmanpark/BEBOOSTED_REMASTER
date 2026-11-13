@@ -7,10 +7,12 @@ using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using BeBoosted.Application.Settings;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
 using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Desktop.Tests.Ui;
@@ -97,6 +99,64 @@ public sealed class ReslotRenderTests
         Assert.Contains("SOURCE", visibleTexts);
         Assert.Contains("Needs more time on Tue · 40 min left", visibleTexts);
         flyout.Hide();
+        window.Close();
+    }
+
+    /// <summary>
+    /// The "stays in your Inbox" sentence is information, so it is shown in the calendar's
+    /// neutral toast, uncovered, from a Today row and from a Week block alike, and the failure
+    /// bar stays hidden. (The Desk covers this toast and repeats it: DeskViewModelTests.)
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData(CalendarViewKind.Today)]
+    [InlineData(CalendarViewKind.Week)]
+    public void WithADraftOpen_TheSentenceShowsInTheNeutralToast_NotTheFailureBar(CalendarViewKind view)
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var now = new FakeClock(Today).Now;
+        var paper = TaskItem.Create("Read 1 paper", now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(paper);
+        tasks.Add(TaskItem.Create("Email Ms. Rivera", now, estimatedDuration: TimeSpan.FromMinutes(15)));
+        var session = CalendarBlock.CreateTaskSession(
+            paper.Id, Today, new TimeOnly(12, 30), new TimeOnly(13, 30), now);
+        blocks.Add(session);
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks);
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(Today));
+        Assert.True(shell.Calendar.HasDraft);
+        shell.Calendar.ViewKind = view;
+
+        if (view == CalendarViewKind.Week)
+        {
+            var block = shell.Calendar.Days.SelectMany(day => day.Blocks)
+                .Single(candidate => !candidate.IsProposal && candidate.Id == session.Id);
+            block.RemainingMinutes = 40;
+            block.RecordNeedsMoreTimeCommand.Execute(null);
+        }
+        else
+        {
+            var row = shell.Calendar.Daily.ScheduledRows.Single(candidate => candidate.BlockId == session.Id);
+            row.RemainingMinutes = 40;
+            row.RecordNeedsMoreTimeCommand.Execute(null);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+
+        const string Sentence = "A plan draft is open, so the remaining 40 min stays in your Inbox.";
+        var text = window.GetVisualDescendants().OfType<TextBlock>().Single(candidate => candidate.Text == Sentence);
+        Assert.True(text.IsEffectivelyVisible);
+        var toast = text.GetVisualAncestors().OfType<Border>().First();
+        var centre = text.TranslatePoint(new Point(text.Bounds.Width / 2, text.Bounds.Height / 2), window)!.Value;
+        var hit = ((Visual)window).GetVisualsAt(centre).FirstOrDefault();
+        Assert.True(
+            hit is not null && (ReferenceEquals(hit, toast) || hit.GetVisualAncestors().Contains(toast)),
+            $"the toast's own centre reached {hit?.GetType().Name} #{(hit as Control)?.Name}, so something covers it");
+        Assert.False(shell.Calendar.IsUndoAvailable);
+        var bar = window.GetVisualDescendants().OfType<Control>().First(control => control.Name == "FailureBar");
+        Assert.False(bar.IsEffectivelyVisible);
         window.Close();
     }
 

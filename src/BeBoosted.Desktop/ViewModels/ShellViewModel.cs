@@ -353,22 +353,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     private PlanningPeriod ProjectSortWeek => PlanningPeriod.ForWeek(Calendar.VisibleDate);
 
     /// <summary>
-    /// Worth opening only when it would ask something: at least two projects have an open
-    /// task, and one of them is not in the week's saved order yet (or there is none).
+    /// No sort is open and at least two projects have an open task. Nothing else: with
+    /// nothing new to ask about, the week's order can still be redone from scratch, since
+    /// changing which project matters this week is a normal mid-week move.
     /// </summary>
     public bool CanStartProjectSort
-    {
-        get
-        {
-            if (ActiveSort is not null || ActiveProjectSort is not null)
-            {
-                return false;
-            }
-
-            var live = LiveProjectIds();
-            return live.Count >= 2 && _projectSort.StartIncrementalSession(ProjectSortWeek, live) is not null;
-        }
-    }
+        => ActiveSort is null && ActiveProjectSort is null && LiveProjectIds().Count >= 2;
 
     [RelayCommand(CanExecute = nameof(CanStartProjectSort))]
     private void StartProjectSort()
@@ -389,12 +379,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         TryMutate(() =>
         {
             var candidates = ProjectSortCandidates(period);
-            if (_projectSort.StartIncrementalSession(period, [.. candidates.Select(c => c.Project.Id)])
-                is not { } session)
-            {
-                return;
-            }
+            List<ProjectId> live = [.. candidates.Select(c => c.Project.Id)];
 
+            // Something new: ask only about it. Nothing new: ask everything again, from scratch.
+            var session = _projectSort.StartIncrementalSession(period, live)
+                ?? _projectSort.StartFullSession(period, live);
             ActiveProjectSort = new ProjectSortViewModel(
                 session,
                 candidates,

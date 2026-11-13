@@ -553,6 +553,12 @@ public sealed class PlanningServiceTests : IDisposable
             IReadOnlyList<ProjectRank> ranks)
             => inner.SaveSessionResult(periodKey, decisions, ranks);
 
+        public void ReplaceSessionResult(
+            string periodKey,
+            IReadOnlyList<ProjectComparisonDecision> decisions,
+            IReadOnlyList<ProjectRank> ranks)
+            => inner.ReplaceSessionResult(periodKey, decisions, ranks);
+
         public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions)
             => inner.AppendDecisions(decisions);
 

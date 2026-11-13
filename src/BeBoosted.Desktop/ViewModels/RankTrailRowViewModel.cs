@@ -15,6 +15,9 @@ public sealed class RankTrailRowViewModel(TrailRelation relation, string title)
     /// <summary>A ranked task the sort never asked about (it came from the seed).</summary>
     public const string EmptyText = "Placed from an earlier sort; no comparisons this time.";
 
+    /// <summary>The trail could not be read; the flyout then shows the empty sentence.</summary>
+    internal const string LoadFailedText = "Couldn't load the comparisons for this rank.";
+
     public TrailRelation Relation { get; } = relation;
 
     public string Title { get; } = title;

@@ -49,6 +49,27 @@ public abstract class GuardedViewModelBase : ViewModelBase
     }
 
     /// <summary>
+    /// Runs a read and reports a failure in <paramref name="failureSentence"/>. A read saves
+    /// nothing, so the mutation guard's "That didn't save" would be untrue here. A
+    /// DomainException is already a sentence for a person and is reported as written. The
+    /// error is logged, and nothing is read again.
+    /// </summary>
+    protected bool TryRead(Action read, string failureSentence)
+    {
+        try
+        {
+            read();
+            return true;
+        }
+        catch (Exception error)
+        {
+            Log.Error(error, "A guarded read failed");
+            _notices.Report(error is DomainException ? error.Message : failureSentence);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Binding an async lambda to <see cref="Action"/> compiles as `async void`:
     /// everything after the first `await` escapes <see cref="TryMutate(Action, Action?)"/>
     /// entirely, and the guard silently does nothing. This overload exists only so that

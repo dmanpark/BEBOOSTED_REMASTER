@@ -1,3 +1,4 @@
+using System.Globalization;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain.Calendar;
@@ -225,6 +226,83 @@ public sealed class CoverageRowTests
         Assert.Equal(DailyRowKind.Proposal, row.Kind);
         Assert.False(row.ShowCoverageRule);
         Assert.False(row.ShowCoverageLabel);
+    }
+
+    // ---- The label's day, and overdue work ----
+
+    /// <summary>"Fri" and "Aug 21" are culture-formatted; read them in en-US.</summary>
+    private sealed class EnglishCulture : IDisposable
+    {
+        private readonly CultureInfo _previous = CultureInfo.CurrentCulture;
+
+        public EnglishCulture() => CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+
+        public void Dispose() => CultureInfo.CurrentCulture = _previous;
+    }
+
+    /// <summary>Inside the label, today and tomorrow are words in a sentence, not headings.</summary>
+    [Theory]
+    [InlineData(0, "0 min of 45 min before today", "0 minutes of 45 minutes scheduled before today")]
+    [InlineData(1, "0 min of 45 min before tomorrow", "0 minutes of 45 minutes scheduled before tomorrow")]
+    public void TheLabel_WritesTodayAndTomorrowInLowerCase(int daysAhead, string text, string spoken)
+    {
+        var rig = CreateRig();
+        var task = AddTask(rig, "Lab app", 45, Today.AddDays(daysAhead));
+
+        var row = InboxRow(rig, task);
+
+        Assert.True(row.ShowCoverageLabel);
+        Assert.Equal(text, row.CoverageText);
+        Assert.Equal(spoken, row.CoverageAccessibleText);
+    }
+
+    [Fact]
+    public void TheLabel_KeepsTheWeekdayAndTheDateAsTheyWere()
+    {
+        using var english = new EnglishCulture();
+        var rig = CreateRig();
+        var friday = AddTask(rig, "Lab app", 45, Friday);
+        var later = AddTask(rig, "Thesis chapter", 45, Today.AddDays(10));
+
+        Assert.Equal("0 min of 45 min before Fri", InboxRow(rig, friday).CoverageText);
+        Assert.Equal("0 min of 45 min before Aug 21", InboxRow(rig, later).CoverageText);
+    }
+
+    /// <summary>
+    /// The row already says the task is overdue, and "before" a day that has passed means
+    /// nothing: no rule, no label. Display only — the coverage itself is still known.
+    /// </summary>
+    [Fact]
+    public void AnOverdueTask_ShowsNoRuleAndNoLabel()
+    {
+        var rig = CreateRig();
+        var task = AddTask(rig, "Read 1 paper", 60, Today.AddDays(-1));
+
+        ICoverageRow[] rows = [InboxRow(rig, task), DailyRow(rig, task, daily => daily.UnscheduledRows)];
+
+        foreach (var row in rows)
+        {
+            Assert.NotNull(row.Coverage);
+            Assert.False(row.ShowCoverageRule);
+            Assert.False(row.ShowCoverageShortfall);
+            Assert.False(row.ShowCoverageLabel);
+            Assert.Equal(string.Empty, row.CoverageText);
+            Assert.Equal(string.Empty, row.CoverageAccessibleText);
+        }
+    }
+
+    [Fact]
+    public void ATaskDueToday_IsNotOverdue_AndKeepsItsRule()
+    {
+        var rig = CreateRig();
+        var task = AddTask(rig, "Lab app", 45, Today);
+
+        var row = DailyRow(rig, task, daily => daily.UnscheduledRows);
+
+        Assert.True(row.ShowCoverageRule);
+        Assert.True(row.ShowCoverageShortfall);
+        Assert.True(row.ShowCoverageLabel);
+        Assert.Equal("0 min of 45 min before today", row.CoverageText);
     }
 
     [Fact]

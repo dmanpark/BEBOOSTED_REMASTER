@@ -489,6 +489,28 @@ public sealed class DeskViewModelTests
         Assert.Same(desk, rig.Shell.ActiveDesk);
     }
 
+    /// <summary>
+    /// The Desk covers the calendar's toast, so a re-slot that comes to nothing is said on the
+    /// Desk itself, in the toast's words. It is information, never the failure notice.
+    /// </summary>
+    [Fact]
+    public void NeedsMoreTimeFromTheDesk_WithADraftOpen_SaysSoOnTheDesk()
+    {
+        var rig = new Rig();
+        var session = rig.AddSession(rig.AddTask("Read"), Today, Nine, HalfTen);
+        rig.AddTask("Unscheduled essay");
+        rig.Shell.Calendar.CreateDraft(BeBoosted.Domain.Prioritization.PlanningPeriod.ForToday(Today));
+        Assert.True(rig.Shell.Calendar.HasDraft);
+        var desk = rig.Open(session, Today);
+
+        desk.RecordNeedsMoreTimeCommand.Execute(40);
+
+        Assert.Equal(BlockOutcome.NeedsMoreTime, rig.Blocks.GetById(session.Id)?.Outcome);
+        Assert.Equal(
+            "A plan draft is open, so the remaining 40 min stays in your Inbox.", desk.CalendarNotice);
+        Assert.False(rig.Shell.Failures.HasMessage);
+    }
+
     [Fact]
     public void DidntHappenFromTheDesk_RecordsIt_WithTheNote()
     {

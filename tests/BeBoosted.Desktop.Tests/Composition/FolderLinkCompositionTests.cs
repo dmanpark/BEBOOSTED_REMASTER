@@ -21,10 +21,13 @@ namespace BeBoosted.Desktop.Tests.Composition;
 /// </summary>
 public sealed class FolderLinkCompositionTests
 {
-    private const string Unreadable = "That folder can't be read.";
+    private const string PartOfTheData =
+        "That folder is part of BeBoosted's own data, so it can't be linked.";
+    private const string ContainsTheData =
+        "That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.";
 
     [Fact]
-    public void ProductionComposition_LinksAFolderOutsideTheDataDirectory_AndRefusesOneInsideIt()
+    public void ProductionComposition_LinksAFolderOutsideTheDataDirectory_AndRefusesTheDataOrAFolderHoldingIt()
     {
         var dataDirectory = Path.Combine(Path.GetTempPath(), $"beboosted-folderlink-di-{Guid.NewGuid():N}");
         var outside = Path.Combine(Path.GetTempPath(), $"beboosted-folderlink-outside-{Guid.NewGuid():N}");
@@ -48,9 +51,22 @@ public sealed class FolderLinkCompositionTests
                 var linked = service.CreateLinkedFile(project.Id, "Biology 101", LinkedSourceKind.Folder, outside);
                 Assert.Equal(outside, linked.Folder?.Root);
 
-                var refused = Assert.Throws<DomainException>(
-                    () => service.CreateLinkedFile(project.Id, "Resources", LinkedSourceKind.Folder, paths.ResourcesDirectory));
-                Assert.Equal(Unreadable, refused.Message);
+                // The data directory, a folder inside it, its parent, and its drive's root: each
+                // refused with its own sentence, before anything in it is read.
+                var refusals = new (string Root, string Sentence)[]
+                {
+                    (paths.DataDirectory, PartOfTheData),
+                    (paths.ResourcesDirectory, PartOfTheData),
+                    (Path.GetDirectoryName(paths.DataDirectory)!, ContainsTheData),
+                    (Path.GetPathRoot(paths.DataDirectory)!, ContainsTheData),
+                };
+                foreach (var (root, sentence) in refusals)
+                {
+                    var refused = Assert.Throws<DomainException>(
+                        () => service.CreateLinkedFile(project.Id, "Refused", LinkedSourceKind.Folder, root));
+                    Assert.Equal(sentence, refused.Message);
+                }
+
                 Assert.Equal(
                     [linked.Id],
                     provider.GetRequiredService<IProjectFileRepository>().GetForProject(project.Id).Select(file => file.Id));

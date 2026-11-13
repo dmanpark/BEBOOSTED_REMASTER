@@ -13,6 +13,10 @@ namespace BeBoosted.Tests.Projects;
 public sealed class FolderLinkedFileServiceTests : IDisposable
 {
     private const string Unreadable = "That folder can't be read.";
+    private const string PartOfTheData =
+        "That folder is part of BeBoosted's own data, so it can't be linked.";
+    private const string ContainsTheData =
+        "That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.";
     private const string FolderRefusal =
         "This File mirrors a folder on this computer, so its contents can only change there.";
     private const string DriveRefusal =
@@ -46,15 +50,20 @@ public sealed class FolderLinkedFileServiceTests : IDisposable
         Assert.Equal(file.FolderSegment, stored.FolderSegment);
     }
 
-    public static TheoryData<string> RefusedRoots() => new()
+    /// <summary>
+    /// Each refused root with its sentence: a folder that can't be read says so; a folder in
+    /// the app's own data says that instead, and one that holds the data says to pick inside it.
+    /// </summary>
+    public static TheoryData<string, string> RefusedRoots() => new()
     {
-        "blank",
-        "relative",
-        "missing",
-        "a file",
-        "the data directory",
-        "inside the data directory",
-        "containing the data directory",
+        { "blank", Unreadable },
+        { "relative", Unreadable },
+        { "missing", Unreadable },
+        { "a file", Unreadable },
+        { "the data directory", PartOfTheData },
+        { "inside the data directory", PartOfTheData },
+        { "containing the data directory", ContainsTheData },
+        { "the drive root", ContainsTheData },
     };
 
     private string RootFor(string name) => name switch
@@ -66,12 +75,13 @@ public sealed class FolderLinkedFileServiceTests : IDisposable
         "the data directory" => _f.DataDirectory,
         "inside the data directory" => Directory.CreateDirectory(Path.Combine(_f.DataDirectory, "inputs")).FullName,
         "containing the data directory" => Path.GetDirectoryName(_f.DataDirectory)!,
+        "the drive root" => Path.GetPathRoot(_f.DataDirectory)!,
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
 
     [Theory]
     [MemberData(nameof(RefusedRoots))]
-    public void CreateLinkedFile_RefusesARootThatCannotBeMirrored(string name)
+    public void CreateLinkedFile_RefusesARootThatCannotBeMirrored(string name, string sentence)
     {
         var root = RootFor(name);
         var service = _f.CreateService();
@@ -80,7 +90,7 @@ public sealed class FolderLinkedFileServiceTests : IDisposable
         var e = Assert.Throws<DomainException>(
             () => service.CreateLinkedFile(_f.Project.Id, "Course folder", LinkedSourceKind.Folder, root));
 
-        Assert.Equal(Unreadable, e.Message);
+        Assert.Equal(sentence, e.Message);
         Assert.Equal(before, _f.Files.GetForProject(_f.Project.Id).Count);
     }
 
@@ -93,7 +103,7 @@ public sealed class FolderLinkedFileServiceTests : IDisposable
         var e = Assert.Throws<DomainException>(
             () => service.CreateLinkedFile(_f.Project.Id, "Course folder", LinkedSourceKind.Folder, spelled));
 
-        Assert.Equal(Unreadable, e.Message);
+        Assert.Equal(PartOfTheData, e.Message);
     }
 
     [Fact]

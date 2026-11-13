@@ -22,6 +22,19 @@ public sealed class SqliteProjectPrioritizationRepository(SqliteConnectionFactor
         transaction.Commit();
     }
 
+    public void ReplaceSessionResult(
+        string periodKey,
+        IReadOnlyList<ProjectComparisonDecision> decisions,
+        IReadOnlyList<ProjectRank> ranks)
+    {
+        using var connection = connectionFactory.Open();
+        using var transaction = connection.BeginTransaction();
+        DeleteDecisionsCore(connection, transaction, periodKey);
+        InsertDecisions(connection, transaction, decisions);
+        ReplaceRanksCore(connection, transaction, periodKey, ranks);
+        transaction.Commit();
+    }
+
     public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions)
     {
         if (decisions.Count == 0)
@@ -115,6 +128,16 @@ public sealed class SqliteProjectPrioritizationRepository(SqliteConnectionFactor
                 "$decidedAt", decision.DecidedAt.ToString("O", CultureInfo.InvariantCulture));
             command.ExecuteNonQuery();
         }
+    }
+
+    private static void DeleteDecisionsCore(
+        SqliteConnection connection, SqliteTransaction transaction, string periodKey)
+    {
+        using var delete = connection.CreateCommand();
+        delete.Transaction = transaction;
+        delete.CommandText = "DELETE FROM project_comparisons WHERE period_key = $periodKey;";
+        delete.Parameters.AddWithValue("$periodKey", periodKey);
+        delete.ExecuteNonQuery();
     }
 
     private static void ReplaceRanksCore(

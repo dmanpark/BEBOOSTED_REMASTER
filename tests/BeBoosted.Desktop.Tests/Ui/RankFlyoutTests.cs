@@ -20,6 +20,7 @@ using BeBoosted.Desktop.Views;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.Ui;
 
@@ -103,10 +104,10 @@ public sealed class RankFlyoutTests
         public void Report(string message) => Messages.Add(message);
     }
 
-    /// <summary>The comparisons table, unreadable on demand.</summary>
+    /// <summary>The comparisons table, unreadable on demand with the exception given.</summary>
     private sealed class ReadFailingRanks(InMemoryPrioritizationRepository inner) : IPrioritizationRepository
     {
-        public bool FailReads { get; set; }
+        public Exception? FailReadsWith { get; set; }
 
         public void SaveSessionResult(
             string periodKey, IReadOnlyList<ComparisonDecision> decisions, IReadOnlyList<PriorityRank> ranks)
@@ -115,9 +116,7 @@ public sealed class RankFlyoutTests
         public void SaveDecisions(IReadOnlyList<ComparisonDecision> decisions) => inner.SaveDecisions(decisions);
 
         public IReadOnlyList<ComparisonDecision> GetDecisions(string periodKey)
-            => FailReads
-                ? throw new InvalidOperationException("The comparisons could not be read.")
-                : inner.GetDecisions(periodKey);
+            => FailReadsWith is { } error ? throw error : inner.GetDecisions(periodKey);
 
         public void ReplaceRanks(string periodKey, IReadOnlyList<PriorityRank> ranks)
             => inner.ReplaceRanks(periodKey, ranks);
@@ -294,8 +293,24 @@ public sealed class RankFlyoutTests
         Assert.Equal(["Above Email Ms. Rivera", "Below Draft §2.1"], Phrases(row.Trail));
     }
 
-    [Fact]
-    public void AnInboxReadFailure_ShowsTheEmptySentence_AndReportsOnce()
+    private const string ReadFailedSentence = "Couldn't load the comparisons for this rank.";
+
+    /// <summary>
+    /// A read saved nothing, so its failure has its own sentence, never the guard's "That didn't
+    /// save…". A DomainException is already a sentence for a person and passes through as written.
+    /// </summary>
+    private static (Exception Error, string Sentence) ReadFailure(string kind) => kind switch
+    {
+        "storage" => (new SqliteException("database is locked", 5), ReadFailedSentence),
+        "other" => (new InvalidOperationException("The comparisons could not be read."), ReadFailedSentence),
+        _ => (new DomainException("That task no longer exists."), "That task no longer exists."),
+    };
+
+    [Theory]
+    [InlineData("storage")]
+    [InlineData("other")]
+    [InlineData("domain")]
+    public void AnInboxReadFailure_ShowsTheEmptySentence_AndReportsTheReadsOwnSentenceOnce(string kind)
     {
         var week = PlanningPeriod.ForWeek(Today);
         var trail = SeedTrail(week);
@@ -305,18 +320,22 @@ public sealed class RankFlyoutTests
         var row = inbox.Tasks.Single(r => r.Title == "Lab app");
         row.LoadTrailCommand.Execute(null);
         Assert.True(row.HasTrail);
+        var (error, sentence) = ReadFailure(kind);
 
-        ranks.FailReads = true;
+        ranks.FailReadsWith = error;
         var exception = Record.Exception(() => row.LoadTrailCommand.Execute(null));
 
         Assert.Null(exception);
         Assert.Empty(row.Trail);
         Assert.False(row.HasTrail);
-        Assert.Single(sink.Messages);
+        Assert.Equal([sentence], sink.Messages);
     }
 
-    [Fact]
-    public void ATodayReadFailure_ShowsTheEmptySentence_AndReportsOnce()
+    [Theory]
+    [InlineData("storage")]
+    [InlineData("other")]
+    [InlineData("domain")]
+    public void ATodayReadFailure_ShowsTheEmptySentence_AndReportsTheReadsOwnSentenceOnce(string kind)
     {
         var day = PlanningPeriod.ForToday(Today);
         var trail = SeedTrail(day);
@@ -326,14 +345,15 @@ public sealed class RankFlyoutTests
         var row = calendar.Daily.UnscheduledRows.Single(r => r.Title == "Lab app");
         row.LoadTrailCommand.Execute(null);
         Assert.True(row.HasTrail);
+        var (error, sentence) = ReadFailure(kind);
 
-        ranks.FailReads = true;
+        ranks.FailReadsWith = error;
         var exception = Record.Exception(() => row.LoadTrailCommand.Execute(null));
 
         Assert.Null(exception);
         Assert.Empty(row.Trail);
         Assert.False(row.HasTrail);
-        Assert.Single(sink.Messages);
+        Assert.Equal([sentence], sink.Messages);
     }
 
     // ---- The heading: the period the rank came from ----

@@ -117,15 +117,15 @@ public sealed partial class TaskRowViewModel(
     public string TrailEmptyText => RankTrailRowViewModel.EmptyText;
 
     /// <summary>
-    /// Re-reads the trail on every open. A read, so a failure reports through the guard and
-    /// leaves the trail empty: the flyout then shows the empty sentence and Re-rank.
+    /// Re-reads the trail on every open. A read, so a failure reports the read's own sentence
+    /// and leaves the trail empty: the flyout then shows the empty sentence and Re-rank.
     /// </summary>
     [RelayCommand]
     private void LoadTrail()
     {
         Trail.Clear();
         IReadOnlyList<RankTrailRowViewModel> rows = [];
-        TryMutate(() => rows = trailSource?.Invoke(this) ?? []);
+        TryRead(() => rows = trailSource?.Invoke(this) ?? [], RankTrailRowViewModel.LoadFailedText);
         foreach (var row in rows)
         {
             Trail.Add(row);

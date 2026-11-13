@@ -14,8 +14,9 @@ namespace BeBoosted.Tests.Prioritization;
 
 /// <summary>
 /// The weekly project sort over real SQLite, re-read through fresh repositories: an
-/// incremental re-sort asks only about projects new to the saved order, and completing
-/// writes the answers and the order in one transaction.
+/// incremental re-sort asks only about projects new to the saved order, a sort from scratch
+/// asks everything again and replaces the week's answers, and completing either writes the
+/// answers and the order in one transaction.
 /// </summary>
 public sealed class ProjectSortServiceTests : IDisposable
 {
@@ -200,6 +201,130 @@ public sealed class ProjectSortServiceTests : IDisposable
         Assert.Equal(
             new Dictionary<ProjectId, int> { [thesis] = 2, [latin] = 3 },
             RestartedRanks(Week));
+    }
+
+    // ---- A sort from scratch: the week's order redone ----
+
+    private IReadOnlyList<ProjectComparisonDecision> RestartedDecisions(PlanningPeriod period)
+        => new SqliteProjectPrioritizationRepository(_database.Factory).GetDecisions(period.Key);
+
+    private IReadOnlyList<ProjectRank> RestartedRankRows(PlanningPeriod period)
+        => new SqliteProjectPrioritizationRepository(_database.Factory).GetRanks(period.Key);
+
+    /// <summary>A finished first sort of the period: its answers and its order, both stored.</summary>
+    private void SortOnce(PlanningPeriod period, ComparisonResult answer, params ProjectId[] projects)
+    {
+        var session = CreateService().StartIncrementalSession(period, projects);
+        Assert.NotNull(session);
+        AnswerAll(session, answer);
+        CreateService().Complete(session);
+    }
+
+    [Fact]
+    public void StartFullSession_AsksAboutProjectsAlreadyRanked_AndCompletingReplacesTheWeeksAnswersAndOrder()
+    {
+        var deca = AddProject("DECA");
+        var thesis = AddProject("Thesis");
+        SortOnce(Week, ComparisonResult.RightWins, deca, thesis);
+        SortOnce(NextWeek, ComparisonResult.RightWins, deca, thesis);
+        var nextWeeksAnswers = RestartedDecisions(NextWeek);
+        Assert.Equal(new Dictionary<ProjectId, int> { [deca] = 1, [thesis] = 2 }, RestartedRanks(Week));
+        Assert.Null(CreateService().StartIncrementalSession(Week, [deca, thesis])); // nothing is new
+
+        var session = CreateService().StartFullSession(Week, [deca, thesis]);
+
+        Assert.Equal(Week, session.Period);
+        Assert.Equal((thesis, deca), session.CurrentComparison);
+        session.Record(ComparisonResult.LeftWins);
+        var ranking = CreateService().Complete(session);
+
+        Assert.Equal(
+            [(thesis, 1, PlanningTier.ProtectNow), (deca, 2, PlanningTier.AdvanceNext)],
+            ranking.Select(r => (r.ProjectId, r.Rank, r.Tier)));
+        Assert.Equal(new Dictionary<ProjectId, int> { [thesis] = 1, [deca] = 2 }, RestartedRanks(Week));
+        Assert.Equal(
+            [new ProjectComparisonDecision(Week, thesis, deca, ComparisonResult.LeftWins, _clock.Now)],
+            RestartedDecisions(Week));
+        // Another week's answers and order are its own.
+        Assert.Equal(nextWeeksAnswers, RestartedDecisions(NextWeek));
+        Assert.Equal(new Dictionary<ProjectId, int> { [deca] = 1, [thesis] = 2 }, RestartedRanks(NextWeek));
+    }
+
+    [Fact]
+    public void AbandoningASortFromScratch_LeavesTheWeeksAnswersAndOrderAsTheyWere()
+    {
+        var deca = AddProject("DECA");
+        var thesis = AddProject("Thesis");
+        var latin = AddProject("Latin");
+        SortOnce(Week, ComparisonResult.RightWins, deca, thesis, latin);
+        var answers = RestartedDecisions(Week);
+        var order = RestartedRankRows(Week);
+
+        var session = CreateService().StartFullSession(Week, [deca, thesis, latin]);
+        session.Record(ComparisonResult.LeftWins);
+
+        Assert.False(session.IsComplete); // abandoned here: never completed
+        Assert.Equal(answers, RestartedDecisions(Week));
+        Assert.Equal(order, RestartedRankRows(Week));
+    }
+
+    /// <summary>
+    /// A project deleted while the sort from scratch was open: its answers can no longer be
+    /// written. The write fails as a whole, so the earlier answers it would have removed are
+    /// still there, and so is the earlier order.
+    /// </summary>
+    [Fact]
+    public void ASortFromScratchThatFailsToSave_LeavesTheEarlierAnswersAndOrder()
+    {
+        var deca = AddProject("DECA");
+        var thesis = AddProject("Thesis");
+        var latin = AddProject("Latin");
+        var spanish = AddProject("Spanish");
+        SortOnce(Week, ComparisonResult.RightWins, deca, thesis, latin, spanish);
+        var session = CreateService().StartFullSession(Week, [deca, thesis, latin, spanish]);
+        AnswerAll(session, ComparisonResult.LeftWins);
+        Assert.Contains(session.Decisions, d => d.Left == spanish || d.Right == spanish);
+        _projects.Delete(spanish);
+        var answers = RestartedDecisions(Week);
+        var order = RestartedRankRows(Week);
+        Assert.NotEmpty(answers); // the earlier answers between the other three
+
+        Assert.Throws<SqliteException>(() => CreateService().Complete(session));
+
+        Assert.Equal(answers, RestartedDecisions(Week));
+        Assert.Equal(order, RestartedRankRows(Week));
+    }
+
+    [Fact]
+    public void AfterASortFromScratch_AnIncrementalSortBuildsOnTheNewAnswersOnly()
+    {
+        var deca = AddProject("DECA");
+        var thesis = AddProject("Thesis");
+        var latin = AddProject("Latin");
+        SortOnce(Week, ComparisonResult.RightWins, deca, thesis, latin);
+        Assert.Equal(
+            new Dictionary<ProjectId, int> { [deca] = 1, [thesis] = 2, [latin] = 3 },
+            RestartedRanks(Week));
+        var fresh = CreateService().StartFullSession(Week, [deca, thesis, latin]);
+        AnswerAll(fresh, ComparisonResult.LeftWins); // each newly placed project goes on top
+        CreateService().Complete(fresh);
+        Assert.Equal(
+            new Dictionary<ProjectId, int> { [latin] = 1, [thesis] = 2, [deca] = 3 },
+            RestartedRanks(Week));
+        var spanish = AddProject("Spanish");
+
+        var later = CreateService().StartIncrementalSession(Week, [deca, thesis, latin, spanish]);
+        Assert.NotNull(later);
+        AnswerAll(later, ComparisonResult.RightWins); // Spanish below every project it meets
+        CreateService().Complete(later);
+
+        Assert.Equal(
+            new Dictionary<ProjectId, int> { [latin] = 1, [thesis] = 2, [deca] = 3, [spanish] = 4 },
+            RestartedRanks(Week));
+        Assert.Equal(
+            [.. fresh.Decisions.Concat(later.Decisions)
+                .Select(d => new ProjectComparisonDecision(Week, d.Left, d.Right, d.Result, _clock.Now))],
+            RestartedDecisions(Week));
     }
 
     [Fact]

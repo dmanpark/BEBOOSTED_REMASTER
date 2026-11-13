@@ -30,6 +30,12 @@ public sealed class ProjectComparisonSession
 
     public PlanningPeriod Period { get; }
 
+    /// <summary>
+    /// A sort that asks every comparison again and uses none of the period's earlier answers:
+    /// completing it replaces those answers instead of adding to them.
+    /// </summary>
+    public bool IsFromScratch { get; init; }
+
     /// <summary>The question currently on screen; null when the ordering is fully resolved.</summary>
     public (ProjectId Left, ProjectId Right)? CurrentComparison => _engine.CurrentComparison;
 
