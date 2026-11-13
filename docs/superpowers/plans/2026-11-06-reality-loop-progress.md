@@ -15,7 +15,7 @@ Read this file first when resuming.
 - **Slice D is closed** (2026-11-11). D1 (`eb9a9d8`), D2 (`702483b`, `5c382fb`) and D3 (`206dabc`) are committed, reviewed, and ticked; the gate passed at `206dabc`; the verification record has the counts and the capture review.
 - **Slice F is closed** (2026-11-12). F1 (`954fd9c`), F2 (`0b64f99`), F3 (`2cc0e47`, `d98ab90`, `fe3472a`, `1146b36`) and F4 (`3e15c45`, `525a2bb`, `f3ac320`, `7d71503`, `bb425c8`, `84104a8`, `fe4fd21`, `2b54197`) are committed, reviewed, and ticked; the gate passed at `0334fa3`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
-- **Current slice and task:** G, its one-page design spec. Slice F is closed. Slice G begins with a spec and a stop for the owner's approval.
+- **Current slice and task:** the owner's pre-G1 commits (plain Why line; OneDrive online-only check; executable list; `fix: owner rulings from the open list`), then G1. Slice F is closed. Slice G's spec was approved by the owner on 2026-11-12 with four conditions and one clarification, folded into the spec.
 - **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G still begins with a spec and a stop for approval.
@@ -171,26 +171,51 @@ Corrections to paths and assumptions in the plan (code wins):
 - F2: the plan said `RoutedAiProvider` compiles unchanged. It gains one member delegating `AnswerPassageAsync` to the heuristic, because production uses the router and would otherwise skip the owner's question-led ranking. The `AskAboutPassageAsync` signature differs from the spec's sketch (see Decisions).
 ## Open with the owner
 
-- Coverage label wording near the deadline: the existing day formatter gives `Today`, `Tomorrow`, or a date for an overdue task, so labels can read `0 min of 45 min before Today` and `before Aug 9`. Kept as the plan specifies; asked the owner.
-- Unscheduled tasks with an estimate and a deadline within 14 days show a fully hatched rule and `0 min of {n} before {day}`. That follows the plan's definition; mockup A1 draws nothing under such a row. Asked the owner.
-- The plain (uncalibrated) Why DURATION line in `DeterministicScheduler` builds its durations by hand (`90 min`, `N sessions · X min total`) with ordinary spaces, so that one line can still wrap inside a duration. Left as is; the owner's ruling named the single formatter.
-- The backfill has not been run against a copy of the owner's real version-14 profile. Offered; not done, because the master prompt says not to touch the live profile.
-- B4 notices: `A plan draft is open, so the remaining {40 min} stays in your Inbox.` and `No open time this week for the remaining {40 min}; it stays in your Inbox.` go through `INoticeSink` as the plan says. That sink has only carried failures until now, so they appear on the failure bar with its umber accent. The calendar's plain toast (`ShowNotice`) is the existing neutral alternative; a one-line change.
+Nothing is waiting on the owner. The owner read this list on 2026-11-12 and settled it; the rulings are below.
+
+### Owner rulings, 2026-11-12
+
+**Slice G spec** (`docs/superpowers/specs/2026-11-12-horizon-drawer-design.md`): approved, all five decisions as recommended, with four conditions and one clarification, all folded into the spec.
+- One line per deadline inside a week, not one rule per week.
+- Undoing a deadline move re-reads the task; a changed, gone or completed task refuses with `That deadline has changed since, so the move can't be undone.`
+- The undo stack is `IUndoEntry { string Description; void Undo(); }`, the seed of H3's session ledger.
+- A capture of the Horizon and the Inbox open together at 1100×720.
+- Clarification: deadlines before the visible week's Monday are left out; an overdue deadline earlier in the current week still shows in week 1.
+
+**Slice F leftovers.**
+- **Executable list: extend.** The owner's 11, plus `.hta .cpl .pif .jse .vbe .wsh .msp .reg .url .appref-ms .application .jar .msc .scf .settingcontent-ms`, plus the installer family `.msix .msixbundle .appx .appxbundle .appinstaller`. One named constant.
+- **Home folder or drive root.** A root that contains the data directory says `That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.` A root inside the data directory says `That folder is part of BeBoosted's own data, so it can't be linked.` If the data directory is unknown, the existing sentence stays.
+- `What's in the folder appears here after a sync.` and `This folder is empty.`: approved.
+
+**The rest of the list.**
+- **B4 notices** move to the neutral toast (`ShowNotice`). An informational sentence in the failure accent reads as an error.
+- **E2 trail read failure** gets its own sentence: `Couldn't load the comparisons for this rank.`
+- **Coverage labels:** inside the label, `today` and `tomorrow` are lower case (`before today`). An overdue task shows no coverage rule at all.
+- **Fully hatched rule** on an unscheduled task due within 14 days: kept. That case is what the signal exists for.
+- **Plain Why line:** its durations go through the shared formatter.
+- **E3 project re-sort:** when nothing is new, `Re-sort projects` starts a full sort from scratch instead of being disabled.
+- **OneDrive online-only files:** a file with `Offline`, `RecallOnOpen` (0x40000) or `RecallOnDataAccess` (0x400000) set is not indexed. It is listed by title and path only, so a sync never triggers a download.
+- **Migration backfill against real data:** allowed at Program close, on a copy only. Copy `beboosted.db` and any `-wal`/`-shm` files to a temp folder, point `BEBOOSTED_DATA_DIR` at the copy, and confirm migrations 15–19 apply cleanly with the expected ledger row count. Never against the live profile, and before `.\bb install`.
+
+**Commits the owner asked for before G1:** the plain Why line and the OneDrive check, one small commit each; the re-sort change, the two notice moves, the coverage label rule and the two folder sentences in one commit, `fix: owner rulings from the open list`.
+
+### At Program close
+
+- Run the migration backfill check on a copy of the real profile (ruling above), before `.\bb install`.
+- The owner asked for one click that no test can make: after the next install, click `Didn't happen` on a session once in the installed app, to confirm the Slice C flyout fix (`4403eff`) works for real. The installed app runs on the live profile, so confirm with the owner which session to use before clicking, or leave the click to the owner.
+
+### Read by the owner on 2026-11-12, no ruling given; these stand as built
+
 - B4: a remainder is placed whole or not at all, because the scheduler places a task all or nothing. A 2 h 30 remainder that only partly fits this week proposes nothing and shows the "No open time" sentence.
 - B4: an overdue task that needs more time always gets the "No open time this week" sentence, since nothing is planned past a deadline.
 - B4: a re-slot placed on a later day is visible on Today only through the draft banner; completing a task leaves its pending proposal behind. Both are true of every draft and predate this slice.
 - Unity and the other Claude sessions were never closed (2026-11-10): both were in active use when the owner asked. Memory recovered on its own before the gate ran.
-- Saving the whole-task editor on an open task used to clear every Done session, its ledger row, and its note (since `9bbf2d9`); fixed in `40875d5`. Told the owner; if the old behavior was wanted, it is one condition to remove.
-- Flyout action buttons on Today rows and Week blocks (Didn't happen, Needs more time Save, Remove from calendar, approve or remove a proposal) closed their flyout before their command ran, so in the installed app they most likely do nothing when clicked (since `8562aff` / `9bbf2d9`). Fixed in `4403eff`. Not observed live; a click on Didn't happen in the installed app would confirm.
+- Saving the whole-task editor on an open task used to clear every Done session, its ledger row, and its note (since `9bbf2d9`); fixed in `40875d5`.
+- Flyout action buttons on Today rows and Week blocks closed their flyout before their command ran (since `8562aff` / `9bbf2d9`); fixed in `4403eff`. The live confirmation is the Program-close click above.
 - C2 rulings: notes follow the ledger on clear and on move; a blank note leaves a stored note alone; an over-length note refuses the whole outcome; "earlier" means calendar time. C3: the tab is placed per loaded range, so Today and Week can tab different sessions.
-- E2: a failed trail read reports through the guard's existing failure sentence ("That didn't save…"), which speaks of saving; a read has no sentence of its own. Needs a sentence from the owner, or keep it.
-- E3: a week's project sort cannot be redone when nothing is new (the spec's Re-sort rule); the spec's Known limitations do not list it.
 - Machine: the Slice C gate's first two disposable launches took 42.6 s and 29.7 s to show a window (machine at about 71% CPU with Unity compiling); the third took 1.8 s.
-- F3b: moving between an annotated and an unannotated note changes the list column's width (the split widens the pane while the margin column shows). The header `Ask about this` button is not in the Tab order; the keyboard route is the context menu. Both are controller rulings, reported to the owner.
-- F4b review: other Windows types also run code when opened (`.hta .cpl .pif .jse .vbe .wsh .msp .reg .url .appref-ms .application .jar .msc .scf .settingcontent-ms`). The list follows the owner's 11 exactly. Asked the owner: extend or keep.
-- F4d copy ruled in by the controller (folder-worded swaps of existing Drive sentences, like the approved delete prompt): `What's in the folder appears here after a sync.` and `This folder is empty.` New accessible names: `Linked to a folder on this computer` and `Sync this File with its folder now`. A folder that can't be read before any sync shows `That folder can't be read.` Told the owner.
-- F4d: picking the home folder or a drive root says `That folder can't be read.`; it is refused because it contains the app's data. Asked the owner whether that case wants its own sentence.
-- F4d (live check): OneDrive online-only files are listed, not skipped, because no reparse flag is visible to the app. Indexing an online-only `.txt` or `.md` would make the OneDrive client download it. Not observed, because the client was not running.
+- F3b: moving between an annotated and an unannotated note changes the list column's width (the split widens the pane while the margin column shows). The header `Ask about this` button is not in the Tab order; the keyboard route is the context menu.
+- F4d: new accessible names `Linked to a folder on this computer` and `Sync this File with its folder now`. A folder that can't be read before any sync shows `That folder can't be read.`
 
 ## Deferred
 

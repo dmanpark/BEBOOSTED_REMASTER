@@ -2,7 +2,7 @@
 
 Date: 2026-11-12
 
-Status: Draft for review. This spec gates Slice G of `docs/superpowers/plans/2026-11-06-reality-loop-program.md`. It ends with the points the owner decides; each one has a recommendation.
+Status: Approved by the owner on 2026-11-12 — all five decisions as recommended, with four conditions and one clarification folded in (marked **Condition** and **Clarification** below). This spec gates Slice G of `docs/superpowers/plans/2026-11-06-reality-loop-program.md`.
 
 ## What it is
 
@@ -36,7 +36,8 @@ It has no progress, no completion counts, no percentages, no streaks and no "on 
   - deadline date;
   - weekday position (0–6, which places the tick along the rule);
   - its `CoverageDisplay`.
-- Deadlines within a week are ordered by date, then title. Ticks on the same day stack.
+- Deadlines within a week are ordered by date, then title. Each deadline is its own line (see G2), so two deadlines on the same day are simply two lines.
+- **Clarification (owner):** a deadline is included when its date falls on or after the visible week's Monday. A deadline earlier in the current week, already past, still appears in week 1 like any other. Only deadlines before that Monday are left out.
 - The chip text is `Wk {ISO week of the visible date} · {n} deadlines` (`1 deadline`, `no deadlines`), where *n* counts the eight weeks.
 - The model reloads on `Calendar.DataChanged`, on navigation, and when the drawer opens. Each reload reads open tasks once and runs the coverage pass once.
 
@@ -44,11 +45,17 @@ It has no progress, no completion counts, no percentages, no streaks and no "on 
 - It is a sibling of the Inbox drawer in `MainWindow.axaml` and shares the same non-modal scrim. It is anchored top-right under the Calendar header (the Inbox is top-left), so both can be open at once.
 - **How it opens:** from the chip (a `ToggleButton` in the header's right group, before `New task`), or with `Ctrl+Shift+H`.
 - **What it closes:** opening it closes the Desk, as the Inbox does. Escape closes the Horizon **before** the Inbox, slotted into `ShellViewModel.EscapePressed` just ahead of `IsInboxOpen`.
-- **Week rows:** each is a mono week label, then a fine rule with a tick per deadline (title, then a project chip), then the coverage rule under it. A week with no deadlines shows `—` in pencil gray at the rule's end.
+- **Week rows — Condition: one line per deadline, not one rule per week.** Titles placed at their ticks collide when two deadlines sit on adjacent weekdays in a 440px drawer; the mockup avoids it only because its data is sparse.
+  - Each deadline gets its own line inside its week.
+  - On that line, the title, the project chip and the coverage rule all start at the line's **left edge**.
+  - The line has its own fine rule, and the tick sits at the deadline's weekday position on that rule.
+  - The mono week label spans all of that week's lines.
+  - A week with no deadlines is one line: a rule with `—` in pencil gray at its end.
 - **Empty state:** if all eight weeks are empty, the drawer says `No deadlines in the next eight weeks.`
 - **Clicking a title** opens the whole-task editor (`Calendar.OpenTaskEditorForTask`).
 - **Project chip:** the project name in a small cream chip built from existing tokens, as drawn. No new colors.
 - **Captures:** `horizon-*` at 1440×960 and 1280×800, plus 1100×720 for the new drawer.
+- **Condition: both drawers at the minimum size.** One more capture, `horizon-with-inbox-1100x720.png`, shows the Horizon and the Inbox open together at 1100×720. If they overlap there, the layout stands as long as Escape closes the Horizon first; the capture records what it looks like.
 
 **G3, moving a deadline (if approved).**
 - A tick is a drag source with its own format (`beboosted-deadline`, carrying the task id). Week rows accept it.
@@ -56,10 +63,15 @@ It has no progress, no completion counts, no percentages, no streaks and no "on 
 - **Refused drops:** a drop on the deadline's own week does nothing, and so does a drop that would land before today. The row does not show itself as a drop target in either case.
 - **The write** runs through `UpdateTaskDetails` under `TryMutate`, then reloads once and announces `DataChanged` once.
 - **Undo:** the toast reads `Deadline moved to {Fri, Nov 21}` with `Undo`.
-  - The undo stack becomes a list of entries that each know how to undo themselves: an approval entry with today's behavior, plus a deadline entry that restores the previous date.
+  - **Condition: the undo stack is the seed of Slice H's session ledger (H3).** It is a list of `IUndoEntry { string Description { get; } void Undo(); }`. The approval entry (today's behavior) and the deadline entry are its first two implementations. H3 adds the drawer, more entry kinds and the capacity cap on top of this, so G3 must not build a second mechanism.
   - The toast button and `Ctrl+Z` undo the newest entry, whichever kind it is.
   - The toast button's accessible name becomes `Undo`.
   - Approval undo behaves exactly as it does today, and its tests stay unedited.
+  - **Condition: undoing a deadline move re-reads the task.**
+    - A deadline entry stores the task id, the old date and the new date, and nothing else.
+    - At undo time it reads the task fresh and passes the task's **current** title, project and estimate to `UpdateTaskDetails` with the old date. Otherwise undoing a move would quietly revert a title edit made after it.
+    - If the task's deadline no longer equals the new date (it was changed since), or the task is gone or complete, the undo changes nothing and says `That deadline has changed since, so the move can't be undone.`
+    - The entry is removed from the stack either way. The sentence reaches the user the way other refusals do: `Undo()` throws a `DomainException` carrying it, and the guard reports it to the notice sink.
 
 ## Copy
 
@@ -70,6 +82,7 @@ It has no progress, no completion counts, no percentages, no streaks and no "on 
 | Empty week | `—` |
 | Empty horizon | `No deadlines in the next eight weeks.` |
 | Undo toast | `Deadline moved to {Fri, Nov 21}` · `Undo` |
+| Undo refused *(new, approved 2026-11-12)* | `That deadline has changed since, so the move can't be undone.` |
 | Drawer title *(new)* | `Horizon` (as drawn) |
 | Accessible names *(new)* | chip `Open the Horizon, {4} deadlines`; tick `{Draft §2.1}, {Thesis}, due {Fri, Nov 14}`; close `Close the Horizon` |
 
@@ -84,13 +97,18 @@ It has no progress, no completion counts, no percentages, no streaks and no "on 
 - **G2:** with real clicks:
   - the chip opens the drawer;
   - the shortcut toggles it;
-  - week rows and ticks render;
+  - week rows render one line per deadline, with the title, chip and coverage rule at the line's left edge and the tick at its weekday position;
+  - two deadlines on adjacent weekdays, and two on the same day, do not overlap (bounds checked);
+  - the week label spans its week's lines;
   - the current week carries the lime chip;
   - the empty week shows `—`, and the empty horizon shows its sentence;
   - Escape closes the Horizon first, then the Inbox;
   - clicking a title opens the editor.
 - **G3:**
   - A drop moves the deadline to the same weekday, and Undo (toast and `Ctrl+Z`) restores it.
+  - Undo after a later title edit keeps the new title and restores only the date.
+  - Undo when the deadline was changed since, and undo when the task is gone or complete: nothing changes, and the refusal sentence is reported. Both cases are tested.
+  - The approval entry and the deadline entry both go through `IUndoEntry`, newest first.
   - A drop on the deadline's own week, or before today, does nothing.
   - A deadline drag dropped on the Week grid schedules nothing.
   - Undo for plan approvals is unchanged.
@@ -98,7 +116,7 @@ It has no progress, no completion counts, no percentages, no streaks and no "on 
 ## Known limitations
 
 - Moving a deadline has no keyboard path in the Horizon. The whole-task editor's deadline field is the keyboard route.
-- Deadlines due before the visible week (overdue ones) are not shown (decision 3).
+- **Deadlines due before the visible week's Monday are not shown** (decision 3, with the owner's clarification). This is deliberate: Today and the Inbox already surface overdue work, and the Horizon looks forward. An overdue deadline earlier in the *current* week does appear in week 1, like any other deadline in that week. Do not "fix" either half of this.
 
 ## Owner decisions
 
