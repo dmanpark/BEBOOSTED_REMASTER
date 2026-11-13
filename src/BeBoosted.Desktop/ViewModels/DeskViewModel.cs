@@ -613,8 +613,9 @@ public sealed partial class DeskResourceViewModel(
     }
 
     /// <summary>
-    /// As the File view's row: a launch clears the notice; a missing file or a failed launch
-    /// says so; anything else leaves it.
+    /// As the File view's row: a launch clears the notice; a missing file says so; an open or a
+    /// reveal that failed or was refused says so in one plain sentence, never in the platform's
+    /// words; anything else leaves it.
     /// </summary>
     private void Report(OpenResult result)
     {
@@ -626,8 +627,8 @@ public sealed partial class DeskResourceViewModel(
             case OpenOutcome.Missing:
                 OpenNotice = $"The stored file for '{Title}' is missing from disk.";
                 break;
-            case OpenOutcome.Failed:
-                OpenNotice = $"Couldn't open '{Title}': {result.FailureMessage}";
+            case OpenOutcome.CouldNotOpen:
+                OpenNotice = $"Couldn't open '{Title}'.";
                 break;
             case OpenOutcome.CouldNotReveal:
                 OpenNotice = $"Couldn't show '{Title}' in its folder.";

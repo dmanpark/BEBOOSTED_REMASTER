@@ -1341,7 +1341,10 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     [RelayCommand]
     private void RevealInFolder() => Report(_opener.Reveal(Resource, StoredAbsolutePath));
 
-    /// <summary>A launch clears the notice; a missing file or a failed launch says so; anything else leaves it.</summary>
+    /// <summary>
+    /// A launch clears the notice. A missing file says so. An open or a reveal that failed or was
+    /// refused says so in one plain sentence, never in the platform's words. Anything else leaves it.
+    /// </summary>
     private void Report(OpenResult result)
     {
         switch (result.Outcome)
@@ -1352,8 +1355,8 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
             case OpenOutcome.Missing:
                 OpenNotice = $"The stored file for '{Title}' is missing from disk.";
                 break;
-            case OpenOutcome.Failed:
-                OpenNotice = $"Couldn't open '{Title}': {result.FailureMessage}";
+            case OpenOutcome.CouldNotOpen:
+                OpenNotice = $"Couldn't open '{Title}'.";
                 break;
             case OpenOutcome.CouldNotReveal:
                 OpenNotice = $"Couldn't show '{Title}' in its folder.";

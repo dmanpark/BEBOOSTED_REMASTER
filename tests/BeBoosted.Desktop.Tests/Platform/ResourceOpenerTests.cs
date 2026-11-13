@@ -101,16 +101,41 @@ public sealed class ResourceOpenerTests
         Assert.Empty(reveal.Opened);
     }
 
+    /// <summary>
+    /// A launch the platform fails is an outcome with no message: the platform's words go to the
+    /// log, and a result has nowhere to carry them.
+    /// </summary>
     [Fact]
-    public void AFolderItemWhoseLaunchThrows_ReportsTheFailure()
+    public void AFolderItemWhoseOpenThrows_IsCouldNotOpen()
     {
         using var disk = new TempFile("Week 3 reading.md");
         var item = FolderItem(FileId, "Week 3 reading", disk.Path);
 
         var result = new ResourceOpener(new ThrowingReveal()).Open(item, storedAbsolutePath: null);
 
-        Assert.Equal(OpenOutcome.Failed, result.Outcome);
-        Assert.Equal("no handler", result.FailureMessage);
+        Assert.Equal(OpenOutcome.CouldNotOpen, result.Outcome);
+    }
+
+    [Fact]
+    public void AFolderItemWhoseRevealThrows_IsCouldNotReveal()
+    {
+        using var disk = new TempFile("setup.exe");
+        var item = FolderItem(FileId, "setup.exe", disk.Path);
+
+        var result = new ResourceOpener(new ThrowingReveal()).Reveal(item, storedAbsolutePath: null);
+
+        Assert.Equal(OpenOutcome.CouldNotReveal, result.Outcome);
+    }
+
+    /// <summary>A link opens through the same guarded launch as a file, so its failure does not escape.</summary>
+    [Fact]
+    public void ALinkWhoseOpenThrows_IsCouldNotOpen()
+    {
+        var link = Resource.CreateLink(FileId, "Study guide", "https://example.org/guide", Now);
+
+        var result = new ResourceOpener(new ThrowingReveal()).Open(link, storedAbsolutePath: null);
+
+        Assert.Equal(OpenOutcome.CouldNotOpen, result.Outcome);
     }
 
     [Fact]
