@@ -969,6 +969,9 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 // retry an obsolete plan over and over.
                 _undoStack.RemoveAll(
                     entry => entry is ApprovalUndoEntry approval && approval.ProposalId != result.Proposal.Id);
+                // Withdrawn here, not by the reload below: a reload that fails prunes nothing, and
+                // the toast would go on offering an entry that is gone over one it does not name.
+                WithdrawAnOrphanedOffer();
                 ViewKind = period.Kind == PlanningPeriodKind.Week ? CalendarViewKind.Week : CalendarViewKind.Today;
                 VisibleDate = _clock.Today;
             },
@@ -1290,7 +1293,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         DataChanged?.Invoke();
     }
 
-    /// <summary>The toast's Undo action: shown for approvals, hidden for plain notices.</summary>
+    /// <summary>
+    /// The toast's Undo action: shown while the toast offers an undo entry (a plan approval or a
+    /// deadline move), hidden for plain notices.
+    /// </summary>
     [ObservableProperty]
     public partial bool IsUndoAvailable { get; private set; } = true;
 
@@ -1357,9 +1363,16 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             }
         }
 
-        // The visible toast is bound to the entry that raised it: when that
-        // entry is fully gone, hide the toast rather than let a click silently
-        // undo an older entry (Ctrl+Z still reaches the older entries).
+        WithdrawAnOrphanedOffer();
+    }
+
+    /// <summary>
+    /// The visible toast is bound to the entry that raised it: when that entry is fully gone,
+    /// hide the toast rather than let a click silently undo an older entry (Ctrl+Z still
+    /// reaches the older entries). A plain notice is left alone.
+    /// </summary>
+    private void WithdrawAnOrphanedOffer()
+    {
         if (IsUndoToastVisible && IsUndoAvailable
             && (_visibleToastEntry is null || !_undoStack.Contains(_visibleToastEntry)))
         {

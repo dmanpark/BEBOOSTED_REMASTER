@@ -13,14 +13,17 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Settings;
 using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 using Shape = Avalonia.Controls.Shapes.Shape;
 
 namespace BeBoosted.Desktop.Tests.Ui;
@@ -89,11 +92,13 @@ public sealed class HorizonDrawerUiTests
         private readonly CultureInfo _previousCulture;
         private readonly MainWindow? _window;
 
+        /// <param name="notes">The session-note store over the seeded blocks; the doubles' own when left out.</param>
         public Scene(
             Action<Seed>? seed = null,
             CalendarViewKind view = CalendarViewKind.Week,
             int width = 1440,
-            int height = 960)
+            int height = 960,
+            Func<Seed, ISessionNoteRepository>? notes = null)
         {
             _previousCulture = CultureInfo.CurrentCulture;
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
@@ -102,7 +107,8 @@ public sealed class HorizonDrawerUiTests
                 Data = new Seed();
                 seed?.Invoke(Data);
                 Shell = TestShell.Create(
-                    tasks: Data.Tasks, blocks: Data.Blocks, projects: Data.Projects, clock: Data.Clock);
+                    tasks: Data.Tasks, blocks: Data.Blocks, projects: Data.Projects, clock: Data.Clock,
+                    notes: notes?.Invoke(Data));
                 Shell.Calendar.ViewKind = view;
                 _window = new MainWindow { DataContext = Shell, Width = width, Height = height };
                 _window.Show();
@@ -1052,6 +1058,15 @@ public sealed class HorizonDrawerUiTests
             return Effect;
         }
 
+        /// <summary>One step of a drag this probe did not start, carrying the payload given.</summary>
+        public DragDropEffects At(Window window, Point point, RawDragEventType type, IDataTransfer payload)
+        {
+            Effect = DragDropEffects.None;
+            window.DragDrop(point, type, payload, DragDropEffects.Move, RawInputModifiers.None);
+            Render(window);
+            return Effect;
+        }
+
         /// <summary>Ends the drag loop, as the platform does after a drop or a cancel.</summary>
         public void End(Window window, DragDropEffects effect)
         {
@@ -1073,7 +1088,7 @@ public sealed class HorizonDrawerUiTests
         var press = rule.TranslatePoint(new Point(3, rule.Bounds.Height / 2), window);
         Assert.NotNull(press);
         window.MouseDown(press.Value, MouseButton.Left);
-        window.MouseMove(new Point(press.Value.X + 10, press.Value.Y));
+        window.MouseMove(new Point(press.Value.X + 10, press.Value.Y), RawInputModifiers.LeftMouseButton);
         Render(window);
         Assert.Equal(starts + 1, probe.Starts);
         return press.Value;
@@ -1142,7 +1157,7 @@ public sealed class HorizonDrawerUiTests
         var end = new Point(start.Value.X + 6, start.Value.Y); // past 5px, still on the title
 
         window.MouseDown(start.Value, MouseButton.Left);
-        window.MouseMove(end);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
         window.MouseUp(end, MouseButton.Left);
         Render(window);
 
@@ -1284,6 +1299,403 @@ public sealed class HorizonDrawerUiTests
         Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
     }
 
+    // ---- moving a deadline: only on the Calendar, and only while the button is down ---------
+
+    /// <summary>A point on a line's own rule, left of any tick: where a drag starts.</summary>
+    private static Point RuleOf(Window window, Control line)
+    {
+        var rule = In<Control>(line, "TickRule");
+        var point = rule.TranslatePoint(new Point(3, rule.Bounds.Height / 2), window);
+        Assert.NotNull(point);
+        return point.Value;
+    }
+
+    private static Point Right(Point point, double by) => new(point.X + by, point.Y);
+
+    private static IDataTransfer DeadlinePayload(Scene scene, string title)
+    {
+        var task = scene.Data.Tasks.GetAll().Single(candidate => candidate.Title == title);
+        var payload = new DataTransfer();
+        payload.Add(DataTransferItem.Create(DeadlineDragData.Format, DeadlineDragData.Serialize(task.Id)));
+        return payload;
+    }
+
+    /// <summary>
+    /// The move's undo toast lives in the Calendar section. Over Projects the Horizon still opens
+    /// and lists its lines, but a press and move on one starts no drag, and a week row shows no
+    /// ghost and takes no drop. Back on the Calendar the same drag moves the deadline.
+    /// </summary>
+    [AvaloniaFact]
+    public void OverProjects_ALineStartsNoDrag_AndNoWeekTakesADeadline_AndBackOnTheCalendarTheDragWorks()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        Render(window);
+        Assert.True(DrawerShows(window));
+
+        var press = RuleOf(window, Line(window, "Problem set 7"));
+        window.MouseDown(press, MouseButton.Left);
+        window.MouseMove(Right(press, 10), RawInputModifiers.LeftMouseButton);
+        Render(window);
+        window.MouseUp(Right(press, 10), MouseButton.Left);
+        Render(window);
+
+        Assert.Equal(0, probe.Starts);
+
+        // A deadline drag that reaches a week row all the same: no ghost, no effect, no write.
+        var payload = DeadlinePayload(scene, "Problem set 7");
+        var target = EmptySpaceOf(window, WeekRow(window, 49));
+        Assert.Equal(DragDropEffects.None, probe.At(window, target, RawDragEventType.DragEnter, payload));
+        Assert.Empty(Ghosts(window));
+        Assert.Equal(DragDropEffects.None, probe.At(window, target, RawDragEventType.DragOver, payload));
+        Assert.Empty(Ghosts(window));
+        Assert.Equal(DragDropEffects.None, probe.At(window, target, RawDragEventType.Drop, payload));
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+
+        // Back on the Calendar, the same drag moves it.
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        Render(window);
+        press = StartDragOn(window, probe, Line(window, "Problem set 7"));
+        target = EmptySpaceOf(window, WeekRow(window, 49));
+        Assert.Equal(DragDropEffects.Move, probe.At(window, target, RawDragEventType.DragEnter));
+        Assert.Equal(DragDropEffects.Move, probe.At(window, target, RawDragEventType.Drop));
+        probe.End(window, DragDropEffects.Move);
+        window.MouseUp(press, MouseButton.Left);
+        Render(window);
+
+        Assert.Equal(new DateOnly(2026, 12, 2), DeadlineOf(scene, "Problem set 7"));
+    }
+
+    /// <summary>
+    /// A press whose release never reaches the line (a reload took the line away, or the window
+    /// lost the pointer) leaves nothing armed: a move with no button held starts no drag, and an
+    /// ordinary press and move afterwards still does.
+    /// </summary>
+    [AvaloniaFact]
+    public void APressWhoseReleaseNeverArrives_ThenAMoveWithNoButtonHeld_StartsNoDrag_AndALaterPressAndMoveStillDoes()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var press = RuleOf(window, Line(window, "Problem set 7"));
+
+        window.MouseDown(press, MouseButton.Left);
+        window.MouseMove(Right(press, 10)); // no button held: the release went somewhere else
+        window.MouseMove(Right(press, 20));
+        Render(window);
+
+        Assert.Equal(0, probe.Starts);
+
+        press = StartDragOn(window, probe, Line(window, "Problem set 7"));
+        probe.End(window, DragDropEffects.None);
+        window.MouseUp(press, MouseButton.Left);
+        Render(window);
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+    }
+
+    /// <summary>
+    /// The platform can take the pointer away while the button is still down. The line hears the
+    /// capture go and disarms, so the next move, button held or not, starts no drag.
+    /// </summary>
+    [AvaloniaFact]
+    public void APressWhosePointerCaptureIsLost_LeavesNothingArmed_EvenWithTheButtonStillDown()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        IPointer? pointer = null;
+        window.AddHandler(
+            InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer, RoutingStrategies.Tunnel, handledEventsToo: true);
+        var press = RuleOf(window, Line(window, "Problem set 7"));
+        window.MouseDown(press, MouseButton.Left);
+        Assert.NotNull(pointer);
+
+        pointer.Capture(null);
+        window.MouseMove(Right(press, 10), RawInputModifiers.LeftMouseButton);
+        Render(window);
+
+        Assert.Equal(0, probe.Starts);
+        window.MouseUp(Right(press, 10), MouseButton.Left);
+    }
+
+    [AvaloniaFact]
+    public void BelowTheThreshold_APressAndA3pxMoveStartNoDrag_AndAPressAndReleaseLeaveNothingArmed()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var press = RuleOf(window, Line(window, "Problem set 7"));
+
+        window.MouseDown(press, MouseButton.Left);
+        window.MouseMove(Right(press, 3), RawInputModifiers.LeftMouseButton);
+        Render(window);
+        Assert.Equal(0, probe.Starts);
+        window.MouseUp(Right(press, 3), MouseButton.Left);
+        Render(window);
+
+        window.MouseDown(press, MouseButton.Left);
+        window.MouseUp(press, MouseButton.Left);
+        Render(window);
+        // Nothing stayed armed: even a move past the threshold that reports the button down starts nothing.
+        window.MouseMove(Right(press, 10), RawInputModifiers.LeftMouseButton);
+        Render(window);
+
+        Assert.Equal(0, probe.Starts);
+    }
+
+    /// <summary>
+    /// An Inbox row's drag carries a <c>beboosted-task</c> payload. Over a Horizon week it shows no
+    /// ghost and has no effect, and dropping it there schedules nothing and moves no deadline.
+    /// </summary>
+    [AvaloniaFact]
+    public void AnInboxTaskDraggedOverAHorizonWeek_ShowsNoGhost_HasNoEffect_AndItsDropSchedulesAndMovesNothing()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var deck = scene.Data.Tasks.GetAll().Single(task => task.Title == "DECA regionals deck");
+        Assert.Contains(scene.Shell.Inbox.Tasks, row => row.Task.Id == deck.Id);
+        var payload = new DataTransfer();
+        payload.Add(DataTransferItem.Create(TaskDragData.Format, TaskDragData.Serialize(deck.Id, 60)));
+        var blocks = scene.Data.Blocks.GetAll().Count;
+        var deadlines = scene.Data.Tasks.GetAll().ToDictionary(task => task.Id, task => task.Deadline);
+        var target = EmptySpaceOf(window, WeekRow(window, 48));
+
+        Assert.Equal(DragDropEffects.None, probe.At(window, target, RawDragEventType.DragEnter, payload));
+        Assert.Empty(Ghosts(window));
+        Assert.Equal(DragDropEffects.None, probe.At(window, target, RawDragEventType.DragOver, payload));
+        Assert.Empty(Ghosts(window));
+        Assert.Equal(DragDropEffects.None, probe.At(window, target, RawDragEventType.Drop, payload));
+        Render(window);
+
+        Assert.Equal(blocks, scene.Data.Blocks.GetAll().Count);
+        Assert.Equal(deadlines, scene.Data.Tasks.GetAll().ToDictionary(task => task.Id, task => task.Deadline));
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Equal(0, probe.Starts);
+    }
+
+    /// <summary>
+    /// One drag walks through WK 50's own lines (a title, a tick rule), across its top edge into
+    /// WK 49 and back. Showing a ghost moves the lines under the pointer; at every step exactly one
+    /// ghost shows, in the row the pointer is over once the window has laid it out.
+    /// </summary>
+    [AvaloniaFact]
+    public void WalkingOneDragThroughARowsLines_IntoTheNextRow_AndBack_ShowsOneGhost_InTheRowUnderThePointer()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var press = StartDragOn(window, probe, Line(window, "Problem set 7"));
+
+        Point Centre(Control control)
+        {
+            var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);
+            Assert.NotNull(point);
+            return point.Value;
+        }
+
+        Point Inside(Control row, double fromTop)
+        {
+            var point = row.TranslatePoint(new Point(row.Bounds.Width - 30, fromTop), window);
+            Assert.NotNull(point);
+            return point.Value;
+        }
+
+        // Each step is found in the layout the step before it left.
+        (string Step, Func<Point> At)[] walk =
+        [
+            ("WK 50's first title", () => Centre(Title(window, "Recommendation letters"))),
+            ("WK 50's second tick rule", () => RuleOf(window, Line(window, "Scholarship essay"))),
+            ("WK 50's first title again", () => Centre(Title(window, "Recommendation letters"))),
+            ("just inside WK 50's top edge", () => Inside(WeekRow(window, 50), 2)),
+            ("just across it, in WK 49", () => Inside(WeekRow(window, 49), WeekRow(window, 49).Bounds.Height - 2)),
+            ("WK 49's empty line", () => Centre(In<Control>(WeekRow(window, 49), "EmptyWeekLine"))),
+            ("back across, just inside WK 50's top edge", () => Inside(WeekRow(window, 50), 2)),
+            ("WK 50's second title", () => Centre(Title(window, "Scholarship essay"))),
+        ];
+
+        foreach (var (step, at) in walk)
+        {
+            var point = at();
+            Assert.Equal(DragDropEffects.Move, probe.At(window, point, RawDragEventType.DragOver));
+
+            var ghosts = Ghosts(window);
+            Assert.True(ghosts.Count == 1, $"{step}: {ghosts.Count} ghosts");
+            var under = window.InputHitTest(point) as Visual;
+            var row = under?.GetSelfAndVisualAncestors().OfType<Control>().FirstOrDefault(control => control.Name == "WeekRow");
+            Assert.True(row is not null, $"{step}: no week row under the pointer");
+            Assert.True(ghosts[0].GetVisualAncestors().Contains(row), $"{step}: the ghost is not in the row under the pointer");
+        }
+
+        probe.End(window, DragDropEffects.None);
+        window.MouseUp(press, MouseButton.Left);
+        Assert.Empty(Ghosts(window));
+    }
+
+    /// <summary>
+    /// A project name longer than the ghost's chip is trimmed with an ellipsis and capped at 110px,
+    /// so the dragged deadline's title keeps room beside it.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheGhost_TrimsALongProjectName_SoTheTitleKeepsRoom()
+    {
+        const string LongName = "Advanced Placement Environmental Science field notebook";
+        using var scene = new Scene(s => s.Deadline("Problem set 7", new DateOnly(2026, 11, 18), s.AddProject(LongName)));
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var press = StartDragOn(window, probe, Line(window, "Problem set 7"));
+
+        Assert.Equal(DragDropEffects.Move, probe.At(window, EmptySpaceOf(window, WeekRow(window, 49)), RawDragEventType.DragEnter));
+
+        var ghost = Assert.Single(Ghosts(window));
+        var project = Visible<TextBlock>(ghost).Single(text => text.Text == LongName);
+        Assert.Equal(TextTrimming.CharacterEllipsis, project.TextTrimming);
+        Assert.InRange(project.Bounds.Width, 1, 110);
+        Assert.True(In<TextBlock>(ghost, "GhostTitle").Bounds.Width >= 60, "the title has no room beside the project");
+
+        probe.End(window, DragDropEffects.None);
+        window.MouseUp(press, MouseButton.Left);
+    }
+
+    // ---- Ctrl+Z behind the editor ----------------------------------------------------------
+
+    /// <summary>
+    /// The editor over a task whose deadline was just moved holds the moved date and writes it
+    /// back on Save. Ctrl+Z pressed in it, on a control that is not a text box, must leave the
+    /// move, its undo entry and the editor as they were; once the editor closes, it undoes.
+    /// </summary>
+    [AvaloniaFact]
+    public void CtrlZBehindTheOpenEditor_LeavesTheMoveTheEntryAndTheEditorAsTheyWere_AndUndoesOnceItCloses()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var horizon = scene.Shell.Horizon;
+        var problemSet = scene.Data.Tasks.GetAll().Single(task => task.Title == "Problem set 7");
+        Assert.True(horizon.Move(Assert.IsType<HorizonDeadlineViewModel>(horizon.FindDeadline(problemSet.Id)), horizon.Weeks[4]));
+        Render(window);
+        var moved = new DateOnly(2026, 12, 2);
+        Assert.Equal(moved, DeadlineOf(scene, "Problem set 7"));
+
+        Click(window, Title(window, "Problem set 7"));
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        var completed = In<CheckBox>(window, "TaskCompletedBox");
+        Assert.True(completed.Focus());
+        Render(window);
+        Assert.Same(completed, Focused(window));
+
+        window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, keySymbol: "z");
+        Render(window);
+
+        Assert.Equal(moved, DeadlineOf(scene, "Problem set 7"));
+        Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries));
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.Equal(moved, DateOnly.FromDateTime(Assert.IsType<DateTimeOffset>(editor.Deadline).Date));
+        Assert.False(editor.IsDirty);
+
+        Press(window, Key.Escape);
+        Assert.Null(scene.Shell.Calendar.ActiveTaskEditor);
+        window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, keySymbol: "z");
+        Render(window);
+
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+    }
+
+    // ---- the toast beside the drawers ------------------------------------------------------
+
+    /// <summary>Session notes whose every write fails as a locked database does.</summary>
+    private sealed class LockedNotes(ISessionNoteRepository inner) : ISessionNoteRepository
+    {
+        public void Upsert(SessionNote note) => throw new SqliteException("database is locked", 5);
+
+        public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate) => inner.Remove(blockId, occurrenceDate);
+
+        public SessionNote? Get(CalendarBlockId blockId, DateOnly occurrenceDate) => inner.Get(blockId, occurrenceDate);
+
+        public IReadOnlyList<SessionNote> GetForBlock(CalendarBlockId blockId) => inner.GetForBlock(blockId);
+
+        public IReadOnlyList<SessionNote> GetForTask(TaskId taskId) => inner.GetForTask(taskId);
+    }
+
+    /// <summary>
+    /// The longest notice the toast shows is the storage-failure sentence (133 characters), here
+    /// from a session outcome whose handoff note cannot be written. Beside the open Horizon at the
+    /// smallest window it does not fit on one line: it wraps inside the toast, which stays left of
+    /// the drawer.
+    /// </summary>
+    [AvaloniaFact]
+    public void AtTheSmallestWindow_ALongNoticeWrapsInsideTheToast_LeftOfTheOpenHorizon()
+    {
+        using var scene = new Scene(
+            MockupData, CalendarViewKind.Week, 1100, 720, notes: seed => new LockedNotes(new InMemorySessionNoteRepository(seed.Blocks)));
+        var window = scene.Window;
+        Open(scene);
+        var session = scene.Data.Blocks.GetAll().First(block => block.Date == Today);
+
+        scene.Shell.Calendar.RecordOutcome(session.Id, BlockOutcome.Done, null, "Stopped after the second paragraph");
+        Render(window);
+
+        Assert.True(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.False(scene.Shell.Calendar.IsUndoAvailable);
+        var text = Visible<TextBlock>(window).Single(block => block.Text == scene.Shell.Calendar.UndoToastText);
+        Assert.True(text.Text?.Length >= 130, $"the notice is only {text.Text?.Length} characters");
+        var toast = text.GetVisualAncestors().OfType<Border>().First(border => border.Classes.Contains("undoToast"));
+        var toastBounds = BoundsIn(toast, window);
+        var textBounds = BoundsIn(text, window);
+        Assert.True(toastBounds.Contains(textBounds), $"the text ({textBounds}) runs past the toast ({toastBounds})");
+        Assert.True(
+            toastBounds.Right <= BoundsIn(Drawer(window), window).Left,
+            $"the toast ({toastBounds}) reaches under the drawer ({BoundsIn(Drawer(window), window)})");
+    }
+
+    /// <summary>
+    /// Both drawers open at the smallest window, and a deadline toast: its Undo is covered by
+    /// neither, and a click at its centre reaches it.
+    /// </summary>
+    [AvaloniaFact]
+    public void AtTheSmallestWindow_WithBothDrawersOpen_TheToastsUndoIsCoveredByNeither()
+    {
+        using var scene = new Scene(MockupData, CalendarViewKind.Week, 1100, 720);
+        var window = scene.Window;
+        ShowToastBesideBothDrawers(scene);
+
+        var undo = Visible<Button>(window).Single(button => PeerName(button) == "Undo");
+        var bounds = BoundsIn(undo, window);
+        Assert.False(bounds.Intersects(BoundsIn(Drawer(window), window)), "the Horizon covers Undo");
+        Assert.False(bounds.Intersects(BoundsIn(InboxDrawer(window), window)), "the Inbox covers Undo");
+        var hit = window.InputHitTest(bounds.Center) as Visual;
+        Assert.True(
+            hit is not null && (ReferenceEquals(hit, undo) || hit.GetVisualAncestors().Contains(undo)),
+            $"a click at Undo's centre reaches {hit?.GetType().Name} #{(hit as Control)?.Name}");
+    }
+
+    /// <summary>Opens the Inbox and the Horizon, then moves Problem set 7 so the deadline toast shows.</summary>
+    private static void ShowToastBesideBothDrawers(Scene scene)
+    {
+        var window = scene.Window;
+        Click(window, In<ToggleButton>(window, "InboxRailToggle"));
+        Open(scene);
+        Assert.True(InboxDrawer(window).IsEffectivelyVisible);
+        var horizon = scene.Shell.Horizon;
+        var problemSet = scene.Data.Tasks.GetAll().Single(task => task.Title == "Problem set 7");
+        Assert.True(horizon.Move(Assert.IsType<HorizonDeadlineViewModel>(horizon.FindDeadline(problemSet.Id)), horizon.Weeks[4]));
+        Render(window);
+        Assert.True(scene.Shell.Calendar.IsUndoToastVisible);
+    }
+
     // ---- the fixture ----------------------------------------------------------------------
 
     [AvaloniaFact]
@@ -1368,5 +1780,21 @@ public sealed class HorizonDrawerUiTests
 
         probe.End(window, DragDropEffects.None);
         window.MouseUp(press, MouseButton.Left);
+    }
+
+    /// <summary>The deadline toast beside both open drawers at the smallest window.</summary>
+    [AvaloniaFact]
+    public void CaptureHorizonToastBesideBothDrawers()
+    {
+        var directory = Environment.GetEnvironmentVariable("BEBOOSTED_SCREENSHOT_DIR");
+        Assert.SkipWhen(string.IsNullOrWhiteSpace(directory), "BEBOOSTED_SCREENSHOT_DIR is not set");
+        Directory.CreateDirectory(directory!);
+
+        using var scene = new Scene(MockupData, CalendarViewKind.Week, 1100, 720);
+        ShowToastBesideBothDrawers(scene);
+        Render(scene.Window);
+        var frame = scene.Window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        frame.Save(Path.Combine(directory!, "horizon-toast-both-drawers-1100x720.png"), new PngBitmapEncoderOptions());
     }
 }

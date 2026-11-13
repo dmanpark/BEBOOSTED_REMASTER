@@ -41,10 +41,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
         Calendar = calendar;
         // The Horizon starts at the Calendar's visible week, and a title opens the same
-        // whole-task editor every other task row opens.
+        // whole-task editor every other task row opens. A deadline moves only while the Calendar
+        // section shows: the move's undo toast lives there.
         Horizon = new HorizonViewModel(
             desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate, Calendar.OpenTaskEditorForTask,
-            Calendar.MoveDeadline);
+            MoveDeadline, () => IsCalendarActive);
         Inbox = inbox;
         Projects = projects;
         Settings = settings;
@@ -131,8 +132,10 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
             if (e.PropertyName == nameof(CalendarViewModel.ActiveTaskEditor))
             {
-                // The editor covers the Horizon's chip and holds its shortcut while it is open.
+                // The editor covers the Horizon's chip and holds its shortcut while it is open,
+                // and Ctrl+Z with it.
                 ToggleHorizonCommand.NotifyCanExecuteChanged();
+                UndoApprovalCommand.NotifyCanExecuteChanged();
             }
         };
         // Completing scheduled work changes the live set without touching the inbox
@@ -298,6 +301,23 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         }
     }
 
+    /// <summary>
+    /// The Horizon's drop, which it hands over only where its <see cref="HorizonViewModel.CanMove"/>
+    /// said yes. A drop that comes back having written nothing (the task was completed, deleted or
+    /// re-dated by a write that announced nothing) means the Horizon describes a deadline the task no
+    /// longer has, so it reloads.
+    /// </summary>
+    private bool MoveDeadline(TaskId taskId, DateOnly shown, DateOnly targetWeek)
+    {
+        if (Calendar.MoveDeadline(taskId, shown, targetWeek))
+        {
+            return true;
+        }
+
+        ReloadHorizon();
+        return false;
+    }
+
     /// <summary><c>Wk 45 · 4 deadlines</c>: the visible week's ISO number and the Horizon's count.</summary>
     public string HorizonChipText => $"Wk {Horizon.IsoWeek} · {DeadlineCountText(Horizon.DeadlineCount)}";
 
@@ -343,12 +363,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Only one sort is open at a time: the project sort's gate follows this one. The sort also
-    /// covers the Horizon's chip and holds its shortcut.
+    /// covers the Horizon's chip and holds its shortcut, and Ctrl+Z.
     /// </summary>
     partial void OnActiveSortChanged(PrioritySortViewModel? value)
     {
         StartProjectSortCommand.NotifyCanExecuteChanged();
         ToggleHorizonCommand.NotifyCanExecuteChanged();
+        UndoApprovalCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The period ranks apply to — follows the visible calendar view and date.</summary>
@@ -462,11 +483,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public bool IsProjectSortActive => ActiveProjectSort is not null;
 
-    /// <summary>As with the task sort: it gates the next sort, and covers the Horizon's chip and shortcut.</summary>
+    /// <summary>As with the task sort: it gates the next sort, and covers the Horizon's chip and shortcut and Ctrl+Z.</summary>
     partial void OnActiveProjectSortChanged(ProjectSortViewModel? value)
     {
         StartProjectSortCommand.NotifyCanExecuteChanged();
         ToggleHorizonCommand.NotifyCanExecuteChanged();
+        UndoApprovalCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The week the project sort orders: the visible one.</summary>
@@ -757,7 +779,17 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         IsInboxOpen = false;
     }
 
-    /// <summary>Ctrl+Z / ⌘Z: undoes the most recent plan approval.</summary>
-    [RelayCommand]
+    /// <summary>
+    /// Ctrl+Z / ⌘Z: undoes the newest entry on the Calendar's undo stack, a plan approval or a
+    /// deadline move. The name predates the deadline entry.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanUndo))]
     private void UndoApproval() => Calendar.UndoLastApproval();
+
+    /// <summary>
+    /// The Horizon toggle's condition: not under the task editor, the task sort or the project sort.
+    /// Under the editor an undo would change the task behind it, and Save would then write the
+    /// editor's copy back over the undo.
+    /// </summary>
+    private bool CanUndo => CanToggleHorizon;
 }

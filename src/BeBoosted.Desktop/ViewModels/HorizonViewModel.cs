@@ -12,7 +12,8 @@ namespace BeBoosted.Desktop.ViewModels;
 /// week, each holding the deadlines of the open tasks due in it, with Slice B's coverage rule
 /// under each one. It shows calendar facts and derives nothing about progress. It never
 /// writes and never announces <c>DataChanged</c>; the shell decides when it reloads. A drop
-/// that moves a deadline is handed to the Calendar through the shell's callback.
+/// that moves a deadline is handed to the Calendar through the shell's callback, and only while
+/// the shell allows moves.
 /// </summary>
 public sealed class HorizonViewModel : ViewModelBase
 {
@@ -25,6 +26,7 @@ public sealed class HorizonViewModel : ViewModelBase
     private readonly Func<DateOnly> _visibleDate;
     private readonly Action<TaskId> _openTask;
     private readonly Func<TaskId, DateOnly, DateOnly, bool> _moveDeadline;
+    private readonly Func<bool> _movesAllowed;
 
     /// <param name="visibleDate">The Calendar's visible date; week 1 is the week that holds it.</param>
     /// <param name="openTask">Opens the whole-task editor for a task; each deadline's command calls it.</param>
@@ -33,6 +35,10 @@ public sealed class HorizonViewModel : ViewModelBase
     /// holds the third argument; false when the move was refused or failed. The shell supplies the
     /// Calendar's.
     /// </param>
+    /// <param name="movesAllowed">
+    /// Whether a deadline may be moved now. The shell's answers true only while the Calendar section
+    /// shows, because the move's undo toast lives there. Left out, moves are always allowed.
+    /// </param>
     public HorizonViewModel(
         ITaskRepository tasks,
         IProjectRepository projects,
@@ -40,7 +46,8 @@ public sealed class HorizonViewModel : ViewModelBase
         IClock clock,
         Func<DateOnly> visibleDate,
         Action<TaskId> openTask,
-        Func<TaskId, DateOnly, DateOnly, bool> moveDeadline)
+        Func<TaskId, DateOnly, DateOnly, bool> moveDeadline,
+        Func<bool>? movesAllowed = null)
     {
         _tasks = tasks;
         _projects = projects;
@@ -49,6 +56,7 @@ public sealed class HorizonViewModel : ViewModelBase
         _visibleDate = visibleDate;
         _openTask = openTask;
         _moveDeadline = moveDeadline;
+        _movesAllowed = movesAllowed ?? (() => true);
         Reload();
     }
 
@@ -69,19 +77,24 @@ public sealed class HorizonViewModel : ViewModelBase
     public HorizonDeadlineViewModel? FindDeadline(TaskId taskId)
         => Weeks.SelectMany(week => week.Deadlines).FirstOrDefault(deadline => deadline.TaskId == taskId);
 
+    /// <summary>Whether a deadline can be moved at all right now; a line starts no drag while it cannot.</summary>
+    public bool MovesAllowed => _movesAllowed();
+
     /// <summary>
-    /// Whether dropping the deadline on the week would move it: anywhere but its own week, and
-    /// never onto a day before today. The drop ghost shows only where this holds.
+    /// Whether dropping the deadline on the week would move it: only while moves are allowed,
+    /// anywhere but its own week, and never onto a day before today. The drop ghost shows only
+    /// where this holds.
     /// </summary>
     public bool CanMove(HorizonDeadlineViewModel deadline, HorizonWeekViewModel week)
-        => CalendarViewModel.DeadlineMoveTarget(deadline.Deadline, week.Monday, _clock.Today) is not null;
+        => MovesAllowed && CalendarViewModel.DeadlineMoveTarget(deadline.Deadline, week.Monday, _clock.Today) is not null;
 
     /// <summary>
     /// The drop: moves the deadline to the same weekday in the week, through the shell's callback.
-    /// The Calendar writes and announces, and the shell's reload then shows it in its new week.
+    /// A drop <see cref="CanMove"/> refuses is refused here too, silently, before the shell hears of
+    /// it. The Calendar writes and announces, and the shell's reload then shows it in its new week.
     /// </summary>
     public bool Move(HorizonDeadlineViewModel deadline, HorizonWeekViewModel week)
-        => _moveDeadline(deadline.TaskId, deadline.Deadline, week.Monday);
+        => CanMove(deadline, week) && _moveDeadline(deadline.TaskId, deadline.Deadline, week.Monday);
 
     /// <summary>
     /// Reads open tasks once, runs one coverage pass over the tasks due in the eight weeks,

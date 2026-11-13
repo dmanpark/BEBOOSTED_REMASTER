@@ -44,11 +44,11 @@
     </Style>
 
     <!-- The undo toast centres on the surface. While the Horizon is open it centres in the room
-         beside the drawer (440 wide, 14 from the right edge), which at the smallest window
-         would otherwise cover its Undo. -->
+         beside the drawer, which at the smallest window would otherwise cover its Undo. -->
     <Style Selector="Border.undoToast">
       <Setter Property="Margin" Value="0,0,0,18" />
     </Style>
+    <!-- 454 = the HorizonDrawer's Width (440) + its right Margin (14), both in MainWindow.axaml. -->
     <Style Selector="Border.undoToast.besideHorizon">
       <Setter Property="Margin" Value="0,0,454,18" />
     </Style>
@@ -270,7 +270,9 @@
         </StackPanel>
       </Border>
 
-      <!-- 10-second undo toast after an approval or a deadline move; Undo takes back the newest -->
+      <!-- 10-second undo toast after an approval or a deadline move; Undo takes back the newest.
+           A notice too long for the room (beside the open Horizon) wraps inside the toast, and
+           Undo keeps its place at the right; text that fits stays on one line. -->
       <Border Classes="undoToast" Classes.besideHorizon="{Binding IsHorizonOpen}"
               HorizontalAlignment="Center" VerticalAlignment="Bottom"
               IsVisible="{Binding IsUndoToastVisible}"
@@ -278,16 +280,17 @@
               CornerRadius="{StaticResource RadiusPanel}"
               BoxShadow="{StaticResource ShadowPanel}"
               Padding="16,9">
-        <StackPanel Orientation="Horizontal" Spacing="14">
-          <TextBlock Text="{Binding UndoToastText}"
-                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
-          <Button Content="Undo" Height="26" Padding="12,0" FontWeight="SemiBold"
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Margin="14,0,0,0"
+                  Content="Undo" Height="26" Padding="12,0" FontWeight="SemiBold"
                   Background="{StaticResource BrushHighlighterLime}"
                   BorderBrush="{StaticResource BrushHighlighterLime}"
                   IsVisible="{Binding IsUndoAvailable}"
                   Command="{Binding UndoLastApprovalCommand}"
                   AutomationProperties.Name="Undo" />
-        </StackPanel>
+          <TextBlock Text="{Binding UndoToastText}" TextWrapping="Wrap"
+                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
+        </DockPanel>
       </Border>
     </Panel>
 

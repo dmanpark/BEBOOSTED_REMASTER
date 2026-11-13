@@ -94,12 +94,16 @@
                                             Margin="0,0,0,6"
                                             AutomationProperties.AccessibilityView="Raw">
                   <Panel Name="GhostChip">
+                    <!-- RadiusX and RadiusY are RadiusSmall's value (4), written as a number because
+                         a Rectangle's radius is a double, not a CornerRadius. -->
                     <Rectangle Name="GhostOutline"
                                Stroke="{StaticResource BrushGraphite55}" StrokeThickness="1.5"
                                StrokeDashArray="3,2" RadiusX="4" RadiusY="4" />
                     <DockPanel Margin="8,2">
+                      <!-- Capped and trimmed, so a long project name always leaves the title room. -->
                       <TextBlock DockPanel.Dock="Right" Text="{Binding ProjectName}"
                                  IsVisible="{Binding HasProject}"
+                                 MaxWidth="110" TextTrimming="CharacterEllipsis"
                                  FontSize="{StaticResource TextSizeSmall}" />
                       <TextBlock DockPanel.Dock="Right" Text=" · "
                                  IsVisible="{Binding HasProject}"
@@ -129,7 +133,8 @@
                       <StackPanel Name="DeadlineLine" Spacing="2" Background="Transparent"
                                   PointerPressed="OnLinePointerPressed"
                                   PointerMoved="OnLinePointerMoved"
-                                  PointerReleased="OnLinePointerReleased">
+                                  PointerReleased="OnLinePointerReleased"
+                                  PointerCaptureLost="OnLinePointerCaptureLost">
                         <!-- The title, then " · " and the project chip. The separator and the
                              chip move as one: when they do not fit beside the title (a long title
                              wraps), they go to the row below, where the chip starts the row and

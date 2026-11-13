@@ -45,11 +45,13 @@ public partial class HorizonDrawerView : UserControl
 
     /// <summary>
     /// As on an Inbox row: a press that begins on a button (the title) is a click, and a press
-    /// anywhere else on the line starts a drag once the pointer has moved 5px.
+    /// anywhere else on the line starts a drag once the pointer has moved 5px. Only while the
+    /// Horizon allows moves (the Calendar section shows); otherwise a press arms nothing.
     /// </summary>
     private void OnLinePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Control { DataContext: HorizonDeadlineViewModel deadline }
+        if (sender is Control { DataContext: HorizonDeadlineViewModel deadline } line
+            && Horizon is { MovesAllowed: true }
             && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
             && e.Source is Visual source
             && source.FindAncestorOfType<Button>(includeSelf: true) is null)
@@ -57,11 +59,22 @@ public partial class HorizonDrawerView : UserControl
             _pressedDeadline = deadline;
             _linePressPoint = e.GetPosition(this);
             _linePressArgs = e;
+
+            // The line holds the press's capture, so it is the one told when the capture goes: a
+            // reload that takes the line out of the tree, or the platform taking the pointer away.
+            e.Pointer.Capture(line);
         }
     }
 
     private async void OnLinePointerMoved(object? sender, PointerEventArgs e)
     {
+        // With the left button up, the press's release went somewhere else: nothing stays armed.
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            Disarm();
+            return;
+        }
+
         if (_pressedDeadline is not { } deadline || _linePressArgs is not { } pressArgs)
         {
             return;
@@ -73,8 +86,7 @@ public partial class HorizonDrawerView : UserControl
             return;
         }
 
-        _pressedDeadline = null;
-        _linePressArgs = null;
+        Disarm();
         var transfer = new DataTransfer();
         transfer.Add(DataTransferItem.Create(DeadlineDragData.Format, DeadlineDragData.Serialize(deadline.TaskId)));
         try
@@ -88,7 +100,11 @@ public partial class HorizonDrawerView : UserControl
         }
     }
 
-    private void OnLinePointerReleased(object? sender, PointerReleasedEventArgs e)
+    private void OnLinePointerReleased(object? sender, PointerReleasedEventArgs e) => Disarm();
+
+    private void OnLinePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) => Disarm();
+
+    private void Disarm()
     {
         _pressedDeadline = null;
         _linePressArgs = null;
