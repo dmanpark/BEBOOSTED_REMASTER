@@ -210,8 +210,9 @@ public partial class CalendarBlockView : UserControl
         }
 
         // Repeating tasks move as a whole series — a day change would be rejected
-        // on release, so their preview never leaves the origin column.
-        _currentColumn = vm.IsRecurring ? _originColumn : _surface.ColumnFromX(position.X);
+        // on release, so their preview never leaves the origin column. An occurrence
+        // already moved off its series moves on its own, across days as a one-off does.
+        _currentColumn = vm.MovesAsSeries ? _originColumn : _surface.ColumnFromX(position.X);
         if (_currentColumn != _originColumn)
         {
             // The block's own subtree clips to its day column, so the cross-day preview

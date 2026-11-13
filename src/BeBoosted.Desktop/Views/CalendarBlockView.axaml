@@ -285,6 +285,14 @@
                     StrokeThickness="1.2" Stroke="{StaticResource BrushPencilGray}"
                     IsVisible="{Binding IsLocked}" VerticalAlignment="Center"
                     ToolTip.Tip="Synced from an external calendar — BeBoosted never edits it" />
+              <!-- One occurrence moved off its series: the Needs outcome chip's treatment. -->
+              <Border Name="MovedChip" Background="{StaticResource BrushWorkbenchCream}"
+                      BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                      CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
+                      IsVisible="{Binding IsMoved}"
+                      AutomationProperties.Name="{Binding MovedChipText}">
+                <TextBlock Classes="meta" Text="{Binding MovedChipText}" />
+              </Border>
               <Border Background="{StaticResource BrushWorkbenchCream}"
                       BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                       CornerRadius="3" Padding="4,0" Margin="6,0,0,0"

@@ -176,7 +176,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             var block = occurrence.Block;
             var task = block.TaskId is { } taskId ? _tasks.GetById(taskId) : null;
             var row = BuildOccurrenceRow(occurrence, task, ranks, conflicts, today, now, coverage);
-            if (handoffs.TryGetValue((block.Id, occurrence.Date), out var handoff))
+            // The map is keyed by original date (CalendarViewModel.FindWaitingHandoffs).
+            if (handoffs.TryGetValue((block.Id, occurrence.OriginalDate), out var handoff))
             {
                 row.AttachHandoff(handoff);
             }
@@ -713,7 +714,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     }
 
     /// <summary>Blocks never cross midnight (matches the calendar service's clamp).</summary>
-    private static TimeOnly ClampedEnd(TimeOnly start, TimeSpan duration)
+    internal static TimeOnly ClampedEnd(TimeOnly start, TimeSpan duration)
     {
         var minutesToMidnight = (24 * 60) - (int)start.ToTimeSpan().TotalMinutes - 1;
         var minutes = Math.Clamp((int)duration.TotalMinutes, Math.Min(5, minutesToMidnight), minutesToMidnight);

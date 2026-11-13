@@ -334,7 +334,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// The occurrence a task-level edit means: today's when the series occurs today,
     /// otherwise the most recent elapsed occurrence, otherwise the anchor (a series
     /// that only starts in the future). A one-off session is its own occurrence —
-    /// completing it from the anchor date was never wrong for those.
+    /// completing it from the anchor date was never wrong for those. The rule walks
+    /// original dates, the series' own: today's occurrence is the one the series puts on
+    /// today, wherever a move took it and whether or not it was skipped, so the editor
+    /// opens on it with its move or its skip showing. No occurrence read is needed for that.
     /// </summary>
     internal DateOnly EditorOccurrenceFor(Domain.Calendar.CalendarBlock session)
     {
@@ -600,7 +603,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         var editor = new SessionEditorViewModel(
             this, SessionEditorMode.New, task, TaskContextFor(task), session: null,
-            occurrenceDate: null, isOccurrenceCompleted: false,
+            occurrenceDate: null, isOccurrenceCompleted: false, occurrenceException: null,
             _calendar.GetSessionsForTask(taskId));
         editor.Schedule.LoadDefaults(VisibleDate, new TimeOnly(9, 0), new TimeOnly(10, 0));
         editor.MarkSaved();
@@ -679,6 +682,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// Opens the session editor for a calendar block, scoped to the clicked
     /// occurrence. External and orphaned blocks quietly no-op, like the legacy path.
+    /// <paramref name="occurrenceDate"/> is the occurrence's original date: a moved
+    /// occurrence opens on the date the series puts it, with its move showing.
     /// </summary>
     internal SessionEditorViewModel? OpenSessionEditorForBlock(CalendarBlockId id, DateOnly occurrenceDate)
     {
@@ -692,8 +697,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         var mode = session.Recurrence is null ? SessionEditorMode.OneOff : SessionEditorMode.Repeating;
         var completed = mode == SessionEditorMode.Repeating
             && _calendar.IsOccurrenceCompleted(id, occurrenceDate);
+        var exception = mode == SessionEditorMode.Repeating
+            ? _calendar.GetOccurrenceException(id, occurrenceDate)
+            : null;
         var editor = new SessionEditorViewModel(
-            this, mode, task, TaskContextFor(task), session, occurrenceDate, completed,
+            this, mode, task, TaskContextFor(task), session, occurrenceDate, completed, exception,
             _calendar.GetSessionsForTask(taskId));
         // A top-level open has no push to return to; a pushed open (the whole-task
         // Schedule row) re-establishes Navigation right after this call.
@@ -764,6 +772,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         // it's attached here rather than built into TryBuildSchedule.
         schedule = schedule with { Title = editor.SessionTitle };
 
+        // The opened occurrence's staged move (or restore) rides the same save.
+        if (!editor.TryBuildOccurrenceExceptionRequest(out var occurrenceException, out var moveError))
+        {
+            editor.Error = moveError;
+            return false;
+        }
+
         try
         {
             if (editor.Mode == SessionEditorMode.New)
@@ -778,7 +793,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                             editor.OccurrenceDate!.Value, editor.IsOccurrenceCompleted)
                         : null;
                 _calendar.UpdateSessionSchedule(
-                    editor.TaskId, editor.SessionId!.Value, schedule, occurrenceCompletion);
+                    editor.TaskId, editor.SessionId!.Value, schedule, occurrenceCompletion, occurrenceException);
                 savedSessionId = editor.SessionId;
             }
 
@@ -854,6 +869,61 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         catch (SqliteException)
         {
             editor.Error = "Couldn't save — nothing was changed. Try again.";
+        }
+    }
+
+    /// <summary>
+    /// Skip this occurrence, from the session editor, after its gate: one write, then one
+    /// reload and one announcement, and the editor closes (or returns to the whole-task
+    /// editor it was pushed from, as a save does). A refusal stays inline in the open editor.
+    /// </summary>
+    internal void SkipOccurrenceFromSessionEditor(SessionEditorViewModel editor)
+        => ApplyOccurrenceChangeFromSessionEditor(editor, _calendar.SkipOccurrence);
+
+    /// <summary>Restore to the schedule, from a skipped occurrence's editor: as Skip.</summary>
+    internal void RestoreOccurrenceFromSessionEditor(SessionEditorViewModel editor)
+        => ApplyOccurrenceChangeFromSessionEditor(editor, _calendar.RestoreOccurrence);
+
+    private void ApplyOccurrenceChangeFromSessionEditor(
+        SessionEditorViewModel editor, Func<CalendarBlockId, DateOnly, bool> write)
+    {
+        if (editor.SessionId is not { } sessionId || editor.OccurrenceDate is not { } original)
+        {
+            return;
+        }
+
+        try
+        {
+            // False: nothing changed, so nothing reloads or announces.
+            if (write(sessionId, original))
+            {
+                NotifyTasksMutated();
+            }
+        }
+        catch (DomainException) when (SessionIsGone(editor))
+        {
+            editor.IsStale = true;
+            return;
+        }
+        catch (DomainException exception)
+        {
+            editor.Error = exception.Message;
+            return;
+        }
+        catch (SqliteException)
+        {
+            editor.Error = "Couldn't save — nothing was changed. Try again.";
+            return;
+        }
+
+        if (Navigation is { Parent: not null } navigation)
+        {
+            navigation.Parent.Error = null;
+            ReturnToWholeTask(refreshed: true, sessionId);
+        }
+        else
+        {
+            CloseActiveEditor();
         }
     }
 
@@ -1444,6 +1514,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     }
 
     /// <summary>
+    /// Moves or resizes one occurrence that was already moved off its series (the Week's drag,
+    /// grip and nudges on a moved block), named by its original date; the series is untouched.
+    /// The caller clamps the end before midnight, as the one-off path does. A move that
+    /// changes nothing writes nothing and announces nothing; the view is rebuilt either way,
+    /// so a drag's preview never outlives the gesture.
+    /// </summary>
+    public void MoveOccurrence(
+        CalendarBlockId id, DateOnly originalDate, DateOnly date, TimeOnly start, TimeOnly end)
+    {
+        var moved = false;
+        TryMutate(
+            () => moved = _calendar.MoveOccurrence(id, originalDate, date, start, end),
+            refresh: RebuildAndAnnounceIf(() => moved));
+    }
+
+    /// <summary>
     /// Records a one-off session's outcome. Both surfaces that offer one — the Today row
     /// and the Week block — come through here, so "Needs more time" re-slots the same way
     /// from either: once the outcome has committed, the remainder is proposed as a draft
@@ -1688,7 +1774,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             foreach (var occurrence in occurrences.Where(o => o.Date == date))
             {
                 var block = CreateBlockViewModel(occurrence, titles, conflicts, today, nowMinutes);
-                if (handoffs.TryGetValue((occurrence.Block.Id, occurrence.Date), out var handoff))
+                if (handoffs.TryGetValue((occurrence.Block.Id, occurrence.OriginalDate), out var handoff))
                 {
                     block.AttachHandoff(handoff);
                 }
@@ -1745,7 +1831,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                     continue;
                 }
 
-                var minutes = (int)block.Duration.TotalMinutes;
+                // The occurrence's own length: a moved one's, else the series'.
+                var minutes = (int)(occurrence.EndTime - occurrence.StartTime).TotalMinutes;
                 if (projectOf.TryGetValue(taskId, out var projectId))
                 {
                     minutesByProject[projectId] = minutesByProject.GetValueOrDefault(projectId) + minutes;
@@ -1898,7 +1985,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             ? occurrence.IsCompleted
             : block.Outcome == BlockOutcome.Done || taskInfo?.IsDone == true;
         var elapsed = occurrence.Date < today
-            || (occurrence.Date == today && block.EndTime.ToTimeSpan().TotalMinutes <= nowMinutes);
+            || (occurrence.Date == today && occurrence.EndTime.ToTimeSpan().TotalMinutes <= nowMinutes);
         var needsOutcome = block is { Kind: BlockKind.TaskSession, IsExternal: false, Recurrence: null }
             && block.Outcome == BlockOutcome.None && taskInfo?.IsDone != true && elapsed;
         return CalendarBlockViewModel.ForBlock(
@@ -1914,7 +2001,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Resolved sessions never wear it: a session with an outcome, a ticked occurrence,
     /// and a session whose task was completed as a whole (the same "done" the blocks and
     /// rows show). Proposals and bare task rows are never in the map. The set is read once
-    /// per reload, never once per row.
+    /// per reload, never once per row. Keyed by (block, original date): two occurrences of one
+    /// session can share a shown date, never an original one.
     /// </summary>
     internal IReadOnlyDictionary<(CalendarBlockId, DateOnly), WaitingHandoff> FindWaitingHandoffs(
         IReadOnlyList<BlockOccurrence> occurrences,
@@ -1953,9 +2041,9 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 continue;
             }
 
-            if (_calendar.GetHandoffFor(block.Id, occurrence.Date) is { } note)
+            if (_calendar.GetHandoffFor(block.Id, occurrence.OriginalDate) is { } note)
             {
-                waiting[(block.Id, occurrence.Date)] = WaitingHandoff.For(note);
+                waiting[(block.Id, occurrence.OriginalDate)] = WaitingHandoff.For(note, _calendar);
                 placed.Add(taskId);
             }
         }

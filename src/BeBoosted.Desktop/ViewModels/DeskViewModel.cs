@@ -46,6 +46,13 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
     private CalendarBlock _block;
     private TaskItem? _task;
 
+    // Where the occurrence sits now: a moved one's own date and times, else the opened date
+    // and the series' times. What the Desk is keyed by stays OccurrenceDate, the original date.
+    private DateOnly _shownDate;
+    private TimeOnly _start;
+    private TimeOnly _end;
+    private WaitingHandoff? _previousHandoff;
+
     internal DeskViewModel(
         CalendarBlock block,
         DateOnly occurrenceDate,
@@ -65,6 +72,9 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
         _openInProjects = openInProjects;
         BlockId = block.Id;
         OccurrenceDate = occurrenceDate;
+        _shownDate = occurrenceDate;
+        _start = block.StartTime;
+        _end = block.EndTime;
         _calendar.PropertyChanged += OnCalendarPropertyChanged;
         Refresh();
     }
@@ -86,6 +96,7 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
 
     public CalendarBlockId BlockId { get; }
 
+    /// <summary>The occurrence's original date: the key for everything the Desk reads and records.</summary>
     public DateOnly OccurrenceDate { get; }
 
     public bool IsRepeating => _block.Recurrence is not null;
@@ -133,9 +144,9 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
     public bool HasPreviousNote => PreviousNote is not null;
 
     /// <summary>"FROM Tue, Nov 4", formatted by the NOTE tab's own <see cref="WaitingHandoff"/>.</summary>
-    public string? PreviousNoteFromText => PreviousNote is { } note ? WaitingHandoff.For(note).FromText : null;
+    public string? PreviousNoteFromText => _previousHandoff?.FromText;
 
-    public string? PreviousNoteText => PreviousNote is { } note ? WaitingHandoff.For(note).Text : null;
+    public string? PreviousNoteText => _previousHandoff?.Text;
 
     // ---- Materials ----
 
@@ -178,9 +189,9 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
 
     // ---- The ruled strip ----
 
-    public string StartText => DailyRowViewModel.FormatTime(_block.StartTime);
+    public string StartText => DailyRowViewModel.FormatTime(_start);
 
-    public string EndText => DailyRowViewModel.FormatTime(_block.EndTime);
+    public string EndText => DailyRowViewModel.FormatTime(_end);
 
     /// <summary>Where now falls in the session's range, clamped to 0..1.</summary>
     [ObservableProperty]
@@ -346,15 +357,29 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
         _block = block;
         _task = _sources.Tasks.GetById(taskId);
         var project = _task?.ProjectId is { } projectId ? _sources.Projects.GetById(projectId) : null;
+        (_shownDate, _start, _end) = block.Recurrence is not null
+            && _sources.Calendar.GetOccurrenceException(BlockId, OccurrenceDate) is
+            {
+                Kind: OccurrenceExceptionKind.Moved,
+                MovedDate: { } movedDate,
+                MovedStart: { } movedStart,
+                MovedEnd: { } movedEnd,
+            }
+                ? (movedDate, movedStart, movedEnd)
+                : (OccurrenceDate, block.StartTime, block.EndTime);
 
-        ScopeLine = $"DESK · {OccurrenceDate.ToString("ddd, MMM d", CultureInfo.CurrentCulture)} · "
-            + DailyRowViewModel.FormatRange(block.StartTime, block.EndTime);
+        ScopeLine = $"DESK · {_shownDate.ToString("ddd, MMM d", CultureInfo.CurrentCulture)} · "
+            + DailyRowViewModel.FormatRange(_start, _end);
         Title = block.Title ?? _task?.Title ?? "(deleted task)";
         ParentTitle = block.Title is not null && _task is { } task && task.Title != Title ? task.Title : null;
         ProjectName = project?.Name;
         _projectAccent = project?.AccentColor;
         OnPropertyChanged(nameof(ProjectAccentBrush));
-        PreviousNote = _sources.Calendar.GetHandoffFor(BlockId, OccurrenceDate);
+        var previous = _sources.Calendar.GetHandoffFor(BlockId, OccurrenceDate);
+        _previousHandoff = previous is null ? null : WaitingHandoff.For(previous, _sources.Calendar);
+        PreviousNote = previous;
+        OnPropertyChanged(nameof(PreviousNoteFromText));
+        OnPropertyChanged(nameof(PreviousNoteText));
 
         Outcome = IsRepeating ? BlockOutcome.None : block.Outcome;
         IsDone = IsRepeating
@@ -373,8 +398,8 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
     public void RefreshNow()
     {
         var now = _clock.Now.LocalDateTime;
-        var start = OccurrenceDate.ToDateTime(_block.StartTime);
-        var end = OccurrenceDate.ToDateTime(_block.EndTime);
+        var start = _shownDate.ToDateTime(_start);
+        var end = _shownDate.ToDateTime(_end);
         var span = (end - start).TotalMinutes;
         NowFraction = span <= 0 ? 0 : Math.Clamp((now - start).TotalMinutes / span, 0, 1);
         IsNowInSession = now >= start && now <= end;

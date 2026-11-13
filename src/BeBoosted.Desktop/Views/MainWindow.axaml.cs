@@ -287,8 +287,9 @@ public partial class MainWindow : Window
             control.IsEffectivelyVisible
             && control switch
             {
+                // The Desk is keyed by the occurrence's original date, wherever it is drawn.
                 CalendarBlockView { DataContext: CalendarBlockViewModel { IsProposal: false } block }
-                    => block.Id == id && block.Date == date,
+                    => block.Id == id && block.OriginalDate == date,
                 Border border when border.Classes.Contains("dailyRow")
                     => border.DataContext is DailyRowViewModel row && row.BlockId == id && row.Date == date,
                 _ => false,
@@ -364,7 +365,8 @@ public partial class MainWindow : Window
         {
             DailyRowViewModel row =>
                 $"daily-row:{row.TaskId}:{row.BlockId}:{row.Date:yyyy-MM-dd}:{row.Kind}",
-            CalendarBlockViewModel block => $"block:{block.Id}:{block.Date:yyyy-MM-dd}",
+            // The original date: two occurrences of one session can share a shown date.
+            CalendarBlockViewModel block => $"block:{block.Id}:{block.OriginalDate:yyyy-MM-dd}",
             TaskRowViewModel task => $"inbox-task:{task.Task.Id}",
             ProjectTaskRowViewModel projectTask => $"project-task:{projectTask.TaskId}",
             HorizonDeadlineViewModel deadline => $"horizon-deadline:{deadline.TaskId}",

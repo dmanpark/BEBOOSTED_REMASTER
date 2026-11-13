@@ -21,7 +21,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     private CalendarBlockViewModel(
         CalendarViewModel owner,
         string title,
-        DateOnly date,
+        (DateOnly Date, DateOnly OriginalDate, TimeOnly Start, TimeOnly End, bool IsMoved) place,
         CalendarBlock? block,
         ProposedBlock? proposal,
         bool isConflicted,
@@ -32,12 +32,20 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         _block = block;
         _proposal = proposal;
         Title = title;
-        Date = date;
+        Date = place.Date;
+        OriginalDate = place.OriginalDate;
+        StartTime = place.Start;
+        EndTime = place.End;
+        IsMoved = place.IsMoved;
         IsConflicted = isConflicted;
         IsDone = isDone;
         NeedsOutcome = needsOutcome;
     }
 
+    /// <summary>
+    /// One occurrence: drawn at its shown date and its own times, and named by its original
+    /// date for everything stored about it.
+    /// </summary>
     public static CalendarBlockViewModel ForBlock(
         CalendarViewModel owner,
         BlockOccurrence occurrence,
@@ -46,19 +54,40 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         bool isDone,
         bool needsOutcome)
         => new(
-            owner, title, occurrence.Date, occurrence.Block, null, isConflicted, isDone,
-            needsOutcome);
+            owner, title,
+            (occurrence.Date, occurrence.OriginalDate, occurrence.StartTime, occurrence.EndTime, occurrence.IsMoved),
+            occurrence.Block, null, isConflicted, isDone, needsOutcome);
 
     public static CalendarBlockViewModel ForProposal(
         CalendarViewModel owner,
         ProposedBlock proposal,
         string title,
         bool isConflicted)
-        => new(owner, title, proposal.Date, null, proposal, isConflicted, isDone: false, needsOutcome: false);
+        => new(
+            owner, title, (proposal.Date, proposal.Date, proposal.StartTime, proposal.EndTime, false),
+            null, proposal, isConflicted, isDone: false, needsOutcome: false);
 
     public string Title { get; }
 
+    /// <summary>Where the block is drawn: the occurrence's shown date.</summary>
     public DateOnly Date { get; }
+
+    /// <summary>
+    /// The date the series puts this occurrence on — the key for everything per-occurrence
+    /// (the editor, the circle, the Desk, Delete, the NOTE tab). The shown date unless moved.
+    /// </summary>
+    public DateOnly OriginalDate { get; }
+
+    /// <summary>This one occurrence was moved off its series: it wears the `moved` chip.</summary>
+    public bool IsMoved { get; }
+
+    public string MovedChipText => "moved";
+
+    /// <summary>
+    /// A drag, a resize or a nudge changes the whole series: an ordinary repeating
+    /// occurrence. A moved one changes only itself, and moves across days as a one-off does.
+    /// </summary>
+    public bool MovesAsSeries => IsRecurring && !IsMoved;
 
     public bool IsConflicted { get; }
 
@@ -79,9 +108,10 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
 
     public bool HasSessionLabel => _proposal?.SessionLabel is not null;
 
-    public TimeOnly StartTime => _block?.StartTime ?? _proposal!.StartTime;
+    /// <summary>The occurrence's own start (a moved one's, else the series'), or the proposal's.</summary>
+    public TimeOnly StartTime { get; }
 
-    public TimeOnly EndTime => _block?.EndTime ?? _proposal!.EndTime;
+    public TimeOnly EndTime { get; }
 
     public bool IsExternal => _block?.IsExternal == true;
 
@@ -289,7 +319,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         }
         else if (CanDelete)
         {
-            _owner.RequestDeleteBlock(Id, Date);
+            _owner.RequestDeleteBlock(Id, OriginalDate);
         }
     }
 
@@ -302,7 +332,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     {
         if (CanEdit)
         {
-            _owner.OpenTaskEditorForBlock(Id, Date);
+            _owner.OpenTaskEditorForBlock(Id, OriginalDate);
         }
     }
 
@@ -313,7 +343,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         if (ShowOccurrenceCompletionControl)
         {
             // Ticking carries the draft; unticking takes back the note with the tick.
-            _owner.SetOccurrenceDone(Id, Date, !IsDone, IsDone ? null : HandoffDraft);
+            _owner.SetOccurrenceDone(Id, OriginalDate, !IsDone, IsDone ? null : HandoffDraft);
         }
     }
 
@@ -329,7 +359,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     {
         if (CanOpenDesk)
         {
-            _owner.RequestDesk(Id, Date);
+            _owner.RequestDesk(Id, OriginalDate);
         }
     }
 
@@ -351,6 +381,15 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
             return;
         }
 
+        // An occurrence already moved off its series moves on its own, keeping its length,
+        // across days as a one-off does; the series is untouched.
+        if (IsMoved)
+        {
+            _owner.MoveOccurrence(
+                Id, OriginalDate, date, start, DailyListViewModel.ClampedEnd(start, EndTime - StartTime));
+            return;
+        }
+
         // A repeating task moves as a whole series: the time change applies to
         // every occurrence and the anchor date never silently follows one occurrence.
         _owner.MoveBlock(Id, IsRecurring ? Block.Date : date, start);
@@ -361,6 +400,10 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         if (IsProposal)
         {
             _owner.ResizeProposalBlockTo(Id, end);
+        }
+        else if (IsMoved)
+        {
+            _owner.MoveOccurrence(Id, OriginalDate, Date, StartTime, end);
         }
         else
         {
@@ -373,8 +416,9 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     public void NudgeDays(int days)
     {
         // Changing the day of one occurrence would rebase a recurring series — never
-        // do that silently. Day changes for a series go through the editor's Date.
-        if (!IsRecurring)
+        // do that silently. Day changes for a series go through the editor's Date. An
+        // occurrence already moved off its series changes only itself.
+        if (!MovesAsSeries)
         {
             _owner.NudgeBlockDays(this, days);
         }
