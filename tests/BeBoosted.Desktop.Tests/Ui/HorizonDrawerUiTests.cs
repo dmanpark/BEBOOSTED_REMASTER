@@ -603,6 +603,11 @@ public sealed class HorizonDrawerUiTests
             var line = Line(window, title);
             var tickRule = In<Control>(line, "TickRule");
             var tick = In<Control>(line, "Tick");
+
+            // Seven whole-pixel weekday columns. At any other width the grid hands the leftover
+            // pixels to some columns and not others, and the tick drifts by more than a pixel.
+            Assert.Equal(0, tickRule.Bounds.Width % 7);
+
             var centre = tick.TranslatePoint(new Point(tick.Bounds.Width / 2, 0), tickRule)!.Value.X;
             Assert.InRange(centre, ((weekday + 0.5) / 7 * tickRule.Bounds.Width) - 1, ((weekday + 0.5) / 7 * tickRule.Bounds.Width) + 1);
         }

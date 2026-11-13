@@ -60,9 +60,13 @@
           <DataTemplate x:DataType="vm:HorizonWeekViewModel">
             <Border Name="WeekRow" Padding="0,12"
                     BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
-              <!-- 160: the longest en-US label, WK 49 · Nov 30–Dec 6, is 20 mono characters at
-                   the small size (144px) plus the chip's padding, on one line. -->
-              <Grid ColumnDefinitions="160,*">
+              <!-- 245: the lines' column is seven whole 35px weekday columns, so the tick's seven
+                   star columns need no rounding and its centre lands on (weekday + 0.5) / 7.
+                   Any other width lets the grid hand out the leftover pixels unevenly and the
+                   tick drifts by more than a pixel. The label takes the rest, 165px in the 440px
+                   drawer: the longest en-US label, WK 49 · Nov 30–Dec 6, is 20 mono characters
+                   at the small size (144px) plus the chip's padding, on one line. -->
+              <Grid ColumnDefinitions="*,245">
 
                 <Panel Name="WeekLabel" Grid.Column="0">
                   <Border Name="WeekLabelChip" Classes="weekLabelChip"
@@ -74,7 +78,7 @@
                   </Border>
                 </Panel>
 
-                <ItemsControl Grid.Column="1" Margin="8,0,0,0"
+                <ItemsControl Grid.Column="1"
                               ItemsSource="{Binding Deadlines}"
                               IsVisible="{Binding HasDeadlines}">
                   <ItemsControl.ItemsPanel>
@@ -132,7 +136,7 @@
                 </ItemsControl>
 
                 <!-- A week with no deadlines is one line: a rule, with a dash at its end. -->
-                <StackPanel Name="EmptyWeekLine" Grid.Column="1" Margin="8,0,0,0" Spacing="2"
+                <StackPanel Name="EmptyWeekLine" Grid.Column="1" Spacing="2"
                             IsVisible="{Binding !HasDeadlines}">
                   <!-- Decoration: the label beside it already names the week, so it is not read out. -->
                   <TextBlock Name="EmptyWeekDash" Classes="meta" Text="—"
