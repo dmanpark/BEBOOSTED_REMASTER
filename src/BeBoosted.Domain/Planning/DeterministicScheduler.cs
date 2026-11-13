@@ -319,10 +319,8 @@ public static class DeterministicScheduler
             : sessionCount > 1
                 ? string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{sessionCount} sessions · {(int)sizing.Planned.TotalMinutes} min total")
-                : string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{(int)sizing.Planned.TotalMinutes} min");
+                    $"{sessionCount} sessions · {DurationText.Format(sizing.Planned)} total")
+                : DurationText.Format(sizing.Planned);
 
         string? priorityText = null;
         var projectName = decidingTier is null || task.ProjectId is null

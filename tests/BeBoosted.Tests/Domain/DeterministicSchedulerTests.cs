@@ -167,6 +167,24 @@ public sealed class DeterministicSchedulerTests
     }
 
     [Fact]
+    public void Plan_PlainWhyLine_WritesASingleSessionWithTheSharedFormatter()
+    {
+        var result = Plan([Task("Essay draft", 90)]);
+
+        Assert.Equal("1\u00A0h\u00A030", Assert.Single(result.Blocks).Why.Duration);
+    }
+
+    [Fact]
+    public void Plan_PlainWhyLine_WritesTheMultiSessionTotalWithTheSharedFormatter()
+    {
+        // 120 minutes splits into 90 + 30.
+        var result = Plan([Task("Big project", 120)]);
+
+        Assert.Equal(2, result.Blocks.Count);
+        Assert.All(result.Blocks, block => Assert.Equal("2 sessions · 2\u00A0h total", block.Why.Duration));
+    }
+
+    [Fact]
     public void Plan_UsesProjectCalibrationAndExplainsTheAdjustedDuration()
     {
         var projectId = ProjectId.New();
@@ -192,7 +210,7 @@ public sealed class DeterministicSchedulerTests
         var result = Plan([task], calibration: new CalibrationLookup((projectId, 1.1)));
 
         Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
-        Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+        Assert.Equal("1\u00A0h\u00A030", Assert.Single(result.Blocks).Why.Duration);
     }
 
     [Fact]
@@ -204,7 +222,7 @@ public sealed class DeterministicSchedulerTests
         var result = Plan([task], calibration: new CalibrationLookup((projectId, 1.15)));
 
         Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
-        Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+        Assert.Equal("1\u00A0h\u00A030", Assert.Single(result.Blocks).Why.Duration);
     }
 
     [Fact]
@@ -218,7 +236,7 @@ public sealed class DeterministicSchedulerTests
             projectNameFor: id => id == task.Id ? "Schoolwork" : null);
 
         Assert.Equal(90, result.Blocks.Sum(block => (int)block.Duration.TotalMinutes));
-        Assert.Equal("90 min", Assert.Single(result.Blocks).Why.Duration);
+        Assert.Equal("1\u00A0h\u00A030", Assert.Single(result.Blocks).Why.Duration);
     }
 
     [Fact]
@@ -251,7 +269,7 @@ public sealed class DeterministicSchedulerTests
 
         var block = Assert.Single(result.Blocks);
         Assert.Equal(45, (int)block.Duration.TotalMinutes);
-        Assert.Equal("45 min", block.Why.Duration);
+        Assert.Equal("45\u00A0min", block.Why.Duration);
     }
 
     [Fact]
@@ -270,7 +288,7 @@ public sealed class DeterministicSchedulerTests
         Assert.Equal(uncalibrated.Duration, block.Duration);
         Assert.Equal(31, (int)block.Duration.TotalMinutes);
         Assert.Equal(uncalibrated.Why.Duration, block.Why.Duration);
-        Assert.Equal("31 min", block.Why.Duration);
+        Assert.Equal("31\u00A0min", block.Why.Duration);
     }
 
     [Fact]
