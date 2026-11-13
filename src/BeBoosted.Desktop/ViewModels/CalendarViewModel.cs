@@ -55,11 +55,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     private PlanningProposal? _activeDraft;
     private IReadOnlyList<UnplacedTask>? _lastUnplaced;
-    private readonly List<(long Sequence, PlanningProposalId ProposalId, IReadOnlyList<CalendarBlockId> BlockIds)> _approvalUndoStack = [];
-    private long _approvalSequence;
 
-    /// <summary>The approval the visible undo toast refers to (-1 = none).</summary>
-    private long _visibleToastSequence = -1;
+    /// <summary>
+    /// The session's undo stack, newest last: plan approvals and deadline moves. The toast's Undo
+    /// and Ctrl+Z undo the newest entry, whichever kind it is. Slice H's ledger grows from this list.
+    /// </summary>
+    private readonly List<IUndoEntry> _undoStack = [];
+
+    /// <summary>The entry the visible undo toast offers (null = none).</summary>
+    private IUndoEntry? _visibleToastEntry;
 
     public CalendarViewModel(
         AppSettings settings,
@@ -963,7 +967,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 // their approvals would resurrect a replaced plan beside this one, so the
                 // service rejects it. Withdraw those offers instead of letting Ctrl+Z
                 // retry an obsolete plan over and over.
-                _approvalUndoStack.RemoveAll(entry => entry.ProposalId != result.Proposal.Id);
+                _undoStack.RemoveAll(
+                    entry => entry is ApprovalUndoEntry approval && approval.ProposalId != result.Proposal.Id);
                 ViewKind = period.Kind == PlanningPeriodKind.Week ? CalendarViewKind.Week : CalendarViewKind.Today;
                 VisibleDate = _clock.Today;
             },
@@ -1001,9 +1006,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _approvalUndoStack.Add((++_approvalSequence, draft.Id, created));
-        _visibleToastSequence = _approvalSequence;
-        ShowUndoToast(created.Count == 1 ? "Block approved" : $"Plan approved · {created.Count} blocks");
+        Offer(new ApprovalUndoEntry(
+            _planning,
+            created.Count == 1 ? "Block approved" : $"Plan approved · {created.Count} blocks",
+            draft.Id,
+            created));
         _lastUnplaced = null;
         Reload();
         DataChanged?.Invoke();
@@ -1033,9 +1040,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _approvalUndoStack.Add((++_approvalSequence, draft.Id, [created]));
-        _visibleToastSequence = _approvalSequence;
-        ShowUndoToast("Block approved");
+        Offer(new ApprovalUndoEntry(_planning, "Block approved", draft.Id, [created]));
         Reload();
         DataChanged?.Invoke();
     }
@@ -1119,21 +1124,153 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         Reload();
     }
 
-    /// <summary>Session-level undo (Ctrl+Z / ⌘Z) for approvals; also driven by the 10s toast.</summary>
+    // ---- Moving a deadline (the Horizon's drop) ----
+
+    /// <summary>
+    /// Where a deadline dropped on a Horizon week lands: the same weekday in the week that holds
+    /// <paramref name="targetWeek"/>. Every Monday-start week has all seven weekdays, so there is
+    /// no fallback day. Null where the drop is refused: the deadline's own week, or a date before
+    /// today. The Horizon asks this before it shows a drop ghost; the move asks it again.
+    /// </summary>
+    internal static DateOnly? DeadlineMoveTarget(DateOnly deadline, DateOnly targetWeek, DateOnly today)
+    {
+        var (monday, _) = WeekRange(targetWeek);
+        if (monday == WeekRange(deadline).Monday)
+        {
+            return null;
+        }
+
+        var target = monday.AddDays(((int)deadline.DayOfWeek + 6) % 7);
+        return target < today ? null : target;
+    }
+
+    /// <summary>
+    /// The Horizon's drop: moves a task's deadline to the same weekday in the week that holds
+    /// <paramref name="targetWeek"/>. <paramref name="deadline"/> is the date the Horizon showed.
+    /// A drop onto the deadline's own week, or onto a date before today, is refused silently:
+    /// nothing is written or said, and it returns false. Otherwise it reads the task fresh and
+    /// writes back its current title, project and estimate with the new date, reloads and
+    /// announces once, and offers the move on the undo toast. A failure reports through the
+    /// guard and offers nothing.
+    /// </summary>
+    public bool MoveDeadline(TaskId taskId, DateOnly deadline, DateOnly targetWeek)
+    {
+        if (DeadlineMoveTarget(deadline, targetWeek, _clock.Today) is not { } newDate)
+        {
+            return false;
+        }
+
+        var moved = false;
+        TryMutate(
+            () =>
+            {
+                // The Horizon reloads on every announcement, so this holds unless something wrote
+                // without announcing. Then the drop names a deadline the task no longer has, and
+                // there is nothing of what the user saw left to move.
+                if (_calendar.GetTask(taskId) is not { IsCompleted: false } task || task.Deadline != deadline)
+                {
+                    return;
+                }
+
+                _calendar.UpdateTaskDetails(
+                    taskId, new TaskDetailsRequest(task.Title, task.ProjectId, newDate, task.EstimatedDuration));
+                moved = true;
+            },
+            refresh: RebuildAndAnnounceIf(() => moved));
+
+        if (!moved)
+        {
+            return false;
+        }
+
+        Offer(new DeadlineMoveUndoEntry(_calendar, taskId, deadline, newDate));
+        return true;
+    }
+
+    // ---- Undo ----
+
+    /// <summary>The undo stack, oldest first, as the toast and Ctrl+Z see it.</summary>
+    internal IReadOnlyList<IUndoEntry> UndoEntries => _undoStack;
+
+    /// <summary>Pushes an entry and offers it on the toast, in its own words.</summary>
+    private void Offer(IUndoEntry entry)
+    {
+        _undoStack.Add(entry);
+        _visibleToastEntry = entry;
+        ShowUndoToast(entry.Description);
+    }
+
+    /// <summary>
+    /// Session-level undo (Ctrl+Z / ⌘Z), also driven by the 10s toast: undoes the newest entry on
+    /// the stack, whichever kind it is. The name predates the deadline entry; the approval tests,
+    /// the toast and the shell's Ctrl+Z all reach it by this name.
+    /// </summary>
     [RelayCommand]
     public void UndoLastApproval()
     {
-        if (_approvalUndoStack.Count == 0)
+        if (_undoStack.Count == 0)
         {
             return;
         }
 
+        // The pop rule differs by kind: see the two methods below.
+        if (_undoStack[^1] is ApprovalUndoEntry approval)
+        {
+            UndoApprovalEntry(approval);
+        }
+        else
+        {
+            UndoThroughTheGuard(_undoStack[^1]);
+        }
+    }
+
+    /// <summary>
+    /// Every other kind (today, a deadline move) undoes through the guard, so a refusal reaches
+    /// the notice sink unchanged. Its entry leaves the stack once the undo succeeded or was
+    /// refused: a refused entry can never succeed later. After a storage failure it stays, as an
+    /// approval's does, because that failure says nothing about the entry and a retry decides
+    /// afresh. A successful undo reloads once and announces once; a refusal only rebuilds this
+    /// view.
+    /// </summary>
+    private void UndoThroughTheGuard(IUndoEntry entry)
+    {
+        var undone = false;
+        TryMutate(
+            () =>
+            {
+                try
+                {
+                    entry.Undo();
+                }
+                catch (DomainException)
+                {
+                    _undoStack.Remove(entry);
+                    throw;
+                }
+
+                _undoStack.Remove(entry);
+                undone = true;
+            },
+            refresh: RebuildAndAnnounceIf(() => undone));
+
+        // An offer whose entry has left the stack is withdrawn: a click would reach an older one.
+        if (!_undoStack.Contains(entry))
+        {
+            IsUndoToastVisible = false;
+        }
+    }
+
+    /// <summary>
+    /// An approval's undo, exactly as before the stack held other kinds: it reports on the toast,
+    /// and its entry stays until the undo commits.
+    /// </summary>
+    private void UndoApprovalEntry(ApprovalUndoEntry entry)
+    {
         // Peek only: the recovery entry leaves the stack after the undo commits,
         // so a failed undo keeps it available for a retry and announces nothing.
-        var (_, proposalId, blockIds) = _approvalUndoStack[^1];
         try
         {
-            _planning.UndoApproval(proposalId, blockIds);
+            entry.Undo();
         }
         catch (DomainException exception)
         {
@@ -1147,7 +1284,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _approvalUndoStack.RemoveAt(_approvalUndoStack.Count - 1);
+        _undoStack.Remove(entry);
         IsUndoToastVisible = false;
         Reload();
         DataChanged?.Invoke();
@@ -1190,36 +1327,41 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Undo can never resurrect a deleted Task, nor delete a repeating series: an
     /// approval entry's created blocks vanish with the Task's deletion, and one
     /// edited into a weekly series is no longer the one-off session the approval
-    /// added. Entries are pruned to the block ids still undoable — per id, not
-    /// wholesale — and an undo offer with nothing left to undo is withdrawn.
-    /// Ordinary moves and resizes of the original session change nothing here.
+    /// added. Approval entries are pruned to the block ids still undoable — per id,
+    /// not wholesale — and an undo offer with nothing left to undo is withdrawn.
+    /// Ordinary moves and resizes of the original session change nothing here. A
+    /// deadline entry is never pruned: it reads its task afresh when it is undone.
     /// </summary>
     private void PruneApprovalUndoStack()
     {
-        for (var i = _approvalUndoStack.Count - 1; i >= 0; i--)
+        for (var i = _undoStack.Count - 1; i >= 0; i--)
         {
-            var (sequence, proposalId, blockIds) = _approvalUndoStack[i];
-            var alive = blockIds.Where(id => _calendar.GetBlock(id) is { Recurrence: null }).ToList();
-            if (alive.Count == blockIds.Count)
+            if (_undoStack[i] is not ApprovalUndoEntry approval)
+            {
+                continue;
+            }
+
+            var alive = approval.BlockIds.Where(id => _calendar.GetBlock(id) is { Recurrence: null }).ToList();
+            if (alive.Count == approval.BlockIds.Count)
             {
                 continue;
             }
 
             if (alive.Count == 0)
             {
-                _approvalUndoStack.RemoveAt(i);
+                _undoStack.RemoveAt(i);
             }
             else
             {
-                _approvalUndoStack[i] = (sequence, proposalId, alive);
+                approval.BlockIds = alive;
             }
         }
 
-        // The visible toast is bound to the approval that raised it: when that
+        // The visible toast is bound to the entry that raised it: when that
         // entry is fully gone, hide the toast rather than let a click silently
-        // undo an older approval (Ctrl+Z still reaches the older entries).
+        // undo an older entry (Ctrl+Z still reaches the older entries).
         if (IsUndoToastVisible && IsUndoAvailable
-            && _approvalUndoStack.All(entry => entry.Sequence != _visibleToastSequence))
+            && (_visibleToastEntry is null || !_undoStack.Contains(_visibleToastEntry)))
         {
             IsUndoToastVisible = false;
         }

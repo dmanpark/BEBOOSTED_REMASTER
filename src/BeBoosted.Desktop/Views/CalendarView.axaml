@@ -42,6 +42,16 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
       <Setter Property="BoxShadow" Value="0 0 0 3 #8CC8F24A" />
     </Style>
+
+    <!-- The undo toast centres on the surface. While the Horizon is open it centres in the room
+         beside the drawer (440 wide, 14 from the right edge), which at the smallest window
+         would otherwise cover its Undo. -->
+    <Style Selector="Border.undoToast">
+      <Setter Property="Margin" Value="0,0,0,18" />
+    </Style>
+    <Style Selector="Border.undoToast.besideHorizon">
+      <Setter Property="Margin" Value="0,0,454,18" />
+    </Style>
   </UserControl.Styles>
 
   <DockPanel>
@@ -260,8 +270,9 @@
         </StackPanel>
       </Border>
 
-      <!-- 10-second undo toast after approval -->
-      <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
+      <!-- 10-second undo toast after an approval or a deadline move; Undo takes back the newest -->
+      <Border Classes="undoToast" Classes.besideHorizon="{Binding IsHorizonOpen}"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom"
               IsVisible="{Binding IsUndoToastVisible}"
               Background="{StaticResource BrushGraphite}"
               CornerRadius="{StaticResource RadiusPanel}"
@@ -275,7 +286,7 @@
                   BorderBrush="{StaticResource BrushHighlighterLime}"
                   IsVisible="{Binding IsUndoAvailable}"
                   Command="{Binding UndoLastApprovalCommand}"
-                  AutomationProperties.Name="Undo approval" />
+                  AutomationProperties.Name="Undo" />
         </StackPanel>
       </Border>
     </Panel>

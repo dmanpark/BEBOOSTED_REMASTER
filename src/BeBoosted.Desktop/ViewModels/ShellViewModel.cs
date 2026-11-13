@@ -43,7 +43,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // The Horizon starts at the Calendar's visible week, and a title opens the same
         // whole-task editor every other task row opens.
         Horizon = new HorizonViewModel(
-            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate, Calendar.OpenTaskEditorForTask);
+            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate, Calendar.OpenTaskEditorForTask,
+            Calendar.MoveDeadline);
         Inbox = inbox;
         Projects = projects;
         Settings = settings;

@@ -52,13 +52,16 @@
          week's lines on the right, and a fine rule separates it from the week before. Each
          deadline is its own line (the owner's condition), so two deadlines on adjacent days,
          or on the same day, never collide: the title, its project chip and its coverage rule
-         start at the line's left edge, and only the tick moves with the weekday. -->
+         start at the line's left edge, and only the tick moves with the weekday. A line is a
+         drag source and each week row a drop target (G3); the code-behind runs both. -->
     <ScrollViewer Name="HorizonScroll" IsVisible="{Binding !IsEmpty}"
                   HorizontalScrollBarVisibility="Disabled">
       <ItemsControl ItemsSource="{Binding Weeks}" Margin="14,0">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:HorizonWeekViewModel">
-            <Border Name="WeekRow" Padding="0,12"
+            <!-- Transparent, so the whole row takes a drop, its padding and gaps included. -->
+            <Border Name="WeekRow" Padding="0,12" Background="Transparent"
+                    DragDrop.AllowDrop="True"
                     BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
               <!-- 245: the lines' column is seven whole 35px weekday columns, so the tick's seven
                    star columns need no rounding and its centre lands on (weekday + 0.5) / 7.
@@ -66,9 +69,9 @@
                    tick drifts by more than a pixel. The label takes the rest, 165px in the 440px
                    drawer: the longest en-US label, WK 49 · Nov 30–Dec 6, is 20 mono characters
                    at the small size (144px) plus the chip's padding, on one line. -->
-              <Grid ColumnDefinitions="*,245">
+              <Grid ColumnDefinitions="*,245" RowDefinitions="Auto,Auto">
 
-                <Panel Name="WeekLabel" Grid.Column="0">
+                <Panel Name="WeekLabel" Grid.Column="0" Grid.RowSpan="2">
                   <Border Name="WeekLabelChip" Classes="weekLabelChip"
                           Classes.current="{Binding IsCurrentWeek}"
                           HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -78,7 +81,40 @@
                   </Border>
                 </Panel>
 
-                <ItemsControl Grid.Column="1"
+                <!-- The drop ghost (G3). While a drag is over this week and a drop here would move
+                     the deadline, the code-behind gives this the dragged deadline and shows it: its
+                     title and project in a dashed chip, centred over a dashed tick at the same
+                     weekday, in the timeline's dashed proposal treatment. It sits above the week's
+                     lines, which keep their order and their ticks. -->
+                <controls:HorizonGhostPanel Name="DeadlineGhost" Grid.Row="0" Grid.Column="1"
+                                            x:DataType="vm:HorizonDeadlineViewModel"
+                                            DataContext="{x:Null}"
+                                            WeekdayIndex="{Binding WeekdayIndex}"
+                                            IsVisible="False" IsHitTestVisible="False"
+                                            Margin="0,0,0,6"
+                                            AutomationProperties.AccessibilityView="Raw">
+                  <Panel Name="GhostChip">
+                    <Rectangle Name="GhostOutline"
+                               Stroke="{StaticResource BrushGraphite55}" StrokeThickness="1.5"
+                               StrokeDashArray="3,2" RadiusX="4" RadiusY="4" />
+                    <DockPanel Margin="8,2">
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding ProjectName}"
+                                 IsVisible="{Binding HasProject}"
+                                 FontSize="{StaticResource TextSizeSmall}" />
+                      <TextBlock DockPanel.Dock="Right" Text=" · "
+                                 IsVisible="{Binding HasProject}"
+                                 FontSize="{StaticResource TextSizeSmall}" />
+                      <TextBlock Name="GhostTitle" Text="{Binding Title}"
+                                 FontSize="{StaticResource TextSizeSmall}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                  </Panel>
+                  <Line Name="GhostTick" Width="2" Height="12" StartPoint="1,0" EndPoint="1,12"
+                        Stroke="{StaticResource BrushGraphite55}" StrokeThickness="1.5"
+                        StrokeDashArray="3,2" />
+                </controls:HorizonGhostPanel>
+
+                <ItemsControl Grid.Row="1" Grid.Column="1"
                               ItemsSource="{Binding Deadlines}"
                               IsVisible="{Binding HasDeadlines}">
                   <ItemsControl.ItemsPanel>
@@ -88,7 +124,12 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:HorizonDeadlineViewModel">
-                      <StackPanel Name="DeadlineLine" Spacing="2">
+                      <!-- Transparent, so a press anywhere on the line can start a drag; a press
+                           on the title stays a click. -->
+                      <StackPanel Name="DeadlineLine" Spacing="2" Background="Transparent"
+                                  PointerPressed="OnLinePointerPressed"
+                                  PointerMoved="OnLinePointerMoved"
+                                  PointerReleased="OnLinePointerReleased">
                         <!-- The title, then " · " and the project chip. The separator and the
                              chip move as one: when they do not fit beside the title (a long title
                              wraps), they go to the row below, where the chip starts the row and
@@ -136,7 +177,7 @@
                 </ItemsControl>
 
                 <!-- A week with no deadlines is one line: a rule, with a dash at its end. -->
-                <StackPanel Name="EmptyWeekLine" Grid.Column="1" Spacing="2"
+                <StackPanel Name="EmptyWeekLine" Grid.Row="1" Grid.Column="1" Spacing="2"
                             IsVisible="{Binding !HasDeadlines}">
                   <!-- Decoration: the label beside it already names the week, so it is not read out. -->
                   <TextBlock Name="EmptyWeekDash" Classes="meta" Text="—"

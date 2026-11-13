@@ -21,7 +21,7 @@ public partial class CalendarView : UserControl
             _undoToastTimer!.Stop();
         };
 
-        // The approval undo toast stays for 10 seconds; Ctrl+Z keeps working afterwards.
+        // The undo toast stays for 10 seconds; Ctrl+Z keeps working afterwards.
         _undoToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _undoToastTimer.Tick += (_, _) =>
         {

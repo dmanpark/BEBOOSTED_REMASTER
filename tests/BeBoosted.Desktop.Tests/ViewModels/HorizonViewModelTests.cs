@@ -143,6 +143,12 @@ public sealed class HorizonViewModelTests
 
         public List<TaskId> Opened { get; } = [];
 
+        /// <summary>Each drop the Horizon handed the shell: the task, the date it showed, the target week.</summary>
+        public List<(TaskId TaskId, DateOnly Shown, DateOnly Week)> Moves { get; } = [];
+
+        /// <summary>What the shell's move answers.</summary>
+        public bool MoveResult { get; set; } = true;
+
         public CoverageService Coverage => new(BlockStore, Completions, Clock);
 
         public TaskItem AddTask(
@@ -165,7 +171,12 @@ public sealed class HorizonViewModelTests
                 new CoverageService(blocks ?? BlockStore, Completions, Clock),
                 Clock,
                 () => VisibleDate,
-                Opened.Add);
+                Opened.Add,
+                (taskId, shown, week) =>
+                {
+                    Moves.Add((taskId, shown, week));
+                    return MoveResult;
+                });
     }
 
     private static List<string> Titles(HorizonWeekViewModel week) => [.. week.Deadlines.Select(d => d.Title)];
@@ -400,6 +411,65 @@ public sealed class HorizonViewModelTests
         Single(horizon, task).OpenCommand.Execute(null);
 
         Assert.Equal([task.Id], rig.Opened);
+    }
+
+    // ---- Moving a deadline (G3) ----
+
+    [Fact]
+    public void FindDeadline_FindsAShownDeadlineByItsTask_AndNothingForATaskItDoesNotShow()
+    {
+        var rig = new Rig();
+        var shown = rig.AddTask("Draft §2.1", new DateOnly(2026, 11, 13));
+        var undated = rig.AddTask("Someday", null);
+        var horizon = rig.Create();
+
+        Assert.Same(Single(horizon, shown), horizon.FindDeadline(shown.Id));
+        Assert.Null(horizon.FindDeadline(undated.Id));
+        Assert.Null(horizon.FindDeadline(TaskId.New()));
+    }
+
+    [Fact]
+    public void CanMove_RefusesTheDeadlinesOwnWeek_AndADayBeforeToday_AndAllowsEveryOtherWeek()
+    {
+        var rig = new Rig(); // today is Thursday 12 November, in week 1
+        var friday = rig.AddTask("Friday", new DateOnly(2026, 11, 13));
+        var monday = rig.AddTask("Monday", new DateOnly(2026, 11, 23)); // week 3
+        var thursday = rig.AddTask("Thursday", new DateOnly(2026, 11, 26)); // week 3
+        var horizon = rig.Create();
+
+        // Friday's own week is refused; every later week takes it.
+        Assert.Equal(
+            [false, true, true, true, true, true, true, true],
+            horizon.Weeks.Select(week => horizon.CanMove(Single(horizon, friday), week)));
+
+        // Week 1's Monday is before today; week 3 is its own week.
+        Assert.Equal(
+            [false, true, false, true, true, true, true, true],
+            horizon.Weeks.Select(week => horizon.CanMove(Single(horizon, monday), week)));
+
+        // Week 1's Thursday is today itself, which is not before today.
+        Assert.Equal(
+            [true, true, false, true, true, true, true, true],
+            horizon.Weeks.Select(week => horizon.CanMove(Single(horizon, thursday), week)));
+    }
+
+    [Fact]
+    public void Move_HandsTheShellTheTask_TheDateTheHorizonShows_AndTheTargetWeek_AndAnswersWithTheShell()
+    {
+        var rig = new Rig();
+        var task = rig.AddTask("Draft §2.1", new DateOnly(2026, 11, 13));
+        var horizon = rig.Create();
+
+        Assert.True(horizon.Move(Single(horizon, task), horizon.Weeks[2]));
+        rig.MoveResult = false;
+        Assert.False(horizon.Move(Single(horizon, task), horizon.Weeks[3]));
+
+        Assert.Equal(
+            [
+                (task.Id, new DateOnly(2026, 11, 13), new DateOnly(2026, 11, 23)),
+                (task.Id, new DateOnly(2026, 11, 13), new DateOnly(2026, 11, 30)),
+            ],
+            rig.Moves);
     }
 
     // ---- The empty horizon and the count ----

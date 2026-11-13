@@ -7,17 +7,21 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Application.Settings;
+using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
+using Shape = Avalonia.Controls.Shapes.Shape;
 
 namespace BeBoosted.Desktop.Tests.Ui;
 
@@ -37,6 +41,7 @@ public sealed class HorizonDrawerUiTests
     private static readonly Color Lime = Color.Parse("#C8F24A");
     private static readonly Color Graphite = Color.Parse("#20231F");
     private static readonly Color PencilGray = Color.Parse("#73776E");
+    private static readonly Color Graphite55 = Color.Parse("#8C20231F");
 
     /// <summary>The data the window is built over; seeded before the shell exists.</summary>
     private sealed class Seed
@@ -998,6 +1003,287 @@ public sealed class HorizonDrawerUiTests
         Assert.Same(In<Button>(Drawer(window), "HorizonCloseButton"), Focused(window));
     }
 
+    // ---- moving a deadline (G3) -----------------------------------------------------------
+
+    /// <summary>
+    /// The drag's platform half. The headless platform has no drag source, so the drawer's
+    /// <see cref="HorizonDrawerView.StartDrag"/> seam hands this the payload, and the drag loop
+    /// stays open until the test ends it. Meanwhile the test plays the drag over the window
+    /// through the window's raw drag events, as a platform's drag loop does, and reads the effect
+    /// the window's handlers left on each step.
+    /// </summary>
+    private sealed class DragProbe
+    {
+        private TaskCompletionSource<DragDropEffects>? _loop;
+
+        public DragProbe(Window window)
+        {
+            In<HorizonDrawerView>(window, "HorizonDrawerContent").StartDrag = (_, payload, allowed) =>
+            {
+                Starts++;
+                Payload = payload;
+                Allowed = allowed;
+                _loop = new TaskCompletionSource<DragDropEffects>();
+                return _loop.Task;
+            };
+
+            // Last in the route, and handled events too: the effect as the drop target left it.
+            foreach (var routedEvent in new[] { DragDrop.DragEnterEvent, DragDrop.DragOverEvent, DragDrop.DropEvent })
+            {
+                window.AddHandler(routedEvent, (_, e) => Effect = e.DragEffects, RoutingStrategies.Bubble, handledEventsToo: true);
+            }
+        }
+
+        public int Starts { get; private set; }
+
+        public IDataTransfer? Payload { get; private set; }
+
+        public DragDropEffects Allowed { get; private set; }
+
+        /// <summary>The effect the last step ended with; none when no drop target was under the pointer.</summary>
+        public DragDropEffects Effect { get; private set; }
+
+        /// <summary>One step of the drag at a point in the window.</summary>
+        public DragDropEffects At(Window window, Point point, RawDragEventType type)
+        {
+            Effect = DragDropEffects.None;
+            window.DragDrop(point, type, Assert.IsAssignableFrom<IDataTransfer>(Payload), DragDropEffects.Move, RawInputModifiers.None);
+            Render(window);
+            return Effect;
+        }
+
+        /// <summary>Ends the drag loop, as the platform does after a drop or a cancel.</summary>
+        public void End(Window window, DragDropEffects effect)
+        {
+            var loop = _loop;
+            Assert.NotNull(loop);
+            loop.TrySetResult(effect);
+            Render(window);
+        }
+    }
+
+    /// <summary>
+    /// A real press on a line's own rule, away from its title, then a move along the rule past
+    /// the 5px threshold: one drag starts. Returns the press point, for the release.
+    /// </summary>
+    private static Point StartDragOn(Window window, DragProbe probe, Control line)
+    {
+        var starts = probe.Starts;
+        var rule = In<Control>(line, "TickRule");
+        var press = rule.TranslatePoint(new Point(3, rule.Bounds.Height / 2), window);
+        Assert.NotNull(press);
+        window.MouseDown(press.Value, MouseButton.Left);
+        window.MouseMove(new Point(press.Value.X + 10, press.Value.Y));
+        Render(window);
+        Assert.Equal(starts + 1, probe.Starts);
+        return press.Value;
+    }
+
+    /// <summary>A point in a week row's own bottom padding, under its lines: the row itself is hit.</summary>
+    private static Point EmptySpaceOf(Window window, Control row)
+    {
+        var point = row.TranslatePoint(new Point(row.Bounds.Width - 30, row.Bounds.Height - 4), window);
+        Assert.NotNull(point);
+        return point.Value;
+    }
+
+    private static List<HorizonGhostPanel> Ghosts(Window window) => [.. Visible<HorizonGhostPanel>(window)];
+
+    private static bool Holds(Control row, string title)
+        => Lines(row).Any(line => line.DataContext is HorizonDeadlineViewModel { Title: var shown } && shown == title);
+
+    private static double CentreX(Visual visual, Visual host) => BoundsIn(visual, host).Center.X;
+
+    private static DateOnly? DeadlineOf(Scene scene, string title)
+        => scene.Data.Tasks.GetAll().Single(task => task.Title == title).Deadline;
+
+    [AvaloniaFact]
+    public void DraggingALineOntoALaterWeek_MovesItToTheSameWeekday_TheToastOffersUndo_AndClickingItRestoresTheDate()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+
+        // Problem set 7 is due Wednesday 18 November, in WK 47. WK 49's Wednesday is 2 December.
+        StartDragOn(window, probe, Line(window, "Problem set 7"));
+        Assert.Equal(DragDropEffects.Move, probe.Allowed);
+        var target = EmptySpaceOf(window, WeekRow(window, 49));
+        Assert.Equal(DragDropEffects.Move, probe.At(window, target, RawDragEventType.DragEnter));
+        Assert.Equal(DragDropEffects.Move, probe.At(window, target, RawDragEventType.Drop));
+        probe.End(window, DragDropEffects.Move);
+        window.MouseUp(target, MouseButton.Left);
+        Render(window);
+
+        Assert.Equal(new DateOnly(2026, 12, 2), DeadlineOf(scene, "Problem set 7"));
+        Assert.True(Holds(WeekRow(window, 49), "Problem set 7"));
+        Assert.False(Holds(WeekRow(window, 47), "Problem set 7"));
+        Assert.Empty(Ghosts(window));
+        Assert.Contains(Visible<TextBlock>(window), text => text.Text == "Deadline moved to Wed, Dec 2");
+
+        Click(window, Visible<Button>(window).Single(button => PeerName(button) == "Undo"));
+
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+        Assert.True(Holds(WeekRow(window, 47), "Problem set 7"));
+        Assert.False(Holds(WeekRow(window, 49), "Problem set 7"));
+        Assert.DoesNotContain(Visible<Button>(window), button => PeerName(button) == "Undo");
+    }
+
+    [AvaloniaFact]
+    public void APressOnATitle_IsAClickEvenPastTheThreshold_ItOpensTheEditorAndStartsNoDrag()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var title = Title(window, "Problem set 7");
+        var start = title.TranslatePoint(new Point(title.Bounds.Width / 2, title.Bounds.Height / 2), window);
+        Assert.NotNull(start);
+        var end = new Point(start.Value.X + 6, start.Value.Y); // past 5px, still on the title
+
+        window.MouseDown(start.Value, MouseButton.Left);
+        window.MouseMove(end);
+        window.MouseUp(end, MouseButton.Left);
+        Render(window);
+
+        Assert.Equal(0, probe.Starts);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.Equal("Problem set 7", editor.Title);
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+    }
+
+    [AvaloniaFact]
+    public void OverAWeekThatWouldTakeTheDrop_ADashedGhostShowsAtTheSameWeekday_AndOverOneThatWouldNot_NothingDoes()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var ownTick = In<Control>(Line(window, "Problem set 7"), "Tick"); // Wednesday, WK 47
+        var press = StartDragOn(window, probe, Line(window, "Problem set 7"));
+
+        Assert.Equal(DragDropEffects.Move, probe.At(window, EmptySpaceOf(window, WeekRow(window, 49)), RawDragEventType.DragEnter));
+
+        // One ghost, in WK 49: the title and project in a dashed chip, over a dashed tick.
+        var ghost = Assert.Single(Ghosts(window));
+        Assert.Contains(WeekRow(window, 49), ghost.GetVisualAncestors());
+        var texts = Visible<TextBlock>(ghost).Select(text => text.Text).ToList();
+        Assert.Contains("Problem set 7", texts);
+        Assert.Contains("Schoolwork", texts);
+        var tick = In<Shape>(ghost, "GhostTick");
+        foreach (var dashed in new[] { In<Shape>(ghost, "GhostOutline"), tick })
+        {
+            Assert.Equal(new double[] { 3, 2 }, dashed.StrokeDashArray);
+            Assert.Equal(1.5, dashed.StrokeThickness);
+            Assert.Equal(Graphite55, ColorOf(dashed.Stroke));
+        }
+
+        // The ghost's tick is where a Wednesday's tick is (right above WK 47's own), and the chip
+        // is centred over it.
+        var centre = CentreX(tick, window);
+        Assert.InRange(centre, CentreX(ownTick, window) - 1, CentreX(ownTick, window) + 1);
+        Assert.InRange(CentreX(In<Control>(ghost, "GhostChip"), window), centre - 1, centre + 1);
+
+        // Its own week would not take it: no ghost, and no drop.
+        Assert.Equal(DragDropEffects.None, probe.At(window, EmptySpaceOf(window, WeekRow(window, 47)), RawDragEventType.DragOver));
+        Assert.Empty(Ghosts(window));
+
+        // The ghost follows to another week that would, and leaving takes it away.
+        Assert.Equal(DragDropEffects.Move, probe.At(window, EmptySpaceOf(window, WeekRow(window, 50)), RawDragEventType.DragOver));
+        Assert.Contains(WeekRow(window, 50), Assert.Single(Ghosts(window)).GetVisualAncestors());
+        probe.At(window, EmptySpaceOf(window, WeekRow(window, 50)), RawDragEventType.DragLeave);
+        Assert.Empty(Ghosts(window));
+
+        // A cancelled drag leaves none behind.
+        probe.At(window, EmptySpaceOf(window, WeekRow(window, 50)), RawDragEventType.DragEnter);
+        Assert.Single(Ghosts(window));
+        probe.End(window, DragDropEffects.None);
+        Assert.Empty(Ghosts(window));
+        window.MouseUp(press, MouseButton.Left);
+
+        // DECA regionals deck is due Tuesday 10 November, in WK 46. WK 45's Tuesday, 3 November, is
+        // before today: that week shows nothing and takes no drop. WK 48's Tuesday is fine.
+        press = StartDragOn(window, probe, Line(window, "DECA regionals deck"));
+        Assert.Equal(DragDropEffects.None, probe.At(window, EmptySpaceOf(window, WeekRow(window, 45)), RawDragEventType.DragEnter));
+        Assert.Empty(Ghosts(window));
+        Assert.Equal(DragDropEffects.Move, probe.At(window, EmptySpaceOf(window, WeekRow(window, 48)), RawDragEventType.DragOver));
+        Assert.Contains(WeekRow(window, 48), Assert.Single(Ghosts(window)).GetVisualAncestors());
+        probe.End(window, DragDropEffects.None);
+        window.MouseUp(press, MouseButton.Left);
+
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+        Assert.Equal(new DateOnly(2026, 11, 10), DeadlineOf(scene, "DECA regionals deck"));
+    }
+
+    [AvaloniaFact]
+    public void ADeadlineDragOverTheWeekGrid_ShowsNoPreview_AndADropThereSchedulesNothing()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var blocks = scene.Data.Blocks.GetAll().Count;
+        var press = StartDragOn(window, probe, Line(window, "Problem set 7"));
+
+        // The Monday column, well clear of the drawer.
+        var surface = Visible<TimelineSurfaceView>(window).Single();
+        var scroller = In<ScrollViewer>(surface, "Scroller");
+        var monday = scroller.TranslatePoint(new Point(56 + 40, scroller.Bounds.Height / 2), window);
+        Assert.NotNull(monday);
+        probe.At(window, monday.Value, RawDragEventType.DragEnter);
+        Assert.Equal(DragDropEffects.None, probe.At(window, monday.Value, RawDragEventType.DragOver));
+        Assert.All(surface.GetVisualDescendants().OfType<TimelineDecorations>(), lane => Assert.True(lane.PreviewStartMinutes < 0));
+        Assert.Empty(Ghosts(window));
+
+        probe.At(window, monday.Value, RawDragEventType.Drop);
+        probe.End(window, DragDropEffects.None);
+        window.MouseUp(press, MouseButton.Left);
+        Render(window);
+
+        Assert.Equal(blocks, scene.Data.Blocks.GetAll().Count);
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+    }
+
+    [AvaloniaFact]
+    public void TheUndoToastsButton_IsNamedUndo_ThroughItsAutomationPeer()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        var horizon = scene.Shell.Horizon;
+        var problemSet = scene.Data.Tasks.GetAll().Single(task => task.Title == "Problem set 7");
+        Assert.True(horizon.Move(Assert.IsType<HorizonDeadlineViewModel>(horizon.FindDeadline(problemSet.Id)), horizon.Weeks[4]));
+        Render(window);
+
+        var undo = Visible<Button>(window).Single(button => button.Content is "Undo");
+
+        Assert.Equal("Undo", PeerName(undo));
+    }
+
+    /// <summary>
+    /// At the smallest window the open drawer reaches over the middle of the surface, where the
+    /// toast is centred. While the Horizon is open the toast centres in the room beside it, so its
+    /// Undo can still be seen and clicked after a drop.
+    /// </summary>
+    [AvaloniaFact]
+    public void AtTheSmallestWindow_TheToastSitsBesideTheOpenHorizon_AndItsUndoTakesAClick()
+    {
+        using var scene = new Scene(MockupData, CalendarViewKind.Week, 1100, 720);
+        var window = scene.Window;
+        Open(scene);
+        var horizon = scene.Shell.Horizon;
+        var problemSet = scene.Data.Tasks.GetAll().Single(task => task.Title == "Problem set 7");
+        Assert.True(horizon.Move(Assert.IsType<HorizonDeadlineViewModel>(horizon.FindDeadline(problemSet.Id)), horizon.Weeks[4]));
+        Render(window);
+
+        var undo = Visible<Button>(window).Single(button => PeerName(button) == "Undo");
+        Assert.False(BoundsIn(undo, window).Intersects(BoundsIn(Drawer(window), window)), "the drawer covers the toast's Undo");
+
+        Click(window, undo);
+
+        Assert.Equal(new DateOnly(2026, 11, 18), DeadlineOf(scene, "Problem set 7"));
+    }
+
     // ---- the fixture ----------------------------------------------------------------------
 
     [AvaloniaFact]
@@ -1053,5 +1339,34 @@ public sealed class HorizonDrawerUiTests
             Open(scene);
             Save(scene.Window, "horizon-empty-1280x800.png");
         }
+    }
+
+    /// <summary>
+    /// The mockup's moment (G3): Draft §2.1, due Friday in WK 45, dragged over WK 47, with the
+    /// drag still in progress. The headless platform has no drag loop, so the drag is the probe's:
+    /// a real press and move start it, and the window's own drag events carry it over WK 47.
+    /// </summary>
+    [AvaloniaFact]
+    public void CaptureHorizonDrag()
+    {
+        var directory = Environment.GetEnvironmentVariable("BEBOOSTED_SCREENSHOT_DIR");
+        Assert.SkipWhen(string.IsNullOrWhiteSpace(directory), "BEBOOSTED_SCREENSHOT_DIR is not set");
+        Directory.CreateDirectory(directory!);
+
+        using var scene = new Scene(MockupData, CalendarViewKind.Week, 1280, 800);
+        var window = scene.Window;
+        Open(scene);
+        var probe = new DragProbe(window);
+        var press = StartDragOn(window, probe, Line(window, "Draft §2.1"));
+        Assert.Equal(DragDropEffects.Move, probe.At(window, EmptySpaceOf(window, WeekRow(window, 47)), RawDragEventType.DragEnter));
+        Assert.Single(Ghosts(window));
+
+        Render(window);
+        var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        frame.Save(Path.Combine(directory!, "horizon-drag-1280x800.png"), new PngBitmapEncoderOptions());
+
+        probe.End(window, DragDropEffects.None);
+        window.MouseUp(press, MouseButton.Left);
     }
 }

@@ -10,8 +10,9 @@ namespace BeBoosted.Desktop.ViewModels;
 /// <summary>
 /// The Horizon: the calendar at another zoom. Eight Monday-start weeks from the visible
 /// week, each holding the deadlines of the open tasks due in it, with Slice B's coverage rule
-/// under each one. It shows calendar facts and derives nothing about progress. It reads
-/// only and never announces <c>DataChanged</c>; the shell decides when it reloads.
+/// under each one. It shows calendar facts and derives nothing about progress. It never
+/// writes and never announces <c>DataChanged</c>; the shell decides when it reloads. A drop
+/// that moves a deadline is handed to the Calendar through the shell's callback.
 /// </summary>
 public sealed class HorizonViewModel : ViewModelBase
 {
@@ -23,16 +24,23 @@ public sealed class HorizonViewModel : ViewModelBase
     private readonly IClock _clock;
     private readonly Func<DateOnly> _visibleDate;
     private readonly Action<TaskId> _openTask;
+    private readonly Func<TaskId, DateOnly, DateOnly, bool> _moveDeadline;
 
     /// <param name="visibleDate">The Calendar's visible date; week 1 is the week that holds it.</param>
     /// <param name="openTask">Opens the whole-task editor for a task; each deadline's command calls it.</param>
+    /// <param name="moveDeadline">
+    /// Moves a task's deadline from the date the Horizon shows to the same weekday in the week that
+    /// holds the third argument; false when the move was refused or failed. The shell supplies the
+    /// Calendar's.
+    /// </param>
     public HorizonViewModel(
         ITaskRepository tasks,
         IProjectRepository projects,
         CoverageService coverage,
         IClock clock,
         Func<DateOnly> visibleDate,
-        Action<TaskId> openTask)
+        Action<TaskId> openTask,
+        Func<TaskId, DateOnly, DateOnly, bool> moveDeadline)
     {
         _tasks = tasks;
         _projects = projects;
@@ -40,6 +48,7 @@ public sealed class HorizonViewModel : ViewModelBase
         _clock = clock;
         _visibleDate = visibleDate;
         _openTask = openTask;
+        _moveDeadline = moveDeadline;
         Reload();
     }
 
@@ -55,6 +64,24 @@ public sealed class HorizonViewModel : ViewModelBase
     public bool IsEmpty => DeadlineCount == 0;
 
     public string EmptyText => "No deadlines in the next eight weeks.";
+
+    /// <summary>The deadline this reload shows for a task, or null: what a drag's task id names.</summary>
+    public HorizonDeadlineViewModel? FindDeadline(TaskId taskId)
+        => Weeks.SelectMany(week => week.Deadlines).FirstOrDefault(deadline => deadline.TaskId == taskId);
+
+    /// <summary>
+    /// Whether dropping the deadline on the week would move it: anywhere but its own week, and
+    /// never onto a day before today. The drop ghost shows only where this holds.
+    /// </summary>
+    public bool CanMove(HorizonDeadlineViewModel deadline, HorizonWeekViewModel week)
+        => CalendarViewModel.DeadlineMoveTarget(deadline.Deadline, week.Monday, _clock.Today) is not null;
+
+    /// <summary>
+    /// The drop: moves the deadline to the same weekday in the week, through the shell's callback.
+    /// The Calendar writes and announces, and the shell's reload then shows it in its new week.
+    /// </summary>
+    public bool Move(HorizonDeadlineViewModel deadline, HorizonWeekViewModel week)
+        => _moveDeadline(deadline.TaskId, deadline.Deadline, week.Monday);
 
     /// <summary>
     /// Reads open tasks once, runs one coverage pass over the tasks due in the eight weeks,
