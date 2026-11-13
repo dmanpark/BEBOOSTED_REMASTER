@@ -251,6 +251,7 @@ public sealed class HorizonViewModelTests
     public void Deadlines_LandInTheirMondayStartWeek_AndOnlyTheEightWeeksOfOpenTasksCount()
     {
         var rig = new Rig();
+        rig.AddTask("Week one Monday", new DateOnly(2026, 11, 9)); // week 1's Monday, the inclusive lower bound: in
         rig.AddTask("Past Tuesday", new DateOnly(2026, 11, 10)); // earlier in week 1, already past: in
         rig.AddTask("Week two Monday", new DateOnly(2026, 11, 16));
         rig.AddTask("Week two Sunday", new DateOnly(2026, 11, 22));
@@ -264,11 +265,11 @@ public sealed class HorizonViewModelTests
 
         var horizon = rig.Create();
 
-        Assert.Equal(["Past Tuesday"], Titles(horizon.Weeks[0]));
+        Assert.Equal(["Week one Monday", "Past Tuesday"], Titles(horizon.Weeks[0]));
         Assert.Equal(["Week two Monday", "Week two Sunday"], Titles(horizon.Weeks[1]));
         Assert.All(horizon.Weeks.Skip(2).Take(5), week => Assert.Empty(week.Deadlines));
         Assert.Equal(["Last Sunday"], Titles(horizon.Weeks[7]));
-        Assert.Equal(4, horizon.DeadlineCount);
+        Assert.Equal(5, horizon.DeadlineCount);
         Assert.Equal(
             [true, true, false, false, false, false, false, true],
             horizon.Weeks.Select(week => week.HasDeadlines));
@@ -281,15 +282,25 @@ public sealed class HorizonViewModelTests
         var friday = new DateOnly(2026, 11, 20);
         rig.AddTask("Zebra", friday);
         rig.AddTask("Éclair", friday); // ordinal: É sorts after Z
-        var upper = rig.AddTask("Alpha", friday);
-        var lower = rig.AddTask("alpha", friday); // equal ignoring case: the task id decides
+
+        // Equal ignoring case: the task id decides. They go into the store highest id first,
+        // so the store's order never agrees with the order the tie-break gives.
+        TaskItem[] tied =
+        [
+            TaskItem.Create("Alpha", rig.Clock.Now, deadline: friday),
+            TaskItem.Create("alpha", rig.Clock.Now, deadline: friday),
+        ];
+        foreach (var task in tied.OrderByDescending(t => t.Id.Value))
+        {
+            rig.Store.Add(task);
+        }
+
         rig.AddTask("Wednesday", new DateOnly(2026, 11, 18));
 
         var horizon = rig.Create();
 
-        var tied = new[] { upper, lower }.OrderBy(task => task.Id.Value).Select(task => task.Title);
         Assert.Equal(
-            ["Wednesday", .. tied, "Zebra", "Éclair"],
+            ["Wednesday", .. tied.OrderBy(task => task.Id.Value).Select(task => task.Title), "Zebra", "Éclair"],
             Titles(horizon.Weeks[1]));
     }
 
@@ -480,10 +491,9 @@ public sealed class HorizonViewModelTests
     // ---- A failed read ----
 
     /// <summary>
-    /// Handled the way <c>InboxViewModel.Reload</c> handles its own: not caught here, so the
-    /// caller's guard or the app's backstop reports it with words that already exist. Nothing
-    /// half-read is published, so the weeks, their labels and the count still describe one
-    /// range together.
+    /// Not caught here: the shell's reloads catch and log it, and say nothing (see
+    /// <c>ShellHorizonTests</c>). Nothing half-read is published, so the weeks, their labels
+    /// and the count still describe one range together.
     /// </summary>
     [Fact]
     public void AFailedRead_ReachesTheCaller_AndLeavesTheLastWeeksAndCountAsTheyWere()

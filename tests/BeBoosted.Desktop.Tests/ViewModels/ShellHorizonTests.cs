@@ -1,10 +1,13 @@
 using System.Globalization;
 using BeBoosted.Application.Ai;
 using BeBoosted.Application.Settings;
+using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.ViewModels;
 
@@ -27,16 +30,40 @@ public sealed class ShellHorizonTests
         public void Dispose() => CultureInfo.CurrentCulture = _previous;
     }
 
+    /// <summary>
+    /// The Horizon's task source: the store, until a test arms <see cref="Failure"/>. Only the
+    /// Horizon reads open tasks through it, so the Inbox and the Calendar still read the store.
+    /// </summary>
+    private sealed class FailingOpenReads(ITaskRepository inner) : ITaskRepository
+    {
+        public Exception? Failure { get; set; }
+
+        public void Add(TaskItem task) => inner.Add(task);
+
+        public void Update(TaskItem task) => inner.Update(task);
+
+        public void Delete(TaskId id) => inner.Delete(id);
+
+        public TaskItem? GetById(TaskId id) => inner.GetById(id);
+
+        public IReadOnlyList<TaskItem> GetAll() => inner.GetAll();
+
+        public IReadOnlyList<TaskItem> GetOpen() => Failure is { } failure ? throw failure : inner.GetOpen();
+    }
+
     private sealed class Scene
     {
         public Scene(CalendarViewKind view = CalendarViewKind.Week, Action<Scene>? seed = null)
         {
             seed?.Invoke(this);
-            Shell = TestShell.Create(tasks: Tasks, blocks: Blocks, today: Today);
+            HorizonTasks = new FailingOpenReads(Tasks);
+            Shell = TestShell.Create(tasks: Tasks, blocks: Blocks, today: Today, deskTasks: HorizonTasks);
             Shell.Calendar.ViewKind = view;
         }
 
         public InMemoryTaskRepository Tasks { get; } = new();
+
+        public FailingOpenReads HorizonTasks { get; }
 
         public InMemoryCalendarBlockRepository Blocks { get; } = new();
 
@@ -126,6 +153,31 @@ public sealed class ShellHorizonTests
         scene.Shell.Calendar.GoToTodayCommand.Execute(null);
 
         Assert.Equal("Wk 46 · no deadlines", scene.Shell.HorizonChipText);
+    }
+
+    [Fact]
+    public void TheChipsTextAndName_AreRaised_WhenOnlyTheCountChanges_AndWhenOnlyTheWeekChanges()
+    {
+        using var culture = new EnglishCulture();
+        var scene = new Scene(CalendarViewKind.Week, s => s.AddTask("Lab report", NextFriday));
+        var raised = new List<string?>();
+        scene.Shell.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        // Only the count: a deadline added inside the eight weeks, and no navigation.
+        scene.Shell.Chat.AcceptDrafts(
+            [new ExtractedTaskDraft("Finish DECA presentation", TimeSpan.FromMinutes(90), NextFriday, null, "from your message")]);
+
+        Assert.Equal("Wk 46 · 2 deadlines", scene.Shell.HorizonChipText);
+        Assert.Contains(nameof(ShellViewModel.HorizonChipText), raised);
+        Assert.Contains(nameof(ShellViewModel.HorizonChipAccessibleName), raised);
+
+        // Only the week: both deadlines are still inside the eight weeks a week on.
+        raised.Clear();
+        scene.Shell.Calendar.GoNextCommand.Execute(null);
+
+        Assert.Equal("Wk 47 · 2 deadlines", scene.Shell.HorizonChipText);
+        Assert.Contains(nameof(ShellViewModel.HorizonChipText), raised);
+        Assert.Contains(nameof(ShellViewModel.HorizonChipAccessibleName), raised);
     }
 
     // ---- The count follows every path that changes a deadline ----
@@ -387,5 +439,107 @@ public sealed class ShellHorizonTests
         Assert.True(calendar.IsHorizonOpen);
         scene.Shell.CloseHorizonCommand.Execute(null);
         Assert.False(calendar.IsHorizonOpen);
+    }
+
+    // ---- A failed read stays quiet ----
+    // The shell reloads the Horizon from three event handlers. A failed read is logged and
+    // says nothing; the Horizon keeps what it last showed.
+
+    private static SqliteException Locked() => new("database is locked", 5);
+
+    [Fact]
+    public void OpeningTheHorizon_WhileItsReadFails_StillOpensIt_AndSaysSo_AndEscapeClosesIt()
+    {
+        var scene = new Scene();
+        scene.Shell.IsInboxOpen = true;
+        var raised = new List<string?>();
+        scene.Shell.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        scene.HorizonTasks.Failure = Locked();
+
+        var error = Record.Exception(() => scene.Shell.ToggleHorizonCommand.Execute(null));
+
+        Assert.Null(error);
+        Assert.True(scene.Shell.IsHorizonOpen);
+        Assert.Contains(nameof(ShellViewModel.IsHorizonOpen), raised);
+        Assert.Null(scene.Shell.Failures.Message);
+
+        raised.Clear();
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.False(scene.Shell.IsHorizonOpen);
+        Assert.Contains(nameof(ShellViewModel.IsHorizonOpen), raised);
+        Assert.True(scene.Shell.IsInboxOpen);
+    }
+
+    [Fact]
+    public void ACompletionSaved_WhileTheHorizonsReadFails_IsSaved_TheInboxReloads_AndTheHorizonKeepsItsLastWeeks()
+    {
+        using var culture = new EnglishCulture();
+        TaskItem? task = null;
+        var scene = new Scene(seed: s =>
+        {
+            task = s.AddTask("Draft §2.1", NextFriday);
+            s.AddTask("Lab report", NextFriday);
+        });
+        Assert.NotNull(task);
+        var weeks = scene.Shell.Horizon.Weeks;
+        scene.Shell.Calendar.OpenTaskEditorForTask(task.Id);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+        scene.HorizonTasks.Failure = Locked();
+
+        var error = Record.Exception(() => editor.SaveCommand.Execute(null));
+
+        Assert.Null(error);
+        Assert.True(scene.Tasks.GetById(task.Id)?.IsCompleted);
+        Assert.Null(editor.Error);
+        Assert.Null(scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.Null(scene.Shell.Failures.Message);
+        Assert.DoesNotContain(scene.Shell.Inbox.Tasks, row => row.Task.Id == task.Id);
+        Assert.Same(weeks, scene.Shell.Horizon.Weeks);
+        Assert.Equal(2, scene.Shell.Horizon.DeadlineCount);
+        Assert.Equal("Wk 46 · 2 deadlines", scene.Shell.HorizonChipText);
+    }
+
+    [Fact]
+    public void MovingAWeek_WhileTheHorizonsReadFails_ThrowsNothing_AndTheHeaderStillHearsOfIt()
+    {
+        using var culture = new EnglishCulture();
+        var scene = new Scene(CalendarViewKind.Week, s => s.AddTask("This week", new DateOnly(2026, 11, 13)));
+        var raised = new List<string?>();
+        scene.Shell.Calendar.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        scene.HorizonTasks.Failure = Locked();
+
+        var error = Record.Exception(() => scene.Shell.Calendar.GoNextCommand.Execute(null));
+
+        Assert.Null(error);
+        Assert.Equal(Today.AddDays(7), scene.Shell.Calendar.VisibleDate);
+        Assert.Contains(nameof(CalendarViewModel.HeaderTitle), raised);
+        Assert.Null(scene.Shell.Failures.Message);
+        Assert.Equal(ThisMonday, scene.Shell.Horizon.Weeks[0].Monday);
+        Assert.Equal("Wk 46 · 1 deadline", scene.Shell.HorizonChipText);
+    }
+
+    [Fact]
+    public void WhenTheReadWorksAgain_TheNextReloadShowsTheCurrentState()
+    {
+        using var culture = new EnglishCulture();
+        var scene = new Scene(CalendarViewKind.Week, s =>
+        {
+            s.AddTask("This week", new DateOnly(2026, 11, 13));
+            s.AddTask("Ninth week", new DateOnly(2027, 1, 6));
+            s.AddTask("Ninth week too", new DateOnly(2027, 1, 8));
+        });
+        scene.HorizonTasks.Failure = Locked();
+        scene.Shell.Calendar.GoNextCommand.Execute(null);
+        Assert.Equal("Wk 46 · 1 deadline", scene.Shell.HorizonChipText);
+
+        scene.HorizonTasks.Failure = null;
+        scene.Shell.ToggleHorizonCommand.Execute(null);
+
+        Assert.True(scene.Shell.IsHorizonOpen);
+        Assert.Equal(EightMondaysFrom(ThisMonday.AddDays(7)), scene.Shell.Horizon.Weeks.Select(w => w.Monday));
+        Assert.Equal(2, scene.Shell.Horizon.DeadlineCount);
+        Assert.Equal("Wk 47 · 2 deadlines", scene.Shell.HorizonChipText);
     }
 }

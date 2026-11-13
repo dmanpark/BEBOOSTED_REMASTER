@@ -907,7 +907,8 @@ public static class TestShell
         ISessionNoteRepository? notes = null,
         IClock? clock = null,
         IProjectPrioritizationRepository? projectRanks = null,
-        BeBoosted.Application.Linked.IFolderSource? folderSource = null)
+        BeBoosted.Application.Linked.IFolderSource? folderSource = null,
+        ITaskRepository? deskTasks = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1004,7 +1005,7 @@ public static class TestShell
             failureNotice,
             failureNotice,
             new DeskSources(
-                calendarService, repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
+                calendarService, deskTasks ?? repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
                 projectService, opener),
             coverage);
     }

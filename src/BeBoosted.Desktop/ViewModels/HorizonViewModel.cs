@@ -58,11 +58,10 @@ public sealed class HorizonViewModel : ViewModelBase
 
     /// <summary>
     /// Reads open tasks once, runs one coverage pass over the tasks due in the eight weeks,
-    /// and reads project names once. A failed read is not caught here, as
-    /// <see cref="InboxViewModel.Reload"/> does not catch its own: it reaches the caller's
-    /// guard, or the app's backstop, which report it in words that already exist. Nothing is
-    /// published until every read has answered, so the weeks, their labels and the count
-    /// always describe one range together.
+    /// and reads project names once. A failed read is not caught here. The shell reloads
+    /// through one helper that logs the failure and tells the user nothing. Nothing is
+    /// published until every read has answered, so a failed read leaves the last weeks, their
+    /// labels and the count as they were, still describing one range together.
     /// </summary>
     public void Reload()
     {

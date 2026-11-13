@@ -8,6 +8,7 @@ using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Prioritization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Serilog;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -119,7 +120,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
                 // So is the project sort's: another week can hold no project order yet.
                 RefreshProjectSortAction();
                 // The Horizon starts at the visible week, and its chip counts while closed.
-                Horizon.Reload();
+                ReloadHorizon();
             }
 
             if (e.PropertyName == nameof(CalendarViewModel.ViewKind))
@@ -145,7 +146,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // completion and deletion reaches it here (Inbox and Projects mutations announce
         // through Calendar.NotifyTasksMutated, chat through onTasksChanged above). Subscribed
         // last, so a failed Horizon read cannot keep the surfaces above from refreshing.
-        Calendar.DataChanged += Horizon.Reload;
+        Calendar.DataChanged += ReloadHorizon;
         Horizon.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(HorizonViewModel.IsoWeek) or nameof(HorizonViewModel.DeadlineCount))
@@ -267,7 +268,26 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             // As the Inbox does: the drawer opens under the Desk, so opening it — from the
             // chip, which binds this directly, the shortcut, or the command — leaves the Desk.
             CloseDesk();
+            ReloadHorizon();
+        }
+    }
+
+    /// <summary>
+    /// Every reload of the Horizon runs from an event handler: this change hook, the calendar's
+    /// one announcement, and its visible-date handler. A throw there would leave the drawer
+    /// flag set with nobody told, report a committed save as unsaved, or skip the handlers and
+    /// notifications after it. So a failed read is logged and says nothing, as a failed
+    /// annotation read says nothing, and the Horizon keeps what it last showed.
+    /// </summary>
+    private void ReloadHorizon()
+    {
+        try
+        {
             Horizon.Reload();
+        }
+        catch (Exception error)
+        {
+            Log.Error(error, "The Horizon could not be read");
         }
     }
 
