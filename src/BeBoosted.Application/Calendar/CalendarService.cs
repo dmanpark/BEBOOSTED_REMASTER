@@ -36,8 +36,12 @@ public sealed class CalendarService(
     ICalendarMutations mutations,
     ITaskRepository tasks,
     IClock clock,
-    ISessionNoteRepository notes)
+    ISessionNoteRepository notes,
+    IOccurrenceExceptionRepository exceptions)
 {
+    // Stored for skipping and moving one occurrence; nothing reads an exception yet.
+    private readonly IOccurrenceExceptionRepository _exceptions = exceptions;
+
     /// <summary>Default length for scheduling a task without an estimate.</summary>
     public static readonly TimeSpan DefaultTaskBlockDuration = TimeSpan.FromMinutes(30);
 

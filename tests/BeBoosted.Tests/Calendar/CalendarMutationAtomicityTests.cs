@@ -244,7 +244,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     private CalendarService CreateService(ICalendarMutations mutations)
         => new(
             _blocks, _completions, mutations, _tasks, _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     /// <summary>
     /// A real single-connection transaction whose completion writes fail — proves the
@@ -255,7 +256,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -265,7 +267,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -279,7 +282,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -289,7 +293,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
                 new FailingTaskWrites(new SqliteTaskRepository(connection, transaction)),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -299,7 +304,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -309,7 +315,8 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }

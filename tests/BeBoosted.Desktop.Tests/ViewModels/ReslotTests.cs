@@ -45,7 +45,8 @@ public sealed class ReslotTests
 
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             if (FailNextWith is { } error)
             {

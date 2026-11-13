@@ -52,7 +52,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     private CalendarService CreateService(ICalendarMutations mutations)
         => new(
             _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
-            mutations, _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory));
+            mutations, _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     private TaskItem AddTask(string title = "Evening workout")
     {
@@ -416,7 +417,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -426,7 +428,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
                 new FailingTaskWrites(new SqliteTaskRepository(connection, transaction)),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -526,7 +529,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -537,7 +541,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -582,7 +587,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -592,7 +598,8 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }

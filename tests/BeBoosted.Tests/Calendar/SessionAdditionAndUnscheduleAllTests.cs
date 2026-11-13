@@ -45,7 +45,8 @@ public sealed class SessionAdditionAndUnscheduleAllTests : IDisposable
         _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
         _service = new CalendarService(
             _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
     }
 
     private TaskItem AddTask(string title)
@@ -149,7 +150,8 @@ public sealed class SessionAdditionAndUnscheduleAllTests : IDisposable
         _completions.Add(new OccurrenceCompletion(second.Id, new DateOnly(2026, 8, 11), _clock.Now));
         var service = new CalendarService(
             _blocks, _completions, new FailOnSecondDeleteMutations(_database.Factory), _tasks, _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
         Assert.Throws<InvalidOperationException>(() => service.UnscheduleAllSessions(task.Id));
 
@@ -162,7 +164,8 @@ public sealed class SessionAdditionAndUnscheduleAllTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -172,7 +175,8 @@ public sealed class SessionAdditionAndUnscheduleAllTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }

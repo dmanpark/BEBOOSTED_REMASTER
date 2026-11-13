@@ -97,7 +97,7 @@ public sealed class DailyListViewModelTests
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blockPort, completions, tasks, proposals);
         var service = new CalendarService(
-            blockPort, completions, mutations, tasks, clock, mutations.Notes);
+            blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blockPort), ranks, service,

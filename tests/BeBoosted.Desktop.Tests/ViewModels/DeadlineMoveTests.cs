@@ -215,7 +215,7 @@ public sealed class DeadlineMoveTests
             var completions = new InMemoryOccurrenceCompletionRepository();
             var proposals = new InMemoryPlanningProposalRepository();
             var mutations = new InMemoryCalendarMutations(Blocks, completions, Writes, proposals);
-            Service = new CalendarService(Blocks, completions, mutations, Writes, Clock, mutations.Notes);
+            Service = new CalendarService(Blocks, completions, mutations, Writes, Clock, mutations.Notes, mutations.Exceptions);
             var planning = new PlanningService(
                 proposals, new InboxQueryService(Tasks, Blocks),
                 new InMemoryPrioritizationRepository(), Service, mutations, Clock);

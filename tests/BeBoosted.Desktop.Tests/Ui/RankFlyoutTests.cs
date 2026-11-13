@@ -133,7 +133,8 @@ public sealed class RankFlyoutTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var calendar = new CalendarService(
             blocks, completions, new InMemoryCalendarMutations(blocks, completions, tasks),
-            tasks, clock, new InMemorySessionNoteRepository(blocks));
+            tasks, clock, new InMemorySessionNoteRepository(blocks),
+            new InMemoryOccurrenceExceptionRepository(blocks));
         var projects = new InMemoryProjectRepository();
         var ai = new AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projects),
@@ -157,7 +158,7 @@ public sealed class RankFlyoutTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
-        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes);
+        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var inboxQuery = new InboxQueryService(tasks, blocks);
         var planning = new PlanningService(proposals, inboxQuery, ranks, service, mutations, clock);
         var projects = new InMemoryProjectRepository();

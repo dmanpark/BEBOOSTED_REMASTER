@@ -40,7 +40,7 @@ public sealed class CalendarServiceTests : IDisposable
         _tasks = new SqliteTaskRepository(_database.Factory);
         _blocks = new SqliteCalendarBlockRepository(_database.Factory);
         _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
-        _service = new CalendarService(_blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory));
+        _service = new CalendarService(_blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory), new SqliteOccurrenceExceptionRepository(_database.Factory));
         _inbox = new InboxQueryService(_tasks, _blocks);
     }
 
@@ -365,7 +365,8 @@ public sealed class CalendarServiceTests : IDisposable
             new SqliteCalendarMutations(_database.Factory),
             new SqliteTaskRepository(_database.Factory),
             _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
         Assert.True(restarted.IsOccurrenceCompleted(session.Id, Date));
         Assert.True(restarted.GetOccurrences(Date, Date).Single(o => o.Block.Id == session.Id).IsCompleted);
     }

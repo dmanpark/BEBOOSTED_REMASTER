@@ -52,7 +52,8 @@ public sealed class SessionRecurrenceReconciliationTests : IDisposable
             new SqliteCalendarMutations(_database.Factory),
             new SqliteTaskRepository(_database.Factory),
             _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     private (TaskId TaskId, CalendarBlockId SessionId) AddRepeatingTask(
         string title, params DayOfWeek[] days)

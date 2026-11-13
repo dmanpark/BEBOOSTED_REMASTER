@@ -134,7 +134,7 @@ public sealed class WholeTaskEditorViewModelTests
         var mutations = new InMemoryCalendarMutations(
             blockPort, completions, taskPort, proposals, ledger);
         var service = new CalendarService(
-            blockPort, completions, mutations, taskPort, clock, mutations.Notes);
+            blockPort, completions, mutations, taskPort, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var calibration = new CalibrationService(ledger, blockPort, completions, clock);
         var planning = new PlanningService(

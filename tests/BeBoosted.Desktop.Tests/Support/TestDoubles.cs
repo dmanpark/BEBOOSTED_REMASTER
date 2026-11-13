@@ -217,6 +217,45 @@ public sealed class InMemorySessionNoteRepository(ICalendarBlockRepository block
 }
 
 /// <summary>
+/// One occurrence exception per (block, original date). Reads go through the block
+/// repository it is given: an exception whose block is gone is never returned, as the
+/// ON DELETE CASCADE guarantees in SQLite.
+/// </summary>
+public sealed class InMemoryOccurrenceExceptionRepository(ICalendarBlockRepository blocks)
+    : IOccurrenceExceptionRepository
+{
+    private readonly Dictionary<(CalendarBlockId, DateOnly), OccurrenceException> _exceptions = [];
+
+    public void Upsert(OccurrenceException exception)
+        => _exceptions[(exception.BlockId, exception.OccurrenceDate)] = exception;
+
+    public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => _exceptions.Remove((blockId, occurrenceDate));
+
+    public OccurrenceException? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => blocks.GetById(blockId) is null
+            ? null
+            : _exceptions.GetValueOrDefault((blockId, occurrenceDate));
+
+    public IReadOnlyList<OccurrenceException> GetForBlock(CalendarBlockId blockId)
+        => blocks.GetById(blockId) is null
+            ? []
+            : _exceptions.Values
+                .Where(exception => exception.BlockId == blockId)
+                .OrderBy(exception => exception.OccurrenceDate)
+                .ToList();
+
+    public IReadOnlyList<OccurrenceException> GetBetween(DateOnly from, DateOnly to)
+        => _exceptions.Values
+            .Where(exception => blocks.GetById(exception.BlockId) is not null)
+            .Where(exception =>
+                (exception.OccurrenceDate >= from && exception.OccurrenceDate <= to)
+                || (exception.MovedDate is { } moved && moved >= from && moved <= to))
+            .OrderBy(exception => exception.OccurrenceDate)
+            .ToList();
+}
+
+/// <summary>
 /// Passes the shared in-memory repositories straight through — no rollback, so
 /// atomicity itself is proven against real SQLite in BeBoosted.Tests.
 /// </summary>
@@ -226,20 +265,27 @@ public sealed class InMemoryCalendarMutations(
     ITaskRepository tasks,
     IPlanningProposalRepository? proposals = null,
     ISessionOutcomeLedger? ledger = null,
-    ISessionNoteRepository? notes = null) : ICalendarMutations
+    ISessionNoteRepository? notes = null,
+    IOccurrenceExceptionRepository? exceptions = null) : ICalendarMutations
 {
     private readonly IPlanningProposalRepository _proposals =
         proposals ?? new InMemoryPlanningProposalRepository();
     private readonly ISessionOutcomeLedger _ledger = ledger ?? new InMemorySessionOutcomeLedger();
     private ISessionNoteRepository? _notes = notes;
+    private IOccurrenceExceptionRepository? _exceptions = exceptions;
 
     /// <summary>The note store handed to every mutation; give it to the service for reads.</summary>
     public ISessionNoteRepository Notes => _notes ??= new InMemorySessionNoteRepository(blocks);
 
+    /// <summary>The exception store handed to every mutation; give it to the service for reads.</summary>
+    public IOccurrenceExceptionRepository Exceptions
+        => _exceptions ??= new InMemoryOccurrenceExceptionRepository(blocks);
+
     public void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-            IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
-        => mutation(blocks, completions, tasks, _proposals, _ledger, Notes);
+            IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+            IOccurrenceExceptionRepository> mutation)
+        => mutation(blocks, completions, tasks, _proposals, _ledger, Notes, Exceptions);
 }
 
 /// <summary>
@@ -853,7 +899,7 @@ public static class TestShell
         var completions = new InMemoryOccurrenceCompletionRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
         return new CalendarService(
-            blocks, completions, mutations, tasks, clock, mutations.Notes);
+            blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
     }
 
     /// <summary>
@@ -924,7 +970,7 @@ public static class TestShell
             blockRepository, completionRepository, repository, proposalRepository, ledgerRepository, notes);
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock,
-            calendarMutations.Notes);
+            calendarMutations.Notes, calendarMutations.Exceptions);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
         var coverage = new CoverageService(blockRepository, completionRepository, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();

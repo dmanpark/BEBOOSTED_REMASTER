@@ -67,7 +67,8 @@ public sealed class TaskDeletionPlanningTests : IDisposable
         => new(
             _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
             mutations ?? new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     private PlanningService CreatePlanning(CalendarService calendar)
         => new(
@@ -193,7 +194,8 @@ public sealed class TaskDeletionPlanningTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -203,7 +205,8 @@ public sealed class TaskDeletionPlanningTests : IDisposable
                 new FailingTaskDeletes(new SqliteTaskRepository(connection, transaction)),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new SqliteSessionNoteRepository(connection, transaction));
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }

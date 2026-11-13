@@ -50,7 +50,7 @@ public sealed class HandoffRowTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
-        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes);
+        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blocks), ranks, service, mutations, clock);

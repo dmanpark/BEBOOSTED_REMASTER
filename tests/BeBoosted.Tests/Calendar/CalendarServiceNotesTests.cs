@@ -670,14 +670,17 @@ public sealed class CalendarServiceNotesTests : IDisposable
     }
 
     private CalendarService CreateService(ICalendarMutations mutations)
-        => new(_blocks, _completions, mutations, _tasks, _clock, _notes);
+        => new(
+            _blocks, _completions, mutations, _tasks, _clock, _notes,
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     /// <summary>A real single-connection transaction whose note writes fail.</summary>
     private sealed class FailingNoteMutations(SqliteConnectionFactory factory) : ICalendarMutations
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -687,7 +690,8 @@ public sealed class CalendarServiceNotesTests : IDisposable
                 new SqliteTaskRepository(connection, transaction),
                 new SqlitePlanningProposalRepository(connection, transaction),
                 new SqliteSessionOutcomeLedger(connection, transaction),
-                new ThrowingNotes(new SqliteSessionNoteRepository(connection, transaction)));
+                new ThrowingNotes(new SqliteSessionNoteRepository(connection, transaction)),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }

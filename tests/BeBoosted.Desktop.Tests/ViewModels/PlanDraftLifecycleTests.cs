@@ -41,7 +41,7 @@ public sealed class PlanDraftLifecycleTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
-        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes);
+        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blocks),
             new InMemoryPrioritizationRepository(), service, mutations, clock);

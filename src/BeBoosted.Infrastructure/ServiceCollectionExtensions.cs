@@ -39,6 +39,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IOccurrenceCompletionRepository, SqliteOccurrenceCompletionRepository>();
         services.AddSingleton<ISessionOutcomeLedger, SqliteSessionOutcomeLedger>();
         services.AddSingleton<ISessionNoteRepository, SqliteSessionNoteRepository>();
+        services.AddSingleton<IOccurrenceExceptionRepository, SqliteOccurrenceExceptionRepository>();
         services.AddSingleton<ICalendarMutations, SqliteCalendarMutations>();
         services.AddSingleton<CalendarService>();
         services.AddSingleton<CalibrationService>();

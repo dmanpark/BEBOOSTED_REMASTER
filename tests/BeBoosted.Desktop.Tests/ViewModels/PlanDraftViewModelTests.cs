@@ -327,7 +327,7 @@ public sealed class PlanDraftViewModelTests
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
         var service = new Application.Calendar.CalendarService(
-            blocks, completions, mutations, tasks, clock, mutations.Notes);
+            blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var planning = new Application.Planning.PlanningService(
             proposals, new Application.Tasks.InboxQueryService(tasks, blocks),
             new InMemoryPrioritizationRepository(), service, mutations, clock);

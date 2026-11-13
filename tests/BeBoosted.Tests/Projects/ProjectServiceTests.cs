@@ -234,7 +234,8 @@ public sealed class ProjectServiceTests : IDisposable
             new SqliteOccurrenceCompletionRepository(_database.Factory),
             new SqliteCalendarMutations(_database.Factory),
             _tasks, _clock,
-            new SqliteSessionNoteRepository(_database.Factory));
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     /// <summary>A project task scheduled through the unified editor path.</summary>
     private TaskId AddScheduledProjectTask(
