@@ -70,7 +70,9 @@ public partial class MainWindow : Window
 
         // The Horizon does as the Inbox drawer does: on open, focus moves to its first
         // deadline title (or its close button when it has none); on close, it goes back to the
-        // invoker when that survived, else to the header chip that owns the drawer.
+        // invoker when that survived, else to the header chip that owns the drawer. The chip is
+        // on screen only with the Calendar, and the drawer opens over Projects and Settings too:
+        // there, the first control of the section showing, never a hidden title.
         HorizonDrawer.PropertyChanged += (_, e) =>
         {
             if (e.Property != IsVisibleProperty)
@@ -94,9 +96,14 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                this.GetVisualDescendants().OfType<ToggleButton>()
-                    .FirstOrDefault(toggle => toggle.Name == "HorizonChip" && toggle.IsEffectivelyVisible)
-                    ?.Focus();
+                var chip = this.GetVisualDescendants().OfType<ToggleButton>()
+                    .FirstOrDefault(toggle => toggle.Name == "HorizonChip" && toggle.IsEffectivelyVisible);
+                if (chip?.Focus() == true)
+                {
+                    return;
+                }
+
+                FirstFocusable(SectionHost)?.Focus();
             });
         };
 

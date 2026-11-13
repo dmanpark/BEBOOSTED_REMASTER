@@ -127,6 +127,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             {
                 OnPropertyChanged(nameof(ShowDragHint));
             }
+
+            if (e.PropertyName == nameof(CalendarViewModel.ActiveTaskEditor))
+            {
+                // The editor covers the Horizon's chip and holds its shortcut while it is open.
+                ToggleHorizonCommand.NotifyCanExecuteChanged();
+            }
         };
         // Completing scheduled work changes the live set without touching the inbox
         // count, so every calendar mutation re-asks both gates.
@@ -297,7 +303,16 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     /// <summary><c>Open the Horizon, 4 deadlines</c>.</summary>
     public string HorizonChipAccessibleName => $"Open the Horizon, {DeadlineCountText(Horizon.DeadlineCount)}";
 
-    [RelayCommand]
+    /// <summary>
+    /// The Horizon toggles only while nothing modal covers the window: not under the task editor,
+    /// the task sort or the project sort, the surfaces the window's D key also stands aside for.
+    /// Opening it there would move focus behind them. Under them the chip is disabled (it is
+    /// covered anyway) and the shortcut does nothing; a drawer already open stays open.
+    /// </summary>
+    private bool CanToggleHorizon
+        => Calendar.ActiveTaskEditor is null && ActiveSort is null && ActiveProjectSort is null;
+
+    [RelayCommand(CanExecute = nameof(CanToggleHorizon))]
     private void ToggleHorizon() => IsHorizonOpen = !IsHorizonOpen;
 
     [RelayCommand]
@@ -325,8 +340,15 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public bool IsSortActive => ActiveSort is not null;
 
-    /// <summary>Only one sort is open at a time: the project sort's gate follows this one.</summary>
-    partial void OnActiveSortChanged(PrioritySortViewModel? value) => StartProjectSortCommand.NotifyCanExecuteChanged();
+    /// <summary>
+    /// Only one sort is open at a time: the project sort's gate follows this one. The sort also
+    /// covers the Horizon's chip and holds its shortcut.
+    /// </summary>
+    partial void OnActiveSortChanged(PrioritySortViewModel? value)
+    {
+        StartProjectSortCommand.NotifyCanExecuteChanged();
+        ToggleHorizonCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>The period ranks apply to — follows the visible calendar view and date.</summary>
     public PlanningPeriod CurrentPlanningPeriod => Calendar.ViewKind == CalendarViewKind.Week
@@ -439,7 +461,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public bool IsProjectSortActive => ActiveProjectSort is not null;
 
-    partial void OnActiveProjectSortChanged(ProjectSortViewModel? value) => StartProjectSortCommand.NotifyCanExecuteChanged();
+    /// <summary>As with the task sort: it gates the next sort, and covers the Horizon's chip and shortcut.</summary>
+    partial void OnActiveProjectSortChanged(ProjectSortViewModel? value)
+    {
+        StartProjectSortCommand.NotifyCanExecuteChanged();
+        ToggleHorizonCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>The week the project sort orders: the visible one.</summary>
     private PlanningPeriod ProjectSortWeek => PlanningPeriod.ForWeek(Calendar.VisibleDate);

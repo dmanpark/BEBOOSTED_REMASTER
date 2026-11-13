@@ -2,12 +2,14 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:BeBoosted.Desktop.ViewModels"
              xmlns:views="using:BeBoosted.Desktop.Views"
+             xmlns:controls="using:BeBoosted.Desktop.Controls"
              x:Class="BeBoosted.Desktop.Views.HorizonDrawerView"
              x:DataType="vm:HorizonViewModel">
 
   <UserControl.Styles>
-    <!-- A week's mono label. The current week's sits on the Week's lime today chip: the same
-         tokens as TimelineSurfaceView's Border.dayHeaderChip.today. -->
+    <!-- A week's mono label, in the primary ink at the small size, as the mockup draws it. The
+         current week's sits on the Week's lime today chip: the same tokens as
+         TimelineSurfaceView's Border.dayHeaderChip.today. -->
     <Style Selector="Border.weekLabelChip">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Padding" Value="6,1" />
@@ -58,13 +60,16 @@
           <DataTemplate x:DataType="vm:HorizonWeekViewModel">
             <Border Name="WeekRow" Padding="0,12"
                     BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
-              <Grid ColumnDefinitions="148,*">
+              <!-- 160: the longest en-US label, WK 49 · Nov 30–Dec 6, is 20 mono characters at
+                   the small size (144px) plus the chip's padding, on one line. -->
+              <Grid ColumnDefinitions="160,*">
 
                 <Panel Name="WeekLabel" Grid.Column="0">
                   <Border Name="WeekLabelChip" Classes="weekLabelChip"
                           Classes.current="{Binding IsCurrentWeek}"
                           HorizontalAlignment="Left" VerticalAlignment="Center">
-                    <TextBlock Name="WeekLabelText" Classes="meta" Text="{Binding LabelText}"
+                    <TextBlock Name="WeekLabelText" Classes="mono" Text="{Binding LabelText}"
+                               FontSize="{StaticResource TextSizeSmall}"
                                TextWrapping="Wrap" />
                   </Border>
                 </Panel>
@@ -80,30 +85,33 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:HorizonDeadlineViewModel">
                       <StackPanel Name="DeadlineLine" Spacing="2">
-                        <!-- The title, then " · " and the project chip; a long title wraps
-                             and pushes the chip onto the next row. The title carries the
-                             whole line's accessible name, project and date included, so the
-                             chip is raw-view only. -->
-                        <WrapPanel Name="TitleRow" LineSpacing="2">
+                        <!-- The title, then " · " and the project chip. The separator and the
+                             chip move as one: when they do not fit beside the title (a long title
+                             wraps), they go to the row below, where the chip starts the row and
+                             the separator is left out, so no row begins with a dot. The title
+                             carries the whole line's accessible name, project and date included,
+                             so the chip is raw-view only. -->
+                        <controls:HorizonTitleRowPanel Name="TitleRow" RowSpacing="2">
                           <Button Name="DeadlineTitle" Classes="deadlineTitle"
                                   Command="{Binding OpenCommand}"
                                   AutomationProperties.Name="{Binding AccessibleName}">
                             <TextBlock Name="DeadlineTitleText" Text="{Binding Title}"
                                        FontWeight="SemiBold" TextWrapping="Wrap" />
                           </Button>
-                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                                      IsVisible="{Binding HasProject}">
-                            <TextBlock Text=" · " FontWeight="SemiBold" VerticalAlignment="Center"
+                          <!-- Clipped to its bounds: the panel gives it none when it would begin a row. -->
+                          <TextBlock Name="ProjectSeparator" Text=" · " FontWeight="SemiBold"
+                                     VerticalAlignment="Center" ClipToBounds="True"
+                                     IsVisible="{Binding HasProject}"
+                                     AutomationProperties.AccessibilityView="Raw" />
+                          <Border Name="ProjectChip" VerticalAlignment="Center"
+                                  IsVisible="{Binding HasProject}"
+                                  Background="{StaticResource BrushWorkbenchCream}"
+                                  CornerRadius="{StaticResource RadiusSmall}" Padding="6,1">
+                            <TextBlock Text="{Binding ProjectName}"
+                                       FontSize="{StaticResource TextSizeSmall}"
                                        AutomationProperties.AccessibilityView="Raw" />
-                            <Border Name="ProjectChip" VerticalAlignment="Center"
-                                    Background="{StaticResource BrushWorkbenchCream}"
-                                    CornerRadius="{StaticResource RadiusSmall}" Padding="6,1">
-                              <TextBlock Text="{Binding ProjectName}"
-                                         FontSize="{StaticResource TextSizeSmall}"
-                                         AutomationProperties.AccessibilityView="Raw" />
-                            </Border>
-                          </StackPanel>
-                        </WrapPanel>
+                          </Border>
+                        </controls:HorizonTitleRowPanel>
 
                         <!-- The line's own fine rule, with the tick at the deadline's weekday:
                              seven equal columns put its centre at (weekday + 0.5) / 7. -->
@@ -126,8 +134,10 @@
                 <!-- A week with no deadlines is one line: a rule, with a dash at its end. -->
                 <StackPanel Name="EmptyWeekLine" Grid.Column="1" Margin="8,0,0,0" Spacing="2"
                             IsVisible="{Binding !HasDeadlines}">
+                  <!-- Decoration: the label beside it already names the week, so it is not read out. -->
                   <TextBlock Name="EmptyWeekDash" Classes="meta" Text="—"
-                             HorizontalAlignment="Right" />
+                             HorizontalAlignment="Right"
+                             AutomationProperties.AccessibilityView="Raw" />
                   <Grid Name="EmptyWeekRule" Height="12">
                     <Border Height="1" VerticalAlignment="Center"
                             Background="{StaticResource BrushBorderStrong}" />

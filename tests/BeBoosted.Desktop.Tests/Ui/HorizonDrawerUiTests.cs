@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -75,11 +76,13 @@ public sealed class HorizonDrawerUiTests
 
     /// <summary>
     /// The window over seeded data, in en-US. Disposing closes the window, pass or fail, and
-    /// restores the culture.
+    /// restores the culture. The scene owns both from the moment it takes them, so a setup
+    /// that throws partway gives back the culture and closes any window it had opened.
     /// </summary>
     private sealed class Scene : IDisposable
     {
         private readonly CultureInfo _previousCulture;
+        private readonly MainWindow? _window;
 
         public Scene(
             Action<Seed>? seed = null,
@@ -89,25 +92,33 @@ public sealed class HorizonDrawerUiTests
         {
             _previousCulture = CultureInfo.CurrentCulture;
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
-            Data = new Seed();
-            seed?.Invoke(Data);
-            Shell = TestShell.Create(
-                tasks: Data.Tasks, blocks: Data.Blocks, projects: Data.Projects, clock: Data.Clock);
-            Shell.Calendar.ViewKind = view;
-            Window = new MainWindow { DataContext = Shell, Width = width, Height = height };
-            Window.Show();
-            Render(Window);
+            try
+            {
+                Data = new Seed();
+                seed?.Invoke(Data);
+                Shell = TestShell.Create(
+                    tasks: Data.Tasks, blocks: Data.Blocks, projects: Data.Projects, clock: Data.Clock);
+                Shell.Calendar.ViewKind = view;
+                _window = new MainWindow { DataContext = Shell, Width = width, Height = height };
+                _window.Show();
+                Render(_window);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         public Seed Data { get; }
 
         public ShellViewModel Shell { get; }
 
-        public MainWindow Window { get; }
+        public MainWindow Window => _window ?? throw new InvalidOperationException("The scene has no window.");
 
         public void Dispose()
         {
-            Window.Close();
+            _window?.Close();
             CultureInfo.CurrentCulture = _previousCulture;
         }
     }
@@ -197,6 +208,17 @@ public sealed class HorizonDrawerUiTests
     private static string PeerName(Control control) => ControlAutomationPeer.CreatePeerForElement(control).GetName();
 
     private static IInputElement? Focused(Window window) => window.FocusManager?.GetFocusedElement();
+
+    private static Control SectionHost(Window window) => In<ContentControl>(window, "SectionHost");
+
+    private static bool InEditor(IInputElement? focused)
+        => focused is Visual visual && visual.FindAncestorOfType<WholeTaskEditorView>(includeSelf: true) is not null;
+
+    /// <summary>The sort's left card: the overlay's first choice, and a control inside it.</summary>
+    private static Button SortCard(Window window) => In<Button>(Visible<PrioritySortView>(window).Single(), "LeftCardButton");
+
+    private static double SmallTextSize(Window window)
+        => Assert.IsType<double>(window.FindResource("TextSizeSmall"));
 
     // ---- input ---------------------------------------------------------------------------
 
@@ -300,6 +322,154 @@ public sealed class HorizonDrawerUiTests
         Assert.False(DrawerShows(window));
     }
 
+    [AvaloniaFact]
+    public void CtrlShiftH_FromTheComposer_TogglesTheDrawer_AndTypesNothing()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        var composer = In<TextBox>(window, "ComposerInput");
+        Click(window, composer);
+        Assert.Same(composer, Focused(window));
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.True(DrawerShows(window));
+        Assert.True(string.IsNullOrEmpty(composer.Text), $"the composer reads '{composer.Text}'");
+
+        Click(window, composer);
+        Assert.Same(composer, Focused(window));
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.False(DrawerShows(window));
+        Assert.True(string.IsNullOrEmpty(composer.Text), $"the composer reads '{composer.Text}'");
+    }
+
+    [AvaloniaFact]
+    public void CtrlShiftH_FromTheInboxCaptureBox_TogglesTheDrawer_AndTypesNothing()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Click(window, In<ToggleButton>(window, "InboxRailToggle"));
+        var capture = In<TextBox>(window, "CaptureBox");
+        Assert.Same(capture, Focused(window));
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.True(DrawerShows(window));
+        Assert.True(InboxDrawer(window).IsEffectivelyVisible, "the Inbox stays open beside it");
+        Assert.True(string.IsNullOrEmpty(capture.Text), $"the capture box reads '{capture.Text}'");
+
+        Click(window, capture);
+        Assert.Same(capture, Focused(window));
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.False(DrawerShows(window));
+        Assert.True(string.IsNullOrEmpty(capture.Text), $"the capture box reads '{capture.Text}'");
+    }
+
+    // ---- the editor and the sorts cover the Horizon --------------------------------------
+
+    [AvaloniaFact]
+    public void CtrlShiftH_InsideTheEditor_LeavesTheHorizonClosed_AndFocusAndTheEditorWhereTheyWere()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Click(window, In<Button>(window, "NewTaskButton"));
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.True(InEditor(Focused(window)), "the editor took focus");
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+
+        Assert.False(scene.Shell.IsHorizonOpen);
+        Assert.False(DrawerShows(window));
+        Assert.True(InEditor(Focused(window)), $"focus left the editor for {Focused(window)}");
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+    }
+
+    [AvaloniaFact]
+    public void CtrlShiftH_InsideAnEditorOpenedFromTheHorizon_LeavesTheHorizonOpen_AndFocusAndTheEditorWhereTheyWere()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Open(scene);
+        Click(window, Title(window, "Lab report 3"));
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.True(InEditor(Focused(window)), "the editor took focus");
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+
+        Assert.True(scene.Shell.IsHorizonOpen);
+        Assert.True(DrawerShows(window));
+        Assert.True(InEditor(Focused(window)), $"focus left the editor for {Focused(window)}");
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+    }
+
+    [AvaloniaFact]
+    public void CtrlShiftH_UnderTheTaskSort_LeavesTheHorizonClosed_AndFocusAndTheSortWhereTheyWere()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        scene.Shell.StartPrioritySortCommand.Execute(null);
+        Render(window);
+        var sort = Assert.IsType<PrioritySortViewModel>(scene.Shell.ActiveSort);
+        var card = SortCard(window);
+        Assert.True(card.Focus());
+        Render(window);
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+
+        Assert.False(scene.Shell.IsHorizonOpen);
+        Assert.False(DrawerShows(window));
+        Assert.Same(card, Focused(window));
+        Assert.Same(sort, scene.Shell.ActiveSort);
+        Assert.False(Chip(window).IsEffectivelyEnabled, "the chip under the sort is disabled");
+
+        Press(window, Key.Escape);
+        Assert.Null(scene.Shell.ActiveSort);
+        Assert.True(Chip(window).IsEffectivelyEnabled, "the chip is enabled once the sort closes");
+    }
+
+    [AvaloniaFact]
+    public void CtrlShiftH_UnderTheProjectSort_LeavesTheHorizonClosed_AndFocusAndTheSortWhereTheyWere()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        scene.Shell.StartProjectSortCommand.Execute(null);
+        Render(window);
+        var sort = Assert.IsType<ProjectSortViewModel>(scene.Shell.ActiveProjectSort);
+        var card = SortCard(window);
+        Assert.True(card.Focus());
+        Render(window);
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+
+        Assert.False(scene.Shell.IsHorizonOpen);
+        Assert.False(DrawerShows(window));
+        Assert.Same(card, Focused(window));
+        Assert.Same(sort, scene.Shell.ActiveProjectSort);
+        Assert.False(Chip(window).IsEffectivelyEnabled, "the chip under the sort is disabled");
+
+        Press(window, Key.Escape);
+        Assert.Null(scene.Shell.ActiveProjectSort);
+        Assert.True(Chip(window).IsEffectivelyEnabled, "the chip is enabled once the sort closes");
+    }
+
+    [AvaloniaFact]
+    public void TheChip_IsDisabledWhileTheEditorIsOpen_AndTheChipAndTheShortcutWorkAgainOnceItCloses()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        Assert.True(Chip(window).IsEffectivelyEnabled);
+
+        Click(window, In<Button>(window, "NewTaskButton"));
+        Assert.NotNull(scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.False(Chip(window).IsEffectivelyEnabled, "the chip under the editor is disabled");
+
+        Press(window, Key.Escape);
+        Assert.Null(scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.True(Chip(window).IsEffectivelyEnabled, "the chip is enabled once the editor closes");
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.True(DrawerShows(window));
+        Assert.True(Chip(window).IsChecked);
+    }
+
     // ---- the drawer and its header ------------------------------------------------------
 
     [AvaloniaFact]
@@ -321,10 +491,12 @@ public sealed class HorizonDrawerUiTests
         Click(window, In<Button>(drawer, "HorizonCloseButton"));
         Assert.False(scene.Shell.IsHorizonOpen);
         Assert.False(DrawerShows(window));
+        // Opened by the chip's own click, closed by another control: the chip follows.
+        Assert.False(Chip(window).IsChecked);
     }
 
     [AvaloniaFact]
-    public void TheDrawer_SitsTopRight_440Wide_AtTheInboxsHeight_AndStopsAboveTheWindowsBottom()
+    public void TheDrawer_SitsTopRight_440Wide_AtTheInboxsHeight_AndEndsAboveTheComposer()
     {
         using var scene = new Scene(Crowded, CalendarViewKind.Week, 1100, 720);
         var window = scene.Window;
@@ -336,12 +508,18 @@ public sealed class HorizonDrawerUiTests
         var inbox = BoundsIn(InboxDrawer(window), window);
         Assert.Equal(440, horizon.Width, 0.5);
         Assert.Equal(inbox.Top, horizon.Top, 0.5);
-        // The Inbox's left margin from the rail's edge, mirrored on the right-hand side.
+        // The Inbox's left margin from the rail's edge, mirrored on the right-hand side. The
+        // rail ends where the section begins.
         Assert.Equal(1100, window.Bounds.Width, 0.5);
-        Assert.Equal(inbox.Left - 52, window.Bounds.Width - horizon.Right, 0.5);
-        Assert.True(horizon.Bottom <= window.Bounds.Height, $"the drawer ends at {horizon.Bottom}, inside the window");
+        var railEdge = BoundsIn(SectionHost(window), window).Left;
+        Assert.Equal(inbox.Left - railEdge, window.Bounds.Width - horizon.Right, 0.5);
+        // The drawer ends where the surface does, above the composer, which stays usable.
+        var composer = BoundsIn(In<Border>(window, "ComposerStrip"), window);
+        Assert.True(horizon.Bottom <= composer.Top, $"the drawer ends at {horizon.Bottom}, the composer starts at {composer.Top}");
 
-        // Both drawers at the minimum size: side by side, apart.
+        // Both drawers at the minimum size: side by side, apart. This records today's layout,
+        // not a requirement: the spec would accept an overlap, as long as Escape closes the
+        // Horizon first. Relax it if a change the spec allows makes them meet.
         Assert.False(horizon.Intersects(inbox), $"Horizon {horizon} and Inbox {inbox} overlap");
 
         // The content scrolls vertically inside the drawer and never sideways.
@@ -368,6 +546,10 @@ public sealed class HorizonDrawerUiTests
             rows.Select(row => In<TextBlock>(row, "WeekLabelText").Text));
         Assert.All(rows, row => Assert.Contains(
             "IBM Plex Mono", In<TextBlock>(row, "WeekLabelText").FontFamily.ToString(), StringComparison.Ordinal));
+
+        // Each label is one line: the longest, WK 49's, is as tall as WK 45's.
+        var heights = rows.Select(row => In<TextBlock>(row, "WeekLabelText").Bounds.Height).ToList();
+        Assert.All(heights, height => Assert.Equal(heights[0], height, 0.5));
 
         // In order down the drawer.
         var tops = rows.Select(row => BoundsIn(row, scene.Window).Top).ToList();
@@ -485,11 +667,18 @@ public sealed class HorizonDrawerUiTests
         var currentText = In<TextBlock>(WeekRow(window, 45), "WeekLabelText");
         Assert.Equal(Graphite, ColorOf(currentText.Foreground));
         Assert.Equal(FontWeight.SemiBold, currentText.FontWeight);
+        Assert.Equal(SmallTextSize(window), currentText.FontSize);
 
         foreach (var week in new[] { 46, 47, 48, 52 })
         {
             var chip = In<Border>(WeekRow(window, week), "WeekLabelChip");
             Assert.True(chip.Background is null || ColorOf(chip.Background) != Lime, $"WK {week} is not lime");
+
+            // The other weeks read in the primary ink at the small size, as the mockup draws them.
+            var text = In<TextBlock>(WeekRow(window, week), "WeekLabelText");
+            Assert.Equal(Graphite, ColorOf(text.Foreground));
+            Assert.Equal(SmallTextSize(window), text.FontSize);
+            Assert.Contains("IBM Plex Mono", text.FontFamily.ToString(), StringComparison.Ordinal);
         }
     }
 
@@ -510,6 +699,11 @@ public sealed class HorizonDrawerUiTests
             Assert.Equal(PencilGray, ColorOf(dash.Foreground));
             var rule = BoundsIn(In<Control>(row, "EmptyWeekRule"), window);
             Assert.InRange(BoundsIn(dash, window).Right, rule.Right - 1, rule.Right + 1);
+
+            // Decoration: the label beside it already names the week, so it is not read out.
+            Assert.Equal(AccessibilityView.Raw, AutomationProperties.GetAccessibilityView(dash));
+            var peer = ControlAutomationPeer.CreatePeerForElement(dash);
+            Assert.False(peer.IsContentElement() || peer.IsControlElement(), $"WK {week}'s dash is in the automation tree");
         }
 
         Assert.DoesNotContain(Visible<TextBlock>(WeekRow(window, 47)), t => t.Name == "EmptyWeekDash");
@@ -582,6 +776,42 @@ public sealed class HorizonDrawerUiTests
 
         var scroller = In<ScrollViewer>(Drawer(window), "HorizonScroll");
         Assert.True(scroller.Extent.Width <= scroller.Viewport.Width + 0.5, "no sideways scroll");
+    }
+
+    [AvaloniaFact]
+    public void AProjectChipThatWrapsUnderItsTitle_StartsItsRow_WithoutTheSeparator()
+    {
+        const string longTitle =
+            "Revise the literature review for chapter two and reconcile every citation with the archive";
+        using var scene = new Scene(s =>
+        {
+            var thesis = s.AddProject("Thesis");
+            s.Deadline(longTitle, new DateOnly(2026, 11, 12), thesis);
+            s.Deadline("Short", new DateOnly(2026, 11, 12), thesis);
+        });
+        var window = scene.Window;
+        Open(scene);
+
+        static IEnumerable<TextBlock> DrawnSeparators(Control line)
+            => Visible<TextBlock>(line).Where(t => t.Text == " · " && t.Bounds.Width > 0 && t.Bounds.Height > 0);
+
+        // Beside a short title: the title, " · ", then the chip, on the title's row.
+        var shortLine = Line(window, "Short");
+        var shortTitle = BoundsIn(In<Button>(shortLine, "DeadlineTitle"), window);
+        var separator = BoundsIn(Assert.Single(DrawnSeparators(shortLine)), window);
+        var shortChip = BoundsIn(In<Border>(shortLine, "ProjectChip"), window);
+        Assert.True(separator.Left >= shortTitle.Right - 0.5, "the separator follows the title");
+        Assert.True(shortChip.Left >= separator.Right - 0.5, "the chip follows the separator");
+        Assert.True(shortChip.Top < shortTitle.Bottom, "the chip shares the title's row");
+
+        // Under a wrapped title, the chip goes to the next row and starts it, at the line's left
+        // edge; the separator goes with it and is not drawn, so no row starts with a dot.
+        var longLine = Line(window, longTitle);
+        var longTitleBounds = BoundsIn(In<Button>(longLine, "DeadlineTitle"), window);
+        var longChip = BoundsIn(In<Border>(longLine, "ProjectChip"), window);
+        Assert.True(longChip.Top >= longTitleBounds.Bottom - 0.5, "the chip is on the row under the title");
+        Assert.InRange(longChip.Left, BoundsIn(longLine, window).Left - 1, BoundsIn(longLine, window).Left + 1);
+        Assert.Empty(DrawnSeparators(longLine));
     }
 
     // ---- the editor, Escape and the scrim ------------------------------------------------
@@ -704,6 +934,52 @@ public sealed class HorizonDrawerUiTests
 
         Press(window, Key.Escape);
         Assert.Same(Chip(window), Focused(window));
+        // Opened by the chip's own click, closed by Escape: the chip follows.
+        Assert.False(Chip(window).IsChecked);
+    }
+
+    [AvaloniaFact]
+    public void OpenedByTheShortcutWithNoInvoker_ClosingGivesFocusToTheChip()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        // The window starts with focus on the chip, which would be the invoker; with nothing
+        // focused when the shortcut is pressed, there is none to go back to.
+        window.FocusManager?.Focus(null);
+        Render(window);
+        Assert.Null(Focused(window));
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Same(Title(window, "Draft §2.1"), Focused(window));
+
+        Press(window, Key.Escape);
+        Assert.False(DrawerShows(window));
+        Assert.Same(Chip(window), Focused(window));
+    }
+
+    [AvaloniaFact]
+    public void OverProjects_WithNoInvokerAndNoChip_ClosingGivesFocusToAVisibleControlOfTheSection()
+    {
+        using var scene = new Scene(MockupData);
+        var window = scene.Window;
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        // Nothing focused when the shortcut is pressed: there is no invoker to go back to.
+        window.FocusManager?.Focus(null);
+        Render(window);
+        Assert.DoesNotContain(Visible<ToggleButton>(window), toggle => toggle.Name == "HorizonChip");
+        Assert.Null(Focused(window));
+
+        Press(window, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.True(DrawerShows(window));
+        Assert.Same(Title(window, "Draft §2.1"), Focused(window));
+
+        Press(window, Key.Escape);
+
+        Assert.False(DrawerShows(window));
+        var focused = Assert.IsAssignableFrom<Control>(Focused(window));
+        Assert.True(focused.IsEffectivelyVisible, $"focus is on a hidden {focused}");
+        Assert.True(focused.IsEffectivelyEnabled, $"focus is on a disabled {focused}");
+        Assert.Contains(SectionHost(window), focused.GetVisualAncestors());
     }
 
     [AvaloniaFact]
@@ -715,6 +991,25 @@ public sealed class HorizonDrawerUiTests
         Open(scene);
 
         Assert.Same(In<Button>(Drawer(window), "HorizonCloseButton"), Focused(window));
+    }
+
+    // ---- the fixture ----------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void TheScene_GivesTheCultureBack_WhenItsSetupThrows()
+    {
+        var original = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        try
+        {
+            Assert.Throws<InvalidOperationException>(
+                () => new Scene(_ => throw new InvalidOperationException("the seed fails")));
+            Assert.Equal("fr-FR", CultureInfo.CurrentCulture.Name);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
     }
 
     // ---- captures --------------------------------------------------------------------------
