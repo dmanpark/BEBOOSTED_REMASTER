@@ -291,7 +291,7 @@ public partial class MainWindow : Window
                 CalendarBlockView { DataContext: CalendarBlockViewModel { IsProposal: false } block }
                     => block.Id == id && block.OriginalDate == date,
                 Border border when border.Classes.Contains("dailyRow")
-                    => border.DataContext is DailyRowViewModel row && row.BlockId == id && row.Date == date,
+                    => border.DataContext is DailyRowViewModel row && row.BlockId == id && row.OriginalDate == date,
                 _ => false,
             });
         if (session?.Focus() == true)
@@ -363,8 +363,9 @@ public partial class MainWindow : Window
     {
         var domain = control.DataContext switch
         {
+            // The original date, as for a block: two rows of one session can share a day.
             DailyRowViewModel row =>
-                $"daily-row:{row.TaskId}:{row.BlockId}:{row.Date:yyyy-MM-dd}:{row.Kind}",
+                $"daily-row:{row.TaskId}:{row.BlockId}:{row.OriginalDate:yyyy-MM-dd}:{row.Kind}",
             // The original date: two occurrences of one session can share a shown date.
             CalendarBlockViewModel block => $"block:{block.Id}:{block.OriginalDate:yyyy-MM-dd}",
             TaskRowViewModel task => $"inbox-task:{task.Task.Id}",

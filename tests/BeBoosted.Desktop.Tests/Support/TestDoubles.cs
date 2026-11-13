@@ -965,9 +965,9 @@ public static class TestShell
     /// <summary>
     /// A CalendarViewModel over shared in-memory repositories, wiring the Daily list's
     /// full dependency set (task capture/complete, inbox query, ranks, AI review flags).
-    /// Its coverage reads the exception store <paramref name="service"/> reads and writes,
-    /// unless <paramref name="exceptions"/> names another, so a rig cannot split the two by
-    /// leaving the argument out.
+    /// Its coverage reads the exception store <paramref name="service"/> reads, unless
+    /// <paramref name="exceptions"/> names another, so a rig cannot split the two by leaving
+    /// the argument out.
     /// </summary>
     public static CalendarViewModel CreateCalendarViewModel(
         InMemorySettingsStore store,

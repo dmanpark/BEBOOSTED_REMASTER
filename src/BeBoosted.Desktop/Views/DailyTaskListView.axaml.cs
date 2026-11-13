@@ -21,14 +21,49 @@ public partial class DailyTaskListView : UserControl
             if (_subscribed is not null)
             {
                 _subscribed.RowFocusRequested -= OnRowFocusRequested;
+                _subscribed.OccurrenceRowFocusRequested -= OnOccurrenceRowFocusRequested;
             }
 
             _subscribed = DataContext as DailyListViewModel;
             if (_subscribed is not null)
             {
                 _subscribed.RowFocusRequested += OnRowFocusRequested;
+                _subscribed.OccurrenceRowFocusRequested += OnOccurrenceRowFocusRequested;
             }
         };
+    }
+
+    /// <summary>
+    /// After an occurrence's Restore or Change time rebuilt the list, focus goes to the row the
+    /// list named — the occurrence's own, or the nearest — once its container exists: now, else
+    /// once more after layout. With no row left, to the first control the list offers.
+    /// </summary>
+    private void OnOccurrenceRowFocusRequested(DailyRowViewModel? row)
+        => Dispatcher.UIThread.Post(() =>
+        {
+            if (FocusRow(row))
+            {
+                return;
+            }
+
+            EventHandler? onLayout = null;
+            onLayout = (_, _) =>
+            {
+                LayoutUpdated -= onLayout;
+                FocusRow(row);
+            };
+            LayoutUpdated += onLayout;
+        });
+
+    private bool FocusRow(DailyRowViewModel? row)
+    {
+        var target = row is null
+            ? this.GetVisualDescendants().OfType<Control>()
+                .FirstOrDefault(control => control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled)
+            : this.GetVisualDescendants().OfType<Border>()
+                .FirstOrDefault(border => border.Classes.Contains("dailyRow") && border.IsEffectivelyVisible
+                    && ReferenceEquals(border.DataContext, row));
+        return target?.Focus() == true;
     }
 
     /// <summary>After a manual schedule, keyboard focus lands on the newly scheduled row.</summary>

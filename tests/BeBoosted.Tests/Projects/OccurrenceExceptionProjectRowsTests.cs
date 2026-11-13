@@ -230,5 +230,73 @@ public sealed class OccurrenceExceptionProjectRowsTests : IDisposable
             Rows());
     }
 
+    // ---- From the re-review of the H1c fix: the Overdue rule as built ----
+
+    /// <summary>
+    /// A ruling, as built: an occurrence moved in from ahead and completed is the most recent
+    /// elapsed run, so it lets an older missed occurrence go quietly, exactly as completing the
+    /// latest natural occurrence does. November 3 was missed; November 17 is moved to Monday,
+    /// November 9, and completed. It is Tuesday, November 10, at 14:10.
+    /// </summary>
+    [Fact]
+    public void AnOccurrenceMovedInFromAheadAndCompleted_LetsAnOlderMissedOneGoQuietly()
+    {
+        var series = AddTuesdays();
+        _calendar.MoveOccurrence(series.Id, Tuesday.AddDays(7), Tuesday.AddDays(-1), Ten, new TimeOnly(11, 0));
+
+        _calendar.SetOccurrenceCompletion(series.Id, Tuesday.AddDays(7), completed: true);
+
+        Assert.Equal(
+            new[]
+            {
+                (Tuesday, Four, Five, Tuesday, ProjectBlockState.Upcoming),
+                (Tuesday.AddDays(-1), Ten, new TimeOnly(11, 0), Tuesday.AddDays(7), ProjectBlockState.Done),
+            },
+            Rows());
+    }
+
+    /// <summary>
+    /// The tie-break: next Tuesday's occurrence, moved onto exactly November 3 at 16:00 to 17:00,
+    /// ends at the moment that place in the series elapsed. A tie is not later, so the moved one
+    /// decides: the Overdue row is it, not November 3's own.
+    /// </summary>
+    [Fact]
+    public void AnOccurrenceMovedInFromAhead_ToExactlyTheTimeOfAnElapsedPlace_Decides()
+    {
+        var series = AddTuesdays();
+
+        _calendar.MoveOccurrence(series.Id, Tuesday.AddDays(7), Tuesday.AddDays(-7), Four, Five);
+
+        Assert.Equal(
+            new[]
+            {
+                (Tuesday.AddDays(-7), Four, Five, Tuesday.AddDays(7), ProjectBlockState.Overdue),
+                (Tuesday, Four, Five, Tuesday, ProjectBlockState.Upcoming),
+            },
+            Rows());
+    }
+
+    /// <summary>
+    /// The deciding occurrence was moved out of the window into the past: today's, moved to
+    /// Monday, October 26, fifteen days back. The Overdue row is that occurrence where it sits,
+    /// even though its date is outside the 14 days. It is 18:00, after today's place.
+    /// </summary>
+    [Fact]
+    public void ADecidingOccurrenceMovedOutOfTheWindowIntoThePast_IsTheOverdueRow_WhereItSits()
+    {
+        var series = AddTuesdays();
+        AfterTodaysOccurrence();
+
+        _calendar.MoveOccurrence(series.Id, Tuesday, Tuesday.AddDays(-15), Ten, new TimeOnly(11, 0));
+
+        Assert.Equal(
+            new[]
+            {
+                (Tuesday.AddDays(-15), Ten, new TimeOnly(11, 0), Tuesday, ProjectBlockState.Overdue),
+                (Tuesday.AddDays(7), Four, Five, Tuesday.AddDays(7), ProjectBlockState.Upcoming),
+            },
+            Rows());
+    }
+
     public void Dispose() => _f.Dispose();
 }

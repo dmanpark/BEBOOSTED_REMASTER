@@ -223,14 +223,17 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
                 : IsDone ? ", done"
                 : NeedsOutcome ? ", needs an outcome"
                 : IsLocked ? ", synced event — locked, BeBoosted never edits it"
-                // A moved occurrence's keys act on it alone, so its name says it is moved.
-                : IsRecurring ? (IsMoved ? $", repeating task, {MovedChipText}" : ", repeating task")
+                : IsRecurring ? ", repeating task"
                 : string.Empty;
+
+            // A moved occurrence's keys act on it alone, so its name always says it is moved,
+            // after whatever state it is in (R2): `, conflict, moved`, `, done, moved`.
+            var moved = IsMoved ? $", {MovedChipText}" : string.Empty;
 
             // The tab is not focusable, and a block too short for it hides it: the block
             // a keyboard reaches carries the note's words either way.
             var handoff = HandoffAccessibleName is { } note ? $", {note}" : string.Empty;
-            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}{handoff}";
+            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}{moved}{handoff}";
         }
     }
 

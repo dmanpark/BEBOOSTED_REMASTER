@@ -171,6 +171,17 @@ public sealed partial class SessionEditorViewModel : ViewModelBase
                         Schedule.Start = series.Start;
                         Schedule.End = series.End;
                     }
+
+                    // And a stored move comes back as stored (H1e, controller's ruling R3):
+                    // turning Repeats off and on again changes nothing about the move, so Save
+                    // never restores an occurrence the user did not untick. A staged move on an
+                    // occurrence that was not moved stays discarded, and so does a staged
+                    // completion, as before.
+                    if (_savedMoving)
+                    {
+                        (MoveDate, MoveStart, MoveEnd) = _savedMove;
+                        IsMovingOccurrence = true;
+                    }
                 }
 
                 OnPropertyChanged(nameof(ShowOccurrenceSection));

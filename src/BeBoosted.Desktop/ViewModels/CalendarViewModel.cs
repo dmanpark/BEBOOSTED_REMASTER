@@ -1701,6 +1701,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             refresh: RebuildAndAnnounceIf(() => unscheduled));
     }
 
+    // ---- Keyboard steps. A step never restores a moved occurrence (H1e, controller's ruling R1):
+    // one that would land it exactly on its series' own place for it (its original date, the
+    // series' start and end) takes one more step in the same direction instead, so a held key
+    // never turns the occurrence ordinary and then goes on to edit the whole series. A drag onto
+    // that place, or the editor, still restores. ----
+
     public void NudgeBlock(CalendarBlockViewModel block, int minutes)
     {
         var start = block.StartTime.AddMinutes(minutes);
@@ -1710,11 +1716,29 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
+        if (LandsOnItsSeriesPlace(block, block.Date, start, DailyListViewModel.ClampedEnd(start, duration)))
+        {
+            var from = start;
+            start = from.AddMinutes(minutes);
+            if (start.ToTimeSpan() + duration > TimeSpan.FromHours(24) || (minutes < 0 && from.ToTimeSpan().TotalMinutes + minutes < 0))
+            {
+                return;
+            }
+        }
+
         block.MoveTo(block.Date, start);
     }
 
     public void NudgeBlockDays(CalendarBlockViewModel block, int days)
-        => block.MoveTo(block.Date.AddDays(days), block.StartTime);
+    {
+        var date = block.Date.AddDays(days);
+        if (LandsOnItsSeriesPlace(block, date, block.StartTime, block.EndTime))
+        {
+            date = date.AddDays(days);
+        }
+
+        block.MoveTo(date, block.StartTime);
+    }
 
     public void ResizeBlockBy(CalendarBlockViewModel block, int minutes)
     {
@@ -1724,8 +1748,25 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
+        if (LandsOnItsSeriesPlace(block, block.Date, block.StartTime, end))
+        {
+            end = end.AddMinutes(minutes);
+            if (end <= block.StartTime || end.ToTimeSpan() >= TimeSpan.FromHours(24))
+            {
+                return;
+            }
+        }
+
         block.ResizeTo(end);
     }
+
+    /// <summary>Whether a step would put a moved occurrence exactly where its series puts it.</summary>
+    private static bool LandsOnItsSeriesPlace(
+        CalendarBlockViewModel block, DateOnly date, TimeOnly start, TimeOnly end)
+        => block.IsMoved
+            && date == block.OriginalDate
+            && start == block.Block.StartTime
+            && end == block.Block.EndTime;
 
     // ---- Loading ----
 

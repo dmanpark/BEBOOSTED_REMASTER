@@ -16,7 +16,7 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 /// H1d's fix round, in the session editor: a Skip or Restore that changes nothing announces and
 /// reloads nothing; a storage failure during either stays inline; unticking Repeats on a moved
 /// occurrence converts from where it sits; and unticking then reticking Repeats on a stored move
-/// stages a restore. Today is Tuesday, August 11, 2026; the series runs on Tuesdays from
+/// puts the stored move back. Today is Tuesday, August 11, 2026; the series runs on Tuesdays from
 /// August 4, 16:00 to 17:00.
 /// </summary>
 public sealed class OccurrenceExceptionEditorGuardTests
@@ -242,15 +242,16 @@ public sealed class OccurrenceExceptionEditorGuardTests
         Assert.Equal(SeriesEnd.ToTimeSpan(), editor.Schedule.End);
     }
 
-    // ---- Unticking and reticking Repeats on a stored move (review N2) ----
+    // ---- Unticking and reticking Repeats on a stored move (review N2; H1e's ruling R3) ----
 
     /// <summary>
-    /// The section comes back with Move unticked while the chip still reads the stored move, the
-    /// series fields are the series' own again, and Save sends a restore: the occurrence goes back
-    /// where the series puts it and the series is unchanged.
+    /// Turning Repeats off and on again changes nothing about the move: the section comes back
+    /// with Move ticked and its three fields as stored, the series fields are the series' own
+    /// again, the editor is clean, and Save leaves the occurrence where it sits and the series as
+    /// it was.
     /// </summary>
     [Fact]
-    public void UntickingThenReticking_RepeatsOnAStoredMove_LeavesMoveUnticked_AndSaveRestoresIt()
+    public void UntickingThenReticking_RepeatsOnAStoredMove_PutsTheStoredMoveBack_AndSaveKeepsIt()
     {
         var rig = new Rig();
         rig.MoveStored(Today, Thursday, Nine, NineFortyFive);
@@ -261,25 +262,52 @@ public sealed class OccurrenceExceptionEditorGuardTests
 
         Assert.True(editor.ShowOccurrenceSection);
         Assert.True(editor.ShowMoveOption);
-        Assert.False(editor.IsMovingOccurrence);
-        Assert.False(editor.ShowMoveFields);
+        Assert.True(editor.IsMovingOccurrence);
+        Assert.True(editor.ShowMoveFields);
+        Assert.Equal(
+            (AsPickerDate(Thursday), Nine.ToTimeSpan(), NineFortyFive.ToTimeSpan()),
+            (editor.MoveDate, editor.MoveStart, editor.MoveEnd));
         Assert.Equal("moved", editor.OccurrenceChip);
         Assert.True(editor.ShowSkipAction);
         Assert.Equal(AsPickerDate(LastTuesday), editor.Schedule.Date);
         Assert.Equal(SeriesStart.ToTimeSpan(), editor.Schedule.Start);
         Assert.Equal(SeriesEnd.ToTimeSpan(), editor.Schedule.End);
-        Assert.True(editor.IsDirty);
+        Assert.False(editor.IsDirty);
 
         editor.SaveCommand.Execute(null);
 
         Assert.Null(editor.Error);
         Assert.Equal(1, rig.Announcements);
         Assert.Null(rig.Calendar.ActiveTaskEditor);
-        Assert.Null(rig.Exceptions.Get(rig.Series.Id, Today));
+        var moved = rig.Exceptions.Get(rig.Series.Id, Today);
+        Assert.Equal((Thursday, Nine, NineFortyFive), (moved?.MovedDate, moved?.MovedStart, moved?.MovedEnd));
         Assert.Equal((LastTuesday, SeriesStart, SeriesEnd), (rig.Stored.Date, rig.Stored.StartTime, rig.Stored.EndTime));
         Assert.Equal([DayOfWeek.Tuesday], rig.Stored.Recurrence?.DaysOfWeek);
-        Assert.Contains(
+        Assert.DoesNotContain(
             rig.Service.GetOccurrences(Today, Today),
-            o => o.Block.Id == rig.Series.Id && o.StartTime == SeriesStart);
+            o => o.Block.Id == rig.Series.Id);
+    }
+
+    /// <summary>
+    /// A move field changed before Repeats was unticked does not survive the round trip either:
+    /// the re-tick brings back what is stored.
+    /// </summary>
+    [Fact]
+    public void Reticking_RepeatsOnAStoredMove_BringsBackTheStoredFields_EvenAfterOneWasChanged()
+    {
+        var rig = new Rig();
+        rig.MoveStored(Today, Thursday, Nine, NineFortyFive);
+        var editor = rig.Open(Today);
+        editor.MoveStart = new TimeSpan(10, 0, 0);
+        Assert.True(editor.IsDirty);
+
+        editor.Schedule.RepeatsWeekly = false;
+        editor.Schedule.RepeatsWeekly = true;
+
+        Assert.True(editor.IsMovingOccurrence);
+        Assert.Equal(
+            (AsPickerDate(Thursday), Nine.ToTimeSpan(), NineFortyFive.ToTimeSpan()),
+            (editor.MoveDate, editor.MoveStart, editor.MoveEnd));
+        Assert.False(editor.IsDirty);
     }
 }

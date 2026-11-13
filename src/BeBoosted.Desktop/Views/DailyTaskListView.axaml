@@ -22,6 +22,10 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
       <Setter Property="BorderThickness" Value="0,0,0,1.5" />
     </Style>
+    <!-- A skipped occurrence stays listed, muted as the Completed list is -->
+    <Style Selector="Border.dailyRow.skipped">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
 
     <Style Selector="Border.priorityRail">
       <Setter Property="Width" Value="3" />
@@ -169,6 +173,7 @@
     <DataTemplate DataType="vm:DailyRowViewModel">
       <Border Classes="dailyRow"
               Classes.done="{Binding IsDone}"
+              Classes.skipped="{Binding IsSkipped}"
               Focusable="True"
               AutomationProperties.Name="{Binding AccessibleName}">
         <Grid ColumnDefinitions="3,12,26,34,*,Auto,Auto,150" Margin="0,0,12,0">
@@ -386,6 +391,14 @@
                       ToolTip.Tip="This block has elapsed — record what happened">
                 <TextBlock Classes="meta" Text="Needs outcome" />
               </Border>
+              <!-- One occurrence moved or skipped: `moved` / `skipped`, in Needs outcome's treatment -->
+              <Border Name="RowOccurrenceChip"
+                      Background="{StaticResource BrushWorkbenchCream}"
+                      BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                      CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
+                      IsVisible="{Binding HasOccurrenceChip}">
+                <TextBlock Classes="meta" Text="{Binding OccurrenceChip}" />
+              </Border>
               <Border Background="Transparent"
                       BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                       CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
@@ -446,6 +459,16 @@
                   <views:ScheduleFlyoutContent DataContext="{Binding ScheduleEditor}" />
                 </Flyout>
               </Button.Flyout>
+            </Button>
+
+            <!-- A moved or skipped occurrence goes back where its series puts it, in one click -->
+            <Button Name="RestoreOccurrenceButton" Classes="icon" Width="26" Height="26"
+                    IsVisible="{Binding ShowRestoreAction}"
+                    Command="{Binding RestoreOccurrenceCommand}"
+                    AutomationProperties.Name="{Binding RestoreActionName}"
+                    ToolTip.Tip="{Binding RestoreActionName}">
+              <Path Classes="icon" Data="{StaticResource IconRepeat}" Width="12" Height="12"
+                    StrokeThickness="1.3" Stroke="{StaticResource BrushIconStroke}" />
             </Button>
 
             <Button Classes="icon" Width="26" Height="26"

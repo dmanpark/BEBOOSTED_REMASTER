@@ -48,10 +48,15 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
         Kind = kind;
         Title = title;
         Date = date;
+        OriginalDate = date;
         ProjectName = projectName;
         Rank = rank;
     }
 
+    /// <param name="isSkipped">
+    /// The occurrence is skipped (from <c>CalendarService.GetSkippedOccurrences</c>): listed at
+    /// its series date and times, never done, and acting on nothing but Restore.
+    /// </param>
     internal static DailyRowViewModel ForOccurrence(
         DailyListViewModel owner,
         BlockOccurrence occurrence,
@@ -62,7 +67,8 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
         TaskItem? task,
         bool isConflicted,
         bool isDone,
-        bool needsOutcome)
+        bool needsOutcome,
+        bool isSkipped = false)
         => new(
             owner,
             occurrence.Block.IsExternal || occurrence.Block.Recurrence is not null
@@ -85,6 +91,9 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
             NeedsOutcome = needsOutcome,
             Outcome = occurrence.Block.Outcome,
             ParentTitle = parentTitle,
+            OriginalDate = occurrence.OriginalDate,
+            IsMoved = occurrence.IsMoved,
+            IsSkipped = isSkipped,
         };
 
     internal static DailyRowViewModel ForProposal(
@@ -138,7 +147,41 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
 
     public bool HasParentTitle => ParentTitle is not null;
 
+    /// <summary>The day the row is listed on: for an occurrence, where it sits now (its shown date).</summary>
     public DateOnly Date { get; }
+
+    /// <summary>
+    /// The date the series puts this occurrence on — the key for everything per-occurrence (the
+    /// circle, the Desk, Restore, Change time, focus). The same as <see cref="Date"/> for every
+    /// row that is not a moved occurrence: two rows of one session can share a shown date, never
+    /// an original one.
+    /// </summary>
+    public DateOnly OriginalDate { get; private init; }
+
+    /// <summary>This one occurrence was moved off its series: it wears the `moved` chip.</summary>
+    public bool IsMoved { get; private init; }
+
+    /// <summary>
+    /// This one occurrence was skipped: it stays on the list, muted at its series time, with the
+    /// chip and Restore as its only action, and counts toward nothing.
+    /// </summary>
+    public bool IsSkipped { get; private init; }
+
+    /// <summary>`moved` or `skipped`; null for every other row.</summary>
+    public string? OccurrenceChip => IsSkipped ? "skipped" : IsMoved ? "moved" : null;
+
+    public bool HasOccurrenceChip => OccurrenceChip is not null;
+
+    /// <summary>Restore is offered on a moved or a skipped occurrence, whatever else it is.</summary>
+    public bool ShowRestoreAction => HasOccurrenceChip;
+
+    public string RestoreActionName => "Restore to the schedule";
+
+    /// <summary>
+    /// Set by the list when another row of the same session sits on the same day, so the two
+    /// circles are told apart by their times.
+    /// </summary>
+    internal bool NamesTimeOnCircle { get; set; }
 
     public string? ProjectName { get; }
 
@@ -315,7 +358,8 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
 
     // ---- Capabilities ----
 
-    public bool ShowOccurrenceCheck => Kind == DailyRowKind.Obligation && !IsExternal;
+    /// <summary>A repeating occurrence's circle; never on a skipped one.</summary>
+    public bool ShowOccurrenceCheck => Kind == DailyRowKind.Obligation && !IsExternal && !IsSkipped;
 
     public bool ShowTaskCheck => Kind == DailyRowKind.Task;
 
@@ -345,15 +389,25 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
     /// </summary>
     public bool ShowUnrankedNote => PriorityText == "–";
 
-    /// <summary>Obligation rows put "edit" on the title; other rows use the row action.</summary>
-    public bool CanEditRow => Kind == DailyRowKind.Obligation && !IsExternal;
+    /// <summary>
+    /// Obligation rows put "edit" on the title; other rows use the row action. A skipped
+    /// occurrence's one action is Restore.
+    /// </summary>
+    public bool CanEditRow => Kind == DailyRowKind.Obligation && !IsExternal && !IsSkipped;
 
     public bool ShowScheduleAction => Kind == DailyRowKind.Task && !IsDone;
 
+    /// <summary>
+    /// A one-off session moves as a whole; a local repeating row that is not done moves that one
+    /// occurrence (H1), never its series. A skipped occurrence has nothing to move.
+    /// </summary>
     public bool ShowChangeTimeAction
-        => Kind == DailyRowKind.Session && !IsDone && !HasRecordedOutcome && !IsExternal;
+        => (Kind == DailyRowKind.Session && !IsDone && !HasRecordedOutcome && !IsExternal)
+            || (Kind == DailyRowKind.Obligation && IsRecurring && !IsExternal && !IsDone && !IsSkipped);
 
-    public bool ShowUnscheduleAction => ShowChangeTimeAction;
+    /// <summary>A one-off session only: a repeating row's schedule is removed in its editor.</summary>
+    public bool ShowUnscheduleAction
+        => Kind == DailyRowKind.Session && !IsDone && !HasRecordedOutcome && !IsExternal;
 
     public bool ShowTaskEditAction => TaskRow is not null && !IsDone;
 
@@ -366,9 +420,12 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
     /// <summary>
     /// One verb for the complete half, everywhere it is offered — see
     /// <see cref="CalendarBlockViewModel.CompletionControlName"/>, whose control this is
-    /// the Today-list twin of.
+    /// the Today-list twin of. When two rows of one session share the day, each circle adds
+    /// the row's time, in the form the row shows it, so a screen reader tells them apart.
     /// </summary>
-    public string CompletionControlName => IsDone ? $"Reopen {Title}" : $"Complete {Title}";
+    public string CompletionControlName
+        => (IsDone ? $"Reopen {Title}" : $"Complete {Title}")
+            + (NamesTimeOnCircle && TimeText.Length > 0 ? $", {TimeText}" : string.Empty);
 
     public string OutcomeControlName => $"Record outcome for {Title}";
 
@@ -406,6 +463,12 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
             if (IsConflicted)
             {
                 parts.Add("conflict");
+            }
+
+            // A moved or skipped occurrence says so, as the Week block's name says `moved`.
+            if (OccurrenceChip is { } chip)
+            {
+                parts.Add(chip);
             }
 
             if (PriorityAccessibleText is { } priority)
@@ -462,6 +525,10 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
 
     [RelayCommand]
     private void Unschedule() => _owner.Unschedule(this);
+
+    /// <summary>Restore to the schedule: a moved or skipped occurrence goes back where its series puts it.</summary>
+    [RelayCommand]
+    private void RestoreOccurrence() => _owner.RestoreOccurrence(this);
 
     /// <summary>The rank flyout's Re-rank: re-place this task among the others.</summary>
     [RelayCommand]
@@ -549,20 +616,21 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
 
     /// <summary>
     /// A local task session's row — a one-off session or a repeating occurrence, pending or
-    /// resolved. Never a proposal, an external event, or a bare task row.
+    /// resolved. Never a proposal, an external event, a bare task row, or a skipped occurrence.
     /// </summary>
     public bool CanOpenDesk
-        => BlockId is not null && TaskId is not null
+        => BlockId is not null && TaskId is not null && !IsSkipped
             && (Kind == DailyRowKind.Session || (Kind == DailyRowKind.Obligation && !IsExternal));
 
     public string OpenDeskActionName => $"Open desk for {Title}";
 
+    /// <summary>The Desk is keyed by the occurrence's original date, wherever the row sits.</summary>
     [RelayCommand]
     private void OpenDesk()
     {
         if (CanOpenDesk && BlockId is { } id)
         {
-            _owner.Owner.RequestDesk(id, Date);
+            _owner.Owner.RequestDesk(id, OriginalDate);
         }
     }
 

@@ -40,22 +40,30 @@ public enum ProjectTaskStatus
 /// Done belongs to a task the whole-task control speaks for, and saying "done" of that
 /// circle while the task is still open would be a lie about the task.
 /// </param>
+/// <param name="SessionDate">Where the named session sits: for a moved occurrence, its shown date.</param>
+/// <param name="SessionStart">The named session's own start: for a moved occurrence, its own.</param>
+/// <param name="SessionOriginalDate">
+/// The date the series puts the named occurrence on, which keys its circle and its editor; null
+/// means the same as <paramref name="SessionDate"/> (a one-off, or an occurrence not moved).
+/// </param>
 public sealed record ProjectTaskStatusInfo(
     ProjectTaskStatus Kind,
     DateOnly? SessionDate = null,
     TimeOnly? SessionStart = null,
     Domain.CalendarBlockId? SessionBlockId = null,
     DateOnly? CompletedOn = null,
-    bool SessionDone = false);
+    bool SessionDone = false,
+    DateOnly? SessionOriginalDate = null);
 
 /// <summary>
-/// The one occurrence of a repeating series a row is holding on to: which session, which
-/// day, and whether the completion store holds a tick for it. Derived from the task's own
-/// blocks rather than from any windowed or capped projection of the project's schedule,
-/// so that ticking it cannot make it disappear.
+/// The one occurrence of a repeating series a row is holding on to: which session, the day
+/// it sits on and the day its series puts it on, its own start, and whether the completion
+/// store holds a tick for it. Derived from the calendar's occurrences rather than from any
+/// windowed or capped projection of the project's schedule, so that ticking it cannot make
+/// it disappear.
 /// </summary>
 internal sealed record HeldOccurrence(
-    Domain.CalendarBlockId BlockId, DateOnly Date, TimeOnly StartTime, bool Done);
+    Domain.CalendarBlockId BlockId, DateOnly Date, DateOnly OriginalDate, TimeOnly StartTime, bool Done);
 
 /// <summary>Frame 05: a deliberately sparse project — tasks, upcoming blocks, and Files.</summary>
 public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
@@ -236,9 +244,11 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             var taskBlocks = _calendar.GetSessionsForTask(task.Id);
             var repeating = taskBlocks.Any(b => b.Recurrence is not null);
             var status = StatusForOpenTask(sessions, taskBlocks, repeating);
+            // The circle acts on the original date; its name says where the occurrence sits.
             rows.Add(new ProjectTaskRowViewModel(
                 task, status, OnSetDoneFor(taskBlocks, task, status, repeating),
-                RequestTaskEdit, RequestSessionEdit, CheckOccurrenceFor(taskBlocks, status)?.Date));
+                RequestTaskEdit, RequestSessionEdit,
+                CheckOccurrenceFor(taskBlocks, status) is not null ? status.SessionDate : null));
         }
 
         foreach (var task in recent)
@@ -279,8 +289,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The occurrence a repeating row holds on to, and whether it is ticked — resolved
-    /// from the task's OWN sessions and the completion store, never from
-    /// GetScheduledBlocks' rows.
+    /// from the task's OWN sessions through the calendar's occurrences, never from
+    /// GetScheduledBlocks' rows. Occurrences are where they sit now (H1): a skipped one is
+    /// never held, a moved one is held at the day and time it sits at, and whether it is
+    /// ticked is read by its original date.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -316,42 +328,40 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     private HeldOccurrence? HeldOccurrenceOf(
         IReadOnlyList<Domain.Calendar.CalendarBlock> taskBlocks, DateOnly? nextIncomplete)
     {
-        var today = _clock.Today;
-        var series = taskBlocks.Where(IsCompletableSeries).ToList();
-
-        if (series.Where(b => b.OccursOn(today)).OrderBy(b => b.StartTime).FirstOrDefault()
-            is { } todays)
-        {
-            return new HeldOccurrence(
-                todays.Id, today, todays.StartTime, _calendar.IsOccurrenceCompleted(todays.Id, today));
-        }
-
-        if (nextIncomplete is not { } limit)
+        var series = taskBlocks.Where(IsCompletableSeries).Select(block => block.Id).ToHashSet();
+        if (series.Count == 0)
         {
             return null;
         }
 
-        HeldOccurrence? held = null;
-        foreach (var block in series)
+        var today = _clock.Today;
+        if (_calendar.GetOccurrences(today, today)
+                .Where(occurrence => series.Contains(occurrence.Block.Id))
+                .OrderBy(occurrence => occurrence.StartTime)
+                .FirstOrDefault()
+            is { } todays)
         {
-            for (var date = today.AddDays(1); date < limit; date = date.AddDays(1))
-            {
-                if (!block.OccursOn(date) || !_calendar.IsOccurrenceCompleted(block.Id, date))
-                {
-                    continue;
-                }
-
-                if (held is null || date < held.Date
-                    || (date == held.Date && block.StartTime < held.StartTime))
-                {
-                    held = new HeldOccurrence(block.Id, date, block.StartTime, true);
-                }
-
-                break;
-            }
+            return Held(todays);
         }
 
-        return held;
+        if (nextIncomplete is not { } limit || limit <= today.AddDays(1))
+        {
+            return null;
+        }
+
+        return _calendar.GetOccurrences(today.AddDays(1), limit.AddDays(-1))
+                .Where(occurrence => series.Contains(occurrence.Block.Id) && occurrence.IsCompleted)
+                .OrderBy(occurrence => occurrence.Date)
+                .ThenBy(occurrence => occurrence.StartTime)
+                .FirstOrDefault()
+            is { } ticked
+            ? Held(ticked)
+            : null;
+
+        static HeldOccurrence Held(Domain.Calendar.BlockOccurrence occurrence)
+            => new(
+                occurrence.Block.Id, occurrence.Date, occurrence.OriginalDate,
+                occurrence.StartTime, occurrence.IsCompleted);
     }
 
     /// <summary>
@@ -387,18 +397,25 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// circle to a call that throws — but nothing else locks them together, and a fourth
     /// condition added to the domain guard would otherwise leave a crashing circle behind
     /// in silence.
+    /// </para>
+    /// <para>
+    /// The occurrence is named by its original date (H1): a moved one sits on another day, and
+    /// may sit on a day its series also occurs on, so the shown date would tick the wrong one or
+    /// none. The returned date is the original date.
+    /// </para>
     /// </remarks>
     internal static (Domain.CalendarBlockId BlockId, DateOnly Date)? CheckOccurrenceFor(
         IReadOnlyList<Domain.Calendar.CalendarBlock> taskBlocks, ProjectTaskStatusInfo status)
     {
-        if (status.SessionBlockId is not { } blockId || status.SessionDate is not { } date)
+        if (status.SessionBlockId is not { } blockId
+            || (status.SessionOriginalDate ?? status.SessionDate) is not { } original)
         {
             return null;
         }
 
         var block = taskBlocks.FirstOrDefault(b => b.Id == blockId);
-        return block is not null && IsCompletableSeries(block) && block.OccursOn(date)
-            ? (blockId, date)
+        return block is not null && IsCompletableSeries(block) && block.OccursOn(original)
+            ? (blockId, original)
             : null;
     }
 
@@ -452,22 +469,25 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         IReadOnlyList<Domain.Calendar.CalendarBlock> taskBlocks,
         bool repeating)
     {
+        // A row's date and time are where its occurrence sits (its own start, for a moved one);
+        // what keys it is the original date, carried beside them.
         if (sessions
             .Where(s => s.State == Application.Projects.ProjectBlockState.Overdue)
             .OrderBy(s => s.Date)
-            .ThenBy(s => s.Block.StartTime)
+            .ThenBy(s => s.StartTime)
             .FirstOrDefault()
             is { } overdue)
         {
             return new ProjectTaskStatusInfo(
                 ProjectTaskStatus.NeedsOutcome,
-                overdue.Date, overdue.Block.StartTime, overdue.Block.Id);
+                overdue.Date, overdue.StartTime, overdue.Block.Id,
+                SessionOriginalDate: overdue.OriginalDate);
         }
 
         var next = sessions
             .Where(s => s.State == Application.Projects.ProjectBlockState.Upcoming)
             .OrderBy(s => s.Date)
-            .ThenBy(s => s.Block.StartTime)
+            .ThenBy(s => s.StartTime)
             .FirstOrDefault();
 
         // A repeating row holds the occurrence it names - today's whether or not it is
@@ -483,13 +503,15 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         {
             return new ProjectTaskStatusInfo(
                 ProjectTaskStatus.Scheduled,
-                held.Date, held.StartTime, held.BlockId, SessionDone: held.Done);
+                held.Date, held.StartTime, held.BlockId, SessionDone: held.Done,
+                SessionOriginalDate: held.OriginalDate);
         }
 
         if (next is not null)
         {
             return new ProjectTaskStatusInfo(
-                ProjectTaskStatus.Scheduled, next.Date, next.Block.StartTime, next.Block.Id);
+                ProjectTaskStatus.Scheduled, next.Date, next.StartTime, next.Block.Id,
+                SessionOriginalDate: next.OriginalDate);
         }
 
         return repeating
@@ -744,7 +766,14 @@ public sealed partial class ProjectTaskRowViewModel(
 
     public ProjectTaskStatus Status => status.Kind;
 
+    /// <summary>Where the named session sits: for a moved occurrence, its shown date.</summary>
     public DateOnly? SessionDate => status.SessionDate;
+
+    /// <summary>
+    /// The date the series puts the named occurrence on — what the circle and the affix act on.
+    /// The same as <see cref="SessionDate"/> unless the occurrence was moved.
+    /// </summary>
+    public DateOnly? SessionOriginalDate => status.SessionOriginalDate ?? status.SessionDate;
 
     public TimeOnly? SessionStart => status.SessionStart;
 
@@ -821,14 +850,15 @@ public sealed partial class ProjectTaskRowViewModel(
     /// The affix opens the one session it names — the session scope, where the row
     /// itself is whole-task scope. A row with no affix has nothing to open. Both the
     /// block id and its date are always populated together (<see cref="ProjectTaskStatusInfo"/>),
-    /// so requiring both here rather than tolerating a missing date is not a narrowing.
+    /// so requiring both here rather than tolerating a missing date is not a narrowing. The
+    /// session editor opens on the occurrence's original date, wherever it sits now.
     /// </summary>
     [RelayCommand]
     private void OpenSession()
     {
-        if (status.SessionBlockId is { } blockId && status.SessionDate is { } date)
+        if (status.SessionBlockId is { } blockId && SessionOriginalDate is { } original)
         {
-            onSessionRequested?.Invoke(blockId, date);
+            onSessionRequested?.Invoke(blockId, original);
         }
     }
 }

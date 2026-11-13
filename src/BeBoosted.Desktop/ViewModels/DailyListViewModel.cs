@@ -70,6 +70,13 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     /// <summary>Raised after a manual schedule so the view can move focus to the new row.</summary>
     public event Action<TaskId>? RowFocusRequested;
 
+    /// <summary>
+    /// Raised after an occurrence's Restore or Change time rebuilds the list: the row to focus —
+    /// the occurrence's own row, or the nearest one when it left the day shown — or null when
+    /// the list has no row left.
+    /// </summary>
+    public event Action<DailyRowViewModel?>? OccurrenceRowFocusRequested;
+
     [ObservableProperty]
     public partial bool IsActive { get; internal set; }
 
@@ -88,7 +95,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     [ObservableProperty]
     public partial string ProgressText { get; private set; } = string.Empty;
 
-    public int ScheduledCount => ScheduledRows.Count;
+    /// <summary>A skipped occurrence is listed among the scheduled rows, but counted in nothing.</summary>
+    public int ScheduledCount => ScheduledRows.Count(row => !row.IsSkipped);
 
     public int UnscheduledCount => UnscheduledRows.Count;
 
@@ -96,12 +104,12 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
 
     public bool HasCompleted => CompletedRows.Count > 0;
 
-    public bool IsScheduledEmpty => ScheduledRows.Count == 0;
+    public bool IsScheduledEmpty => ScheduledCount == 0;
 
     public bool IsUnscheduledEmpty => UnscheduledRows.Count == 0;
 
     public bool IsAllComplete
-        => ScheduledRows.Count == 0 && UnscheduledRows.Count == 0 && CompletedRows.Count > 0;
+        => ScheduledCount == 0 && UnscheduledRows.Count == 0 && CompletedRows.Count > 0;
 
     [ObservableProperty]
     public partial bool IsCompletedExpanded { get; set; }
@@ -240,6 +248,27 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             }
         }
 
+        // A skipped occurrence of the day shown stays on the list, muted at its series time, so it
+        // can be restored from here; it is the only place a skipped occurrence other than the one
+        // the whole-task editor resolves can be restored. It counts toward nothing.
+        foreach (var skipped in _calendar.GetSkippedOccurrences(date, date))
+        {
+            var task = skipped.Block.TaskId is { } taskId ? _tasks.GetById(taskId) : null;
+            scheduled.Add(BuildSkippedRow(skipped, task));
+        }
+
+        // Two rows of one session on one day: their circles name their times.
+        foreach (var session in scheduled.Concat(completed)
+            .Where(row => row.ShowOccurrenceCheck && row.BlockId is not null)
+            .GroupBy(row => row.BlockId)
+            .Where(group => group.Count() > 1))
+        {
+            foreach (var row in session)
+            {
+                row.NamesTimeOnCircle = true;
+            }
+        }
+
         foreach (var proposal in proposals.Where(p => p.Date == date))
         {
             var task = _tasks.GetById(proposal.TaskId);
@@ -340,7 +369,9 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         var isDone = block.Recurrence is not null
             ? occurrence.IsCompleted
             : block.Outcome == BlockOutcome.Done || task?.IsCompleted == true;
-        var elapsed = occurrence.Date < today || (occurrence.Date == today && block.EndTime <= now);
+        // The occurrence's own end and length: a moved one's, else the session's.
+        var elapsed = occurrence.Date < today || (occurrence.Date == today && occurrence.EndTime <= now);
+        var length = (int)(occurrence.EndTime - occurrence.StartTime).TotalMinutes;
         var needsOutcome = block is { IsExternal: false, Recurrence: null }
             && block.Outcome == BlockOutcome.None && task?.IsCompleted != true && elapsed;
 
@@ -369,11 +400,40 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             {
                 row.ScheduleEditor = new ScheduleFlyoutViewModel(
                     this, row, "Change time", "Change time",
-                    occurrence.Date, block.StartTime, (int)block.Duration.TotalMinutes);
+                    occurrence.Date, occurrence.StartTime, length);
             }
+        }
+        else if (block is { IsExternal: false, Recurrence: not null, Kind: BlockKind.TaskSession } && !isDone)
+        {
+            // A repeating row's Change time moves this one occurrence, from where it sits now.
+            row.ScheduleEditor = new ScheduleFlyoutViewModel(
+                this, row, "Change time", "Change time",
+                occurrence.Date, occurrence.StartTime, length);
         }
 
         return row;
+    }
+
+    /// <summary>
+    /// A skipped occurrence's row: at its series date and times, never done (a completion it kept
+    /// stays keyed where it is, but counts nowhere), never in conflict, and with nothing to act on
+    /// but Restore.
+    /// </summary>
+    private DailyRowViewModel BuildSkippedRow(BlockOccurrence occurrence, TaskItem? task)
+    {
+        var block = occurrence.Block;
+        return DailyRowViewModel.ForOccurrence(
+            this,
+            occurrence,
+            block.Title ?? task?.Title ?? "(deleted task)",
+            block.Title is not null && !block.IsExternal ? task?.Title : null,
+            ProjectNameFor(task?.ProjectId),
+            rank: null,
+            task,
+            isConflicted: false,
+            isDone: false,
+            needsOutcome: false,
+            isSkipped: true);
     }
 
     private DailyRowViewModel BuildTaskRow(
@@ -505,7 +565,9 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     {
         if (row.Kind == DailyRowKind.Obligation && row.BlockId is { } occurrenceId)
         {
-            _owner.SetOccurrenceDone(occurrenceId, row.Date, done: false);
+            // Named by its original date: a row moved onto a day its series also occurs on
+            // must never reopen that day's own occurrence.
+            _owner.SetOccurrenceDone(occurrenceId, row.OriginalDate, done: false);
         }
         else if (row.Kind == DailyRowKind.Session && row.BlockId is { } sessionId)
         {
@@ -533,13 +595,55 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         }
     }
 
-    /// <summary>Ticking carries the row's draft note; unticking takes the note back with the tick.</summary>
+    /// <summary>
+    /// Ticking carries the row's draft note; unticking takes the note back with the tick. The
+    /// occurrence is named by its original date. A skipped occurrence has no circle to tick.
+    /// </summary>
     internal void ToggleOccurrenceDone(DailyRowViewModel row, string? handoffNote)
     {
-        if (row.BlockId is { } id)
+        if (row.BlockId is { } id && !row.IsSkipped)
         {
-            _owner.SetOccurrenceDone(id, row.Date, !row.IsDone, row.IsDone ? null : handoffNote);
+            _owner.SetOccurrenceDone(id, row.OriginalDate, !row.IsDone, row.IsDone ? null : handoffNote);
         }
+    }
+
+    /// <summary>
+    /// Restore to the schedule: a moved or skipped occurrence goes back where its series puts
+    /// it, named by its original date. One reload and one announcement when it changed; nothing
+    /// announced when it was already there. Focus stays on its row, or the nearest row if the
+    /// occurrence left the day shown.
+    /// </summary>
+    internal void RestoreOccurrence(DailyRowViewModel row)
+    {
+        if (!row.ShowRestoreAction || row.BlockId is not { } id)
+        {
+            return;
+        }
+
+        var original = row.OriginalDate;
+        var position = RowsInOrder().IndexOf(row);
+        var restored = false;
+        TryMutate(
+            () => restored = _calendar.RestoreOccurrence(id, original),
+            refresh: _owner.RebuildAndAnnounceIf(() => restored));
+        FocusOccurrenceRow(id, original, position);
+    }
+
+    /// <summary>The rows in the order the list shows them (Completed only while it is open).</summary>
+    private List<DailyRowViewModel> RowsInOrder()
+        => [.. ScheduledRows, .. UnscheduledRows, .. IsCompletedExpanded ? CompletedRows : []];
+
+    /// <summary>
+    /// Asks the view to focus the row of one occurrence (by session and original date), or the
+    /// row now at <paramref name="position"/> when it is no longer on the list.
+    /// </summary>
+    private void FocusOccurrenceRow(CalendarBlockId id, DateOnly originalDate, int position)
+    {
+        var rows = RowsInOrder();
+        var row = rows.FirstOrDefault(r => r.Kind == DailyRowKind.Obligation
+                && r.BlockId == id && r.OriginalDate == originalDate)
+            ?? (rows.Count == 0 ? null : rows[Math.Clamp(position, 0, rows.Count - 1)]);
+        OccurrenceRowFocusRequested?.Invoke(row);
     }
 
     internal void Unschedule(DailyRowViewModel row)
@@ -630,9 +734,11 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     // ---- Manual scheduling ----
 
     /// <summary>
-    /// Applies a schedule form: new block for a task row, move+resize for a block row.
-    /// Success refreshes once and asks the view to focus the scheduled row; a domain
-    /// error keeps the task where it was and surfaces inline.
+    /// Applies a schedule form: new block for a task row, move+resize for a block row, and for a
+    /// repeating row a move of that one occurrence (its series is untouched). Success refreshes
+    /// once and asks the view to focus the scheduled row; a domain error keeps the task where it
+    /// was and surfaces inline. A move to where the occurrence already sits changes nothing and
+    /// announces nothing.
     /// </summary>
     internal bool ConfirmSchedule(DailyRowViewModel row, ScheduleFlyoutViewModel editor)
     {
@@ -650,9 +756,20 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         var day = DateOnly.FromDateTime(date.Date);
         var startTime = TimeOnly.FromTimeSpan(start);
         var duration = TimeSpan.FromMinutes((double)Math.Max(5, editor.DurationMinutes));
+        var occurrence = row is { Kind: DailyRowKind.Obligation, IsRecurring: true, IsExternal: false, BlockId: { } seriesId }
+            ? (Id: seriesId, Original: row.OriginalDate, Position: RowsInOrder().IndexOf(row))
+            : ((CalendarBlockId Id, DateOnly Original, int Position)?)null;
+        var changed = true;
         try
         {
-            if (row.Kind == DailyRowKind.Session && row.BlockId is { } blockId)
+            if (occurrence is { } moving)
+            {
+                // One occurrence, named by its original date; the end is clamped before
+                // midnight exactly as the one-off path's is.
+                changed = _calendar.MoveOccurrence(
+                    moving.Id, moving.Original, day, startTime, ClampedEnd(startTime, duration));
+            }
+            else if (row.Kind == DailyRowKind.Session && row.BlockId is { } blockId)
             {
                 // One operation: date, start, and end move together or not at all.
                 _calendar.RescheduleSession(blockId, day, startTime, duration);
@@ -680,12 +797,30 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             return false;
         }
 
+        if (!changed)
+        {
+            // Already where it was asked to go: nothing written, nothing to reload or announce.
+            return true;
+        }
+
         _owner.NotifyTasksMutated();
-        RowFocusRequested?.Invoke(taskId);
+        if (occurrence is { } moved)
+        {
+            FocusOccurrenceRow(moved.Id, moved.Original, moved.Position);
+        }
+        else
+        {
+            RowFocusRequested?.Invoke(taskId);
+        }
+
         return true;
     }
 
-    /// <summary>Overlap and constraint warnings for the schedule form. Informative only.</summary>
+    /// <summary>
+    /// Overlap and constraint warnings for the schedule form. Informative only. The occurrence
+    /// being moved (its session and original date) is never its own overlap; another occurrence
+    /// of the same session on that day is reported like any other block.
+    /// </summary>
     internal string? DescribeScheduleWarnings(
         DailyRowViewModel row, DateOnly date, TimeOnly start, TimeSpan duration)
     {
@@ -693,7 +828,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         var warnings = new List<string>(2);
 
         var overlap = _calendar.GetOccurrences(date, date)
-            .FirstOrDefault(o => o.Block.Id != row.BlockId && o.StartTime < end && start < o.EndTime);
+            .FirstOrDefault(o => !(o.Block.Id == row.BlockId && o.OriginalDate == row.OriginalDate)
+                && o.StartTime < end && start < o.EndTime);
         if (overlap is not null)
         {
             var title = overlap.Block.Title
