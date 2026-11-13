@@ -716,6 +716,8 @@ CREATE INDEX idx_ai_answers_anchor ON ai_answers (anchor_resource_id);
 - An online-only file (`Offline`, `RecallOnOpen` 0x40000 or `RecallOnDataAccess` 0x400000) is listed by title and path only and never opened (`964fd7c`).
 - `What's in the folder appears here after a sync.` and `This folder is empty.` are approved.
 
+*Correction (2026-11-13, owner ruling):* the extension list is an allowlist, not a denylist: Open is offered only for 33 document, image, audio and video types, and everything else offers `Show in folder` (`e0b7db8`). This replaces the 31-entry list.
+
 ### Slice F gate
 
 - [x] As before; migrations 18 and 19. Record under "Slice F".
@@ -788,6 +790,8 @@ Copy: `Skip this occurrence` · `Move only this occurrence` · `Restore to the s
 
 - [ ] Red→green on SQLite: skip hides exactly one date; move relocates one and the series is unchanged on other dates; completion and notes stay keyed to the original date; cascade. VM: the editor section, the Daily route, the Restore action. Capture `occurrence-exception-*`. Commit: `feat: skip or move one occurrence`.
 
+*Correction (2026-11-13):* built as five commits, H1a to H1e, because an occurrence could not carry its own times and five places expanded a repeating session without `GetOccurrences` (progress file, Decisions). Today's repeating rows had no `Change time` action and no series edit; the action is added and moves that one occurrence. *Owner ruling (2026-11-13):* every weekday figure resolves a moved occurrence to its effective date when it reads, and its `planned_minutes` is the moved duration at outcome time.
+
 ## Task H2: Swap or push on drop
 
 **Files:** `TimelineSurfaceView.axaml.cs` (`OnDrop` detects an overlap with an existing local block), a `DropResolutionFlyout` (Swap / Push later / Overlap / Cancel), `CalendarService.SwapBlocks(a, b)` and `PushLater(anchor, displacedChain)` as one `mutations.Execute` each (push chains until a free slot, clamps to 23:59, refuses with `DomainException("Not enough room before midnight to push these sessions.")`), `TimelineDecorations` draws a second dashed ghost for the displaced block during hover.
@@ -795,6 +799,8 @@ Copy: `Skip this occurrence` · `Move only this occurrence` · `Restore to the s
 Copy: `Swap with {title}` · `Push {title} later` · `Keep the overlap` · `Cancel`.
 
 - [ ] Red→green: swap exchanges times atomically; push moves a two-block chain; the midnight refusal rolls back; hover renders the displaced ghost; the flyout appears only on overlap with a **local** block (external events are never moved). Commit: `feat: swap or push on drop`.
+
+*Correction (2026-11-13, owner ruling):* `OnDrop` handles only an Inbox task; moving an existing session is a separate gesture, and both are covered. **Swap** exchanges the two sessions' date and start, each keeping its length, and is offered only when an existing session is dropped onto exactly one other. **Push** puts the dragged session at the drop point and chains the overlapped ones after it; with several overlapped the line reads `Push {n} sessions later`. An Inbox drop gets Push, Keep the overlap and Cancel. External events, pending proposals and sessions with an outcome are never moved. A repeating target moves only that occurrence, through `MoveOccurrence`. Each choice is one transaction and records one `IUndoEntry`. Keyboard nudges keep today's behavior.
 
 ## Task H3: Session ledger
 

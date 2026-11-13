@@ -4,6 +4,17 @@ Date: 2026-11-11
 
 Status: Approved by the owner on 2026-11-12 — all seven decisions as recommended, with five amendments and one allowed fallback folded in (marked **Amendment** below). Gates Slice F of `docs/superpowers/plans/2026-11-06-reality-loop-program.md`
 
+**Amended 2026-11-12 and 2026-11-13.** Later owner rulings supersede the text below where they differ; the body is left as approved.
+- **Amendment — no executables launched from a mirror** (page 2, the eleven-extension list): superseded twice. On 2026-11-12 the list was extended to 31 extensions (`0f8f941`). On 2026-11-13 it was replaced by an allowlist, because a denylist on Windows cannot be completed (`e0b7db8`). Open is offered only for these types, and everything else offers `Show in folder`:
+  - Documents: `.pdf .docx .doc .pptx .ppt .xlsx .xls .csv .txt .md .rtf .odt .ods .odp .tex .json .xml .yaml .yml .log .ipynb`
+  - Images: `.png .jpg .jpeg .gif .webp .bmp`
+  - Audio and video: `.mp3 .wav .m4a .mp4 .mov .mkv`
+
+  Scripts, `.html`, `.svg`, archives and macro-enabled Office files stay off it. The list is one constant beside `SupportedImports`, and the trailing-dot and stream-suffix name checks stay.
+- **Sync** (page 2, "`.txt` and `.md` … are read into `index_text`"): narrowed on 2026-11-12. A file that is online-only (`Offline`, `RecallOnOpen` or `RecallOnDataAccess` set) is listed by title and path and never read, so a sync never triggers a download. Built in `964fd7c`.
+- **Copy (page 2), the flyout's error:** on 2026-11-12 a folder that holds the app's own data, or sits inside it, got sentences of its own instead of `That folder can't be read.`: `That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.` and `That folder is part of BeBoosted's own data, so it can't be linked.` Built in `d6e0559`.
+- **Copy (page 2), added and approved on 2026-11-12:** `What's in the folder appears here after a sync.` and `This folder is empty.`
+
 Two pages. Page 1 is margin questions (F1–F3): the anchor model and the selection UX. Page 2 is the local-folder linked File (F4): how the Drive sync generalizes. Each page ends with the points the owner decides; each point has a recommendation.
 
 ---

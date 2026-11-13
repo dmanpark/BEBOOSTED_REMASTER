@@ -16,10 +16,11 @@ Read this file first when resuming.
 - **Slice F is closed** (2026-11-12). F1 (`954fd9c`), F2 (`0b64f99`), F3 (`2cc0e47`, `d98ab90`, `fe3472a`, `1146b36`) and F4 (`3e15c45`, `525a2bb`, `f3ac320`, `7d71503`, `bb425c8`, `84104a8`, `fe4fd21`, `2b54197`) are committed, reviewed, and ticked; the gate passed at `0334fa3`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
 - **Slice G is closed** (2026-11-12). G1 (`7b7ee1a`, `420eb59`), G2 (`f9e7e00`, `da03438`, `f12ef81`) and G3 (`5022ac3`, `23288fd`) are committed, reviewed, and ticked; the gate passed at `23288fd`; the verification record has the counts and the capture review.
-- **Current slice and task:** Slice H, task H1a (occurrence exceptions storage, migration 0020). H1 is built as five tasks, H1a to H1e (Decisions). H2 waits on one answer from the owner (Open with the owner). Slice H has no spec stop.
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. At `d6e0559` (owner rulings before G1): 1184; 1302 / 15. At `f12ef81` (G1 and G2 with fixes): 1184; 1376 / 16. At `5022ac3` (G3): 1184; 1401 / 17. At `23288fd` (G3 fix, the Slice G gate, the Slice H baseline): 1184; 1422 / 18. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
+- **Current slice and task:** Slice H, task H1b (the service: skip, move and restore one occurrence). H1a (`b8bf6a5`, storage and migration 0020) is committed and in review. H1 is five tasks, H1a to H1e (Decisions). H2 is ruled (Open with the owner, 2026-11-13) and waits only on four proposed strings. Slice H has no spec stop.
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. At `d6e0559` (owner rulings before G1): 1184; 1302 / 15. At `f12ef81` (G1 and G2 with fixes): 1184; 1376 / 16. At `5022ac3` (G3): 1184; 1401 / 17. At `23288fd` (G3 fix, the Slice G gate, the Slice H baseline): 1184; 1422 / 18. At `b8bf6a5` (H1a): 1214; 1422 / 18. At `e0b7db8` (the open allowlist): 1214; 1505 / 18. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
-- **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G's is approved with four conditions and one clarification (2026-11-12).
+- **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G's is approved with four conditions and one clarification (2026-11-12). On 2026-11-13 the owner ruled that superseding rulings are recorded as a dated **Amended** block at the top of a spec, the body left as approved; the Slice E, F and G specs carry one.
+- **Gate launch step (owner ruling, 2026-11-13):** wait for the main window, up to 60 s, and then run the 5 seconds. A cold start on a loaded machine is not a failure.
 - **Gate note:** capture the full failure output on every gate run (`--logger trx`, and never cut the console to its last lines). The Slice E intermittent failure was a pool-thread dispatcher race and is fixed in `7437a6c`. Rule for new code: a view model never constructs an `AvaloniaObject` (`SolidColorBrush`, controls, `DispatcherTimer`). Use immutable brushes (`ProjectsViewModel.BrushFor`) or let the view build them, because plain tests run view models on pool threads beside the headless UI session.
 
 ## History
@@ -56,6 +57,9 @@ Read this file first when resuming.
 | 2026-11-12 | G3 `5022ac3` (move a deadline by dragging its line to another week; one undo list of `IUndoEntry`; the toast's button is `Undo`) plus one fix round `23288fd` (moves only while the Calendar section shows; a lost release disarms the drag; `Ctrl+Z` off under the editor and the sorts; the long notice wraps; 21 more tests). Review: changes required, then approved with minors. |
 | 2026-11-12 | **Slice G gate passed at `23288fd`**: format 0; build 0 warnings; `BeBoosted.Tests` 1184; `BeBoosted.Desktop.Tests` 1422 / 18 on the first run; publish OK; disposable-profile launch exit 0 with migrations 1–19 (the first start was slow and had no window at 5 s; the second run waited for the window); seven captures reviewed. |
 | 2026-11-12 | Slice H prepared while G3 was in review: read-only code maps for H1 and for H2 and H4, and the controller's rulings for H1 (workspace files `task-H1-code-map.md`, `task-H2-H4-code-map.md`, `task-H-addendum.md`). |
+| 2026-11-13 | Owner rulings: H2's Swap and Push semantics; the executable list becomes an allowlist; superseded specs get Amended blocks; `Ctrl+Z` off under the editor and Calendar-only deadline moves approved; the dead undo entry and the covered toast go to H3; the gate's launch step waits for the window; H1's weekday figures follow a moved occurrence to its effective date. |
+| 2026-11-13 | H1a `b8bf6a5` (migration 0020 `occurrence_exceptions`, the `OccurrenceException` record, its repository, the seventh argument of `ICalendarMutations.Execute`; no behavior change). 30 new tests; 31 files touched only mechanically. |
+| 2026-11-13 | `e0b7db8`: a mirrored folder item opens only if its type is on the owner's allowlist of 33; the 31-entry denylist is gone. |
 
 ## Baseline
 
@@ -195,21 +199,22 @@ Corrections to paths and assumptions in the plan (code wins):
 - H1 (code map, 2026-11-12): "Daily Change time on a repeating row routes to `MoveOccurrence` instead of the series edit" assumes an action that does not exist. Today's repeating rows have no `Change time`, and no series edit is reachable from Today. The action is added to repeating rows and moves that one occurrence.
 - H2 (code map, 2026-11-12): `TimelineSurfaceView.OnDrop` handles only an Inbox task dropped on the grid. Moving an existing block is a pointer-capture gesture in `CalendarBlockView.axaml.cs` that raises no drop event. `SwapBlocks(a, b)` needs two existing sessions, which an Inbox drop does not have. Asked the owner (Open with the owner).
 - H4 (code map, 2026-11-12): every date field is Avalonia's three-segment `DatePicker`, which has no `Watermark` property. "Watermark-free" is read as: no day/month/year placeholder words.
+- F4b (2026-11-13, owner ruling): the mirror's extension list is an allowlist of 33 types, one constant beside `SupportedImports`; the 31-entry denylist is deleted (`e0b7db8`).
 
 ## Open with the owner
 
 The owner settled this list on 2026-11-12; the rulings are below. Asked since then, no answer yet:
 
-- **Executable list.** The 31 ruled entries are in. A review named more types common blocklists refuse (`.chm .inf .msu .ps1xml .psd1 .sct .wsc .website .diagcab .xll .iso .vhd .vhdx`). Asked the owner: add these 13, or switch to an allowlist (Open only for known-safe types, Show in folder for the rest), which is the only form that is a guarantee.
 - **Online-only, then kept on the device.** A file first listed while online-only is not content-indexed after it is downloaded, until it is edited or renamed (its modified time does not change). Follows from the ruling; told the owner.
 - **`UnplacedReason`** (`no open slot … fits 90 min`) still builds its duration by hand. The ruling named only the Why line; told the owner.
 - **Toast slot.** A B4 sentence can replace an approval's Undo toast (Decisions). Told the owner.
-- **Specs that the rulings supersede** (not edited, because approved specs are frozen): `2026-11-10-project-level-sort-design.md` lines 75, 170 and 178 (the Re-sort rule and the trail read's failure path); `2026-11-11-margin-questions-design.md` line 127 and its executable list (the data-folder sentences and the 31 extensions). The plan carries correction notes. Asked the owner whether to annotate the specs.
-- **H2: what Swap means** (asked 2026-11-12; H2 does not start without the answer). The only drop on the Week grid is an Inbox task, which has no time to exchange. Recommended: cover both gestures. Moving an existing session onto another offers all four choices (Swap exchanges the two start times; Cancel puts the moved session back). Dropping an Inbox task onto a session offers Push, Keep the overlap and Cancel, with no Swap. The alternative is Inbox drops only, with the owner saying what Swap does there.
-- **G3 rulings, told the owner 2026-11-12:** a deadline can be moved only while the Calendar section shows; `Ctrl+Z` is off while the task editor or a sort is open; a storage failure keeps a deadline undo entry; a stale drop is silent.
 - **G3 limitations, told the owner:** a dead approval entry can sit above a live deadline move and block `Ctrl+Z` from it; the drawer does not scroll during a drag; with both drawers open at 1100×720, a full Inbox and the composer's hint row showing, the Inbox covers the left third of the toast's `Undo`; the expanded chat covers the toast.
 - **H1 rulings, told the owner 2026-11-12** (Decisions): skipped occurrences stay on Today as a muted row; Skip acts at once, Move is staged; dragging a moved occurrence moves only it; chip casing; no undo in H1.
 - **H2 and H4 draft rulings, told the owner:** only one-off sessions with no recorded outcome can be displaced by a swap or a push; one shared style for every date field, the Today flyout included; an empty date shows `—`; a Week card is compact under 44px tall or when it shares its time with two or more others.
+- **H2 copy, proposed 2026-11-13; H2 does not start without a yes or no:** `Not enough room before midnight to swap these sessions.` (the plan's sentence says push); the toast and undo descriptions `Swapped “{a}” with “{b}”`, `Pushed “{title}” later`, `Pushed {n} sessions later`; the undo refusal `Those sessions have changed since, so the move can't be undone.`
+- **H2 readings, told the owner 2026-11-13:** a pushed session never steps past an external event, a proposal or a resolved session (it is left overlapping, hatched); dragging an ordinary repeating occurrence still moves its series, with no flyout; `Keep the overlap` records no undo entry in H2; undoing a Push from an Inbox drop removes the session the drop created.
+- **H3 copy:** the ledger's row descriptions beyond the plan's three examples need approval before H3 starts. Send the table with the H3 brief.
+- **Grab cursor (told the owner 2026-11-13):** the owner asked that the ticks show no grab cursor over Projects and Settings. The deadline lines set no cursor in any section, so nothing changed.
 
 
 The rulings from 2026-11-12:
@@ -240,8 +245,38 @@ The rulings from 2026-11-12:
 
 **Commits the owner asked for before G1:** the plain Why line and the OneDrive check, one small commit each; the re-sort change, the two notice moves, the coverage label rule and the two folder sentences in one commit, `fix: owner rulings from the open list`.
 
+### Owner rulings, 2026-11-13
+
+**H2 (swap or push on drop): approved as recommended, with the semantics pinned.**
+- Both gestures are covered: moving an existing session onto another, and dropping an Inbox task onto a session.
+- **Swap** exchanges the two sessions' date and start time. Each keeps its own duration. The dragged session lands at the target's start, not at the drop point.
+- **Push** puts the dragged session at the drop point and moves the overlapped session to start where the dragged one ends. It chains through any later sessions it runs into, and is refused with the plan's midnight sentence if the chain doesn't fit.
+- **Offered when:** Swap appears only when an existing session is dropped onto exactly one other session. An Inbox drop gets Push, Keep the overlap and Cancel. With several sessions overlapped, the Push line reads `Push {n} sessions later`.
+- **Never moved:** external events, pending proposals and sessions that already have an outcome. If the only thing overlapped is one of those, no flyout appears and the drop behaves as it does today.
+- **Third-party collisions:** if a swap leaves either session overlapping some other block, let it happen and hatch it. A swap that would cross midnight is refused.
+- **Repeating targets:** Swap and Push move only that occurrence, through `MoveOccurrence`. The series is never touched.
+- **One transaction, one undo entry:** each choice is a single `mutations.Execute` and records one `IUndoEntry` that restores every block it moved.
+- Keyboard nudges onto another session keep today's behavior, with no flyout.
+
+**Executable list: an allowlist.** This replaces the "extend" ruling. Open is offered only for: documents `.pdf .docx .doc .pptx .ppt .xlsx .xls .csv .txt .md .rtf .odt .ods .odp .tex .json .xml .yaml .yml .log .ipynb`; images `.png .jpg .jpeg .gif .webp .bmp`; audio and video `.mp3 .wav .m4a .mp4 .mov .mkv`. Everything else gets Show in folder. Scripts, `.html`, `.svg`, archives and macro-enabled Office files stay off it. One named constant beside `SupportedImports`; the trailing-dot and stream-suffix checks stay.
+
+**Annotate the specs: yes.** A dated Amended block at the top of the Slice E, F and G specs lists each ruling that superseded the text. The bodies are not rewritten. The editor-scope spec's "amended 2026-08-21" notes are the precedent.
+
+**On the Slice G report.**
+- `Ctrl+Z` off under the editor and the sorts: approved.
+- Deadline moves only on the Calendar: approved. Over Projects and Settings the ticks shouldn't show a grab cursor.
+- **The dead approval entry that blocks `Ctrl+Z`: fix it in H3.** When undo hits an entry that can no longer run, remove it and show its "can't be undone" sentence. Don't fall through to the next entry on the same keypress.
+- **The covered toast:** if raising the toast above the drawers in z-order fixes it, do that in H3. If it is a layout problem, leave it as a limitation.
+- **The slow first launch:** the gate step waits for the main window (up to 60 s) and then runs the 5 seconds.
+
+**H1.** Slice A's ledger and weekday figures key on `occurrence_date`. A moved occurrence keeps its original date as its identity for completion, notes and the ledger row. The weekday realization figures must resolve a moved occurrence to its effective date when they read, and its `planned_minutes` is the moved duration at outcome time. Required test: a moved, completed occurrence counts toward the weekday it actually happened on.
+
+**Post-install checks.** The owner will run all three after the next install and report back: the deadline drag, the press then Alt+Tab, and `Didn't happen`.
+
+
 ### At Program close
 
+- The owner runs the three live checks after the install (ruling of 2026-11-13); nothing here is waiting on the controller for them.
 - One more live check no test can make: in the installed app, drag one deadline on the Horizon to another week, and press on a deadline line and then Alt+Tab away. The tests replace the operating system's drag loop.
 - Run the migration backfill check on a copy of the real profile (ruling above), before `.\bb install`.
 - The owner asked for one click that no test can make: after the next install, click `Didn't happen` on a session once in the installed app, to confirm the Slice C flyout fix (`4403eff`) works for real. The installed app runs on the live profile, so confirm with the owner which session to use before clicking, or leave the click to the owner.

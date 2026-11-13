@@ -4,6 +4,12 @@ Date: 2026-11-12
 
 Status: Approved by the owner on 2026-11-12 — all five decisions as recommended, with four conditions and one clarification folded in (marked **Condition** and **Clarification** below). This spec gates Slice G of `docs/superpowers/plans/2026-11-06-reality-loop-program.md`.
 
+**Amended 2026-11-13.** Rulings made after the G3 review supersede the text below where they differ; the body is left as approved.
+- **Where a deadline can be moved** (G3): only while the Calendar section is showing, because the undo toast exists only there. Over Projects and Settings the drawer opens, scrolls and opens the editor, and a drag does nothing. Ruled in review, approved by the owner on 2026-11-13. Built in `23288fd`.
+- **`Ctrl+Z`** ("The toast button and `Ctrl+Z` undo the newest entry"): `Ctrl+Z` is off while the task editor, the task sort or the project sort is open. Under the editor it undid a move that Save then wrote back. Approved by the owner on 2026-11-13. Built in `23288fd`.
+- **"The entry is removed from the stack either way":** holds for a success and for a refusal. After a storage failure the entry stays for a retry (`5022ac3`).
+- **For Slice H's session ledger (H3), ruled by the owner on 2026-11-13:** when undo reaches an entry that can no longer run, the entry is removed and its sentence is shown, and undo does not fall through to the next entry on the same keypress. This will apply to approval entries too; until H3 they stay on the list until their undo succeeds.
+
 ## What it is
 
 The Horizon is the calendar at another zoom: **eight Monday-start weeks of deadlines**, starting from the visible week. It shows deadlines, plus Slice B's coverage rule under each one, and nothing else.

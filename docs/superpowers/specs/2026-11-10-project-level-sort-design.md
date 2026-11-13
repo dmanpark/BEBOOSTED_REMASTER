@@ -4,6 +4,11 @@ Date: 2026-11-10
 
 Status: Draft for review; gates Slice E of `docs/superpowers/plans/2026-11-06-reality-loop-program.md`
 
+**Amended 2026-11-12.** The owner approved this spec on 2026-11-10 (the Status line above predates that). Later owner rulings supersede the text below where they differ; the body is left as approved.
+- **Re-sort** ("When nothing is new, the action is disabled", and the Testing line that pins it): superseded. With nothing new, `Re-sort projects` starts a full sort from scratch, and completing it replaces the week's comparisons and ranks. Built in `d6e0559`.
+- **Error handling** (a failed trail read "renders empty"): superseded. A failed trail read says `Couldn't load the comparisons for this rank.` Built in `d6e0559`.
+- **What the tier does** (the ordering list, items 3 and 4): superseded. Deadline comes before coverage shortfall. Earliest deadline first keeps the most tasks feasible, and shortfall breaks ties between equal deadlines. Built that way in `f8b6ac9`; confirmed by the owner on 2026-11-12.
+
 ## Problem
 
 Two gaps, one small and one that brushes the product's exclusions.
