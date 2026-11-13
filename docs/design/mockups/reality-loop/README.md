@@ -19,4 +19,4 @@ Frames are references for layout, hierarchy, and state; exact copy stays with th
 | H1-repeating-session-editor.png | H1 | Approved | |
 | H2-swap-or-push-on-drop.png | H2 | Approved | |
 | H3-session-ledger.png | H3 | Approved | |
-| H4-week-compact-cards.png | H4 | Approved | Compact cards are single-line with ellipsis in the app; the frame wraps to two. |
+| H4-week-compact-cards.png | H4 | Approved | Compact cards are single-line with ellipsis in the app; the frame wraps to two. The frame shows the crowded case only (three or more blocks sharing a time), which is title-only. A short card that has the width keeps its one-line status beside the title: session label, lock, `Needs outcome`, `moved` (owner, 2026-11-13). |
