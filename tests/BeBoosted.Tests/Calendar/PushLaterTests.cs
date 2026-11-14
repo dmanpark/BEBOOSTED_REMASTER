@@ -3,6 +3,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Tasks;
 using BeBoosted.Infrastructure.Planning;
 using BeBoosted.Tests.Support;
 
@@ -223,6 +224,47 @@ public sealed class PushLaterTests : IDisposable
         Assert.Equal(new SessionPlace(Tuesday, At(23), At(23, 59)), PlaceOf(overlapped));
     }
 
+    /// <summary>
+    /// Tuesdays 9:00–10:00; next Tuesday's occurrence was moved to Thursday 14:00–15:30, its own
+    /// 90 minutes. Dragged onto this Tuesday at 9:30 it keeps those 90 minutes, and this
+    /// Tuesday's occurrence of the same series, which it now overlaps, is pushed: only the
+    /// dragged occurrence itself is left out of the chain.
+    /// </summary>
+    [Fact]
+    public void Push_OfAMovedOccurrence_KeepsItsOwnLength_AndPushesAnotherOccurrenceOfItsSeries()
+    {
+        var thursday = Tuesday.AddDays(2);
+        var nextTuesday = Tuesday.AddDays(7);
+        var series = _world.AddSeries(Tuesday.AddDays(-21), At(9), At(10), DayOfWeek.Tuesday);
+        _world.Service.MoveOccurrence(series.Id, nextTuesday, thursday, At(14), At(15, 30));
+
+        var record = _world.Service.PushLater(new SessionRef(series.Id, nextTuesday), Tuesday, At(9, 30));
+
+        Assert.Equal(
+            [
+                OccurrenceException.Move(series, Tuesday, Tuesday, At(11), At(12)),
+                OccurrenceException.Move(series, nextTuesday, Tuesday, At(9, 30), At(11)),
+            ],
+            _world.Exceptions.GetForBlock(series.Id).OrderBy(e => e.OccurrenceDate));
+        var stored = _world.Blocks.GetById(series.Id);
+        Assert.NotNull(stored);
+        Assert.Equal((Tuesday.AddDays(-21), At(9), At(10)), (stored.Date, stored.StartTime, stored.EndTime));
+        Assert.Collection(
+            record.Moved,
+            dragged =>
+            {
+                Assert.Equal(new SessionRef(series.Id, nextTuesday), dragged.Session);
+                Assert.Equal(new SessionPlace(thursday, At(14), At(15, 30)), dragged.From);
+                Assert.Equal(new SessionPlace(Tuesday, At(9, 30), At(11)), dragged.To);
+            },
+            pushed =>
+            {
+                Assert.Equal(new SessionRef(series.Id, Tuesday), pushed.Session);
+                Assert.Equal(new SessionPlace(Tuesday, At(9), At(10)), pushed.From);
+                Assert.Equal(new SessionPlace(Tuesday, At(11), At(12)), pushed.To);
+            });
+    }
+
     [Fact]
     public void Push_WhenALaterWriteFails_RollsBackTheDraggedSessionsMove()
     {
@@ -298,6 +340,40 @@ public sealed class PushLaterTests : IDisposable
             "That task is already complete — reopen it before scheduling more work.", refusal.Message);
         Assert.Empty(_world.Blocks.GetForTask(task.Id));
         Assert.Equal(new SessionPlace(Tuesday, At(9), At(10)), PlaceOf(overlapped));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-15)]
+    public void PushFromTheInbox_OfATaskWhoseEstimateIsNotPositive_IsRefused_AsSchedulingItIs(int estimateMinutes)
+    {
+        var task = _world.AddTask("Hand-edited");
+        WriteEstimateBehindTheApp(task, estimateMinutes);
+        var overlapped = _world.AddOneOff(Tuesday, At(9), At(10));
+
+        var refusal = Assert.Throws<DomainException>(() => _world.Service.PushLater(task.Id, Tuesday, At(9)));
+
+        Assert.Equal("A block needs a positive duration.", refusal.Message);
+        Assert.Equal(
+            refusal.Message,
+            Assert.Throws<DomainException>(() => _world.Service.ScheduleTask(task.Id, Tuesday, At(9))).Message);
+        Assert.Empty(_world.Blocks.GetForTask(task.Id));
+        Assert.Equal(new SessionPlace(Tuesday, At(9), At(10)), PlaceOf(overlapped));
+    }
+
+    /// <summary>
+    /// Writes a task's estimate straight to its row. The app refuses an estimate that is not
+    /// positive, so only a hand edit of the database can leave one.
+    /// </summary>
+    private void WriteEstimateBehindTheApp(TaskItem task, int minutes)
+    {
+        using var connection = _world.Database.Factory.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE tasks SET estimated_minutes = $minutes WHERE id = $id;";
+        command.Parameters.AddWithValue("$minutes", minutes);
+        command.Parameters.AddWithValue("$id", task.Id.ToString());
+        Assert.Equal(1, command.ExecuteNonQuery());
+        Assert.Equal(TimeSpan.FromMinutes(minutes), _world.Tasks.GetById(task.Id)?.EstimatedDuration);
     }
 
     public void Dispose() => _world.Dispose();

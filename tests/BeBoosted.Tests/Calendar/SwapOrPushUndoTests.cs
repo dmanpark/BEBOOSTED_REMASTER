@@ -179,7 +179,7 @@ public sealed class SwapOrPushUndoTests : IDisposable
     [Fact]
     public void Undo_IsRefused_WhenAnOccurrenceIsGoneFromItsSeries()
     {
-        var (_, _, series, record) = PushThree();
+        var (series, record) = PushBackOntoItsSeriesPlace();
         _world.Rewrite(series, RecurrenceRule.Weekly(1, DayOfWeek.Wednesday));
         var changed = Snapshot();
 
@@ -187,6 +187,73 @@ public sealed class SwapOrPushUndoTests : IDisposable
 
         Assert.Equal(Refusal, refusal.Message);
         Assert.Equal(changed, Snapshot());
+    }
+
+    /// <summary>
+    /// The push left the occurrence on its series' own place, so a skip since leaves it there
+    /// too: only the skip itself tells the undo that the occurrence changed. Putting the earlier
+    /// move back would take the occurrence off the skip and show it again.
+    /// </summary>
+    [Fact]
+    public void Undo_IsRefused_WhenAnOccurrenceThePushLeftOnItsSeriesPlaceWasSkippedSince()
+    {
+        var (series, record) = PushBackOntoItsSeriesPlace();
+        _world.Service.SkipOccurrence(series.Id, Tuesday);
+        var changed = Snapshot();
+
+        var refusal = Assert.Throws<DomainException>(() => _world.Service.UndoSwapOrPush(record));
+
+        Assert.Equal(Refusal, refusal.Message);
+        Assert.Equal(changed, Snapshot());
+        Assert.Equal(OccurrenceExceptionKind.Skip, _world.Exceptions.Get(series.Id, Tuesday)?.Kind);
+    }
+
+    /// <summary>
+    /// The pushed one-off was turned into a repeating session since, at the same date and
+    /// times, so it still sits where the push left it; putting it back would move the whole
+    /// series.
+    /// </summary>
+    [Fact]
+    public void Undo_IsRefused_WhenAPushedOneOffRepeatsSince()
+    {
+        var (_, first, _, record) = PushThree();
+        _world.Service.UpdateSessionSchedule(
+            first.TaskId ?? default,
+            first.Id,
+            new TaskScheduleRequest(Tuesday, At(10), At(11), RecurrenceRule.Weekly(1, DayOfWeek.Tuesday)));
+        var changed = Snapshot();
+
+        var refusal = Assert.Throws<DomainException>(() => _world.Service.UndoSwapOrPush(record));
+
+        Assert.Equal(Refusal, refusal.Message);
+        Assert.Equal(changed, Snapshot());
+    }
+
+    /// <summary>
+    /// A swap moved an ordinary occurrence of Tuesdays 16:00–17:00 to Thursday 9:00; then the
+    /// series' time was edited to 18:00–19:00. The occurrence keeps its exception, so it is
+    /// still where the swap left it, and the undo goes ahead. Undo puts back the exception
+    /// state the occurrence had before the swap, which was none, so the occurrence rejoins its
+    /// series where the series is now, not at the 16:00 it came from.
+    /// </summary>
+    [Fact]
+    public void UndoingASwap_AfterTheSeriesTimeIsEdited_PutsTheOccurrenceOnTheSeriesNewTime_BecauseItHadNoExceptionBefore()
+    {
+        var series = AddTuesdays();
+        var dragged = _world.AddOneOff(Thursday, At(9), At(9, 30));
+        var record = _world.Service.SwapSessions(Ref(dragged), new SessionRef(series.Id, Tuesday));
+        _world.Service.UpdateSessionSchedule(
+            series.TaskId ?? default,
+            series.Id,
+            new TaskScheduleRequest(series.Date, At(18), At(19), RecurrenceRule.Weekly(1, DayOfWeek.Tuesday)));
+        Assert.Equal(At(9), _world.Exceptions.Get(series.Id, Tuesday)?.MovedStart);
+
+        _world.Service.UndoSwapOrPush(record);
+
+        Assert.Empty(_world.Exceptions.GetForBlock(series.Id));
+        var occurrence = Assert.Single(_world.Service.GetOccurrences(Tuesday, Thursday), o => o.Block.Id == series.Id);
+        Assert.Equal((Tuesday, At(18), At(19), false), (occurrence.Date, occurrence.StartTime, occurrence.EndTime, occurrence.IsMoved));
+        Assert.Equal(new SessionPlace(Thursday, At(9), At(9, 30)), PlaceOf(dragged));
     }
 
     [Theory]
@@ -296,6 +363,28 @@ public sealed class SwapOrPushUndoTests : IDisposable
         Assert.Equal(3, record.Moved.Count);
         Assert.Equal(At(11), _world.Exceptions.Get(series.Id, Tuesday)?.MovedStart);
         return (dragged, first, series, record);
+    }
+
+    /// <summary>
+    /// Tuesdays 10:00–11:00, with Tuesday's occurrence moved to 9:00–10:00. A one-off dragged
+    /// from Monday 14:00 to Tuesday 9:00 (until 10:00) pushes it to 10:00–11:00, which is where
+    /// its series puts it, so the push removes its exception; the record keeps the 9:00 move as
+    /// the exception it had before. In this state the occurrence is at the record's place
+    /// whatever its exception says, so only the undo's other checks can tell it changed.
+    /// </summary>
+    private (CalendarBlock Series, SwapOrPushRecord Record) PushBackOntoItsSeriesPlace()
+    {
+        var series = _world.AddSeries(Tuesday.AddDays(-21), At(10), At(11), DayOfWeek.Tuesday);
+        _world.Service.MoveOccurrence(series.Id, Tuesday, Tuesday, At(9), At(10));
+        var movedBefore = _world.Exceptions.Get(series.Id, Tuesday);
+        var dragged = _world.AddOneOff(Monday, At(14), At(15));
+        var record = _world.Service.PushLater(Ref(dragged), Tuesday, At(9));
+        Assert.Empty(_world.Exceptions.GetForBlock(series.Id));
+        var pushed = Assert.Single(record.Moved, m => m.IsOccurrence);
+        Assert.NotNull(movedBefore);
+        Assert.Equal(movedBefore, pushed.ExceptionBefore);
+        Assert.Equal(new SessionPlace(Tuesday, At(10), At(11)), pushed.To);
+        return (series, record);
     }
 
     /// <summary>A 45-minute Inbox task dropped on Tuesday at nine, pushing a 9:00–10:00 session to 9:45.</summary>

@@ -1044,6 +1044,26 @@ public sealed class CalendarService(
             : [];
 
     /// <summary>
+    /// Whether <see cref="SwapSessions"/> would accept these two, so the Week grid offers Swap
+    /// only when it would: both are on the calendar, the target is one a drop may displace,
+    /// neither would end after 23:59, and they are not the same session. It runs the swap's own
+    /// check (<see cref="PlanSwap"/>), so the two cannot disagree, reads only what the swap reads
+    /// before it writes, and writes nothing. A refusal is false; a storage failure still throws.
+    /// </summary>
+    public bool CanSwap(SessionRef dragged, SessionRef target)
+    {
+        try
+        {
+            PlanSwap(dragged, target);
+            return true;
+        }
+        catch (Exception refusal) when (refusal is DomainException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Swaps two sessions in one transaction: each takes the other's date and start and keeps
     /// its own length, so the dragged session lands at the target's start. A one-off that has an
     /// outcome and changes date takes its ledger row and note with it; an occurrence that lands
@@ -1052,11 +1072,31 @@ public sealed class CalendarService(
     /// </summary>
     public SwapOrPushRecord SwapSessions(SessionRef dragged, SessionRef target)
     {
+        var (from, fromTo, other, otherTo) = PlanSwap(dragged, target);
+        var now = clock.Now;
+        return Rearrange([PlanMove(from, fromTo, now), PlanMove(other, otherTo, now)], created: null);
+    }
+
+    /// <summary>
+    /// The check a swap makes before it writes, which <see cref="CanSwap"/> shares: both sessions
+    /// as they stand now and where each would go. Refused, in this order, when either is not on
+    /// the calendar (<see cref="Locate"/>), when the target may not be displaced, when the two are
+    /// one session (a one-off by whatever date it was named), and when either would end after
+    /// 23:59. It changes nothing.
+    /// </summary>
+    private (Located Dragged, SessionPlace DraggedTo, Located Target, SessionPlace TargetTo) PlanSwap(
+        SessionRef dragged, SessionRef target)
+    {
         var from = Locate(dragged);
         var other = Locate(target);
         if (!IsDisplaceable(other.Block, other.HasOutcome, TaskOf(other.Block)))
         {
             throw new InvalidOperationException("A swap only moves a session that a drop may displace.");
+        }
+
+        if (from.Session == other.Session)
+        {
+            throw new InvalidOperationException("A session cannot be swapped with itself.");
         }
 
         var draggedEnd = other.Place.StartTime.ToTimeSpan() + from.Place.Duration;
@@ -1066,13 +1106,9 @@ public sealed class CalendarService(
             throw new DomainException("Not enough room before midnight to swap these sessions.");
         }
 
-        var now = clock.Now;
-        return Rearrange(
-            [
-                PlanMove(from, new(other.Place.Date, other.Place.StartTime, TimeOnly.FromTimeSpan(draggedEnd)), now),
-                PlanMove(other, new(from.Place.Date, from.Place.StartTime, TimeOnly.FromTimeSpan(targetEnd)), now),
-            ],
-            created: null);
+        return (
+            from, new(other.Place.Date, other.Place.StartTime, TimeOnly.FromTimeSpan(draggedEnd)),
+            other, new(from.Place.Date, from.Place.StartTime, TimeOnly.FromTimeSpan(targetEnd)));
     }
 
     /// <summary>
@@ -1084,22 +1120,64 @@ public sealed class CalendarService(
     public SwapOrPushRecord PushLater(SessionRef dragged, DateOnly date, TimeOnly start)
     {
         var from = Locate(dragged);
-        var placed = new SessionPlace(date, start, ClampEnd(start, from.Place.Duration));
-        var chain = PlanPushChain(placed, from.Session).Select(link => (Session: Locate(link.Session), link.To)).ToList();
+        var plan = PlanPush(from, date, start);
+        var chain = LocateChain(plan);
         var now = clock.Now;
         return Rearrange(
-            [PlanMove(from, placed, now), .. chain.Select(link => PlanMove(link.Session, link.To, now))],
+            [PlanMove(from, plan.Dragged, now), .. chain.Select(link => PlanMove(link.Session, link.To, now))],
             created: null);
     }
+
+    /// <summary>
+    /// What <see cref="PushLater(SessionRef, DateOnly, TimeOnly)"/> would do, writing nothing:
+    /// where the dragged session would sit, every session the push would move with where it would
+    /// go, and whether the chain fits before midnight. It plans with the push's own planning, so
+    /// the push then does exactly this, and it refuses what the push refuses before it plans
+    /// (a dragged session that is gone or not on the calendar), the same way.
+    /// </summary>
+    public PushPreview PreviewPush(SessionRef dragged, DateOnly date, TimeOnly start)
+        => PlanPush(Locate(dragged), date, start);
 
     /// <summary>
     /// An Inbox drop's push: schedules the task at <paramref name="date"/> and
     /// <paramref name="start"/> as dropping it there does (its estimate, else
     /// <see cref="DefaultTaskBlockDuration"/>) and pushes the sessions it runs into later, creating
-    /// the session in the same transaction. Refused, creating nothing, when a pushed session would
-    /// end after 23:59.
+    /// the session in the same transaction. Refused, creating nothing, as scheduling it is (a task
+    /// that is complete, or whose estimate is not positive), and when a pushed session would end
+    /// after 23:59.
     /// </summary>
     public SwapOrPushRecord PushLater(TaskId taskId, DateOnly date, TimeOnly start)
+    {
+        var plan = PlanPush(taskId, date, start);
+        var chain = LocateChain(plan);
+        var now = clock.Now;
+        var session = CalendarBlock.CreateTaskSession(
+            taskId, date, plan.Dragged.StartTime, plan.Dragged.EndTime, now);
+        return Rearrange([.. chain.Select(link => PlanMove(link.Session, link.To, now))], session);
+    }
+
+    /// <summary>
+    /// What <see cref="PushLater(TaskId, DateOnly, TimeOnly)"/> would do, writing nothing: where
+    /// the session it would create would sit, every session the push would move with where it
+    /// would go, and whether the chain fits before midnight. It plans with the push's own
+    /// planning, and refuses what the push refuses before it plans (a task that is gone or
+    /// complete, or whose estimate is not positive), the same way.
+    /// </summary>
+    public PushPreview PreviewPush(TaskId taskId, DateOnly date, TimeOnly start)
+        => PlanPush(taskId, date, start);
+
+    /// <summary>
+    /// A push of a session already on the calendar: the dragged session at the drop point,
+    /// keeping its own length as a move does, and the chain.
+    /// </summary>
+    private PushPreview PlanPush(Located dragged, DateOnly date, TimeOnly start)
+        => PlanPushChain(new SessionPlace(date, start, ClampEnd(start, dragged.Place.Duration)), dragged.Session);
+
+    /// <summary>
+    /// An Inbox drop's push, checked as scheduling the task checks it: the session it would
+    /// create, measured as scheduling it measures it, and the chain.
+    /// </summary>
+    private PushPreview PlanPush(TaskId taskId, DateOnly date, TimeOnly start)
     {
         var task = RequireTask(taskId);
         if (task.IsCompleted)
@@ -1108,13 +1186,23 @@ public sealed class CalendarService(
                 "That task is already complete — reopen it before scheduling more work.");
         }
 
-        var placed = new SessionPlace(
-            date, start, ClampEnd(start, task.EstimatedDuration ?? DefaultTaskBlockDuration));
-        var chain = PlanPushChain(placed, self: null).Select(link => (Session: Locate(link.Session), link.To)).ToList();
-        var now = clock.Now;
-        var session = CalendarBlock.CreateTaskSession(taskId, date, placed.StartTime, placed.EndTime, now);
-        return Rearrange([.. chain.Select(link => PlanMove(link.Session, link.To, now))], session);
+        var duration = task.EstimatedDuration ?? DefaultTaskBlockDuration;
+        if (duration <= TimeSpan.Zero)
+        {
+            throw new DomainException("A block needs a positive duration.");
+        }
+
+        return PlanPushChain(new SessionPlace(date, start, ClampEnd(start, duration)), self: null);
     }
+
+    /// <summary>
+    /// The sessions a push moves, as they stand now, and where each goes. Refused, before any is
+    /// located and before anything is written, when the chain does not fit before midnight.
+    /// </summary>
+    private List<(Located Session, SessionPlace To)> LocateChain(PushPreview plan)
+        => plan.Fits
+            ? plan.Pushed.Select(pushed => (Locate(pushed.Session), pushed.To)).ToList()
+            : throw new DomainException("Not enough room before midnight to push these sessions.");
 
     /// <summary>
     /// Undoes a swap or a push in one transaction: every session it moved goes back where it was
@@ -1210,15 +1298,18 @@ public sealed class CalendarService(
 
     /// <summary>
     /// Where a push puts each session it moves once <paramref name="placed"/> sits where it was
-    /// dropped. The sessions on that date a push may move are taken in start order, ties by id:
-    /// each that runs into the placed session, or into the one pushed before it, starts where that
-    /// one ends, keeping its length and its date; the chain stops at the first that starts at or
-    /// after that end. Everything that never moves stays where it is, left overlapping, and is
-    /// never stepped past. Refused, before anything is written, when any would end after 23:59.
+    /// dropped: the one planning <see cref="PushLater(SessionRef, DateOnly, TimeOnly)"/>, its Inbox
+    /// form and both forms of <see cref="PreviewPush(SessionRef, DateOnly, TimeOnly)"/> share. The
+    /// sessions on that date a push may move are taken in start order, ties by id: each that runs
+    /// into the placed session, or into the one pushed before it, starts where that one ends,
+    /// keeping its length and its date; the chain stops at the first that starts at or after that
+    /// end. Everything that never moves stays where it is, left overlapping, and is never stepped
+    /// past. When one would end after 23:59, the plan stops before it and says it does not fit.
+    /// It writes nothing.
     /// </summary>
-    private List<(SessionRef Session, SessionPlace To)> PlanPushChain(SessionPlace placed, SessionRef? self)
+    private PushPreview PlanPushChain(SessionPlace placed, SessionRef? self)
     {
-        var chain = new List<(SessionRef Session, SessionPlace To)>();
+        var pushed = new List<PushedSession>();
         var end = placed.EndTime.ToTimeSpan();
         foreach (var candidate in DisplaceableOn(placed.Date, self))
         {
@@ -1235,15 +1326,18 @@ public sealed class CalendarService(
             var pushedEnd = end + candidate.Place.Duration;
             if (pushedEnd > LastMinuteOfTheDay)
             {
-                throw new DomainException("Not enough room before midnight to push these sessions.");
+                return new PushPreview(placed, pushed, Fits: false);
             }
 
-            chain.Add((candidate.Session, new SessionPlace(
-                placed.Date, TimeOnly.FromTimeSpan(end), TimeOnly.FromTimeSpan(pushedEnd))));
+            pushed.Add(new PushedSession(
+                candidate.Session,
+                candidate.Title,
+                candidate.Place,
+                new SessionPlace(placed.Date, TimeOnly.FromTimeSpan(end), TimeOnly.FromTimeSpan(pushedEnd))));
             end = pushedEnd;
         }
 
-        return chain;
+        return new PushPreview(placed, pushed, Fits: true);
     }
 
     /// <summary>

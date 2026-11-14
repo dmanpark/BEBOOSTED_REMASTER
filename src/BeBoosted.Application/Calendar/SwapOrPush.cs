@@ -48,8 +48,28 @@ public sealed record MovedSession(
 public sealed record CreatedSession(CalendarBlockId Id, SessionPlace Place);
 
 /// <summary>
+/// One session a push would move: named and called as the overlap query names and calls it
+/// (<see cref="DisplaceableSession"/>), where it sits now, and where the push would put it.
+/// </summary>
+public sealed record PushedSession(SessionRef Session, string Title, SessionPlace From, SessionPlace To);
+
+/// <summary>
+/// What a push would do, read without writing anything. <paramref name="Dragged"/> is where
+/// the dragged session would sit (for an Inbox drop, the session the push would create), with
+/// its own length, its end clamped at 23:59 as a move clamps it.
+/// <paramref name="Pushed"/> is every session the push would move, in chain order.
+/// <paramref name="Fits"/> is whether every one of them would end by 23:59; when one would
+/// not, <paramref name="Pushed"/> stops before it, and the push itself is refused.
+/// </summary>
+public sealed record PushPreview(SessionPlace Dragged, IReadOnlyList<PushedSession> Pushed, bool Fits);
+
+/// <summary>
 /// What one swap or push did, which is everything its undo needs. <paramref name="Moved"/>
 /// starts with the dragged session when it was already on the calendar, then the others in
 /// the order they moved; <paramref name="Created"/> is the session an Inbox drop created.
+/// A one-off's <see cref="MovedSession.Session"/> carries the date it had before the move (the
+/// date that names it in <see cref="DisplaceableSession"/>), not the date it has now: after a
+/// swap or a push to another day, its own date is <see cref="MovedSession.To"/>'s, so look the
+/// session up by its id.
 /// </summary>
 public sealed record SwapOrPushRecord(IReadOnlyList<MovedSession> Moved, CreatedSession? Created);

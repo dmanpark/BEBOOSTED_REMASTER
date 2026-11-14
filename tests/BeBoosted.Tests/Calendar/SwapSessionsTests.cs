@@ -33,6 +33,16 @@ public sealed class SwapSessionsTests : IDisposable
     /// <summary>Tuesdays 16:00–17:00, from three weeks before today.</summary>
     private CalendarBlock AddTuesdays() => _world.AddSeries(Tuesday.AddDays(-21), At(16), At(17), DayOfWeek.Tuesday);
 
+    /// <summary>The series is stored as it was added: a swap moves one occurrence, never the series.</summary>
+    private void AssertSeriesUnchanged(CalendarBlock series)
+    {
+        var stored = _world.Blocks.GetById(series.Id);
+        Assert.NotNull(stored);
+        Assert.Equal((series.Date, series.StartTime, series.EndTime), (stored.Date, stored.StartTime, stored.EndTime));
+        Assert.NotNull(stored.Recurrence);
+        Assert.Equal(series.Recurrence?.DaysOfWeek, stored.Recurrence.DaysOfWeek);
+    }
+
     [Fact]
     public void Swap_ExchangesDateAndStart_AndEachKeepsItsOwnLength()
     {
@@ -168,6 +178,111 @@ public sealed class SwapSessionsTests : IDisposable
         Assert.Equal(new SessionPlace(Tuesday, At(22, 59), At(23, 59)), PlaceOf(dragged));
     }
 
+    [Fact]
+    public void Swap_WhoseTargetEndsAt2359_Fits()
+    {
+        var dragged = _world.AddOneOff(Tuesday, At(23), At(23, 30));
+        var target = _world.AddOneOff(Tuesday, At(9), At(9, 59));
+
+        _world.Service.SwapSessions(Ref(dragged), Ref(target));
+
+        Assert.Equal(new SessionPlace(Tuesday, At(23), At(23, 59)), PlaceOf(target));
+        Assert.Equal(new SessionPlace(Tuesday, At(9), At(9, 30)), PlaceOf(dragged));
+    }
+
+    [Theory]
+    [InlineData("one-off")]
+    [InlineData("one-off named by another date")]
+    [InlineData("occurrence")]
+    public void Swap_OfASessionWithItself_IsRefused(string kind)
+    {
+        var series = AddTuesdays();
+        var oneOff = _world.AddOneOff(Thursday, At(14), At(15));
+        var (dragged, target) = kind switch
+        {
+            "one-off" => (Ref(oneOff), Ref(oneOff)),
+            "one-off named by another date" => (Ref(oneOff), new SessionRef(oneOff.Id, Tuesday)),
+            _ => (new SessionRef(series.Id, Tuesday), new SessionRef(series.Id, Tuesday)),
+        };
+
+        var refusal = Assert.Throws<InvalidOperationException>(() => _world.Service.SwapSessions(dragged, target));
+
+        Assert.Equal("A session cannot be swapped with itself.", refusal.Message);
+        Assert.Equal(new SessionPlace(Thursday, At(14), At(15)), PlaceOf(oneOff));
+        Assert.Empty(_world.Exceptions.GetForBlock(series.Id));
+    }
+
+    [Fact]
+    public void Swap_OfTwoOccurrencesOfDifferentSeries_MovesEachThroughItsOwnException()
+    {
+        var tuesdays = AddTuesdays();
+        var thursdays = _world.AddSeries(Thursday.AddDays(-21), At(9), At(9, 45), DayOfWeek.Thursday);
+
+        var record = _world.Service.SwapSessions(
+            new SessionRef(tuesdays.Id, Tuesday), new SessionRef(thursdays.Id, Thursday));
+
+        Assert.Equal(
+            OccurrenceException.Move(tuesdays, Tuesday, Thursday, At(9), At(10)),
+            Assert.Single(_world.Exceptions.GetForBlock(tuesdays.Id)));
+        Assert.Equal(
+            OccurrenceException.Move(thursdays, Thursday, Tuesday, At(16), At(16, 45)),
+            Assert.Single(_world.Exceptions.GetForBlock(thursdays.Id)));
+        AssertSeriesUnchanged(tuesdays);
+        AssertSeriesUnchanged(thursdays);
+        Assert.Equal(
+            [new SessionRef(tuesdays.Id, Tuesday), new SessionRef(thursdays.Id, Thursday)],
+            record.Moved.Select(m => m.Session));
+        Assert.All(record.Moved, m => Assert.True(m.IsOccurrence));
+        Assert.All(record.Moved, m => Assert.Null(m.ExceptionBefore));
+    }
+
+    /// <summary>
+    /// Next Tuesday's occurrence, moved to Thursday 14:00–15:30 (its own 90 minutes against the
+    /// series' 60), swapped with this Tuesday's: two exceptions of one session, written in one
+    /// transaction. Neither lands where the series puts it, because the first is shown on
+    /// another occurrence's date, not on its own.
+    /// </summary>
+    [Fact]
+    public void Swap_OfTwoOccurrencesOfOneSeries_WritesBothExceptions_AndEachKeepsItsOwnLength()
+    {
+        var series = AddTuesdays();
+        var nextTuesday = Tuesday.AddDays(7);
+        _world.Service.MoveOccurrence(series.Id, nextTuesday, Thursday, At(14), At(15, 30));
+        var movedBefore = _world.Exceptions.Get(series.Id, nextTuesday);
+
+        var record = _world.Service.SwapSessions(
+            new SessionRef(series.Id, nextTuesday), new SessionRef(series.Id, Tuesday));
+
+        Assert.Equal(
+            [
+                OccurrenceException.Move(series, Tuesday, Thursday, At(14), At(15)),
+                OccurrenceException.Move(series, nextTuesday, Tuesday, At(16), At(17, 30)),
+            ],
+            _world.Exceptions.GetForBlock(series.Id).OrderBy(e => e.OccurrenceDate));
+        Assert.Equal(
+            [(nextTuesday, Tuesday, At(16), At(17, 30)), (Tuesday, Thursday, At(14), At(15))],
+            _world.Service.GetOccurrences(Tuesday, nextTuesday)
+                .Where(o => o.Block.Id == series.Id)
+                .Select(o => (o.OriginalDate, o.Date, o.StartTime, o.EndTime)));
+        AssertSeriesUnchanged(series);
+        Assert.Collection(
+            record.Moved,
+            dragged =>
+            {
+                Assert.Equal(new SessionRef(series.Id, nextTuesday), dragged.Session);
+                Assert.Equal(new SessionPlace(Thursday, At(14), At(15, 30)), dragged.From);
+                Assert.Equal(new SessionPlace(Tuesday, At(16), At(17, 30)), dragged.To);
+                Assert.Equal(movedBefore, dragged.ExceptionBefore);
+            },
+            target =>
+            {
+                Assert.Equal(new SessionRef(series.Id, Tuesday), target.Session);
+                Assert.Equal(new SessionPlace(Tuesday, At(16), At(17)), target.From);
+                Assert.Equal(new SessionPlace(Thursday, At(14), At(15)), target.To);
+                Assert.Null(target.ExceptionBefore);
+            });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -236,8 +351,9 @@ public sealed class SwapSessionsTests : IDisposable
                 break;
         }
 
-        Assert.Throws<InvalidOperationException>(() => _world.Service.SwapSessions(Ref(dragged), target));
+        var refusal = Assert.Throws<InvalidOperationException>(() => _world.Service.SwapSessions(Ref(dragged), target));
 
+        Assert.Equal("A swap only moves a session that a drop may displace.", refusal.Message);
         Assert.Equal(new SessionPlace(Thursday, At(14), At(15)), PlaceOf(dragged));
         Assert.Empty(_world.Exceptions.GetForBlock(series.Id));
         if (kind != "completed occurrence")
