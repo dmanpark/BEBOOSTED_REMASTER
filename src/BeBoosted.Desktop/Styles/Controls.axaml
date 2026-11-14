@@ -323,13 +323,23 @@
 
   <!-- Every DatePicker in the app wears one face: the date as one mono text, "MMM d, yyyy" in
        the current culture, or a pencil-gray em dash when it has none (DateFieldTextConverter).
-       Only the template is replaced, and it is Fluent's own with the face swapped: the same
+       Only the template is replaced, keeping Fluent's parts with the face swapped: the same
        PART_FlyoutButton (stretched across the field, so anywhere on it opens the picker, and at
        least 32px tall), the same PART_Popup and PART_PickerPresenter, so opening, choosing,
-       the keyboard and the one Tab stop are the control's own. DatePicker writes the date into
-       the stock day, month and year texts itself and fails without them, so they and their
-       grid are kept, collapsed, out of hit testing and out of the automation tree (Raw), so
-       nothing hears the date a second time. The width is the theme's, unchanged. -->
+       the keyboard and the one Tab stop are the control's own. What draws that button is the
+       app's, not Fluent's: it asks for Fluent's FluentDatePickerFlyoutButton theme, but the
+       app-wide Button style above outranks a theme, so the button's template, its 14px inset,
+       its height and its focus ring are the app's own Button's; its colours, border and
+       corners come from the DatePicker's Fluent setters through the template bindings below.
+       FluentDatePickerFlyoutButton is a key in Fluent's resources, not the app's, looked up
+       dynamically: an Avalonia upgrade that renames or drops it fails silently, leaving the
+       button on the default Button theme, so check it at each upgrade. The button reports the
+       field's own name (the picker's AutomationProperties.Name, or the label it is LabeledBy),
+       so a screen reader that lands on it hears the field and not the type of its content.
+       DatePicker writes the date into the stock day, month and year texts itself and fails
+       without them, so they and their grid are kept, collapsed, out of hit testing and out of
+       the automation tree (Raw), so nothing hears the date a second time. The width is the
+       theme's, unchanged. -->
   <Style Selector="DatePicker">
     <Setter Property="Template">
       <ControlTemplate TargetType="DatePicker">
@@ -350,6 +360,8 @@
                     VerticalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
                     VerticalContentAlignment="Center"
+                    AutomationProperties.Name="{TemplateBinding (AutomationProperties.Name)}"
+                    AutomationProperties.LabeledBy="{TemplateBinding (AutomationProperties.LabeledBy)}"
                     TemplatedControl.IsTemplateFocusTarget="True">
               <Panel>
                 <TextBlock Name="DateFieldText" Classes="mono"

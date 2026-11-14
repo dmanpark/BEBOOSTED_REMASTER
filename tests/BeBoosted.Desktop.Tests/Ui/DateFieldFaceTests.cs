@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -188,6 +189,35 @@ public sealed class DateFieldFaceTests
         AssertTheFace(scene.Picker("MoveDatePicker"), TodayFace);
     }
 
+    /// <summary>
+    /// The face is the pattern in the current culture, not a fixed English text: in German the
+    /// month is German. (The culture is put back in a finally, whatever the test does.)
+    /// </summary>
+    [AvaloniaFact]
+    public void TheFace_IsThePatternInTheCurrentCulture()
+    {
+        using var scene = new Scene();
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var deadline = new DateTime(2026, 10, 20);
+            var german = deadline.ToString(DateFieldTextConverter.Format, CultureInfo.GetCultureInfo("de-DE"));
+            Assert.NotEqual(deadline.ToString(DateFieldTextConverter.Format, CultureInfo.InvariantCulture), german);
+            Assert.StartsWith("Okt", german, StringComparison.Ordinal); // the premise: a German month
+
+            var task = scene.Task("Draft §2.1", deadline: DateOnly.FromDateTime(deadline));
+            scene.Shell.Calendar.OpenWholeTaskEditor(task.Id);
+            scene.Render();
+
+            AssertTheFace(scene.Picker("TaskDeadlinePicker"), german);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     // ---- Still the same control ----
 
     private static Popup PickerPopup(DatePicker picker)
@@ -224,31 +254,39 @@ public sealed class DateFieldFaceTests
         AssertTheFace(picker, "Aug 27, 2026");
     }
 
-    /// <summary>The keyboard: Enter on the focused field opens it, and Enter in the picker takes the date.</summary>
+    /// <summary>
+    /// The keyboard, as a keyboard user reaches the field: one real Tab from Project lands on the
+    /// Deadline field, Enter opens it, and Enter in the picker takes the date. (The whole-task
+    /// editor is where Tab lands on the field's own button; the session editor's pickers are
+    /// themselves its Tab stops, and a key on a DatePicker does not reach its button.)
+    /// </summary>
     [AvaloniaFact]
-    public void TheSessionDateField_OpensFromTheKeyboard_AndEnterTakesTheDate()
+    public void TheDeadlineField_OpensFromTheKeyboard_AndEnterTakesTheDate()
     {
         using var scene = new Scene();
-        var session = scene.Session(scene.Task("Lab app"), new TimeOnly(9, 0), new TimeOnly(10, 0));
-        var editor = scene.Shell.Calendar.OpenSessionEditorForBlock(session.Id, Today)!;
+        var task = scene.Task("Draft §2.1", deadline: new DateOnly(2026, 8, 20));
+        var editor = scene.Shell.Calendar.OpenWholeTaskEditor(task.Id)!;
         scene.Render();
-        var picker = scene.Picker("SessionDatePicker");
+        var picker = scene.Picker("TaskDeadlinePicker");
         var popup = PickerPopup(picker);
-
-        FlyoutButton(picker).Focus(NavigationMethod.Tab);
+        scene.Window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == "Project").Focus(NavigationMethod.Tab);
         Dispatcher.UIThread.RunJobs();
+
+        Tab(scene);
+        Assert.Same(FlyoutButton(picker), Focused(scene.Window));
         scene.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         scene.Render();
         Assert.True(popup.IsOpen, "Enter on the field opens the picker");
 
         var presenter = Assert.IsType<DatePickerPresenter>(popup.Child);
-        presenter.Date = new DateTimeOffset(new DateTime(2026, 8, 13));
+        presenter.Date = new DateTimeOffset(new DateTime(2026, 8, 27));
         presenter.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
         scene.Render();
 
         Assert.False(popup.IsOpen);
-        Assert.Equal(new DateOnly(2026, 8, 13), DateOnly.FromDateTime(editor.Schedule.Date!.Value.Date));
-        AssertTheFace(picker, "Aug 13, 2026");
+        Assert.Equal(new DateOnly(2026, 8, 27), DateOnly.FromDateTime(editor.Deadline!.Value.Date));
+        AssertTheFace(picker, "Aug 27, 2026");
     }
 
     // ---- The stock parts the face keeps ----
@@ -319,6 +357,97 @@ public sealed class DateFieldFaceTests
         Assert.True(heard.Count(name => name.Contains("Aug 20, 2026", StringComparison.Ordinal)) <= 1);
     }
 
+    // ---- What a screen reader hears (fix round, N4) ----
+
+    /// <summary>One line per peer under (and including) the field, for the failure messages.</summary>
+    private static List<(AutomationPeer Peer, Control? Owner, string Line)> PeerFacts(Control field)
+    {
+        var facts = new List<(AutomationPeer, Control?, string)>();
+        void Walk(AutomationPeer peer, int depth)
+        {
+            var owner = (peer as ControlAutomationPeer)?.Owner;
+            var value = peer.GetProvider<IValueProvider>() is { } provider ? $"'{provider.Value}'" : "none";
+            facts.Add((peer, owner, $"{new string(' ', depth * 2)}{owner?.GetType().Name}#{owner?.Name}: "
+                + $"{peer.GetAutomationControlType()}, content={peer.IsContentElement()}, "
+                + $"control={peer.IsControlElement()}, name='{peer.GetName()}', value={value}"));
+            foreach (var child in peer.GetChildren())
+            {
+                Walk(child, depth + 1);
+            }
+        }
+
+        Walk(ControlAutomationPeer.CreatePeerForElement(field), 0);
+        return facts;
+    }
+
+    /// <summary>
+    /// What the content view offers for a field, and what the element a keyboard user lands on
+    /// reports: the field's own name everywhere, and no element named after its type.
+    /// </summary>
+    private static void AssertWhatIsHeard(DatePicker picker, Visual? focused, string fieldName, string face)
+    {
+        var facts = PeerFacts(picker);
+        var focusedPeer = ControlAutomationPeer.CreatePeerForElement(Assert.IsAssignableFrom<Control>(focused));
+        var report = string.Join(Environment.NewLine, facts.Select(f => f.Line))
+            + $"{Environment.NewLine}focused: {focused?.GetType().Name}#{(focused as Control)?.Name}, "
+            + $"name='{focusedPeer.GetName()}'";
+
+        Assert.Equal(fieldName, facts[0].Peer.GetName());
+        foreach (var (peer, owner, line) in facts.Where(f => f.Peer.IsContentElement()))
+        {
+            var name = peer.GetName() ?? string.Empty;
+            Assert.False(
+                name.StartsWith("Avalonia.", StringComparison.Ordinal)
+                    || (owner is not null && (name == owner.GetType().FullName || name == owner.ToString())),
+                $"a content-view element reports a type name: {line}{Environment.NewLine}{report}");
+        }
+
+        var button = Assert.Single(facts, f => f.Owner is Button { Name: "PART_FlyoutButton" });
+        Assert.True(fieldName == button.Peer.GetName(), $"the field's button is named '{button.Peer.GetName()}'{Environment.NewLine}{report}");
+        Assert.True(fieldName == focusedPeer.GetName(), $"the focused element is named '{focusedPeer.GetName()}'{Environment.NewLine}{report}");
+        Assert.True(
+            facts.Count(f => f.Peer.IsContentElement() && f.Peer.GetName() == face) <= 1,
+            $"the date is offered more than once{Environment.NewLine}{report}");
+    }
+
+    /// <summary>
+    /// The Deadline field, reached by a real Tab: focus lands on the field's button, which reports
+    /// the field's name, as the field does; nothing in the content view reports a type name.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheDeadlineField_IsHeardByItsName_NotByATypeName()
+    {
+        using var scene = new Scene();
+        var task = scene.Task("Draft §2.1", deadline: new DateOnly(2026, 8, 20));
+        scene.Shell.Calendar.OpenWholeTaskEditor(task.Id);
+        scene.Render();
+        var picker = scene.Picker("TaskDeadlinePicker");
+        scene.Window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(c => AutomationProperties.GetName(c) == "Project").Focus(NavigationMethod.Tab);
+        Dispatcher.UIThread.RunJobs();
+        Tab(scene);
+        Assert.Same(FlyoutButton(picker), Focused(scene.Window));
+
+        AssertWhatIsHeard(picker, Focused(scene.Window), "Deadline", "Aug 20, 2026");
+    }
+
+    /// <summary>
+    /// The session date field, as the session editor opens with it focused: the field itself is
+    /// the focused element and reports its name; its button reports the same name.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheSessionDateField_IsHeardByItsName_NotByATypeName()
+    {
+        using var scene = new Scene();
+        var session = scene.Session(scene.Task("Lab app"), new TimeOnly(9, 0), new TimeOnly(10, 0));
+        scene.Shell.Calendar.OpenSessionEditorForBlock(session.Id, Today);
+        scene.Render();
+        var picker = scene.Picker("SessionDatePicker");
+        Assert.Same(picker, Focused(scene.Window));
+
+        AssertWhatIsHeard(picker, Focused(scene.Window), "Session date", TodayFace);
+    }
+
     // ---- One Tab stop ----
 
     /// <summary>The authored control owning the focus, by its accessible name or its name.</summary>
@@ -372,27 +501,56 @@ public sealed class DateFieldFaceTests
     }
 
     /// <summary>
-    /// The session editor opens with its date field focused; one Tab leaves the field, and one
-    /// Shift+Tab comes back to it.
+    /// Today's Schedule flyout is the one date field under Avalonia's own Tab navigation (both
+    /// editors step through a list of their own), so it is where a stray focusable part in the
+    /// shared template would become a second stop. One Tab from the field's button leaves the
+    /// field for the start time; one Shift+Tab comes back to the button, and one more leaves.
     /// </summary>
     [AvaloniaFact]
-    public void TheSessionDateField_IsOneTabStop()
+    public void TheTodayFlyoutsDateField_IsOneTabStop_BothWays()
     {
         using var scene = new Scene();
-        var session = scene.Session(scene.Task("Lab app"), new TimeOnly(9, 0), new TimeOnly(10, 0));
-        scene.Shell.Calendar.OpenSessionEditorForBlock(session.Id, Today);
+        scene.Task("Finish personal statement draft");
+        scene.Shell.Calendar.ViewKind = CalendarViewKind.Today;
+        scene.Shell.Calendar.Reload();
         scene.Render();
-        var picker = scene.Picker("SessionDatePicker");
-        Assert.Equal("SessionDatePicker", (Focused(scene.Window) as Control)?.Name);
+        var editor = scene.Shell.Calendar.Daily.UnscheduledRows.Single().ScheduleEditor!;
 
-        Tab(scene);
-        var next = Focused(scene.Window);
-        Assert.NotNull(next);
-        Assert.False(
-            ReferenceEquals(next, picker) || next.GetVisualAncestors().Contains(picker),
-            $"one Tab from the date field reached {FocusStop(scene.Window)}, still inside the field");
-        Tab(scene, backwards: true);
-        Assert.Equal("Session date", FocusStop(scene.Window));
+        var host = new Window { Content = new ScheduleFlyoutContent { DataContext = editor }, Width = 400, Height = 400 };
+        host.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            host.CaptureRenderedFrame();
+            var picker = Assert.Single(host.GetVisualDescendants().OfType<DatePicker>());
+            var start = Assert.Single(host.GetVisualDescendants().OfType<TimePicker>());
+            bool InPicker(Visual? visual) => visual is not null && visual.GetSelfAndVisualAncestors().Contains(picker);
+            void Press(bool backwards)
+            {
+                host.KeyPress(Key.Tab, backwards ? RawInputModifiers.Shift : RawInputModifiers.None, PhysicalKey.Tab, null);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            FlyoutButton(picker).Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(FlyoutButton(picker), Focused(host));
+
+            Press(backwards: false);
+            Assert.False(InPicker(Focused(host)), "one Tab from the date field's button is still inside the field");
+            Assert.True(
+                Focused(host) is { } next && next.GetSelfAndVisualAncestors().Contains(start),
+                "one Tab from the date field goes on to the start time");
+
+            Press(backwards: true);
+            Assert.Same(FlyoutButton(picker), Focused(host));
+
+            Press(backwards: true);
+            Assert.False(InPicker(Focused(host)), "one Shift+Tab from the date field's button is still inside the field");
+        }
+        finally
+        {
+            host.Close();
+        }
     }
 
     // ---- Capture (opt-in) ----

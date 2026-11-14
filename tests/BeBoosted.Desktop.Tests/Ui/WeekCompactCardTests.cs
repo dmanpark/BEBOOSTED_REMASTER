@@ -1,14 +1,18 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Application.Settings;
+using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
@@ -419,6 +423,479 @@ public sealed class WeekCompactCardTests
 
         Assert.False(ToolTip.GetIsOpen(border));
         Assert.NotNull(scene.Shell!.Calendar.ActiveTaskEditor);
+    }
+
+    // ---- No tooltip while a block is moved or resized (fix round, I1) ----
+
+    private static Point CentreIn(Window window, Visual visual)
+        => visual.TranslatePoint(new Point(visual.Bounds.Width / 2, visual.Bounds.Height / 2), window)!.Value;
+
+    /// <summary>
+    /// The drag test's scene with layout caught up: the block has moved under the held pointer
+    /// again, and one more move there opens no tip. The tooltip service re-reads what is under
+    /// the pointer on every move and repaint, so without a switch for the gesture the tip came
+    /// back here showing the time from before the drag.
+    /// </summary>
+    [AvaloniaFact]
+    public void ACompactCardsTooltip_StaysAway_WhenTheDraggedBlockIsUnderThePointerAgain()
+    {
+        using var scene = new Scene();
+        var session = scene.Session("Email Ms. Rivera", Today, new TimeOnly(15, 0), new TimeOnly(15, 30));
+        var window = scene.Show(1440, 960);
+        var view = scene.View(session, Today);
+        var border = BlockBorder(view);
+        ToolTip.SetShowDelay(border, 0);
+        var centre = CentreIn(window, view);
+
+        window.MouseMove(centre);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(ToolTip.GetIsOpen(border), "the premise: hovering a compact card shows its time");
+
+        window.MouseDown(centre, MouseButton.Left);
+        var target = new Point(centre.X, centre.Y + 28); // 30 minutes later at 56px an hour
+        window.MouseMove(target);
+        scene.Render();
+        Assert.True(
+            BoundsIn(view, window).Contains(target),
+            $"the premise: the block has caught up with the pointer at {target}, but it is at {BoundsIn(view, window)}");
+        window.MouseMove(target);
+        scene.Render();
+        Assert.False(ToolTip.GetIsOpen(border), "no tip opens while the block is being moved");
+
+        window.MouseUp(target, MouseButton.Left);
+        scene.Render();
+        var stored = scene.Blocks.GetById(session.Id)!;
+        Assert.Equal((new TimeOnly(15, 30), new TimeOnly(16, 0)), (stored.StartTime, stored.EndTime));
+    }
+
+    /// <summary>
+    /// A one-hour session resized by its grip to 30 minutes becomes compact while the button is
+    /// still held, and so gains a tip; it does not open until the release, because until then
+    /// it would read the hour the block no longer shows. After the release, hovering the block
+    /// opens the tip with the new time.
+    /// </summary>
+    [AvaloniaFact]
+    public void AResizeUnder44px_OpensNoTipWhileHeld_AndAfterTheReleaseTheTipReadsTheNewTime()
+    {
+        using var scene = new Scene();
+        var session = scene.Session("Lab app", Today, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        var window = scene.Show(1440, 960);
+        var view = scene.View(session, Today);
+        var border = BlockBorder(view);
+        ToolTip.SetShowDelay(border, 0);
+        Assert.DoesNotContain("compact", border.Classes);
+        var grip = view.TranslatePoint(new Point(view.Bounds.Width / 2, view.Bounds.Height - 3), window)!.Value;
+
+        window.MouseMove(grip);
+        window.MouseDown(grip, MouseButton.Left);
+        var shorter = new Point(grip.X, grip.Y - 28); // 30 minutes shorter at 56px an hour
+        window.MouseMove(shorter);
+        scene.Render();
+        Assert.Contains("compact", border.Classes); // the premise: compact in the middle of the gesture
+        var held = new Point(shorter.X, shorter.Y - 1);
+        window.MouseMove(held);
+        scene.Render();
+        Assert.False(ToolTip.GetIsOpen(border), "no tip opens while the button is held");
+
+        window.MouseUp(held, MouseButton.Left);
+        scene.Render();
+        Assert.Equal(new TimeOnly(15, 30), scene.Blocks.GetById(session.Id)!.EndTime);
+
+        // Away from the block and back, as a person hovers it: the rebuilt block under the resting
+        // pointer was already taken up by the tooltip service, at its usual delay.
+        window.MouseMove(new Point(held.X, held.Y + 200));
+        scene.Render();
+        var resized = scene.View(session, Today);
+        var resizedBorder = BlockBorder(resized);
+        ToolTip.SetShowDelay(resizedBorder, 0);
+        window.MouseMove(CentreIn(window, resized));
+        scene.Render();
+        Assert.True(ToolTip.GetIsOpen(resizedBorder), "after the release, hovering the block shows its time");
+        try
+        {
+            var tip = Assert.IsType<TextBlock>(ToolTip.GetTip(resizedBorder));
+            Assert.Equal($"{Model(resized).TimeText} · Lab app", tip.Text);
+            Assert.StartsWith("3:00 – 3:30", tip.Text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            ToolTip.SetIsOpen(resizedBorder, false);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    /// <summary>
+    /// A cross-day drag rests on another day's compact card while the button is held. That
+    /// card's tip stays shut too: the switch covers every block on the surface, not only the
+    /// one being moved.
+    /// </summary>
+    [AvaloniaFact]
+    public void ADragThatRestsOnAnotherCompactCard_OpensThatCardsTipNeither()
+    {
+        using var scene = new Scene();
+        var wednesday = Today.AddDays(1);
+        var dragged = scene.Session("Lab app", Today, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        var other = scene.Session("Email Ms. Rivera", wednesday, new TimeOnly(15, 0), new TimeOnly(15, 30));
+        var window = scene.Show(1440, 960);
+        var otherBorder = BlockBorder(scene.View(other, wednesday));
+        ToolTip.SetShowDelay(otherBorder, 0);
+        Assert.Contains("compact", otherBorder.Classes);
+        var start = CentreIn(window, scene.View(dragged, Today));
+        var over = CentreIn(window, scene.View(other, wednesday));
+
+        window.MouseMove(start);
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(over);
+        scene.Render();
+        window.MouseMove(over);
+        scene.Render();
+        Assert.False(ToolTip.GetIsOpen(otherBorder), "a card the drag rests on opens no tip while the button is held");
+
+        window.MouseUp(over, MouseButton.Left);
+        scene.Render();
+        Assert.Equal(wednesday, scene.Blocks.GetById(dragged.Id)!.Date); // the drag itself still lands
+    }
+
+    // ---- A crowded card is its title alone (fix round, item 2: "title-only, as drawn") ----
+
+    private static readonly string[] CrowdedTitles = ["Research notes", "Lab app", "DECA slides"];
+
+    /// <summary>Three one-hour sessions sharing this afternoon's 15:00, so each is crowded.</summary>
+    private static List<CalendarBlock> ThreeSharing(Scene scene, DateOnly date)
+        => CrowdedTitles
+            .Select(title => scene.Session(title, date, new TimeOnly(15, 0), new TimeOnly(16, 0)))
+            .ToList();
+
+    private static List<string> AutomationNamesUnder(Control control)
+    {
+        var names = new List<string>();
+        void Walk(AutomationPeer peer)
+        {
+            foreach (var child in peer.GetChildren())
+            {
+                if (child.GetName() is { Length: > 0 } name)
+                {
+                    names.Add(name);
+                }
+
+                Walk(child);
+            }
+        }
+
+        Walk(ControlAutomationPeer.CreatePeerForElement(control));
+        return names;
+    }
+
+    /// <summary>
+    /// The owner's ruling: a crowded card is the title only, as the mockup draws it. Its session
+    /// checkbox goes, and the title takes the room, at every window size, the narrowest
+    /// included. The hidden checkbox is no Tab stop, takes no press and is not in the
+    /// automation tree.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData(1100, 720)]
+    [InlineData(1280, 800)]
+    [InlineData(1440, 960)]
+    public void ACrowdedSessionCard_ShowsItsTitle_AndNoCompletionControl(double width, double height)
+    {
+        using var scene = new Scene();
+        var sessions = ThreeSharing(scene, Today);
+        var window = scene.Show(width, height);
+
+        foreach (var session in sessions)
+        {
+            var view = scene.View(session, Today);
+            var checkbox = view.FindControl<Button>("CompleteButton")!;
+            Assert.True(Model(view).ShowCompletionControl, "the premise: an open one-off session");
+            Assert.Contains("crowded", BlockBorder(view).Classes);
+            Assert.False(checkbox.IsEffectivelyVisible, "a crowded card shows no completion control");
+            Assert.DoesNotContain(
+                view.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible);
+
+            var title = Title(view);
+            Assert.True(
+                title.Bounds.Width > 0,
+                $"the title of a {view.Bounds.Width}px crowded card at {width}x{height} is {title.Bounds.Width}px wide");
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"{width}x{height}: '{Model(view).Title}' is {title.Bounds.Width}px wide in a {view.Bounds.Width}px card");
+            AssertTheTitleLineIsWhole(view);
+
+            // No press lands on the checkbox's slot (border 1, accent edge 3, margin 8, half of
+            // its 20): the title has it now.
+            var slot = view.TranslatePoint(new Point(1 + 3 + 8 + 10, view.Bounds.Height / 2), window)!.Value;
+            var hit = Assert.IsAssignableFrom<Visual>(((Visual)window).GetVisualsAt(slot).First());
+            Assert.DoesNotContain((Visual)checkbox, hit.GetSelfAndVisualAncestors());
+
+            // Nothing in the automation tree offers to complete it.
+            Assert.DoesNotContain(
+                AutomationNamesUnder(view), name => name.StartsWith("Complete ", StringComparison.Ordinal));
+
+            // A Tab from the block goes past it.
+            view.Focus();
+            Dispatcher.UIThread.RunJobs();
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Dispatcher.UIThread.RunJobs();
+            var focused = TopLevel.GetTopLevel(window)!.FocusManager!.GetFocusedElement() as Visual;
+            Assert.False(
+                focused is not null && focused.GetSelfAndVisualAncestors().Contains(checkbox),
+                "Tab from a crowded card lands on its hidden checkbox");
+        }
+    }
+
+    /// <summary>
+    /// Enter and Space still finish a crowded session: the keyboard asks the view model, not the
+    /// hidden button. The card it leaves is still crowded, and reads as done.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData(Key.Enter, PhysicalKey.Enter)]
+    [InlineData(Key.Space, PhysicalKey.Space)]
+    public void AKeyOnACrowdedSession_FinishesIt(Key key, PhysicalKey physical)
+    {
+        using var scene = new Scene();
+        var session = ThreeSharing(scene, Today)[1];
+        var window = scene.Show(1440, 960);
+        var view = scene.View(session, Today);
+        Assert.Contains("crowded", BlockBorder(view).Classes);
+
+        view.Focus();
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(key, RawInputModifiers.None, physical, null);
+        scene.Render();
+
+        Assert.Equal(BlockOutcome.Done, scene.Blocks.GetById(session.Id)!.Outcome);
+        Assert.Null(scene.Shell!.Calendar.ActiveTaskEditor);
+        var after = scene.View(session, Today);
+        Assert.True(Model(after).IsDone);
+        Assert.Contains("crowded", BlockBorder(after).Classes);
+    }
+
+    /// <summary>
+    /// A crowded card that is done has no checkbox left to show it, so it reads as done by its
+    /// look (the done treatment: faded, the title struck through) and by its accessible name.
+    /// </summary>
+    [AvaloniaFact]
+    public void ACrowdedDoneSession_ReadsAsDone_ByItsLookAndItsName()
+    {
+        using var scene = new Scene();
+        var done = ThreeSharing(scene, Today)[0];
+        done.RecordOutcome(BlockOutcome.Done, new FakeClock(Today).Now);
+        scene.Blocks.Update(done);
+        scene.Show(1440, 960);
+        var view = scene.View(done, Today);
+        var border = BlockBorder(view);
+
+        Assert.True(Model(view).IsDone, "the premise: a done session");
+        Assert.Contains("crowded", border.Classes);
+        Assert.False(view.FindControl<Button>("CompleteButton")!.IsEffectivelyVisible);
+
+        Assert.Contains("done", border.Classes);
+        Assert.Equal(0.62, border.Opacity, 2);
+        var decorations = Title(view).TextDecorations;
+        Assert.NotNull(decorations);
+        Assert.Contains(decorations, decoration => decoration.Location == TextDecorationLocation.Strikethrough);
+
+        var name = AutomationProperties.GetName(view);
+        Assert.Equal(Model(view).AccessibleName, name);
+        Assert.Contains(", done", name, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A proposal keeps its button on a crowded card: it is the only way to act on that one
+    /// block. Enter on the block still opens the button's Approve, Remove and Why.
+    /// </summary>
+    [AvaloniaFact]
+    public void ACrowdedProposal_KeepsItsButton_AndEnterOpensItsActions()
+    {
+        using var scene = new Scene();
+        scene.Tasks.Add(TaskItem.Create(
+            "Draft essay outline", new FakeClock(Today).Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        var window = scene.Show(1440, 960);
+        scene.Shell!.PlanCommand.Execute(null);
+        scene.Shell.Calendar.ViewKind = CalendarViewKind.Week;
+        scene.Render();
+        var proposal = Assert.Single(scene.Shell.Calendar.Days.SelectMany(day => day.Blocks), block => block.IsProposal);
+
+        // Two sessions at the proposal's own time make it one of three.
+        scene.Session("Research notes", proposal.Date, proposal.StartTime, proposal.EndTime);
+        scene.Session("DECA slides", proposal.Date, proposal.StartTime, proposal.EndTime);
+        scene.Shell.Calendar.Reload();
+        scene.Render();
+
+        var view = window.GetVisualDescendants().OfType<CalendarBlockView>()
+            .Single(candidate => candidate.DataContext is CalendarBlockViewModel { IsProposal: true });
+        var button = view.FindControl<Button>("ProposalButton")!;
+        Assert.Contains("crowded", BlockBorder(view).Classes);
+        Assert.True(button.IsEffectivelyVisible, "a crowded proposal keeps its button");
+        AssertInside(button, view, "the proposal's button");
+
+        view.Focus();
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        scene.Render();
+        var flyout = Assert.IsType<Flyout>(button.Flyout);
+        Assert.True(flyout.IsOpen, "Enter on a crowded proposal opens its actions");
+        flyout.Hide();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>When the cluster shrinks to two, the card is not crowded any more and its checkbox is back.</summary>
+    [AvaloniaFact]
+    public void WhenTheClusterShrinksToTwo_TheCheckboxComesBack()
+    {
+        using var scene = new Scene();
+        var sessions = ThreeSharing(scene, Today);
+        scene.Show(1440, 960);
+        Assert.False(scene.View(sessions[0], Today).FindControl<Button>("CompleteButton")!.IsEffectivelyVisible);
+
+        scene.Blocks.Delete(sessions[2].Id);
+        scene.Shell!.Calendar.Reload();
+        scene.Render();
+
+        foreach (var session in sessions.Take(2))
+        {
+            var view = scene.View(session, Today);
+            Assert.DoesNotContain("crowded", BlockBorder(view).Classes);
+            var checkbox = view.FindControl<Button>("CompleteButton")!;
+            Assert.True(checkbox.IsEffectivelyVisible, "a card shared by two keeps its checkbox");
+            AssertInside(checkbox, view, "the checkbox");
+        }
+    }
+
+    // ---- A crowded card's name says what its hidden chip said (fix round, item 3) ----
+
+    /// <summary>
+    /// A crowded card hides `Needs outcome` with the rest of its group, and every crowded block
+    /// is in conflict, which the name says first. So the name says both: `, conflict`, then
+    /// `, needs an outcome`, the way `, moved` follows whatever state a block is in.
+    /// </summary>
+    [AvaloniaFact]
+    public void ACrowdedElapsedSession_SaysConflict_ThenNeedsAnOutcome()
+    {
+        using var scene = new Scene();
+        var sessions = CrowdedTitles
+            .Select(title => scene.Session(title, Today, new TimeOnly(9, 0), new TimeOnly(10, 0)))
+            .ToList();
+        scene.Show(1440, 960);
+
+        foreach (var session in sessions)
+        {
+            var view = scene.View(session, Today);
+            Assert.True(Model(view).NeedsOutcome && Model(view).IsConflicted, "the premise: elapsed, open and in conflict");
+            Assert.Contains("crowded", BlockBorder(view).Classes);
+            Assert.DoesNotContain(
+                view.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Text == "Needs outcome" && text.IsEffectivelyVisible);
+
+            var name = AutomationProperties.GetName(view);
+            Assert.Equal(Model(view).AccessibleName, name);
+            Assert.EndsWith(", conflict, needs an outcome", name, StringComparison.Ordinal);
+        }
+    }
+
+    // ---- A card changing state after it is drawn (fix round, item 4) ----
+
+    private static ContentPresenter Presenter(CalendarBlockView view)
+        => Assert.IsType<ContentPresenter>(view.Parent);
+
+    /// <summary>
+    /// The panel measures itself again, once, and nothing is arranged yet.
+    /// </summary>
+    private static void MeasureOnly(TimelinePanel panel)
+    {
+        Assert.False(panel.IsMeasureValid, "the premise: the move invalidated the panel's measure");
+        panel.Measure(Assert.IsType<Size>(LayoutInformation.GetPreviousMeasureConstraint(panel)));
+        Assert.False(panel.IsArrangeValid, "the premise: nothing has been arranged since");
+    }
+
+    /// <summary>
+    /// Two sessions share 15:00 and a third sits at 17:00. The third is moved onto 15:00 as a
+    /// drag moves it (the panel's own start property on its container), and the same two cards,
+    /// drawn as ordinary ones, become crowded; moved back, they are ordinary again: the time line
+    /// returns and the tooltip, open a moment before, is gone.
+    ///
+    /// Each way, the cards change when the panel hands them the column count, before it measures
+    /// them, so a card is measured as what it now is. The new width alone would only reach the
+    /// card when it is arranged, a layout pass later; that is why the check is made between the
+    /// panel's measure and its arrange.
+    /// </summary>
+    [AvaloniaFact]
+    public void AClusterThatGrowsFromTwoToThree_BecomesCrowded_AndBack()
+    {
+        using var scene = new Scene();
+        var first = scene.Session("Research notes", Today, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        var second = scene.Session("Lab app", Today, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        var third = scene.Session("DECA slides", Today, new TimeOnly(17, 0), new TimeOnly(18, 0));
+        scene.Show(1440, 960);
+        var pair = new[] { scene.View(first, Today), scene.View(second, Today) };
+        var mover = Presenter(scene.View(third, Today));
+        var panel = Assert.IsType<TimelinePanel>(mover.GetVisualParent());
+        Assert.All(pair, view => Assert.DoesNotContain("compact", BlockBorder(view).Classes));
+
+        TimelinePanel.SetStartMinutes(mover, 15 * 60);
+        MeasureOnly(panel);
+        Assert.All(pair, view => Assert.Contains("crowded", BlockBorder(view).Classes));
+        scene.Render();
+        foreach (var view in pair)
+        {
+            Assert.Same(view, scene.View(view == pair[0] ? first : second, Today)); // the same card
+            Assert.Contains("crowded", BlockBorder(view).Classes);
+            Assert.Contains("compact", BlockBorder(view).Classes);
+            Assert.False(view.FindControl<TextBlock>("TimeText")!.IsEffectivelyVisible);
+        }
+
+        var tipped = BlockBorder(pair[0]);
+        ToolTip.SetIsOpen(tipped, true);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(ToolTip.GetIsOpen(tipped), "the premise: the crowded card's tip is open");
+
+        mover.ClearValue(TimelinePanel.StartMinutesProperty);
+        MeasureOnly(panel);
+        Assert.All(pair, view => Assert.DoesNotContain("crowded", BlockBorder(view).Classes));
+        scene.Render();
+        foreach (var view in pair)
+        {
+            Assert.DoesNotContain("crowded", BlockBorder(view).Classes);
+            Assert.DoesNotContain("compact", BlockBorder(view).Classes);
+            Assert.True(view.FindControl<TextBlock>("TimeText")!.IsEffectivelyVisible);
+            Assert.Null(ToolTip.GetTip(BlockBorder(view)));
+        }
+
+        Assert.False(ToolTip.GetIsOpen(tipped), "the tip is gone when the card stops being compact");
+    }
+
+    /// <summary>
+    /// A one-hour card resized to 30 minutes as the grip resizes it becomes compact, and back at
+    /// an hour it is ordinary again, the same card both ways; its tooltip, open while it was
+    /// compact, is gone.
+    /// </summary>
+    [AvaloniaFact]
+    public void AResizeAcross44px_ChangesCompact_BothWays_AndTheTipGoesWithIt()
+    {
+        using var scene = new Scene();
+        var session = scene.Session("Lab app", Today, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        scene.Show(1440, 960);
+        var view = scene.View(session, Today);
+        var border = BlockBorder(view);
+        Assert.DoesNotContain("compact", border.Classes);
+
+        TimelinePanel.SetDurationMinutes(Presenter(view), 30);
+        scene.Render();
+        Assert.Same(view, scene.View(session, Today));
+        Assert.True(view.Bounds.Height < CalendarBlockView.ShortBlockHeight, $"the premise: {view.Bounds.Height}px");
+        Assert.Contains("compact", border.Classes);
+        Assert.DoesNotContain("crowded", border.Classes);
+        Assert.False(view.FindControl<TextBlock>("TimeText")!.IsEffectivelyVisible);
+        ToolTip.SetIsOpen(border, true);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(ToolTip.GetIsOpen(border), "the premise: the short card's tip is open");
+
+        Presenter(view).ClearValue(TimelinePanel.DurationMinutesProperty);
+        scene.Render();
+        Assert.True(view.Bounds.Height >= CalendarBlockView.ShortBlockHeight, $"the premise: {view.Bounds.Height}px");
+        Assert.DoesNotContain("compact", border.Classes);
+        Assert.True(view.FindControl<TextBlock>("TimeText")!.IsEffectivelyVisible);
+        Assert.Null(ToolTip.GetTip(border));
+        Assert.False(ToolTip.GetIsOpen(border), "the tip is gone when the card stops being compact");
     }
 
     // ---- Captures (opt-in) ----

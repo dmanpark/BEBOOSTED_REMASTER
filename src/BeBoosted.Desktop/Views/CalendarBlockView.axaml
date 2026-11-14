@@ -52,6 +52,16 @@
       <Setter Property="IsVisible" Value="False" />
     </Style>
 
+    <!-- The three controls that share the first column, style-driven for the same reason, so
+         the crowded rule below can overrule them: .offered is ShowCompletionControl,
+         ShowOccurrenceCompletionControl and IsProposal wearing a class. -->
+    <Style Selector="Button#CompleteButton, Button#OccurrenceDoneButton, Button#ProposalButton">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button#CompleteButton.offered, Button#OccurrenceDoneButton.offered, Button#ProposalButton.offered">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+
     <!-- The NOTE tab hangs inside the block's top edge, so while it shows the content
          steps down under it: 19 puts the title 2px below the tab's 18 (the tab's top is
          on the block's 1px border), and the bottom margin gives back 3 of its 5 so a
@@ -81,14 +91,18 @@
 
     <!-- Two kinds of compact card (H4), as classes set in CalendarBlockView.axaml.cs beside
          narrow and noTabRoom. .compact is either kind: a block under ShortBlockHeight, or one
-         sharing its time with two or more others. It is one line: the time line goes (the
-         tooltip carries it), the content is centred where the height allows, and the title row
-         spans both rows so it centres on the completion control, which keeps its own rules.
-         These come after the NOTE rules because the later style wins: a compact card under
+         whose overlap cluster is laid out in three or more columns (CrowdedColumnCount). It is
+         one line: the time line goes (the tooltip carries it), the content is centred where the
+         height allows, and the title row spans both rows so it centres on the control beside
+         it. These come after the NOTE rules because the later style wins: a compact card under
          the tab keeps the tab's step down, and one too short for the tab takes the whole
-         height. A short card keeps its right-hand group under today's rules (the title gives
-         way first; see the DockPanel below). .crowded is the title alone: the whole group goes,
-         and the block's accessible name still carries what it said. -->
+         height. A short card keeps its right-hand group and its completion control under
+         today's rules (the title gives way first; see the DockPanel below). .crowded is the
+         title alone, as drawn: the whole group goes, and so do the session checkbox and the
+         occurrence circle, so that the title has their room. Enter and Space still finish a
+         crowded session, because they ask the view model and not the button. A proposal keeps
+         its button: it is the only way to act on that one block. The block's accessible name
+         still carries what the hidden parts said: moved, done and needs an outcome. -->
     <Style Selector="Border#BlockBorder.compact TextBlock#TimeText">
       <Setter Property="IsVisible" Value="False" />
     </Style>
@@ -109,10 +123,14 @@
     <Style Selector="Border#BlockBorder.crowded StackPanel#BlockMeta">
       <Setter Property="IsVisible" Value="False" />
     </Style>
+    <Style Selector="Border#BlockBorder.crowded Button#CompleteButton, Border#BlockBorder.crowded Button#OccurrenceDoneButton">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
     <!-- The time a compact card no longer draws: its own time text, " · ", its title, in mono.
-         Built per block from a template so no two blocks share one tip. A press puts it away
-         (Avalonia's tooltip service clears the tip on any button down), so it never stands
-         between a press and a drag or a click. -->
+         Built per block from a template so no two blocks share one tip. A press puts it away,
+         and while a block is pressed, moved or resized the tooltip service is off for the whole
+         surface (CalendarBlockView.axaml.cs, _tipsPausedOn), so no tip opens mid-gesture with
+         the time from before it; it never stands between a press and a drag or a click. -->
     <Style Selector="Border#BlockBorder.compact">
       <Setter Property="(ToolTip.Tip)">
         <Template>
@@ -164,10 +182,10 @@
           <Button Grid.Row="0" Grid.Column="0" Grid.RowSpan="2"
                   Name="CompleteButton"
                   Classes="icon" Classes.checked="{Binding IsDone}"
+                  Classes.offered="{Binding ShowCompletionControl}"
                   Width="20" Height="20" CornerRadius="10"
                   Margin="0,1,8,0" VerticalAlignment="Top"
                   BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1.5"
-                  IsVisible="{Binding ShowCompletionControl}"
                   Command="{Binding ToggleSessionDoneCommand}"
                   AutomationProperties.Name="{Binding CompletionControlName}"
                   ToolTip.Tip="{Binding CompletionControlName}">
@@ -229,10 +247,10 @@
           <Button Grid.Row="0" Grid.Column="0" Grid.RowSpan="2"
                   Name="OccurrenceDoneButton"
                   Classes="icon" Classes.checked="{Binding IsDone}"
+                  Classes.offered="{Binding ShowOccurrenceCompletionControl}"
                   Width="20" Height="20" CornerRadius="10"
                   Margin="0,1,8,0" VerticalAlignment="Top"
                   BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1.5"
-                  IsVisible="{Binding ShowOccurrenceCompletionControl}"
                   Command="{Binding ToggleOccurrenceDoneCommand}"
                   AutomationProperties.Name="{Binding OccurrenceCompletionControlName}"
                   ToolTip.Tip="{Binding OccurrenceCompletionControlName}">
@@ -243,10 +261,10 @@
           <!-- Draft proposal control: approve / remove / Why? -->
           <Button Grid.Row="0" Grid.Column="0" Grid.RowSpan="2"
                   Name="ProposalButton"
-                  Classes="icon" Width="20" Height="20" CornerRadius="5"
+                  Classes="icon" Classes.offered="{Binding IsProposal}"
+                  Width="20" Height="20" CornerRadius="5"
                   Margin="0,1,8,0" VerticalAlignment="Top"
                   Background="{StaticResource BrushHighlighterLime}"
-                  IsVisible="{Binding IsProposal}"
                   AutomationProperties.Name="{Binding Title, StringFormat='Proposal actions for {0}'}"
                   ToolTip.Tip="Approve, remove, or see why">
             <Path Classes="icon" Data="{StaticResource IconSpark}" Width="11" Height="11"

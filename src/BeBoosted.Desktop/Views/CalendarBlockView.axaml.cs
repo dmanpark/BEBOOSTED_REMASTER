@@ -86,13 +86,28 @@ public partial class CalendarBlockView : UserControl
     internal const double ShortBlockHeight = 44;
 
     /// <summary>
-    /// A block whose overlap cluster splits into this many columns or more is crowded: it shares
-    /// its time with two or more others, and is the title alone. The panel hands the column count
-    /// down (<see cref="TimelinePanel.OverlapColumnCountProperty"/>).
+    /// A block whose overlap cluster is laid out in this many columns or more is crowded, and is
+    /// the title alone. It is the cluster's column count, which sets the block's width, not a
+    /// count of the blocks this one overlaps: a block that overlaps two others can sit in a
+    /// two-column cluster, and one that overlaps a single other can sit in a three-column one.
+    /// The panel hands the column count down (<see cref="TimelinePanel.OverlapColumnCountProperty"/>).
     /// </summary>
     internal const int CrowdedColumnCount = 3;
 
     private TimelineSurfaceView? _surface;
+
+    /// <summary>
+    /// The surface whose tooltips this block switched off for its press, or null. While a block
+    /// is pressed, moved or resized, no block's tooltip may open. Avalonia's tooltip service puts
+    /// a tip away on the press, but it reads what lies under the pointer again on every move and
+    /// every repaint, and knows nothing of a held button: so a tip could open in the middle of
+    /// the gesture, reading the time from before it, on this block (made compact by a resize, or
+    /// crowded by a drag) or on any compact card the pointer rests on. The service's switch
+    /// (<see cref="ToolTip.ServiceEnabledProperty"/>) inherits, so turning it off on the surface
+    /// covers every block on it. It comes back on at the release, and when the capture is lost.
+    /// </summary>
+    private TimelineSurfaceView? _tipsPausedOn;
+
     private double _laidOutHeight = double.NaN;
     private Avalonia.Point _pressPoint;
     private double _originStartMinutes;
@@ -203,6 +218,7 @@ public partial class CalendarBlockView : UserControl
             && gripSource.FindAncestorOfType<Border>(includeSelf: true) is { Name: "ResizeGrip" };
         _moving = !_resizing && vm.CanMove;
         _dragConfirmed = false;
+        PauseToolTips(_surface);
         e.Pointer.Capture(this);
         Focus();
         e.Handled = true;
@@ -280,6 +296,7 @@ public partial class CalendarBlockView : UserControl
         var column = _currentColumn;
         _moving = _resizing = false;
         _dragConfirmed = false;
+        ResumeToolTips();
         e.Pointer.Capture(null);
 
         if (_surface is null || HostPresenter is null || Vm is null)
@@ -317,6 +334,7 @@ public partial class CalendarBlockView : UserControl
     /// </summary>
     private void OnPointerCaptureLostHandler(object? sender, PointerCaptureLostEventArgs e)
     {
+        ResumeToolTips();
         if (!_moving && !_resizing)
         {
             return;
@@ -333,6 +351,20 @@ public partial class CalendarBlockView : UserControl
         _surface?.ClearDragPreview();
         _moving = _resizing = false;
         _dragConfirmed = false;
+    }
+
+    /// <summary>Switches every block's tooltip off on this surface until the gesture ends (see <see cref="_tipsPausedOn"/>).</summary>
+    private void PauseToolTips(TimelineSurfaceView surface)
+    {
+        ToolTip.SetServiceEnabled(surface, false);
+        _tipsPausedOn = surface;
+    }
+
+    /// <summary>Gives the surface its tooltips back; does nothing if this block did not take them.</summary>
+    private void ResumeToolTips()
+    {
+        _tipsPausedOn?.ClearValue(ToolTip.ServiceEnabledProperty);
+        _tipsPausedOn = null;
     }
 
     private void OnKeyDownHandler(object? sender, KeyEventArgs e)

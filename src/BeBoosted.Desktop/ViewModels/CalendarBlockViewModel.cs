@@ -226,6 +226,16 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
                 : IsRecurring ? ", repeating task"
                 : string.Empty;
 
+            // Conflict outranks the states below it, and every block on a crowded Week card is
+            // in conflict. A crowded card hides its Needs outcome chip and its checkbox (which
+            // said Reopen once done), so the name says what they said as well, after the
+            // conflict, the way moved is said below: `, conflict, needs an outcome`,
+            // `, conflict, done`. The two never meet: a done session needs no outcome.
+            var afterConflict = !IsConflicted ? string.Empty
+                : IsDone ? ", done"
+                : NeedsOutcome ? ", needs an outcome"
+                : string.Empty;
+
             // A moved occurrence's keys act on it alone, so its name always says it is moved,
             // after whatever state it is in (R2): `, conflict, moved`, `, done, moved`.
             var moved = IsMoved ? $", {MovedChipText}" : string.Empty;
@@ -233,7 +243,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
             // The tab is not focusable, and a block too short for it hides it: the block
             // a keyboard reaches carries the note's words either way.
             var handoff = HandoffAccessibleName is { } note ? $", {note}" : string.Empty;
-            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}{moved}{handoff}";
+            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}{afterConflict}{moved}{handoff}";
         }
     }
 

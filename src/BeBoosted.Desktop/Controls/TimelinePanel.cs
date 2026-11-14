@@ -28,8 +28,10 @@ public sealed class TimelinePanel : Panel
         AvaloniaProperty.RegisterAttached<TimelinePanel, Control, double>("DurationMinutes", 30);
 
     /// <summary>
-    /// How many columns the block's overlap cluster is split into: 1 for a block with its time
-    /// to itself, 3 when it shares its time with two others. The panel hands it to each child
+    /// How many columns the block's overlap cluster is laid out in: 1 for a block that overlaps
+    /// no other, 3 for a cluster that needs three columns side by side (three blocks sharing one
+    /// hour, for one; the count is the cluster's, not the number of blocks this one overlaps,
+    /// and every block in a cluster gets the same count). The panel hands it to each child
     /// before measuring it, and it inherits down to the block view inside, which is how a
     /// crowded block knows it is crowded rather than guessing from its width (the same three
     /// blocks are 43px wide at one window size and 82px at another).
