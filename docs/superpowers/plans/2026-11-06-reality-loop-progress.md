@@ -343,7 +343,7 @@ The rulings from 2026-11-12:
 
 ### Owner rulings, 2026-11-14
 
-Copied verbatim from `docs/superpowers/plans/2026-11-14-owner-rulings.md`, which the owner wrote in the main checkout because two earlier replies had not reached the branch. That file has been deleted now that its content is here.
+Copied verbatim from `docs/superpowers/plans/2026-11-14-owner-rulings.md`, which the owner wrote in the main checkout because two earlier replies had not reached the branch. That file is still in the main checkout, untracked; it can be deleted now that its content is here (the controller was not permitted to delete it).
 
 #### 1. Session editor keyboard gap: fix it in this program
 
