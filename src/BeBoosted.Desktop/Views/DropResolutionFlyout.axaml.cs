@@ -18,6 +18,7 @@ public partial class DropResolutionFlyout : UserControl
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnKeyDownHandler, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnKeyUpHandler, RoutingStrategies.Tunnel);
 
         // Escape is Cancel. Key bindings are matched from the focused control up before any key
         // event is raised, so without this one the window's own Escape binding would take the key
@@ -49,9 +50,17 @@ public partial class DropResolutionFlyout : UserControl
         }
     }
 
+    /// <summary>
+    /// The key down on the flyout now, until it is released. Enter presses an item on its
+    /// key-down, so after a choice made with Enter it is still down when the flyout closes, and
+    /// the surface gives focus back only once it is released.
+    /// </summary>
+    internal Key? HeldKey { get; private set; }
+
     /// <summary>Up and Down step through the items as Tab and Shift+Tab do, wrapping at the ends.</summary>
     private void OnKeyDownHandler(object? sender, KeyEventArgs e)
     {
+        HeldKey = e.Key;
         if (e.Key is not (Key.Up or Key.Down) || e.KeyModifiers != KeyModifiers.None)
         {
             return;
@@ -63,13 +72,23 @@ public partial class DropResolutionFlyout : UserControl
             return;
         }
 
-        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Button;
+        // The key comes from the focused item, so the event says which one it is. Asking a focus
+        // manager would depend on whose: in the app the flyout is a popup window of its own (N5).
+        var focused = e.Source as Button;
         var index = focused is null ? -1 : items.IndexOf(focused);
         var next = e.Key == Key.Down
             ? (index + 1) % items.Count
             : (index <= 0 ? items.Count : index) - 1;
         items[next].Focus(NavigationMethod.Directional);
         e.Handled = true;
+    }
+
+    private void OnKeyUpHandler(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == HeldKey)
+        {
+            HeldKey = null;
+        }
     }
 
     /// <summary>Closes the hosting flyout after an action.</summary>

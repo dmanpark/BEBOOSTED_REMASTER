@@ -353,7 +353,12 @@ public partial class CalendarBlockView : UserControl
 
         var date = _surface.DateForColumn(column);
         var time = TimeFromMinutes(TimelinePanel.GetStartMinutes(HostPresenter));
-        if (_surface.OfferDropResolution(Vm, date, time, point, PutBack))
+
+        // Released where the session already is (its date and its snapped start), the drag moved
+        // nothing, so it asks nothing: today's path, even when the session already overlapped
+        // another (the controller's ruling on N1).
+        var movedSomewhere = date != Vm.Date || time != Vm.StartTime;
+        if (movedSomewhere && _surface.OfferDropResolution(Vm, date, time, point, PutBack))
         {
             return true;
         }
@@ -498,9 +503,12 @@ public partial class CalendarBlockView : UserControl
 
                 // The overflow, for a session that has no checkbox to press. As the
                 // predicates stand ShowOutcomeAction implies ShowCompletionControl, so
-                // an open session always takes the branch above and this one is only
-                // reached if those two ever come apart. The overflow stays reachable by
-                // Tab either way, which is how Today reaches its own. A done session
+                // while a block offers its overflow the checkbox branch above matches
+                // first and this one is never reached; it is here for the day those two
+                // come apart. Where the overflow shows, Tab reaches it, which is how
+                // Today reaches its own; a narrow or a crowded card hides it, and its
+                // outcomes are then on the session's Desk (D, or the context menu's Open
+                // desk), as the AXAML's note on the overflow sets out. A done session
                 // has no flyout left and falls through to the editor.
                 else if (OutcomeButton.IsVisible && OutcomeButton.Flyout is { } outcomeFlyout)
                 {

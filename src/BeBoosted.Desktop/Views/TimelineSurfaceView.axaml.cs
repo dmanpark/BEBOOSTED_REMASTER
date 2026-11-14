@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -259,9 +260,17 @@ public partial class TimelineSurfaceView : UserControl
     /// <summary>
     /// While a session is moved over the grid: the second ghost, where a push would put the
     /// session the drop displaces, on the lane of the day it hovers over (a push keeps the date).
+    /// A move that stays in the slot last asked about changes nothing, so the lanes are not walked
+    /// again for it (N7).
     /// </summary>
     internal void HoverDrop(CalendarBlockViewModel block, int column, TimeOnly start)
-        => ShowDisplacedGhost(DateForColumn(column), HoverGhost(block, DateForColumn(column), start));
+    {
+        var date = DateForColumn(column);
+        if (!WasAsked(block, date, start))
+        {
+            ShowDisplacedGhost(date, HoverGhost(block, date, start));
+        }
+    }
 
     /// <summary>Removes the displaced ghost from every lane and forgets the last hover.</summary>
     internal void ClearDisplacedGhost()
@@ -287,8 +296,9 @@ public partial class TimelineSurfaceView : UserControl
     /// <summary>
     /// Opens <paramref name="resolution"/>'s flyout at the drop point, with focus on its first
     /// item and the displaced ghost drawn. However it closes (a choice, Cancel, Escape, a click
-    /// away, or this surface leaving the window), the previews go, the tooltips come back once,
-    /// and <paramref name="closed"/> runs once. False, with nothing changed, when it could not open.
+    /// away, a reload of the grid, or this surface leaving the window), the previews go, the
+    /// tooltips come back once, <paramref name="closed"/> runs once, and focus goes back (see
+    /// <see cref="ReturnFocus"/>). False, with nothing changed, when it could not open.
     /// </summary>
     private bool OpenDropResolution(DropResolutionViewModel resolution, Point pointer, Action? closed)
     {
@@ -305,9 +315,30 @@ public partial class TimelineSurfaceView : UserControl
 
         // A one-pixel anchor the flyout hangs from: see DropAnchor.
         flyout.Popup.PlacementRect = new Rect(DropAnchor(date, resolution.Start, pointer), new Size(1, 1));
+
+        // The grid reloading while the flyout is open (a change announced from elsewhere, or a
+        // navigation) closes it as Cancel does (the controller's ruling on N4), so no choice acts
+        // on a grid that changed under it. A choice's own reload is not one: it has been chosen.
+        var days = Vm?.Days;
+        void CancelOnReload(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (!resolution.IsChosen)
+            {
+                flyout.Hide();
+            }
+        }
+
+        // Read now: a reload while it is open rebuilds the block that had focus.
+        var focusedBefore = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        var returnTo = resolution.Block ?? BlockHolding(focusedBefore);
         flyout.Opened += (_, _) => Dispatcher.UIThread.Post(content.FocusFirst);
         flyout.Closed += (_, _) =>
         {
+            if (days is not null)
+            {
+                days.CollectionChanged -= CancelOnReload;
+            }
+
             if (ReferenceEquals(_dropFlyout, flyout))
             {
                 _dropFlyout = null;
@@ -317,6 +348,14 @@ public partial class TimelineSurfaceView : UserControl
             ClearPreviews();
             ClearValue(ToolTip.ServiceEnabledProperty);
             closed?.Invoke();
+            if (resolution.IsChosen && content.HeldKey is { } held)
+            {
+                ReturnFocusOnRelease(held, content, returnTo, focusedBefore);
+            }
+            else
+            {
+                ReturnFocus(returnTo, focusedBefore);
+            }
         };
 
         try
@@ -329,18 +368,137 @@ public partial class TimelineSurfaceView : UserControl
             return false;
         }
 
+        if (days is not null)
+        {
+            days.CollectionChanged += CancelOnReload;
+        }
+
         _dropFlyout = flyout;
         ToolTip.SetServiceEnabled(this, false);
         ShowDisplacedGhost(date, resolution.DisplacedGhost);
         return true;
     }
 
+    /// <summary>
+    /// Where focus goes once the drop's flyout has closed (N2): <paramref name="block"/>, the
+    /// dragged session's or, for an Inbox drop, the block on this grid that had focus before it
+    /// opened; else what had focus before. A block is found by its id (an occurrence also by its
+    /// original date), as it is after a keyboard move, so the block a choice's reload rebuilt is
+    /// found too. Posted, so the close and any reload have finished.
+    /// </summary>
+    private void ReturnFocus(CalendarBlockViewModel? block, IInputElement? before)
+    {
+        if (block is not null)
+        {
+            RememberFocus(block);
+            Dispatcher.UIThread.Post(RestoreFocus);
+        }
+        else if (before is InputElement element)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (TopLevel.GetTopLevel(element) is not null)
+                {
+                    element.Focus();
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// After a choice made with a key that is still down (Enter presses an item on its key-down),
+    /// focus goes back only once that key is released, so the key held, or pressed again before it
+    /// is released, never acts on the block focus goes back to (the controller's ruling with N2).
+    /// Focus is never left nowhere: if that release does not come (let go while another window had
+    /// focus, or kept by the popup's own window), focus goes back at the first other key-down, the
+    /// first pointer press in the window, or the window's next activation, unless that input put
+    /// focus somewhere itself. Keys are listened for on the closed flyout's content, where they go
+    /// while focus is left on its item (overlay popups), and on the window, where they go once a
+    /// popup window of its own has closed.
+    /// </summary>
+    private void ReturnFocusOnRelease(
+        Key key, DropResolutionFlyout content, CalendarBlockViewModel? block, IInputElement? before)
+    {
+        var top = TopLevel.GetTopLevel(this);
+        var window = top as WindowBase;
+        var waiting = true;
+
+        void Stop()
+        {
+            if (!waiting)
+            {
+                return;
+            }
+
+            waiting = false;
+            content.RemoveHandler(KeyDownEvent, OnKey);
+            content.RemoveHandler(KeyUpEvent, OnKey);
+            top?.RemoveHandler(KeyDownEvent, OnKey);
+            top?.RemoveHandler(KeyUpEvent, OnKey);
+            top?.RemoveHandler(PointerPressedEvent, OnPress);
+            if (window is not null)
+            {
+                window.Activated -= OnActivated;
+            }
+
+            // Once the input that ended the wait has done its own work.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (FocusIsNowhere())
+                {
+                    ReturnFocus(block, before);
+                }
+            });
+        }
+
+        void OnKey(object? sender, KeyEventArgs e)
+        {
+            if (e.RoutedEvent == KeyUpEvent ? e.Key == key : e.Key != key)
+            {
+                Stop();
+            }
+        }
+
+        void OnPress(object? sender, PointerPressedEventArgs e) => Stop();
+
+        void OnActivated(object? sender, EventArgs e) => Stop();
+
+        content.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
+        content.AddHandler(KeyUpEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
+        top?.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
+        top?.AddHandler(KeyUpEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
+        top?.AddHandler(PointerPressedEvent, OnPress, RoutingStrategies.Tunnel, handledEventsToo: true);
+        if (window is not null)
+        {
+            window.Activated += OnActivated;
+        }
+    }
+
+    /// <summary>Whether focus is on nothing a person can use: nothing, the window itself, or an element no longer shown.</summary>
+    private bool FocusIsNowhere()
+        => TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused
+            || focused is TopLevel
+            || TopLevel.GetTopLevel(focused) is null;
+
+    /// <summary>The block on this grid that <paramref name="focused"/> is, or is inside; null for anything else.</summary>
+    private CalendarBlockViewModel? BlockHolding(IInputElement? focused)
+        => focused is Visual visual
+            && visual.FindAncestorOfType<CalendarBlockView>(includeSelf: true) is { DataContext: CalendarBlockViewModel block } view
+            && DaysArea.IsVisualAncestorOf(view)
+                ? block
+                : null;
+
+    /// <summary>
+    /// Whether the last hover asked about exactly this: what is dragged (a block by reference, an
+    /// Inbox task by its id's value), the date and the start.
+    /// </summary>
+    private bool WasAsked(object dragged, DateOnly date, TimeOnly start)
+        => _hoverAsked is { } asked && Equals(asked.Dragged, dragged) && asked.Date == date && asked.Start == start;
+
     /// <summary>The ghost a hover gets, read only when what is dragged, the date or the start changed.</summary>
     private SessionPlace? HoverGhost(object dragged, DateOnly date, TimeOnly start)
     {
-        // A block by reference, an Inbox task by its id's value.
-        if (_hoverAsked is { } asked && Equals(asked.Dragged, dragged)
-            && asked.Date == date && asked.Start == start)
+        if (WasAsked(dragged, date, start))
         {
             return _hoverGhost;
         }
@@ -348,6 +506,9 @@ public partial class TimelineSurfaceView : UserControl
         _hoverAsked = (dragged, date, start);
         _hoverGhost = dragged switch
         {
+            // Over its own place a drag moves nothing, so it displaces nothing, as its release
+            // there asks nothing (the controller's ruling with N1).
+            CalendarBlockViewModel block when date == block.Date && start == block.StartTime => null,
             CalendarBlockViewModel block => Vm?.DisplacedGhostFor(block, date, start),
             TaskId taskId => Vm?.DisplacedGhostFor(taskId, date, start),
             _ => null,

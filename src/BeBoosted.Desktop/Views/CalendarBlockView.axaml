@@ -30,14 +30,13 @@
 
          What that costs, stated exactly rather than waved at. Remove from calendar is
          unaffected — a block click opens the session editor, which carries it. Needs
-         more time and Didn't happen are reachable for an elapsed session (the header's
-         Review bar lists every elapsed block still without an outcome) and for one today
-         (Today's row carries the same overflow). For a squeezed FUTURE session on another
-         day they are reachable from nowhere while the overflow is hidden. That is judged
-         acceptable rather than overlooked: neither outcome means anything for work that
-         has not happened yet, and the block joins the Review bar the moment it elapses.
-         If that judgement is ever wrong, the answer is a wider threshold, not a control
-         laid outside the block it belongs to.
+         more time and Didn't happen stay reachable for every session that offers the
+         overflow, on any day, future ones included: the session's Desk offers both (D on
+         the focused block, or right-click it and choose Open desk). An elapsed session
+         also has them in the header's Review bar, which lists every elapsed block still
+         without an outcome, and a session today has them on its row on Today. If the
+         overflow is ever wanted on narrower blocks, the answer is a wider threshold, not a
+         control laid outside the block it belongs to.
 
          Visibility is style-driven rather than bound because a local binding outranks a
          style, so the narrow rule could never overrule a bound IsVisible; .offered is

@@ -69,7 +69,7 @@
             <DataTemplate x:DataType="vm:DayColumnViewModel">
               <Border BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="1,0,0,0">
                 <Grid>
-                  <controls:TimelineDecorations NowMinutes="{Binding NowMinutes}" />
+                  <controls:TimelineDecorations Name="Lane" NowMinutes="{Binding NowMinutes}" />
                   <ItemsControl ItemsSource="{Binding Blocks}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
@@ -88,6 +88,9 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <!-- The lane's displaced ghost (H2), drawn above the blocks so the session the
+                       push would move never hides it; it takes no input. -->
+                  <controls:DisplacedGhostLayer Lane="{Binding #Lane}" />
                 </Grid>
               </Border>
             </DataTemplate>

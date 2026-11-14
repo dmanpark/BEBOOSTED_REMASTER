@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -17,6 +19,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.Ui;
 
@@ -41,26 +44,47 @@ public sealed class SwapOrPushOnDropUiTests
     {
         public int Reads { get; private set; }
 
+        /// <summary>
+        /// How many more reads succeed before every read throws, as a store that has started
+        /// failing (locked, or a disk error) does; null, the default, never fails, and setting it
+        /// back to null mends the store. Writes pass through either way.
+        /// </summary>
+        public int? ReadsUntilFailure { get; set; }
+
         public void Upsert(OccurrenceException exception) => inner.Upsert(exception);
 
         public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate) => inner.Remove(blockId, occurrenceDate);
 
         public OccurrenceException? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
         {
-            Reads++;
+            Read();
             return inner.Get(blockId, occurrenceDate);
         }
 
         public IReadOnlyList<OccurrenceException> GetForBlock(CalendarBlockId blockId)
         {
-            Reads++;
+            Read();
             return inner.GetForBlock(blockId);
         }
 
         public IReadOnlyList<OccurrenceException> GetBetween(DateOnly from, DateOnly to)
         {
-            Reads++;
+            Read();
             return inner.GetBetween(from, to);
+        }
+
+        private void Read()
+        {
+            Reads++;
+            if (ReadsUntilFailure is { } left)
+            {
+                if (left == 0)
+                {
+                    throw new SqliteException("SQLite Error 5: 'database is locked'.", 5);
+                }
+
+                ReadsUntilFailure = left - 1;
+            }
         }
     }
 
@@ -214,6 +238,22 @@ public sealed class SwapOrPushOnDropUiTests
             }
         }
 
+        /// <summary>
+        /// One more raw event of an Inbox drag already under way, with the task's own payload: a
+        /// move on to <paramref name="point"/> (<see cref="RawDragEventType.DragOver"/>) or the drop there.
+        /// </summary>
+        public void InboxDragEvent(TaskItem task, Point point, RawDragEventType type)
+        {
+            var minutes = (int)(task.EstimatedDuration?.TotalMinutes ?? 30);
+            var transfer = new DataTransfer();
+            transfer.Add(DataTransferItem.Create(TaskDragData.Format, TaskDragData.Serialize(task.Id, minutes)));
+            Window.DragDrop(point, type, transfer, DragDropEffects.Move, RawInputModifiers.None);
+            Render();
+        }
+
+        /// <summary>Every day's lane of timeline chrome.</summary>
+        public List<TimelineDecorations> Lanes() => Surface.GetVisualDescendants().OfType<TimelineDecorations>().ToList();
+
         /// <summary>The flyout's items, top to bottom, while it is open; empty when none is open.</summary>
         public List<Button> Choices()
             => Window.GetVisualDescendants().OfType<FlyoutPresenter>()
@@ -237,6 +277,15 @@ public sealed class SwapOrPushOnDropUiTests
         public void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
         {
             Window.KeyPress(key, modifiers, physical, null);
+            Render();
+        }
+
+        /// <summary>A whole key press: the key goes down and comes back up.</summary>
+        public void Tap(Key key, PhysicalKey physical)
+        {
+            Window.KeyPress(key, RawInputModifiers.None, physical, null);
+            Render();
+            Window.KeyRelease(key, RawInputModifiers.None, physical, null);
             Render();
         }
 
@@ -601,6 +650,42 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal(0, scene.Announcements);
     }
 
+    /// <summary>
+    /// The Week reloads while the flyout is open (the controller's ruling on N4): Lab app's task is
+    /// completed elsewhere, as a chat reply can complete it, and the change is announced. The
+    /// flyout closes as Cancel does: nothing is written, the tooltips are back on, and the rebuilt
+    /// grid draws the session where it is, with focus on it.
+    /// </summary>
+    [AvaloniaFact]
+    public void AReloadWhileTheFlyoutIsOpen_ClosesItAsCancel_AndWritesNothing()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        Assert.NotEmpty(scene.Choices());
+
+        var labTask = scene.Tasks.GetById(lab.TaskId ?? throw new InvalidOperationException("no task"))
+            ?? throw new InvalidOperationException("no task");
+        labTask.Complete(DateTimeOffset.Now);
+        scene.Tasks.Update(labTask);
+        scene.Shell.Calendar.NotifyTasksMutated();
+        scene.Render();
+
+        Assert.Empty(scene.Choices());
+        Assert.True(ToolTip.GetServiceEnabled(scene.Surface));
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        var rebuilt = scene.View(paper, Tuesday);
+        Assert.Equal(14 * 60, Scene.LaidOutStart(rebuilt));
+        Assert.Same(rebuilt, scene.Focused);
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.Null(scene.Failure);
+    }
+
     // ---- Refusals reach the notice sink ----
 
     /// <summary>
@@ -728,6 +813,39 @@ public sealed class SwapOrPushOnDropUiTests
     }
 
     /// <summary>
+    /// A drag released where the session already is moved nothing, so it asks nothing (the
+    /// controller's ruling on N1): no flyout, even though the session already overlaps another. It
+    /// is dragged past the threshold and an hour down, over Lab app, then back into its own
+    /// 15-minute slot, and released there.
+    /// </summary>
+    [AvaloniaFact]
+    public void ASessionDraggedBackToItsOwnPlace_OpensNoFlyout_EvenWhenItAlreadyOverlapsAnother()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(14, 30), At(15, 30));
+        scene.Show();
+        var start = scene.Centre(scene.View(paper, Tuesday));
+        var home = new Point(start.X, start.Y + 6);
+
+        scene.Window.MouseMove(start);
+        scene.Window.MouseDown(start, MouseButton.Left);
+        scene.Window.MouseMove(new Point(start.X, start.Y + HourHeight));
+        scene.Render();
+        scene.Window.MouseMove(home);
+        scene.Render();
+        scene.Window.MouseUp(home, MouseButton.Left);
+        scene.Render();
+
+        Assert.Empty(scene.Choices());
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(14, 30), At(15, 30)), scene.PlaceOf(lab));
+        Assert.True(scene.Lane(Tuesday).DisplacedStartMinutes < 0);
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.Null(scene.Failure);
+    }
+
+    /// <summary>
     /// A moved occurrence is dragged on its own, so it gets the flyout; dropped on another
     /// occurrence of its own series, that one is still another session, and Swap moves each
     /// through its own exception.
@@ -812,6 +930,41 @@ public sealed class SwapOrPushOnDropUiTests
         scene.Render();
     }
 
+    /// <summary>
+    /// Over its own place a drag moves nothing, so it displaces nothing: no ghost there, as its
+    /// release there opens no flyout (the controller's ruling with N1). "Read 1 paper" already
+    /// overlaps "Lab app"; dragged past the threshold within its own slot it draws no ghost, an
+    /// hour down it does, and back on its own place the ghost goes again.
+    /// </summary>
+    [AvaloniaFact]
+    public void HoveringASessionOverItsOwnPlace_DrawsNoDisplacedGhost_EvenWhenItAlreadyOverlapsAnother()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(14, 30), At(15, 30));
+        scene.Show();
+        var start = scene.Centre(scene.View(paper, Tuesday));
+        var home = new Point(start.X, start.Y + 6);
+
+        scene.Window.MouseMove(start);
+        scene.Window.MouseDown(start, MouseButton.Left);
+        scene.Window.MouseMove(home);
+        scene.Render();
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+
+        scene.Window.MouseMove(new Point(start.X, start.Y + HourHeight));
+        scene.Render();
+        Assert.Equal(16 * 60.0, scene.Lane(Tuesday).DisplacedStartMinutes);
+
+        scene.Window.MouseMove(home);
+        scene.Render();
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+
+        scene.Window.MouseUp(home, MouseButton.Left);
+        scene.Render();
+        Assert.Empty(scene.Choices());
+    }
+
     [AvaloniaFact]
     public void HoveringASessionOverNothing_DrawsNoDisplacedGhost()
     {
@@ -845,6 +998,120 @@ public sealed class SwapOrPushOnDropUiTests
 
         Assert.Equal(19 * 60.0, lane.PreviewStartMinutes);
         Assert.True(lane.DisplacedStartMinutes < 0);
+
+        // Back over the session, then off the grid onto the time gutter beside it: the grid's own
+        // drag-leave clears both previews.
+        var over = scene.PointAt(Tuesday, At(15, 30));
+        scene.InboxDragEvent(paper, over, RawDragEventType.DragOver);
+        Assert.Equal(16 * 60 + 30.0, lane.DisplacedStartMinutes);
+        var gutter = scene.Surface.FindControl<TimeGutter>("Gutter") ?? throw new InvalidOperationException("no gutter");
+        scene.InboxDragEvent(paper, new Point(scene.Centre(gutter).X, over.Y), RawDragEventType.DragOver);
+
+        Assert.True(lane.PreviewStartMinutes < 0);
+        Assert.True(lane.DisplacedStartMinutes < 0);
+    }
+
+    /// <summary>
+    /// On a partial overlap the displaced ghost is drawn above the blocks (N3). "Read 1 paper" held
+    /// at 16:00 over "Lab app" at 16:30 to 18:00 puts the ghost at 17:00 to 18:30, its time centred
+    /// at 17:45, and Lab app's own block, laid out half as wide beside the dragged one, lies over
+    /// the ghost's top and over its time on that side. How it is asserted: two rendered frames,
+    /// the ghost shown and then hidden, differ along every 10px of the ghost's outline and over its
+    /// time where Lab app's block lies, so the ghost's own ink is on top there (drawn under the
+    /// blocks, Lab app's opaque block hid those parts and the frames did not differ there); and a
+    /// hit test on the time still lands on Lab app's block, so the ghost takes no input and
+    /// nothing that does lies over it.
+    /// </summary>
+    [AvaloniaFact]
+    public void OnAPartialOverlap_TheDisplacedGhostAndItsTime_AreDrawnAboveTheBlocks()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16, 30), At(18));
+        scene.Show();
+
+        var target = scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight, release: false);
+        var lane = scene.Lane(Tuesday);
+        Assert.Equal((17 * 60.0, 90.0), (lane.DisplacedStartMinutes, lane.DisplacedDurationMinutes));
+
+        // In window pixels: the ghost's rectangle as the lane lays it out (4px in from each side),
+        // Lab app's block, where they cross, and where the ghost's time crosses Lab app's block.
+        var ghost = new Rect(
+            lane.TranslatePoint(new Point(4, 17 * HourHeight), scene.Window) ?? default,
+            new Size(lane.Bounds.Width - 8, 1.5 * HourHeight));
+        var labView = scene.View(lab, Tuesday);
+        var labBlock = new Rect(labView.TranslatePoint(default, scene.Window) ?? default, labView.Bounds.Size);
+        var crossed = ghost.Intersect(labBlock).Deflate(3);
+        Assert.True(crossed.Width > 30 && crossed.Height > 40, $"Lab app's block lies over the ghost's top ({crossed})");
+        var timeCrossed = new Rect(ghost.Center.X - 40, ghost.Center.Y - 8, 80, 16).Intersect(crossed);
+        Assert.True(timeCrossed.Width > 20, $"Lab app's block lies over half of the ghost's time ({timeCrossed})");
+
+        var hit = Assert.IsAssignableFrom<Visual>(scene.Window.InputHitTest(timeCrossed.Center));
+        Assert.Contains(labView, hit.GetSelfAndVisualAncestors());
+
+        var shown = Frame(scene.Window);
+        lane.DisplacedStartMinutes = -1;
+        var hidden = Frame(scene.Window);
+
+        foreach (var run in OutlineRuns(ghost))
+        {
+            Assert.True(Differences(shown, hidden, run) > 0, $"the ghost's outline shows at {run}");
+        }
+
+        Assert.True(Differences(shown, hidden, timeCrossed) >= 20, "the ghost's time shows where Lab app's block lies");
+
+        scene.Window.MouseUp(target, MouseButton.Left);
+        scene.Render();
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+    }
+
+    /// <summary>
+    /// The outline of <paramref name="rect"/> in 10px runs, each 4px across the edge, its rounded
+    /// corners left aside: a dash and the gap after it are shorter than one run.
+    /// </summary>
+    private static IEnumerable<Rect> OutlineRuns(Rect rect)
+    {
+        for (var x = rect.Left + 6; x + 10 <= rect.Right - 6; x += 10)
+        {
+            yield return new Rect(x, rect.Top - 2, 10, 4);
+            yield return new Rect(x, rect.Bottom - 2, 10, 4);
+        }
+
+        for (var y = rect.Top + 6; y + 10 <= rect.Bottom - 6; y += 10)
+        {
+            yield return new Rect(rect.Left - 2, y, 4, 10);
+            yield return new Rect(rect.Right - 2, y, 4, 10);
+        }
+    }
+
+    /// <summary>A freshly rendered frame: its pixels, four bytes each, and the bytes in a row.</summary>
+    private static (byte[] Pixels, int Stride) Frame(MainWindow window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("no frame");
+        using var buffer = frame.Lock();
+        var pixels = new byte[buffer.RowBytes * buffer.Size.Height];
+        Marshal.Copy(buffer.Address, pixels, 0, pixels.Length);
+        return (pixels, buffer.RowBytes);
+    }
+
+    /// <summary>How many pixels inside <paramref name="area"/> (window pixels) differ between two frames.</summary>
+    private static int Differences((byte[] Pixels, int Stride) a, (byte[] Pixels, int Stride) b, Rect area)
+    {
+        var count = 0;
+        for (var y = (int)area.Top; y < (int)Math.Ceiling(area.Bottom); y++)
+        {
+            for (var x = (int)area.Left; x < (int)Math.Ceiling(area.Right); x++)
+            {
+                var at = (y * a.Stride) + (x * 4);
+                if (a.Pixels[at] != b.Pixels[at] || a.Pixels[at + 1] != b.Pixels[at + 1] || a.Pixels[at + 2] != b.Pixels[at + 2])
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
     }
 
     // ---- The flyout by keyboard, and a press on it that is not on an item ----
@@ -925,11 +1192,470 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal(0, scene.Announcements);
     }
 
+    /// <summary>
+    /// The arrow keys step from the item the key came from (N5). In the app the flyout is a popup
+    /// window of its own, whose focus manager need not report the item that has the key; headless
+    /// popups share the window's, so the key is raised on "Keep the overlap" while the window still
+    /// reports "Swap with Lab app" focused, and Down goes to the item after the one it came from.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheArrowKeys_StepFromTheItemTheKeyCameFrom()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        Assert.Same(scene.Choice("Swap with Lab app"), scene.Focused);
+        scene.Choice("Keep the overlap").RaiseEvent(
+            new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Down });
+        scene.Render();
+
+        Assert.Same(scene.Choice("Cancel"), scene.Focused);
+    }
+
+    // ---- Focus once the flyout has closed (N2) ----
+
+    /// <summary>
+    /// After Escape, Cancel or a click away, focus is back on the dragged block, so the next arrow
+    /// key moves it as it moves any focused block.
+    /// </summary>
+    [AvaloniaFact]
+    public void OnceTheFlyoutClosesWithNothingChosen_FocusIsBackOnTheDraggedBlock()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+        var view = scene.View(paper, Tuesday);
+
+        scene.Drag(view, 0, 2 * HourHeight);
+        Assert.Same(scene.Choice("Swap with Lab app"), scene.Focused);
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+        Assert.Empty(scene.Choices());
+        Assert.Same(view, scene.Focused);
+
+        // Cancel, by the keys: Up wraps from the first item to Cancel, and Enter presses it.
+        scene.Drag(view, 0, 2 * HourHeight);
+        scene.Press(Key.Up, PhysicalKey.ArrowUp);
+        Assert.Same(scene.Choice("Cancel"), scene.Focused);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.Empty(scene.Choices());
+        Assert.Same(view, scene.Focused);
+
+        // A click away.
+        scene.Drag(view, 0, 2 * HourHeight);
+        var away = scene.PointAt(Monday.AddDays(5), At(15));
+        scene.Window.MouseDown(away, MouseButton.Left);
+        scene.Window.MouseUp(away, MouseButton.Left);
+        scene.Render();
+        Assert.Empty(scene.Choices());
+        Assert.Same(view, scene.Focused);
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        Assert.Equal((Tuesday, At(14, 15), At(15, 15)), scene.PlaceOf(paper));
+    }
+
+    /// <summary>
+    /// After a choice the reload has rebuilt the grid, and focus goes to the dragged session's new
+    /// block, found by its id and original date: here one occurrence of a daily series, moved off
+    /// it, so every other day's occurrence has the same id. A real Down then moves that occurrence.
+    /// </summary>
+    [AvaloniaFact]
+    public void AfterAChoice_FocusIsOnTheDraggedSessionsRebuiltBlock_FoundByItsIdAndOriginalDate()
+    {
+        using var scene = new Scene();
+        var series = scene.Session("Morning run", Monday, At(9), At(10), RecurrenceRule.Daily());
+        scene.Exceptions.Upsert(OccurrenceException.Move(series, Wednesday, Wednesday, At(14), At(15)));
+        var lab = scene.Session("Lab app", Wednesday, At(16), At(17));
+        scene.Show();
+
+        scene.Drag(scene.View(series, Wednesday), 0, 2 * HourHeight);
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        Assert.Same(scene.Choice("Push Lab app later"), scene.Focused);
+        scene.Tap(Key.Enter, PhysicalKey.Enter);
+
+        Assert.Equal((Wednesday, At(17), At(18)), scene.PlaceOf(lab));
+        Assert.Same(scene.View(series, Wednesday), scene.Focused);
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        var moved = scene.Exceptions.Get(series.Id, Wednesday);
+        Assert.Equal((Wednesday, At(16, 15), At(17, 15)), (moved?.MovedDate, moved?.MovedStart, moved?.MovedEnd));
+        Assert.Equal((Monday, At(9), At(10)), scene.PlaceOf(series));
+    }
+
+    /// <summary>
+    /// An Inbox drop's flyout gives focus back where it was on the grid: here Lab app's block. After
+    /// a choice that rebuilt the grid, that block is found again, and a real Down moves it.
+    /// </summary>
+    [AvaloniaFact]
+    public void AnInboxDropsFlyout_GivesFocusBackWhereItWasOnTheGrid()
+    {
+        using var scene = new Scene();
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        var paper = scene.InboxTask("Read 1 paper", 60);
+        scene.Show();
+        var labView = scene.View(lab, Tuesday);
+        labView.Focus();
+        Dispatcher.UIThread.RunJobs();
+
+        scene.DragFromInbox(paper, scene.PointAt(Tuesday, At(15, 30)));
+        Assert.Same(scene.Choice("Push Lab app later"), scene.Focused);
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+        Assert.Empty(scene.Choices());
+        Assert.Same(labView, scene.Focused);
+
+        scene.DragFromInbox(paper, scene.PointAt(Tuesday, At(15, 30)));
+        scene.Tap(Key.Enter, PhysicalKey.Enter);
+
+        Assert.Equal((Tuesday, At(16, 30), At(17, 30)), scene.PlaceOf(lab));
+        var rebuilt = scene.View(lab, Tuesday);
+        Assert.NotSame(labView, rebuilt);
+        Assert.Same(rebuilt, scene.Focused);
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        Assert.Equal((Tuesday, At(16, 45), At(17, 45)), scene.PlaceOf(lab));
+    }
+
+    // ---- After a choice made with a key, focus waits for that key's release (the controller's ruling) ----
+
+    /// <summary>
+    /// "Read 1 paper" dropped on "Lab app", and Swap chosen with Enter held: the key repeats before
+    /// it is released. Nothing else runs and nothing is marked done, because focus is not given
+    /// back while the key is down. Once it is released, focus is on the dragged session's rebuilt
+    /// block, and the next Enter acts on it as on any focused open session: it marks it done.
+    /// </summary>
+    [AvaloniaFact]
+    public void EnterHeldOnAChoice_DoesNothingMore_AndOnceReleasedFocusIsOnTheBlock_WhoseNextEnterActsOnIt()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        Assert.Same(scene.Choice("Swap with Lab app"), scene.Focused);
+        for (var repeat = 0; repeat < 4; repeat++)
+        {
+            scene.Press(Key.Enter, PhysicalKey.Enter);
+        }
+
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(lab));
+        Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
+        Assert.Single(scene.Shell.Calendar.UndoEntries);
+        Assert.Equal(1, scene.Announcements);
+        Assert.NotSame(scene.View(paper, Tuesday), scene.Focused);
+
+        scene.Window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        scene.Render();
+
+        Assert.Same(scene.View(paper, Tuesday), scene.Focused);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.Equal(BlockOutcome.Done, scene.Stored(paper).Outcome);
+        Assert.Equal(2, scene.Announcements);
+    }
+
+    /// <summary>
+    /// The release of the key that chose never comes (it was let go while another window had
+    /// focus): focus is not left nowhere. Another key gives it back, and that key itself does not
+    /// act on the block; the next one does.
+    /// </summary>
+    [AvaloniaFact]
+    public void WhenTheChoosingKeysReleaseNeverComes_AnotherKeyGivesFocusBack()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16, 30), At(17, 30));
+        scene.Show();
+
+        scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        Assert.Same(scene.Choice("Push Lab app later"), scene.Focused);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.NotSame(scene.View(paper, Tuesday), scene.Focused);
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+
+        Assert.Same(scene.View(paper, Tuesday), scene.Focused);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        Assert.Equal((Tuesday, At(16, 15), At(17, 15)), scene.PlaceOf(paper));
+    }
+
+    /// <summary>
+    /// The release of the key that chose never comes, and the next thing is a press in the window
+    /// on something that takes no focus (a day's heading): focus goes back to the dragged block.
+    /// </summary>
+    [AvaloniaFact]
+    public void WhenTheChoosingKeysReleaseNeverComes_APressInTheWindowGivesFocusBack()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.NotSame(scene.View(paper, Tuesday), scene.Focused);
+
+        var heading = scene.Surface.GetVisualDescendants().OfType<Border>()
+            .First(border => border.Classes.Contains("dayHeaderChip"));
+        scene.Click(heading);
+
+        Assert.Same(scene.View(paper, Tuesday), scene.Focused);
+        Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
+    }
+
+    /// <summary>
+    /// The release of the key that chose never comes, and the window is activated again (the person
+    /// comes back to it): focus goes back to the dragged block.
+    /// </summary>
+    [AvaloniaFact]
+    public void WhenTheChoosingKeysReleaseNeverComes_TheWindowActivatedAgainGivesFocusBack()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.NotSame(scene.View(paper, Tuesday), scene.Focused);
+
+        scene.Window.Activate();
+        scene.Render();
+
+        Assert.Same(scene.View(paper, Tuesday), scene.Focused);
+        Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
+    }
+
+    // ---- A read that fails never escapes a handler (M1) ----
+    // The exception store the shell reads starts failing, as a locked or broken database does: the
+    // overlap query, the swap's check and the push preview all read it. Each fact below throws out
+    // of the real input call (the pointer move, the release, the drag-over or the drop) when the
+    // guard it pins is removed.
+
+    /// <summary>What a guarded write reports when it was saved and the reload after it failed.</summary>
+    private const string RefreshFailed =
+        "Your change was saved, but this view could not be updated. Move away and back to see the current state.";
+
+    /// <summary>A session hovered over another while the store fails: no ghost, and the gesture goes on.</summary>
+    [AvaloniaFact]
+    public void AHoverWhileTheStoreFailsToRead_DrawsNoGhost_AndTheGridWorksOnceItReadsAgain()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+        scene.Store.ReadsUntilFailure = 0;
+
+        var target = scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight, release: false);
+
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+        Assert.Empty(scene.Choices());
+
+        // Mended, the next slot asks and draws the ghost, the release opens the flyout, and Escape
+        // leaves everything where it was.
+        scene.Store.ReadsUntilFailure = null;
+        var next = new Point(target.X, target.Y + (HourHeight / 4));
+        scene.Window.MouseMove(next);
+        scene.Render();
+        Assert.Equal(17 * 60 + 15.0, scene.Lane(Tuesday).DisplacedStartMinutes);
+        scene.Window.MouseUp(next, MouseButton.Left);
+        scene.Render();
+        Assert.NotEmpty(scene.Choices());
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        Assert.Equal(0, scene.Announcements);
+        Assert.Null(scene.Failure);
+    }
+
+    /// <summary>
+    /// A session released on another while the store fails: the overlap query throws, so the drop
+    /// takes the path it took before H2, with no flyout and no ghost. That path's own write
+    /// (only reads fail here) moves the session, and its own guard reports the reload that failed
+    /// after it; the session it landed on and the undo list are untouched.
+    /// </summary>
+    [AvaloniaFact]
+    public void AReleaseOnAnotherSessionWhileTheStoreFailsToRead_TakesTodaysPath_WithNoFlyout()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        var target = scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight, release: false);
+        Assert.Equal(17 * 60.0, scene.Lane(Tuesday).DisplacedStartMinutes);
+        scene.Store.ReadsUntilFailure = 0;
+        scene.Window.MouseUp(target, MouseButton.Left);
+        scene.Render();
+
+        Assert.Empty(scene.Choices());
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+        Assert.True(ToolTip.GetServiceEnabled(scene.Surface));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.Equal(RefreshFailed, scene.Failure);
+
+        // Mended, and moved away and back (a reload), the grid takes the next drop as usual.
+        scene.Store.ReadsUntilFailure = null;
+        scene.Shell.Calendar.Reload();
+        scene.Render();
+        scene.Drag(scene.View(paper, Tuesday), 0, HourHeight / 2);
+        Assert.NotEmpty(scene.Choices());
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+    }
+
+    /// <summary>An Inbox task dragged over a session while the store fails: the drop preview, no ghost.</summary>
+    [AvaloniaFact]
+    public void AnInboxDragOverASessionWhileTheStoreFailsToRead_DrawsNoGhost_AndTheGridWorksOnceItReadsAgain()
+    {
+        using var scene = new Scene();
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        var paper = scene.InboxTask("Read 1 paper", 60);
+        scene.Show();
+        scene.Store.ReadsUntilFailure = 0;
+
+        scene.DragFromInbox(paper, scene.PointAt(Tuesday, At(15, 30)), drop: false);
+
+        var lane = scene.Lane(Tuesday);
+        Assert.Equal(15 * 60 + 30.0, lane.PreviewStartMinutes);
+        Assert.All(scene.Lanes(), each => Assert.True(each.DisplacedStartMinutes < 0));
+
+        scene.Store.ReadsUntilFailure = null;
+        var next = scene.PointAt(Tuesday, At(15, 45));
+        scene.InboxDragEvent(paper, next, RawDragEventType.DragOver);
+        Assert.Equal(16 * 60 + 45.0, lane.DisplacedStartMinutes);
+        scene.InboxDragEvent(paper, next, RawDragEventType.Drop);
+        Assert.NotEmpty(scene.Choices());
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+
+        Assert.DoesNotContain(scene.Blocks.GetAll(), block => block.TaskId == paper.Id);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        Assert.Null(scene.Failure);
+    }
+
+    /// <summary>
+    /// An Inbox task dropped on a session while the store fails: the overlap query throws, so the
+    /// drop schedules it at once, as before H2, with no flyout and no ghost. That path's own write
+    /// creates the session, and its own guard reports the reload that failed after it; the session
+    /// it landed on and the undo list are untouched.
+    /// </summary>
+    [AvaloniaFact]
+    public void AnInboxDropOnASessionWhileTheStoreFailsToRead_TakesTodaysPath_WithNoFlyout()
+    {
+        using var scene = new Scene();
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        var paper = scene.InboxTask("Read 1 paper", 60);
+        scene.Show();
+        var point = scene.PointAt(Tuesday, At(15, 30));
+
+        scene.DragFromInbox(paper, point, drop: false);
+        Assert.Equal(16 * 60 + 30.0, scene.Lane(Tuesday).DisplacedStartMinutes);
+        scene.Store.ReadsUntilFailure = 0;
+        scene.InboxDragEvent(paper, point, RawDragEventType.Drop);
+
+        Assert.Empty(scene.Choices());
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0 && lane.PreviewStartMinutes < 0));
+        var created = Assert.Single(scene.Blocks.GetAll(), block => block.TaskId == paper.Id);
+        Assert.Equal((Tuesday, At(15, 30), At(16, 30)), (created.Date, created.StartTime, created.EndTime));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.Equal(RefreshFailed, scene.Failure);
+
+        // Mended, and moved away and back, the grid takes the next Inbox drop as usual.
+        scene.Store.ReadsUntilFailure = null;
+        scene.Shell.Calendar.Reload();
+        scene.Render();
+        var email = scene.InboxTask("Email Ms. Rivera", 30);
+        scene.DragFromInbox(email, scene.PointAt(Tuesday, At(16, 15)));
+        Assert.NotEmpty(scene.Choices());
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+        Assert.DoesNotContain(scene.Blocks.GetAll(), block => block.TaskId == email.Id);
+    }
+
+    /// <summary>
+    /// The store fails once the overlap query has read it (it reads the day's exceptions once), so
+    /// the swap's check (the target occurrence's own exception) and the push preview (the day's
+    /// exceptions again) throw. The flyout still opens: no Swap, Push named from what the drop
+    /// overlaps, and no ghost.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheSwapsCheckAndThePushPreviewFailingToRead_OpenTheFlyoutWithoutSwap_AndWithNoGhost()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var series = scene.Session(
+            "Lab app", Monday.AddDays(-7), At(16), At(17), RecurrenceRule.Weekly(1, DayOfWeek.Tuesday));
+        scene.Show();
+
+        var target = scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight, release: false);
+        Assert.Equal(17 * 60.0, scene.Lane(Tuesday).DisplacedStartMinutes);
+        scene.Store.ReadsUntilFailure = 1;
+        scene.Window.MouseUp(target, MouseButton.Left);
+        scene.Render();
+
+        Assert.Equal(["Push Lab app later", "Keep the overlap", "Cancel"], scene.ChoiceTexts());
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+
+        scene.Store.ReadsUntilFailure = null;
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+        Assert.Empty(scene.Choices());
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
+        Assert.Null(scene.Exceptions.Get(series.Id, Tuesday));
+        Assert.Equal(0, scene.Announcements);
+    }
+
+    /// <summary>
+    /// The flyout cannot open (its presenter throws while ShowAt lays it out to place it): the drop
+    /// takes the path it took before H2, the move, with the tooltips back on and no ghost.
+    /// </summary>
+    [AvaloniaFact]
+    public void AFlyoutThatCannotOpen_LeavesTheDropToTodaysPath()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+
+        static void CannotOpen(FlyoutPresenter presenter, TemplateAppliedEventArgs e)
+        {
+            if (presenter.Content is DropResolutionFlyout)
+            {
+                throw new InvalidOperationException("The drop's flyout cannot open.");
+            }
+        }
+
+        using (TemplatedControl.TemplateAppliedEvent.AddClassHandler<FlyoutPresenter>(CannotOpen))
+        {
+            scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
+        }
+
+        Assert.Empty(scene.Choices());
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        Assert.Equal(1, scene.Announcements);
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.True(ToolTip.GetServiceEnabled(scene.Surface));
+        Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
+    }
+
     // ---- Captures ----
 
     /// <summary>
     /// The mockup's moment: "Read 1 paper" dragged onto "Lab app" at 2 PM on Thursday, the flyout
-    /// open at the drop point, the displaced ghost at 3 PM. The design seed fills the rest of the week.
+    /// open at the drop point, the displaced ghost at 3 PM. The design seed fills the rest of the
+    /// week. At 1440x960 Lab app sits at 2:30 instead, a partial overlap: its block, beside the
+    /// dropped one, then lies over the top of the ghost, which is drawn above it (N3).
     /// </summary>
     [AvaloniaFact]
     public void CaptureSwapOrPush()
@@ -939,12 +1665,12 @@ public sealed class SwapOrPushOnDropUiTests
         Directory.CreateDirectory(directory!);
         var thursday = Tuesday.AddDays(2);
 
-        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        foreach (var (width, height, labStart) in new[] { (1440, 960, At(14, 30)), (1280, 800, At(14)) })
         {
             using var scene = new Scene();
             TestShell.SeedDesignCalendar(scene.Tasks, scene.Blocks, new FakeClock(Tuesday));
             var paper = scene.Session("Read 1 paper", thursday, At(10), At(11));
-            scene.Session("Lab app", thursday, At(14), At(15));
+            scene.Session("Lab app", thursday, labStart, labStart.AddHours(1));
             scene.Show(width, height);
             scene.ScrollTo(At(9));
 

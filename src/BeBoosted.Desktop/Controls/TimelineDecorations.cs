@@ -7,8 +7,9 @@ namespace BeBoosted.Desktop.Controls;
 
 /// <summary>
 /// Draws the timeline chrome under the blocks: fine graphite hour rules, the
-/// current-time indicator, the lime drag-drop preview slot, and the dashed ghost of a session
-/// that drop would push later.
+/// current-time indicator and the lime drag-drop preview slot. It also holds where the dashed
+/// ghost of a session that drop would push later goes, which <see cref="DisplacedGhostLayer"/>
+/// draws above the blocks.
 /// </summary>
 public sealed class TimelineDecorations : Control
 {
@@ -33,7 +34,7 @@ public sealed class TimelineDecorations : Control
 
     /// <summary>
     /// The second ghost (H2): where a push would put the session a drop here displaces, in
-    /// minutes since midnight; negative hides it.
+    /// minutes since midnight; negative hides it. <see cref="DisplacedGhostLayer"/> draws it.
     /// </summary>
     public static readonly StyledProperty<double> DisplacedStartMinutesProperty =
         AvaloniaProperty.Register<TimelineDecorations, double>(nameof(DisplacedStartMinutes), -1);
@@ -52,8 +53,7 @@ public sealed class TimelineDecorations : Control
     {
         AffectsMeasure<TimelineDecorations>(HourHeightProperty, StartHourProperty, EndHourProperty);
         AffectsRender<TimelineDecorations>(
-            HourHeightProperty, NowMinutesProperty, PreviewStartMinutesProperty, PreviewDurationMinutesProperty,
-            DisplacedStartMinutesProperty, DisplacedDurationMinutesProperty);
+            HourHeightProperty, NowMinutesProperty, PreviewStartMinutesProperty, PreviewDurationMinutesProperty);
     }
 
     public double HourHeight
@@ -121,21 +121,24 @@ public sealed class TimelineDecorations : Control
         }
 
         RenderPreview(context, geometry);
-        RenderDisplaced(context, geometry);
         RenderNowIndicator(context, geometry);
     }
 
     /// <summary>
-    /// The displaced ghost: the drop preview's dashed graphite outline with no fill, and its time
-    /// in mono, so it reads as where the other session would go, not as the one being dropped.
+    /// The displaced ghost, into <paramref name="context"/> in this lane's own coordinates: the
+    /// drop preview's dashed graphite outline with no fill, and its time in mono, so it reads as
+    /// where the other session would go, not as the one being dropped. Not part of this lane's
+    /// own render, which lies under the blocks: <see cref="DisplacedGhostLayer"/>, laid over the
+    /// same cell above the blocks, draws it through this.
     /// </summary>
-    private void RenderDisplaced(DrawingContext context, TimelineGeometry geometry)
+    internal void RenderDisplaced(DrawingContext context)
     {
         if (DisplacedStartMinutes < 0 || DisplacedDurationMinutes <= 0)
         {
             return;
         }
 
+        var geometry = Geometry;
         var start = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(DisplacedStartMinutes));
         var y = geometry.YFromTime(start);
         var height = geometry.HeightForDuration(TimeSpan.FromMinutes(DisplacedDurationMinutes));
