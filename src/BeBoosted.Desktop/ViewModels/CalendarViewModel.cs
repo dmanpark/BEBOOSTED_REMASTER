@@ -1731,8 +1731,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     public void NudgeBlockDays(CalendarBlockViewModel block, int days)
     {
+        // The end the move will send: a length under five minutes is stretched to five, as
+        // NudgeBlock measures it, so a short occurrence is never restored by a day step.
         var date = block.Date.AddDays(days);
-        if (LandsOnItsSeriesPlace(block, date, block.StartTime, block.EndTime))
+        var end = DailyListViewModel.ClampedEnd(block.StartTime, block.EndTime - block.StartTime);
+        if (LandsOnItsSeriesPlace(block, date, block.StartTime, end))
         {
             date = date.AddDays(days);
         }

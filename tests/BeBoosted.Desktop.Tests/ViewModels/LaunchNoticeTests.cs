@@ -273,7 +273,7 @@ public sealed class LaunchNoticeTests
         var link = Resource.CreateLink(
             ProjectFileId.New(),
             "Group notes",
-            "https://docs.example.com/document/d/1AbC-shared-TOKEN/edit?usp=sharing&key=SECRET#heading",
+            "https://sam:hunter2@docs.example.com:8443/document/d/1AbC-shared-TOKEN/edit?usp=sharing&key=SECRET#heading",
             Now);
         var opener = new ResourceOpener(new FailingReveal());
 
@@ -281,7 +281,8 @@ public sealed class LaunchNoticeTests
             () => Assert.Equal(OpenOutcome.CouldNotOpen, opener.Open(link, storedAbsolutePath: null).Outcome));
 
         var failure = AssertTheFailureIsLogged(
-            logged, link, "1AbC-shared-TOKEN", "SECRET", "usp=", "document/d", "heading", "Group notes");
+            logged, link, "1AbC-shared-TOKEN", "SECRET", "usp=", "document/d", "heading", "Group notes",
+            "sam", "hunter2", ":8443");
         Assert.Contains("https://docs.example.com", failure.RenderMessage(), StringComparison.Ordinal);
     }
 

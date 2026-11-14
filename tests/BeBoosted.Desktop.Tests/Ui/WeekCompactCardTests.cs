@@ -553,6 +553,14 @@ public sealed class WeekCompactCardTests
 
         window.MouseUp(over, MouseButton.Left);
         scene.Render();
+        // H2: the drop lands on another session, so it asks first; Keep the overlap is today's move.
+        var keep = window.GetVisualDescendants().OfType<FlyoutPresenter>()
+            .SelectMany(presenter => presenter.GetVisualDescendants().OfType<Button>())
+            .Single(button => button.IsEffectivelyVisible && button.Content as string == "Keep the overlap");
+        var keepCentre = CentreIn(window, keep);
+        window.MouseDown(keepCentre, MouseButton.Left);
+        window.MouseUp(keepCentre, MouseButton.Left);
+        scene.Render();
         Assert.Equal(wednesday, scene.Blocks.GetById(dragged.Id)!.Date); // the drag itself still lands
     }
 

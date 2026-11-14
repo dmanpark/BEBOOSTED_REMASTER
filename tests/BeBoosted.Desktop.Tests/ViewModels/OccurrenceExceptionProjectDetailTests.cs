@@ -151,6 +151,48 @@ public sealed class OccurrenceExceptionProjectDetailTests
         Assert.Null(rig.Completions.Get(rig.Series.Id, NextTuesday));
     }
 
+    /// <summary>
+    /// The held branch: next Tuesday's occurrence, moved onto today at 15:00, is today's earliest,
+    /// so the row holds it; its circle completes next Tuesday's occurrence, not today's own.
+    /// </summary>
+    [Fact]
+    public void AnOccurrenceMovedOntoToday_IsHeld_AndItsCircleTicksItself_NotTodaysOwn()
+    {
+        var rig = new Rig(anchor: Tuesday);
+        rig.MoveStored(NextTuesday, Tuesday, new TimeOnly(15, 0), new TimeOnly(15, 45));
+
+        var row = rig.Row;
+        Assert.Equal(ProjectTaskStatus.Scheduled, row.Status);
+        Assert.Equal((Tuesday, new TimeOnly(15, 0), NextTuesday), (row.SessionDate, row.SessionStart, row.SessionOriginalDate));
+
+        row.ToggleDoneCommand.Execute(null);
+
+        Assert.NotNull(rig.Completions.Get(rig.Series.Id, NextTuesday));
+        Assert.Null(rig.Completions.Get(rig.Series.Id, Tuesday));
+    }
+
+    /// <summary>
+    /// The Overdue branch: next Tuesday's occurrence, moved onto today at 9:00, has elapsed at
+    /// 14:10 with no outcome, so it is the Overdue row; its circle completes next Tuesday's
+    /// occurrence, not today's own.
+    /// </summary>
+    [Fact]
+    public void AnOccurrenceMovedOntoTodayThatHasElapsed_IsOverdue_AndItsCircleTicksItself_NotTodaysOwn()
+    {
+        var rig = new Rig(anchor: Tuesday);
+        rig.MoveStored(NextTuesday, Tuesday, Nine, NineFortyFive);
+
+        var row = rig.Row;
+        Assert.Equal(ProjectTaskStatus.NeedsOutcome, row.Status);
+        Assert.Equal((Tuesday, Nine, NextTuesday), (row.SessionDate, row.SessionStart, row.SessionOriginalDate));
+        Assert.True(row.ShowCheck);
+
+        row.ToggleDoneCommand.Execute(null);
+
+        Assert.NotNull(rig.Completions.Get(rig.Series.Id, NextTuesday));
+        Assert.Null(rig.Completions.Get(rig.Series.Id, Tuesday));
+    }
+
     [Fact]
     public void AnOccurrenceMovedOntoASeriesDay_OpensTheEditorOnItsOriginalDate()
     {

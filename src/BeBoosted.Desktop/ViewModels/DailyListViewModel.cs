@@ -106,6 +106,12 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
 
     public bool IsScheduledEmpty => ScheduledCount == 0;
 
+    /// <summary>
+    /// "Nothing scheduled for this day." shows only when nothing is listed under the heading: a
+    /// skipped row is listed, though it counts toward nothing (the owner's ruling of 2026-11-13).
+    /// </summary>
+    public bool ShowNothingScheduled => ScheduledRows.Count == 0;
+
     public bool IsUnscheduledEmpty => UnscheduledRows.Count == 0;
 
     public bool IsAllComplete
@@ -341,6 +347,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(CompletedCount));
         OnPropertyChanged(nameof(HasCompleted));
         OnPropertyChanged(nameof(IsScheduledEmpty));
+        OnPropertyChanged(nameof(ShowNothingScheduled));
         OnPropertyChanged(nameof(IsUnscheduledEmpty));
         OnPropertyChanged(nameof(IsAllComplete));
         OnPropertyChanged(nameof(ShowDraftBanner));
@@ -563,6 +570,13 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
 
     internal void ReopenRow(DailyRowViewModel row)
     {
+        // A skipped row has no circle: an occurrence completed and then skipped keeps its
+        // completion, and nothing here may take it away.
+        if (row.IsSkipped)
+        {
+            return;
+        }
+
         if (row.Kind == DailyRowKind.Obligation && row.BlockId is { } occurrenceId)
         {
             // Named by its original date: a row moved onto a day its series also occurs on

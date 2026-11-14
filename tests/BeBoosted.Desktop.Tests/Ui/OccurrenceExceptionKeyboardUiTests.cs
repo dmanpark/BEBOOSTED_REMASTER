@@ -213,6 +213,88 @@ public sealed class OccurrenceExceptionKeyboardUiTests
         Assert.Equal(new DateOnly?[] { Wednesday, Monday, Wednesday }, dates);
     }
 
+    // ---- From the H1e review (M2 and N1): Down, the steps that do not fit, and a short occurrence ----
+
+    [AvaloniaFact]
+    public void HoldingDown_OnAMovedOccurrence_PassesTheSeriesTimeWithoutStopping_AndTheSeriesNeverChanges()
+    {
+        using var scene = new Scene(Four, Five, DayOfWeek.Tuesday);
+        scene.MoveStored(Tuesday, Tuesday, new TimeOnly(15, 0), Four);
+        scene.FocusBlock(Tuesday);
+
+        var starts = new List<TimeOnly?>();
+        for (var press = 0; press < 4; press++)
+        {
+            scene.Press(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
+
+            var moved = scene.Exception(Tuesday);
+            Assert.Equal(OccurrenceExceptionKind.Moved, moved?.Kind);
+            Assert.Equal((Four, Five), (scene.Stored.StartTime, scene.Stored.EndTime));
+            Assert.Equal((Tuesday, true), (scene.FocusedBlock()?.OriginalDate, scene.FocusedBlock()?.IsMoved));
+            starts.Add(moved?.MovedStart);
+        }
+
+        Assert.Equal(
+            new TimeOnly?[] { new TimeOnly(15, 15), new TimeOnly(15, 30), new TimeOnly(15, 45), new TimeOnly(16, 15) },
+            starts);
+    }
+
+    /// <summary>
+    /// Up would land the occurrence on its series' place at midnight, and the extra step would
+    /// leave the day: nothing happens, and nothing is reported.
+    /// </summary>
+    [AvaloniaFact]
+    public void Up_WhoseExtraStepWouldLeaveTheDay_DoesNothing()
+    {
+        using var scene = new Scene(TimeOnly.MinValue, new TimeOnly(0, 15), DayOfWeek.Tuesday);
+        scene.MoveStored(Tuesday, Tuesday, new TimeOnly(0, 15), new TimeOnly(0, 30));
+        scene.FocusBlock(Tuesday);
+
+        scene.Press(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp);
+
+        var moved = scene.Exception(Tuesday);
+        Assert.Equal((Tuesday, new TimeOnly(0, 15), new TimeOnly(0, 30)), (moved?.MovedDate, moved?.MovedStart, moved?.MovedEnd));
+        Assert.Equal((TimeOnly.MinValue, new TimeOnly(0, 15)), (scene.Stored.StartTime, scene.Stored.EndTime));
+        Assert.Null(scene.Shell.Failures.Message);
+    }
+
+    /// <summary>
+    /// Shift+Up would give the occurrence its series' own length, and the extra step would make
+    /// its end reach its start: nothing happens, and nothing is reported.
+    /// </summary>
+    [AvaloniaFact]
+    public void ShiftUp_WhoseExtraStepWouldEndTheOccurrenceAtItsStart_DoesNothing()
+    {
+        using var scene = new Scene(Four, new TimeOnly(16, 15), DayOfWeek.Tuesday);
+        scene.MoveStored(Tuesday, Tuesday, Four, new TimeOnly(16, 30));
+        scene.FocusBlock(Tuesday);
+
+        scene.Press(Key.Up, RawInputModifiers.Shift, PhysicalKey.ArrowUp);
+
+        var moved = scene.Exception(Tuesday);
+        Assert.Equal((Tuesday, Four, new TimeOnly(16, 30)), (moved?.MovedDate, moved?.MovedStart, moved?.MovedEnd));
+        Assert.Null(scene.Shell.Failures.Message);
+    }
+
+    /// <summary>
+    /// A two-minute occurrence of a five-minute series, moved to Wednesday. Left would land it on
+    /// Tuesday, where the move stretches it to the five minutes a block may not go under: that is
+    /// the series' own place, so Left takes the extra step to Monday instead of restoring it.
+    /// </summary>
+    [AvaloniaFact]
+    public void Left_OnAnOccurrenceShorterThanFiveMinutes_DoesNotRestoreIt()
+    {
+        using var scene = new Scene(Four, new TimeOnly(16, 5), DayOfWeek.Tuesday);
+        scene.MoveStored(Tuesday, Wednesday, Four, new TimeOnly(16, 2));
+        scene.FocusBlock(Tuesday);
+
+        scene.Press(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft);
+
+        var moved = scene.Exception(Tuesday);
+        Assert.Equal((OccurrenceExceptionKind.Moved, Monday), (moved?.Kind, moved?.MovedDate));
+        Assert.Equal((Four, new TimeOnly(16, 5)), (scene.Stored.StartTime, scene.Stored.EndTime));
+    }
+
     // ---- R4: a key press acts on the block that holds focus ----
 
     /// <summary>Morning run on Mon, Wed and Fri, 6:30 to 7:15; Wednesday's is moved to Thursday, 7:00 to 7:45.</summary>

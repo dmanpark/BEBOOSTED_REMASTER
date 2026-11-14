@@ -4,16 +4,19 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using BeBoosted.Application.Calendar;
 using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain;
+using Serilog;
 
 namespace BeBoosted.Desktop.Views;
 
 /// <summary>
 /// Shared timeline surface for Today (one lane) and Week (seven lanes): owns geometry
-/// constants, drop-from-Inbox handling, initial scroll, and focus restoration after
-/// keyboard moves rebuild the block collections.
+/// constants, drop-from-Inbox handling, the flyout a drop opens when it would displace another
+/// session (with the displaced ghost), initial scroll, and focus restoration after keyboard
+/// moves rebuild the block collections.
 /// </summary>
 public partial class TimelineSurfaceView : UserControl
 {
@@ -244,11 +247,180 @@ public partial class TimelineSurfaceView : UserControl
         }
     }
 
+    // ---- Swap or push on drop (H2): the displaced ghost and the drop's flyout ----
+
+    /// <summary>What the last hover asked, and the ghost it got: asked again only when it changes.</summary>
+    private (object Dragged, DateOnly Date, TimeOnly Start)? _hoverAsked;
+    private SessionPlace? _hoverGhost;
+
+    /// <summary>The open drop flyout, if any.</summary>
+    private Flyout? _dropFlyout;
+
+    /// <summary>
+    /// While a session is moved over the grid: the second ghost, where a push would put the
+    /// session the drop displaces, on the lane of the day it hovers over (a push keeps the date).
+    /// </summary>
+    internal void HoverDrop(CalendarBlockViewModel block, int column, TimeOnly start)
+        => ShowDisplacedGhost(DateForColumn(column), HoverGhost(block, DateForColumn(column), start));
+
+    /// <summary>Removes the displaced ghost from every lane and forgets the last hover.</summary>
+    internal void ClearDisplacedGhost()
+    {
+        _hoverAsked = null;
+        _hoverGhost = null;
+        ShowDisplacedGhost(default, null);
+    }
+
+    /// <summary>
+    /// The flyout for a session released at <paramref name="date"/> and <paramref name="start"/>
+    /// (the pointer at <paramref name="pointer"/>, on this surface), when the drop would displace
+    /// another session; false when it takes today's path instead. While it is open nothing is
+    /// written, the dropped block stays where it was dropped and the tooltips stay off; when it
+    /// closes, <paramref name="closed"/> puts the block back (after a choice the reload has
+    /// rebuilt it).
+    /// </summary>
+    internal bool OfferDropResolution(
+        CalendarBlockViewModel block, DateOnly date, TimeOnly start, Point pointer, Action closed)
+        => Vm?.ResolveDrop(block, date, start) is { } resolution
+            && OpenDropResolution(resolution, pointer, closed);
+
+    /// <summary>
+    /// Opens <paramref name="resolution"/>'s flyout at the drop point, with focus on its first
+    /// item and the displaced ghost drawn. However it closes (a choice, Cancel, Escape, a click
+    /// away, or this surface leaving the window), the previews go, the tooltips come back once,
+    /// and <paramref name="closed"/> runs once. False, with nothing changed, when it could not open.
+    /// </summary>
+    private bool OpenDropResolution(DropResolutionViewModel resolution, Point pointer, Action? closed)
+    {
+        _dropFlyout?.Hide();
+        var date = resolution.Date;
+        var content = new DropResolutionFlyout { DataContext = resolution };
+        var flyout = new Flyout
+        {
+            Content = content,
+            ShowMode = FlyoutShowMode.Standard,
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
+        };
+        flyout.FlyoutPresenterClasses.Add("dropChoices");
+
+        // A one-pixel anchor the flyout hangs from: see DropAnchor.
+        flyout.Popup.PlacementRect = new Rect(DropAnchor(date, resolution.Start, pointer), new Size(1, 1));
+        flyout.Opened += (_, _) => Dispatcher.UIThread.Post(content.FocusFirst);
+        flyout.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_dropFlyout, flyout))
+            {
+                _dropFlyout = null;
+            }
+
+            ClearDragPreview();
+            ClearPreviews();
+            ClearValue(ToolTip.ServiceEnabledProperty);
+            closed?.Invoke();
+        };
+
+        try
+        {
+            flyout.ShowAt(this);
+        }
+        catch (Exception error)
+        {
+            Log.Error(error, "The drop's flyout could not open; the drop takes today's path");
+            return false;
+        }
+
+        _dropFlyout = flyout;
+        ToolTip.SetServiceEnabled(this, false);
+        ShowDisplacedGhost(date, resolution.DisplacedGhost);
+        return true;
+    }
+
+    /// <summary>The ghost a hover gets, read only when what is dragged, the date or the start changed.</summary>
+    private SessionPlace? HoverGhost(object dragged, DateOnly date, TimeOnly start)
+    {
+        // A block by reference, an Inbox task by its id's value.
+        if (_hoverAsked is { } asked && Equals(asked.Dragged, dragged)
+            && asked.Date == date && asked.Start == start)
+        {
+            return _hoverGhost;
+        }
+
+        _hoverAsked = (dragged, date, start);
+        _hoverGhost = dragged switch
+        {
+            CalendarBlockViewModel block => Vm?.DisplacedGhostFor(block, date, start),
+            TaskId taskId => Vm?.DisplacedGhostFor(taskId, date, start),
+            _ => null,
+        };
+        return _hoverGhost;
+    }
+
+    /// <summary>
+    /// Where the drop's flyout hangs: beside the dropped session, at the right edge of its day's
+    /// lane and level with its start, so it covers neither the session nor the displaced ghost
+    /// under it (and it flips to the left where the window ends). The pointer when the lane is not
+    /// laid out. Kept on the surface.
+    /// </summary>
+    private Point DropAnchor(DateOnly date, TimeOnly start, Point pointer)
+    {
+        var lanes = Lanes();
+        var index = IndexOfDay(date);
+        var point = index >= 0 && index < lanes.Count
+            && lanes[index].TranslatePoint(
+                new Point(lanes[index].Bounds.Width, lanes[index].Geometry.YFromTime(start)), this) is { } edge
+            ? edge
+            : pointer;
+        return new Point(
+            Math.Clamp(point.X, 0, Math.Max(Bounds.Width - 1, 0)),
+            Math.Clamp(point.Y, 0, Math.Max(Bounds.Height - 1, 0)));
+    }
+
+    /// <summary>The day lanes of timeline chrome, left to right.</summary>
+    private List<TimelineDecorations> Lanes()
+        => DaysArea.GetVisualDescendants()
+            .OfType<TimelineDecorations>()
+            .OrderBy(p => p.TranslatePoint(default, DaysArea)?.X ?? 0)
+            .ToList();
+
+    /// <summary>Draws <paramref name="ghost"/> on <paramref name="date"/>'s lane and clears it from every other lane.</summary>
+    private void ShowDisplacedGhost(DateOnly date, SessionPlace? ghost)
+    {
+        var column = ghost is { } shown && shown.Date == date ? IndexOfDay(date) : -1;
+        var lanes = Lanes();
+        for (var index = 0; index < lanes.Count; index++)
+        {
+            var lane = lanes[index];
+            if (index == column && ghost is { } place)
+            {
+                lane.DisplacedStartMinutes = place.StartTime.ToTimeSpan().TotalMinutes;
+                lane.DisplacedDurationMinutes = place.Duration.TotalMinutes;
+            }
+            else
+            {
+                lane.DisplacedStartMinutes = -1;
+                lane.DisplacedDurationMinutes = 0;
+            }
+        }
+    }
+
+    private int IndexOfDay(DateOnly date)
+    {
+        for (var index = 0; index < Days.Count; index++)
+        {
+            if (Days[index].Date == date)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
     // ---- Drop-from-Inbox ----
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
-        if (!TryGetDropTarget(e, out var panel, out _, out var start, out var minutes))
+        if (!TryGetDropTarget(e, out var panel, out var date, out var start, out var minutes))
         {
             e.DragEffects = DragDropEffects.None;
             ClearPreviews();
@@ -259,16 +431,39 @@ public partial class TimelineSurfaceView : UserControl
         ClearPreviews(except: panel);
         panel.PreviewStartMinutes = start.ToTimeSpan().TotalMinutes;
         panel.PreviewDurationMinutes = minutes;
+        if (TaskDragData.TryParse(e.DataTransfer.TryGetValue(TaskDragData.Format), out var taskId, out _))
+        {
+            ShowDisplacedGhost(date, HoverGhost(taskId, date, start));
+        }
+
         e.Handled = true;
     }
 
     private void OnDrop(object? sender, DragEventArgs e)
     {
-        if (TryGetDropTarget(e, out _, out var date, out var start, out _)
+        if (TryGetDropTarget(e, out var panel, out var date, out var start, out var minutes)
             && TaskDragData.TryParse(e.DataTransfer.TryGetValue(TaskDragData.Format), out var taskId, out _))
         {
-            Vm?.ScheduleTask(taskId, date, start);
             e.Handled = true;
+            if (Vm?.ResolveDrop(taskId, date, start) is { } resolution)
+            {
+                // The flyout opens once the drop has finished. Until a choice is made, the drop's
+                // preview stays where the task would land, and nothing is scheduled.
+                var point = e.GetPosition(this);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    panel.PreviewStartMinutes = start.ToTimeSpan().TotalMinutes;
+                    panel.PreviewDurationMinutes = minutes;
+                    if (!OpenDropResolution(resolution, point, closed: null))
+                    {
+                        ClearPreviews();
+                        Vm?.ScheduleTask(taskId, date, start);
+                    }
+                });
+                return;
+            }
+
+            Vm?.ScheduleTask(taskId, date, start);
         }
 
         ClearPreviews();
@@ -320,6 +515,7 @@ public partial class TimelineSurfaceView : UserControl
         return true;
     }
 
+    /// <summary>Clears the drop previews, the displaced ghost with them, from every lane but <paramref name="except"/>.</summary>
     private void ClearPreviews(TimelineDecorations? except = null)
     {
         foreach (var panel in DaysArea.GetVisualDescendants().OfType<TimelineDecorations>())
@@ -328,7 +524,15 @@ public partial class TimelineSurfaceView : UserControl
             {
                 panel.PreviewStartMinutes = -1;
                 panel.PreviewDurationMinutes = 0;
+                panel.DisplacedStartMinutes = -1;
+                panel.DisplacedDurationMinutes = 0;
             }
+        }
+
+        if (except is null)
+        {
+            _hoverAsked = null;
+            _hoverGhost = null;
         }
     }
 }

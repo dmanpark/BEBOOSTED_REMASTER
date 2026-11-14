@@ -183,13 +183,105 @@ public sealed class OccurrenceExceptionTodayUiTests
             Assert.Same(glyph, restore.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single().Data);
         }
 
-        Assert.True(skipped.Opacity < 1);
+        Assert.Equal(CompletedOpacity, EffectiveOpacity(RowTitle(skipped), skipped), 3);
+        Assert.Equal(CompletedOpacity, EffectiveOpacity(RowTime(skipped), skipped), 3);
+        Assert.Equal(1, EffectiveOpacity(RowChip(skipped), skipped), 3);
+        Assert.Equal(1, EffectiveOpacity(Scene.Action(skipped, Restore), skipped), 3);
         Assert.Equal(1, moved.Opacity);
         Assert.Equal([Restore], Scene.Actions(skipped).Select(AutomationProperties.GetName));
         Assert.Contains(Scene.Actions(moved), b => AutomationProperties.GetName(b) == "Change time for Morning run — 5 km");
         Assert.Contains(Scene.Actions(moved), b => b.Classes.Contains("dailyCheck"));
         Assert.Equal("Piano practice, August 11, 12:00 – 12:30 PM, repeating task, skipped", AutomationProperties.GetName(skipped));
     }
+
+    // ---- The muted skipped row (the owner's ruling of 2026-11-13) ----
+
+    /// <summary>The Completed list's opacity, which a skipped row's title and time keep.</summary>
+    private const double CompletedOpacity = 0.62;
+
+    /// <summary>The opacity a control is drawn at within its row: its own, times every ancestor's up to the row's border.</summary>
+    private static double EffectiveOpacity(Visual control, Border row)
+    {
+        var opacity = 1.0;
+        for (Visual? visual = control; visual is not null; visual = visual.GetVisualParent())
+        {
+            opacity *= visual.Opacity;
+            if (ReferenceEquals(visual, row))
+            {
+                break;
+            }
+        }
+
+        return opacity;
+    }
+
+    private static TextBlock RowTitle(Border row)
+        => row.GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => text.IsEffectivelyVisible && text.Classes.Contains("rowTitle"));
+
+    private static TextBlock RowTime(Border row)
+        => row.GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => text.IsEffectivelyVisible && text.Text == ((DailyRowViewModel)row.DataContext!).TimeText);
+
+    private static Border RowChip(Border row)
+        => row.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "RowOccurrenceChip");
+
+    /// <summary>
+    /// On a skipped row the title and the time keep the Completed list's opacity, while the
+    /// `skipped` chip (the one thing that says why the row is muted) and Restore (its one action)
+    /// are at full opacity at rest, with the pointer away and focus elsewhere. A moved row's
+    /// Restore still rests as its other actions do.
+    /// </summary>
+    [AvaloniaFact]
+    public void ASkippedRow_KeepsItsTitleAndTimeMuted_AndItsChipAndRestoreAtFullOpacityAtRest()
+    {
+        using var scene = new Scene();
+        var piano = scene.AddSeries("Piano practice", new TimeOnly(12, 0), new TimeOnly(12, 30));
+        scene.MoveStored(scene.Series, Tuesday, Tuesday, new TimeOnly(18, 0), new TimeOnly(18, 45));
+        scene.SkipStored(piano, Tuesday);
+        scene.Window.MouseMove(new Point(1, 1));
+        scene.Render();
+
+        var skipped = scene.Row(piano, Tuesday);
+        Assert.False(skipped.IsPointerOver);
+        Assert.False(skipped.IsKeyboardFocusWithin);
+        Assert.Equal(CompletedOpacity, EffectiveOpacity(RowTitle(skipped), skipped), 3);
+        Assert.Equal(CompletedOpacity, EffectiveOpacity(RowTime(skipped), skipped), 3);
+        Assert.Equal(1, EffectiveOpacity(RowChip(skipped), skipped), 3);
+        Assert.Equal(1, EffectiveOpacity(Scene.Action(skipped, Restore), skipped), 3);
+
+        var moved = scene.Row(Tuesday);
+        var restore = EffectiveOpacity(Scene.Action(moved, Restore), moved);
+        var changeTime = EffectiveOpacity(Scene.Action(moved, "Change time for Morning run — 5 km"), moved);
+        Assert.True(restore < 1, "a moved row's actions are dimmed at rest");
+        Assert.Equal(changeTime, restore, 3);
+        Assert.Equal(1, EffectiveOpacity(RowTitle(moved), moved), 3);
+    }
+
+    /// <summary>
+    /// The owner's ruling of 2026-11-13: "Nothing scheduled for this day." does not show while a
+    /// skipped row is listed under the heading. The count stays as it is: the skipped row counts
+    /// toward nothing. A day with nothing listed still says it.
+    /// </summary>
+    [AvaloniaFact]
+    public void ADayWhoseOnlyRowIsSkipped_DoesNotSayNothingIsScheduled_AndItsCountStaysNought()
+    {
+        using var scene = new Scene();
+        scene.SkipStored(scene.Series, Tuesday);
+
+        Assert.True(scene.Row(Tuesday).IsEffectivelyVisible);
+        Assert.False(NothingScheduled(scene).IsEffectivelyVisible);
+        Assert.Equal(0, scene.Shell.Calendar.Daily.ScheduledCount);
+
+        scene.Shell.Calendar.VisibleDate = Tuesday.AddDays(1);
+        scene.Render();
+
+        Assert.True(NothingScheduled(scene).IsEffectivelyVisible);
+    }
+
+    private static TextBlock NothingScheduled(Scene scene)
+        => scene.Window.GetVisualDescendants().OfType<TextBlock>()
+            .Single(text => text.Text == "Nothing scheduled for this day.");
 
     // ---- Restore by a real click, and where focus goes ----
 

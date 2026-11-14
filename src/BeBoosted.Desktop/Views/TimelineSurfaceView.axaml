@@ -19,6 +19,12 @@
       <Setter Property="Foreground" Value="{DynamicResource BrushGraphite}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <!-- The drop's flyout (H2) sits on paper with a hairline, as the rank trail's does -->
+    <Style Selector="FlyoutPresenter.dropChoices">
+      <Setter Property="Background" Value="{DynamicResource BrushPaperWhite}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderDefault}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
   </UserControl.Styles>
 
   <DockPanel>

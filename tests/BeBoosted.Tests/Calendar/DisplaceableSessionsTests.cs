@@ -106,6 +106,20 @@ public sealed class DisplaceableSessionsTests : IDisposable
     }
 
     [Fact]
+    public void AMovedOccurrence_IsMeasuredByItsOwnLength_NotItsSeries()
+    {
+        var series = _world.AddSeries(Tuesday.AddDays(-21), At(9), At(10), DayOfWeek.Tuesday);
+        _world.Service.MoveOccurrence(series.Id, Tuesday.AddDays(7), Thursday, At(14), At(15, 30));
+        var oneOff = _world.AddOneOff(Tuesday, At(13), At(13, 30));
+        var dragged = new SessionRef(series.Id, Tuesday.AddDays(7));
+
+        var displaceable = _world.Service.GetDisplaceableSessions(dragged, Tuesday, At(12));
+
+        Assert.Equal(Ref(oneOff), Assert.Single(displaceable).Session);
+        Assert.Equal(Ref(oneOff), _world.Service.PreviewPush(dragged, Tuesday, At(12)).Pushed[0].Session);
+    }
+
+    [Fact]
     public void TheDraggedSessionItself_IsNeverInTheResult()
     {
         var dragged = _world.AddOneOff(Tuesday, At(9), At(10));

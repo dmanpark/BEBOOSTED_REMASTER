@@ -680,4 +680,126 @@ public sealed class OccurrenceExceptionTodayTests
         Assert.Equal(0, rig.Announcements);
         Assert.Empty(rig.Notices.Messages);
     }
+
+    // ---- From the H1e review (M2 and N4): reload counts, and the paths no fact reached ----
+
+    [Fact]
+    public void ChangeTime_ThatMovesTheOccurrence_ReloadsOnce_AndAnnouncesOnce()
+    {
+        var rig = new Rig();
+        var editor = rig.Row(Tuesday).ScheduleEditor;
+        Assert.NotNull(editor);
+        rig.Reloads = 0;
+
+        editor.Start = Nine.ToTimeSpan();
+        Assert.True(editor.Confirm());
+
+        Assert.Equal((1, 1), (rig.Reloads, rig.Announcements));
+    }
+
+    [Fact]
+    public void ChangeTime_ThatChangesNothing_NeitherReloadsNorAnnounces()
+    {
+        var rig = new Rig();
+        var editor = rig.Row(Tuesday).ScheduleEditor;
+        Assert.NotNull(editor);
+        rig.Reloads = 0;
+
+        Assert.True(editor.Confirm());
+
+        Assert.Equal((0, 0), (rig.Reloads, rig.Announcements));
+    }
+
+    [Fact]
+    public void Restore_OnAMovedRowAndOnASkippedRow_EachReloadsOnce_AndAnnouncesOnce()
+    {
+        var rig = new Rig();
+        rig.MoveStored(Tuesday, Tuesday, new TimeOnly(18, 0), new TimeOnly(18, 45));
+        rig.Reloads = 0;
+
+        rig.Row(Tuesday).RestoreOccurrenceCommand.Execute(null);
+
+        Assert.Equal((1, 1), (rig.Reloads, rig.Announcements));
+
+        rig.SkipStored(Tuesday);
+        rig.Reloads = 0;
+
+        rig.Row(Tuesday).RestoreOccurrenceCommand.Execute(null);
+
+        Assert.Equal((1, 1), (rig.Reloads, rig.Announcements));
+    }
+
+    [Fact]
+    public void Restore_OfARowRestoredElsewhereMeanwhile_ReloadsOnce_SoTheRowIsCorrected()
+    {
+        var rig = new Rig();
+        rig.SkipStored(Tuesday);
+        var row = rig.Row(Tuesday);
+        rig.Exceptions.Remove(rig.Series.Id, Tuesday);   // elsewhere, while the row is on screen
+        rig.Reloads = 0;
+
+        row.RestoreOccurrenceCommand.Execute(null);
+
+        Assert.Equal((1, 0), (rig.Reloads, rig.Announcements));
+        Assert.False(rig.Row(Tuesday).IsSkipped);
+    }
+
+    [Fact]
+    public void Restore_OnADoneMovedRow_IsOffered_AndKeepsTheCompletionUnderTheOriginalDate()
+    {
+        var rig = new Rig();
+        rig.MoveNextTuesdayOntoToday();
+        rig.Calendar.SetOccurrenceDone(rig.Series.Id, NextTuesday, done: true);
+        var row = rig.Row(NextTuesday);
+        Assert.True(row.IsDone);
+        Assert.True(row.ShowRestoreAction);
+        rig.Announcements = 0;
+
+        row.RestoreOccurrenceCommand.Execute(null);
+
+        Assert.Equal(1, rig.Announcements);
+        Assert.Null(rig.Exceptions.Get(rig.Series.Id, NextTuesday));
+        Assert.NotNull(rig.Completions.Get(rig.Series.Id, NextTuesday));
+        Assert.Null(rig.Completions.Get(rig.Series.Id, Tuesday));
+    }
+
+    [Fact]
+    public void ChangeTime_BackToTheSeriesOwnDateAndTime_RestoresTheOccurrence_AndTheRowIsOrdinaryAgain()
+    {
+        var rig = new Rig();
+        rig.MoveStored(Tuesday, Wednesday, Nine, NineFortyFive);
+        rig.Show(Wednesday);
+        var editor = rig.Row(Tuesday).ScheduleEditor;
+        Assert.NotNull(editor);
+        rig.Reloads = 0;
+
+        editor.Date = AsPickerDate(Tuesday);
+        editor.Start = SeriesStart.ToTimeSpan();
+        editor.DurationMinutes = 60;
+        Assert.True(editor.Confirm());
+
+        Assert.Equal((1, 1), (rig.Reloads, rig.Announcements));
+        Assert.Null(rig.Exceptions.Get(rig.Series.Id, Tuesday));
+        rig.Show(Tuesday);
+        var row = rig.Row(Tuesday);
+        Assert.False(row.IsMoved);
+        Assert.Null(row.OccurrenceChip);
+        Assert.Equal((SeriesStart, SeriesEnd), (row.StartTime, row.EndTime));
+    }
+
+    [Fact]
+    public void Reopen_OnACompletedThenSkippedRow_DoesNothing_AndKeepsTheCompletion()
+    {
+        var rig = new Rig();
+        rig.Service.SetOccurrenceCompletion(rig.Series.Id, Tuesday, completed: true);
+        rig.Service.SkipOccurrence(rig.Series.Id, Tuesday);
+        rig.Calendar.Reload();
+        rig.Announcements = 0;
+
+        rig.Row(Tuesday).ReopenCommand.Execute(null);
+
+        Assert.NotNull(rig.Completions.Get(rig.Series.Id, Tuesday));
+        Assert.Equal(0, rig.Announcements);
+        Assert.Empty(rig.Notices.Messages);
+    }
 }

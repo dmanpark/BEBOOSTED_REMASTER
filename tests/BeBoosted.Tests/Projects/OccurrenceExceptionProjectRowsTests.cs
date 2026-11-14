@@ -277,6 +277,30 @@ public sealed class OccurrenceExceptionProjectRowsTests : IDisposable
     }
 
     /// <summary>
+    /// The same tie, seeded so that the tie-break is what decides: November 3's own occurrence
+    /// was moved earlier that day (9:00 to 10:00), so it is listed among the moved occurrences
+    /// and seen before next Tuesday's, which is moved onto November 3 at 16:00 to 17:00. Both
+    /// decide at November 3, 17:00; the later original date wins, so the Overdue row is next
+    /// Tuesday's occurrence, not November 3's own.
+    /// </summary>
+    [Fact]
+    public void ATieWithAnElapsedPlaceSeenFirst_IsStillDecidedByTheOccurrenceMovedInFromAhead()
+    {
+        var series = AddTuesdays();
+        _calendar.MoveOccurrence(series.Id, Tuesday.AddDays(-7), Tuesday.AddDays(-7), Nine, Ten);
+
+        _calendar.MoveOccurrence(series.Id, Tuesday.AddDays(7), Tuesday.AddDays(-7), Four, Five);
+
+        Assert.Equal(
+            new[]
+            {
+                (Tuesday.AddDays(-7), Four, Five, Tuesday.AddDays(7), ProjectBlockState.Overdue),
+                (Tuesday, Four, Five, Tuesday, ProjectBlockState.Upcoming),
+            },
+            Rows());
+    }
+
+    /// <summary>
     /// The deciding occurrence was moved out of the window into the past: today's, moved to
     /// Monday, October 26, fifteen days back. The Overdue row is that occurrence where it sits,
     /// even though its date is outside the 14 days. It is 18:00, after today's place.

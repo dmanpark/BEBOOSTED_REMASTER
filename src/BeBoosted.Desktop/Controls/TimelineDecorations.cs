@@ -7,7 +7,8 @@ namespace BeBoosted.Desktop.Controls;
 
 /// <summary>
 /// Draws the timeline chrome under the blocks: fine graphite hour rules, the
-/// current-time indicator, and the lime drag-drop preview slot.
+/// current-time indicator, the lime drag-drop preview slot, and the dashed ghost of a session
+/// that drop would push later.
 /// </summary>
 public sealed class TimelineDecorations : Control
 {
@@ -30,6 +31,16 @@ public sealed class TimelineDecorations : Control
     public static readonly StyledProperty<double> PreviewDurationMinutesProperty =
         AvaloniaProperty.Register<TimelineDecorations, double>(nameof(PreviewDurationMinutes), 0);
 
+    /// <summary>
+    /// The second ghost (H2): where a push would put the session a drop here displaces, in
+    /// minutes since midnight; negative hides it.
+    /// </summary>
+    public static readonly StyledProperty<double> DisplacedStartMinutesProperty =
+        AvaloniaProperty.Register<TimelineDecorations, double>(nameof(DisplacedStartMinutes), -1);
+
+    public static readonly StyledProperty<double> DisplacedDurationMinutesProperty =
+        AvaloniaProperty.Register<TimelineDecorations, double>(nameof(DisplacedDurationMinutes), 0);
+
     private static readonly Color Graphite = Color.Parse("#20231F");
     private static readonly Color Lime = Color.Parse("#C8F24A");
     private static readonly Color LimeWash = Color.Parse("#EDF8C8");
@@ -41,7 +52,8 @@ public sealed class TimelineDecorations : Control
     {
         AffectsMeasure<TimelineDecorations>(HourHeightProperty, StartHourProperty, EndHourProperty);
         AffectsRender<TimelineDecorations>(
-            HourHeightProperty, NowMinutesProperty, PreviewStartMinutesProperty, PreviewDurationMinutesProperty);
+            HourHeightProperty, NowMinutesProperty, PreviewStartMinutesProperty, PreviewDurationMinutesProperty,
+            DisplacedStartMinutesProperty, DisplacedDurationMinutesProperty);
     }
 
     public double HourHeight
@@ -80,6 +92,18 @@ public sealed class TimelineDecorations : Control
         set => SetValue(PreviewDurationMinutesProperty, value);
     }
 
+    public double DisplacedStartMinutes
+    {
+        get => GetValue(DisplacedStartMinutesProperty);
+        set => SetValue(DisplacedStartMinutesProperty, value);
+    }
+
+    public double DisplacedDurationMinutes
+    {
+        get => GetValue(DisplacedDurationMinutesProperty);
+        set => SetValue(DisplacedDurationMinutesProperty, value);
+    }
+
     public TimelineGeometry Geometry
         => new(StartHour * 60, EndHour * 60, HourHeight);
 
@@ -97,7 +121,39 @@ public sealed class TimelineDecorations : Control
         }
 
         RenderPreview(context, geometry);
+        RenderDisplaced(context, geometry);
         RenderNowIndicator(context, geometry);
+    }
+
+    /// <summary>
+    /// The displaced ghost: the drop preview's dashed graphite outline with no fill, and its time
+    /// in mono, so it reads as where the other session would go, not as the one being dropped.
+    /// </summary>
+    private void RenderDisplaced(DrawingContext context, TimelineGeometry geometry)
+    {
+        if (DisplacedStartMinutes < 0 || DisplacedDurationMinutes <= 0)
+        {
+            return;
+        }
+
+        var start = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(DisplacedStartMinutes));
+        var y = geometry.YFromTime(start);
+        var height = geometry.HeightForDuration(TimeSpan.FromMinutes(DisplacedDurationMinutes));
+        var rect = new Rect(4, y, Math.Max(Bounds.Width - 8, 10), Math.Max(height, 14));
+        var pen = new Pen(new SolidColorBrush(Graphite, 0.55), 1.5) { DashStyle = new DashStyle([3, 2], 0) };
+        context.DrawRectangle(null, pen, new RoundedRect(rect, 5));
+
+        var end = start.AddMinutes(DisplacedDurationMinutes);
+        var label = new FormattedText(
+            $"{start:h\\:mm} – {end:h\\:mm}",
+            System.Globalization.CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            MonoTypeface,
+            11,
+            new SolidColorBrush(Graphite));
+        context.DrawText(
+            label,
+            new Point(rect.X + ((rect.Width - label.Width) / 2), rect.Y + ((rect.Height - label.Height) / 2)));
     }
 
     private void RenderPreview(DrawingContext context, TimelineGeometry geometry)

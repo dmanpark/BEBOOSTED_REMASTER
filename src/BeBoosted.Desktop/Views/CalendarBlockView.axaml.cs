@@ -104,7 +104,9 @@ public partial class CalendarBlockView : UserControl
     /// the gesture, reading the time from before it, on this block (made compact by a resize, or
     /// crowded by a drag) or on any compact card the pointer rests on. The service's switch
     /// (<see cref="ToolTip.ServiceEnabledProperty"/>) inherits, so turning it off on the surface
-    /// covers every block on it. It comes back on at the release, and when the capture is lost.
+    /// covers every block on it. It comes back on at the release, and when the capture is lost;
+    /// a release that opens the swap-or-push flyout leaves it off, and the surface turns it back
+    /// on when the flyout closes (the dropped block sits under the pointer until then).
     /// </summary>
     private TimelineSurfaceView? _tipsPausedOn;
 
@@ -279,6 +281,9 @@ public partial class CalendarBlockView : UserControl
             Opacity = 1;
             _surface.ClearDragPreview();
         }
+
+        // Where a push would put the session this drop would displace (H2), if any.
+        _surface.HoverDrop(vm, _currentColumn, TimeFromMinutes(start));
     }
 
     private void OnPointerReleasedHandler(object? sender, PointerReleasedEventArgs e)
@@ -296,12 +301,38 @@ public partial class CalendarBlockView : UserControl
         var column = _currentColumn;
         _moving = _resizing = false;
         _dragConfirmed = false;
-        ResumeToolTips();
-        e.Pointer.Capture(null);
 
+        // The tooltips stay off until this release is done with them. A drop that opens the
+        // swap-or-push flyout hands them to the surface, which turns them back on when its
+        // flyout closes; every other release turns them back on here, once.
+        var tipsPausedOn = _tipsPausedOn;
+        _tipsPausedOn = null;
+        var handedOver = false;
+        try
+        {
+            e.Pointer.Capture(null);
+            handedOver = Release(confirmed, resizing, column, e.GetPosition(_surface));
+        }
+        finally
+        {
+            if (!handedOver)
+            {
+                tipsPausedOn?.ClearValue(ToolTip.ServiceEnabledProperty);
+            }
+        }
+    }
+
+    /// <summary>
+    /// What a release does, once the gesture is over: a click edits, a resize resizes, and a move
+    /// persists exactly the day and time the preview showed last, unless the drop would displace
+    /// another session, when the surface's flyout opens instead and the block stays where it was
+    /// dropped until it closes. True when that flyout opened.
+    /// </summary>
+    private bool Release(bool confirmed, bool resizing, int column, Avalonia.Point point)
+    {
         if (_surface is null || HostPresenter is null || Vm is null)
         {
-            return;
+            return false;
         }
 
         if (!confirmed)
@@ -309,7 +340,7 @@ public partial class CalendarBlockView : UserControl
             // A press that never crossed the drag threshold is a click:
             // local sessions open the Task editor, everything else just keeps focus.
             Vm.Edit();
-            return;
+            return false;
         }
 
         if (resizing)
@@ -317,15 +348,37 @@ public partial class CalendarBlockView : UserControl
             var duration = TimelinePanel.GetDurationMinutes(HostPresenter);
             var start = TimelinePanel.GetStartMinutes(HostPresenter);
             Vm.ResizeTo(TimeFromMinutes(start + duration));
+            return false;
         }
-        else
+
+        var date = _surface.DateForColumn(column);
+        var time = TimeFromMinutes(TimelinePanel.GetStartMinutes(HostPresenter));
+        if (_surface.OfferDropResolution(Vm, date, time, point, PutBack))
         {
-            // Persist exactly the day and time the preview showed last.
-            Opacity = 1;
-            _surface.ClearDragPreview();
-            var start = TimelinePanel.GetStartMinutes(HostPresenter);
-            Vm.MoveTo(_surface.DateForColumn(column), TimeFromMinutes(start));
+            return true;
         }
+
+        // Persist exactly the day and time the preview showed last.
+        Opacity = 1;
+        _surface.ClearDragPreview();
+        _surface.ClearDisplacedGhost();
+        Vm.MoveTo(date, time);
+        return false;
+    }
+
+    /// <summary>
+    /// The drop's flyout closed: the block goes back where it is stored. After Cancel nothing was
+    /// written; after a choice the reload has already rebuilt the grid without this view.
+    /// </summary>
+    private void PutBack()
+    {
+        if (HostPresenter is { } presenter)
+        {
+            presenter.ClearValue(TimelinePanel.StartMinutesProperty);
+            presenter.ClearValue(TimelinePanel.DurationMinutesProperty);
+        }
+
+        Opacity = 1;
     }
 
     /// <summary>
@@ -349,6 +402,7 @@ public partial class CalendarBlockView : UserControl
 
         Opacity = 1;
         _surface?.ClearDragPreview();
+        _surface?.ClearDisplacedGhost();
         _moving = _resizing = false;
         _dragConfirmed = false;
     }

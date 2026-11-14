@@ -22,11 +22,6 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
       <Setter Property="BorderThickness" Value="0,0,0,1.5" />
     </Style>
-    <!-- A skipped occurrence stays listed, muted as the Completed list is -->
-    <Style Selector="Border.dailyRow.skipped">
-      <Setter Property="Opacity" Value="0.62" />
-    </Style>
-
     <Style Selector="Border.priorityRail">
       <Setter Property="Width" Value="3" />
       <Setter Property="Background" Value="Transparent" />
@@ -87,6 +82,36 @@
       <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Border.dailyRow:focus-within StackPanel.rowActions">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+
+    <!-- A skipped occurrence stays listed, muted as the Completed list is, except for the two
+         things that say why and what to do (the owner's ruling of 2026-11-13): its `skipped` chip
+         and Restore, its one action, are at full opacity at rest. Opacity multiplies down the
+         tree, so the dimming sits on the row's parts, not on the row: every part of the row grid
+         at the Completed list's 0.62, then the content column, its title line and the chip put
+         back to 1 level by level, their other parts muted again. Later styles win, so the order
+         matters, and these come after the quiet-actions rules above: on a skipped row Restore is
+         the only action shown, and it rests at 1, not at their 0.45. -->
+    <Style Selector="Border.dailyRow.skipped Grid#RowGrid > :is(Control)">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowContent">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowContent > :is(Control)">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowTitleLine">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowTitleLine > :is(Control)">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped Border#RowOccurrenceChip">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel.rowActions">
       <Setter Property="Opacity" Value="1" />
     </Style>
 
@@ -176,7 +201,7 @@
               Classes.skipped="{Binding IsSkipped}"
               Focusable="True"
               AutomationProperties.Name="{Binding AccessibleName}">
-        <Grid ColumnDefinitions="3,12,26,34,*,Auto,Auto,150" Margin="0,0,12,0">
+        <Grid Name="RowGrid" ColumnDefinitions="3,12,26,34,*,Auto,Auto,150" Margin="0,0,12,0">
 
           <Border Grid.Column="0" Classes="priorityRail"
                   Classes.p1="{Binding IsP1}" Classes.p2="{Binding IsP2}" Classes.p3="{Binding IsP3}" />
@@ -335,8 +360,8 @@
 
           <!-- Title, badges, and inline metadata. A titled session gets a second line
                naming its parent task (plus project/meta); every other row stays one line. -->
-          <StackPanel Grid.Column="4" Spacing="2" VerticalAlignment="Center">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
+          <StackPanel Name="RowContent" Grid.Column="4" Spacing="2" VerticalAlignment="Center">
+            <StackPanel Name="RowTitleLine" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
                         ClipToBounds="True">
               <!-- An obligation row's title opens the Task editor -->
               <Button Classes="link" IsVisible="{Binding CanEditRow}"
@@ -638,7 +663,7 @@
           <ItemsControl Name="ScheduledList" ItemsSource="{Binding ScheduledRows}" />
           <TextBlock Classes="secondary" Text="Nothing scheduled for this day."
                      FontSize="{StaticResource TextSizeBody}" Margin="12,14,12,4"
-                     IsVisible="{Binding IsScheduledEmpty}" />
+                     IsVisible="{Binding ShowNothingScheduled}" />
 
           <!-- Add task: the one canonical Task editor, prefilled for this date -->
           <Button Classes="addTask"
