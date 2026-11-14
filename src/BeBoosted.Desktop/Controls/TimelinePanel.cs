@@ -27,6 +27,16 @@ public sealed class TimelinePanel : Panel
     public static readonly AttachedProperty<double> DurationMinutesProperty =
         AvaloniaProperty.RegisterAttached<TimelinePanel, Control, double>("DurationMinutes", 30);
 
+    /// <summary>
+    /// How many columns the block's overlap cluster is split into: 1 for a block with its time
+    /// to itself, 3 when it shares its time with two others. The panel hands it to each child
+    /// before measuring it, and it inherits down to the block view inside, which is how a
+    /// crowded block knows it is crowded rather than guessing from its width (the same three
+    /// blocks are 43px wide at one window size and 82px at another).
+    /// </summary>
+    public static readonly AttachedProperty<int> OverlapColumnCountProperty =
+        AvaloniaProperty.RegisterAttached<TimelinePanel, Control, int>("OverlapColumnCount", 1, inherits: true);
+
     static TimelinePanel()
     {
         AffectsMeasure<TimelinePanel>(HourHeightProperty, StartHourProperty, EndHourProperty);
@@ -67,6 +77,11 @@ public sealed class TimelinePanel : Panel
     public static void SetDurationMinutes(Control control, double value)
         => control.SetValue(DurationMinutesProperty, value);
 
+    public static int GetOverlapColumnCount(Control control) => control.GetValue(OverlapColumnCountProperty);
+
+    public static void SetOverlapColumnCount(Control control, int value)
+        => control.SetValue(OverlapColumnCountProperty, value);
+
     public TimelineGeometry Geometry
         => new(StartHour * 60, EndHour * 60, HourHeight);
 
@@ -96,10 +111,12 @@ public sealed class TimelinePanel : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         var width = double.IsInfinity(availableSize.Width) ? 400 : availableSize.Width;
-        var rects = BlockRects(width);
+        var blocks = BlockRects(width);
         for (var i = 0; i < Children.Count; i++)
         {
-            Children[i].Measure(rects[i].Size);
+            // Handed down before the child measures, so a crowded block is measured as one.
+            SetOverlapColumnCount(Children[i], blocks[i].ColumnCount);
+            Children[i].Measure(blocks[i].Rect.Size);
         }
 
         return new Size(double.IsInfinity(availableSize.Width) ? 0 : width, Geometry.TotalHeight);
@@ -107,10 +124,10 @@ public sealed class TimelinePanel : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var rects = BlockRects(finalSize.Width);
+        var blocks = BlockRects(finalSize.Width);
         for (var i = 0; i < Children.Count; i++)
         {
-            Children[i].Arrange(rects[i]);
+            Children[i].Arrange(blocks[i].Rect);
         }
 
         return finalSize;
@@ -118,9 +135,10 @@ public sealed class TimelinePanel : Panel
 
     /// <summary>
     /// Where each child goes for a panel of this width: vertical position and height from
-    /// the block's own time, horizontal position and width from how its hour is shared.
+    /// the block's own time, horizontal position and width from how its hour is shared, and
+    /// the column count of that sharing, which the block is told.
     /// </summary>
-    private List<Rect> BlockRects(double width)
+    private List<(Rect Rect, int ColumnCount)> BlockRects(double width)
     {
         var geometry = Geometry;
         var startFloor = StartHour * 60.0;
@@ -137,7 +155,7 @@ public sealed class TimelinePanel : Panel
         const double horizontalInset = 4;
         var contentWidth = Math.Max(width - (horizontalInset * 2), 0);
 
-        var rects = new List<Rect>(Children.Count);
+        var rects = new List<(Rect Rect, int ColumnCount)>(Children.Count);
         for (var i = 0; i < Children.Count; i++)
         {
             var slot = slots[i];
@@ -147,7 +165,7 @@ public sealed class TimelinePanel : Panel
             var columnWidth = contentWidth / slot.ColumnCount;
             var x = horizontalInset + (slot.Column * columnWidth);
             var blockWidth = Math.Max(columnWidth - (slot.ColumnCount > 1 ? 2 : 0), 10);
-            rects.Add(new Rect(x, y, blockWidth, height));
+            rects.Add((new Rect(x, y, blockWidth, height), slot.ColumnCount));
         }
 
         return rects;

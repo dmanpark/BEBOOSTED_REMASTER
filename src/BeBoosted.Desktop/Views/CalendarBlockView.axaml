@@ -78,6 +78,57 @@
     <Style Selector="Border#BlockBorder.noteWaiting.noTabRoom Grid#BlockContent">
       <Setter Property="Margin" Value="8,5,8,5" />
     </Style>
+
+    <!-- Two kinds of compact card (H4), as classes set in CalendarBlockView.axaml.cs beside
+         narrow and noTabRoom. .compact is either kind: a block under ShortBlockHeight, or one
+         sharing its time with two or more others. It is one line: the time line goes (the
+         tooltip carries it), the content is centred where the height allows, and the title row
+         spans both rows so it centres on the completion control, which keeps its own rules.
+         These come after the NOTE rules because the later style wins: a compact card under
+         the tab keeps the tab's step down, and one too short for the tab takes the whole
+         height. A short card keeps its right-hand group under today's rules (the title gives
+         way first; see the DockPanel below). .crowded is the title alone: the whole group goes,
+         and the block's accessible name still carries what it said. -->
+    <Style Selector="Border#BlockBorder.compact TextBlock#TimeText">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact Grid#BlockContent">
+      <Setter Property="Margin" Value="8,0,8,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact.noteWaiting Grid#BlockContent">
+      <Setter Property="Margin" Value="8,19,8,2" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact.noteWaiting.noTabRoom Grid#BlockContent">
+      <Setter Property="Margin" Value="8,0,8,0" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact DockPanel#TitleRow">
+      <Setter Property="(Grid.RowSpan)" Value="2" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border#BlockBorder.crowded StackPanel#BlockMeta">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <!-- The time a compact card no longer draws: its own time text, " · ", its title, in mono.
+         Built per block from a template so no two blocks share one tip. A press puts it away
+         (Avalonia's tooltip service clears the tip on any button down), so it never stands
+         between a press and a drag or a click. -->
+    <Style Selector="Border#BlockBorder.compact">
+      <Setter Property="(ToolTip.Tip)">
+        <Template>
+          <TextBlock x:DataType="vm:CalendarBlockViewModel" Classes="mono"
+                     FontSize="{StaticResource TextSizeSmall}"
+                     Foreground="{StaticResource BrushPaperWhite}">
+            <TextBlock.Text>
+              <MultiBinding StringFormat="{}{0} · {1}">
+                <Binding Path="TimeText" />
+                <Binding Path="Title" />
+              </MultiBinding>
+            </TextBlock.Text>
+          </TextBlock>
+        </Template>
+      </Setter>
+    </Style>
   </UserControl.Styles>
 
   <UserControl.Resources>
@@ -275,8 +326,8 @@
                and fixed, and measuring them unconstrained is exactly right for them. The
                6px gaps are per-child left margins rather than Spacing so that a group
                with every child hidden takes no width at all and costs the title nothing. -->
-          <DockPanel Grid.Row="0" Grid.Column="1">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <DockPanel Name="TitleRow" Grid.Row="0" Grid.Column="1">
+            <StackPanel Name="BlockMeta" DockPanel.Dock="Right" Orientation="Horizontal">
               <TextBlock Classes="meta" Text="{Binding SessionLabel}"
                          IsVisible="{Binding HasSessionLabel}" VerticalAlignment="Center"
                          Margin="6,0,0,0" />

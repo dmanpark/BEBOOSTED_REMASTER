@@ -319,6 +319,73 @@
     <Setter Property="CaretBrush" Value="{DynamicResource BrushGraphite}" />
   </Style>
 
+  <!-- ======================= Date fields ======================= -->
+
+  <!-- Every DatePicker in the app wears one face: the date as one mono text, "MMM d, yyyy" in
+       the current culture, or a pencil-gray em dash when it has none (DateFieldTextConverter).
+       Only the template is replaced, and it is Fluent's own with the face swapped: the same
+       PART_FlyoutButton (stretched across the field, so anywhere on it opens the picker, and at
+       least 32px tall), the same PART_Popup and PART_PickerPresenter, so opening, choosing,
+       the keyboard and the one Tab stop are the control's own. DatePicker writes the date into
+       the stock day, month and year texts itself and fails without them, so they and their
+       grid are kept, collapsed, out of hit testing and out of the automation tree (Raw), so
+       nothing hears the date a second time. The width is the theme's, unchanged. -->
+  <Style Selector="DatePicker">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="DatePicker">
+        <DataValidationErrors>
+          <Grid Name="LayoutRoot" Margin="{TemplateBinding Padding}">
+            <Button Name="PART_FlyoutButton"
+                    Theme="{DynamicResource FluentDatePickerFlyoutButton}"
+                    Foreground="{TemplateBinding Foreground}"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"
+                    IsEnabled="{TemplateBinding IsEnabled}"
+                    MinWidth="{TemplateBinding MinWidth}"
+                    MaxWidth="{TemplateBinding MaxWidth}"
+                    MinHeight="32"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Center"
+                    TemplatedControl.IsTemplateFocusTarget="True">
+              <Panel>
+                <TextBlock Name="DateFieldText" Classes="mono"
+                           Text="{TemplateBinding SelectedDate, Converter={x:Static views:DateFieldTextConverter.Instance}}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Grid Name="PART_ButtonContentGrid" ColumnDefinitions="78*,Auto,132*,Auto,78*"
+                      IsVisible="False" IsHitTestVisible="False"
+                      AutomationProperties.AccessibilityView="Raw">
+                  <TextBlock Name="PART_DayTextBlock" IsHitTestVisible="False"
+                             AutomationProperties.AccessibilityView="Raw" />
+                  <TextBlock Name="PART_MonthTextBlock" IsHitTestVisible="False"
+                             AutomationProperties.AccessibilityView="Raw" />
+                  <TextBlock Name="PART_YearTextBlock" IsHitTestVisible="False"
+                             AutomationProperties.AccessibilityView="Raw" />
+                  <Rectangle Name="PART_FirstSpacer" Grid.Column="1" Width="1" IsHitTestVisible="False"
+                             AutomationProperties.AccessibilityView="Raw" />
+                  <Rectangle Name="PART_SecondSpacer" Grid.Column="3" Width="1" IsHitTestVisible="False"
+                             AutomationProperties.AccessibilityView="Raw" />
+                </Grid>
+              </Panel>
+            </Button>
+            <Popup Name="PART_Popup" WindowManagerAddShadowHint="False"
+                   IsLightDismissEnabled="True" PlacementTarget="{TemplateBinding}"
+                   Placement="Bottom">
+              <DatePickerPresenter Name="PART_PickerPresenter" />
+            </Popup>
+          </Grid>
+        </DataValidationErrors>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="DatePicker:hasnodate /template/ TextBlock#DateFieldText">
+    <Setter Property="Foreground" Value="{DynamicResource BrushPencilGray}" />
+  </Style>
+
   <!-- ======================= Tooltips ======================= -->
 
   <Style Selector="ToolTip">

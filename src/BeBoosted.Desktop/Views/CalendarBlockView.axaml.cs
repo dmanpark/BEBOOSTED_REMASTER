@@ -78,7 +78,22 @@ public partial class CalendarBlockView : UserControl
     /// </summary>
     internal const double NoteTabFitHeight = 18 + 2 + 15 + 1 + 15 + 2 + 1;
 
+    /// <summary>
+    /// A block under this height is short (the plan's 44px, about 47 minutes at the timeline's
+    /// 56px hour): it cannot hold the title line and the time line together, so it becomes one
+    /// line, the title and its right-hand group centred, and the time moves to the tooltip.
+    /// </summary>
+    internal const double ShortBlockHeight = 44;
+
+    /// <summary>
+    /// A block whose overlap cluster splits into this many columns or more is crowded: it shares
+    /// its time with two or more others, and is the title alone. The panel hands the column count
+    /// down (<see cref="TimelinePanel.OverlapColumnCountProperty"/>).
+    /// </summary>
+    internal const int CrowdedColumnCount = 3;
+
     private TimelineSurfaceView? _surface;
+    private double _laidOutHeight = double.NaN;
     private Avalonia.Point _pressPoint;
     private double _originStartMinutes;
     private double _originDurationMinutes;
@@ -110,6 +125,29 @@ public partial class CalendarBlockView : UserControl
     {
         BlockBorder.Classes.Set("narrow", e.NewSize.Width < OverflowFitWidth);
         BlockBorder.Classes.Set("noTabRoom", e.NewSize.Height < NoteTabFitHeight);
+        _laidOutHeight = e.NewSize.Height;
+        SetCompactClasses();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == TimelinePanel.OverlapColumnCountProperty)
+        {
+            SetCompactClasses();
+        }
+    }
+
+    /// <summary>
+    /// The two kinds of compact card. <c>compact</c> is either: one line, no time line, the time
+    /// in the tooltip. <c>crowded</c> is the second kind on top of it: the title alone, the
+    /// right-hand group hidden. A block not yet laid out has no height to judge and is not short.
+    /// </summary>
+    private void SetCompactClasses()
+    {
+        var crowded = TimelinePanel.GetOverlapColumnCount(this) >= CrowdedColumnCount;
+        BlockBorder.Classes.Set("crowded", crowded);
+        BlockBorder.Classes.Set("compact", crowded || _laidOutHeight < ShortBlockHeight);
     }
 
     private CalendarBlockViewModel? Vm => DataContext as CalendarBlockViewModel;
