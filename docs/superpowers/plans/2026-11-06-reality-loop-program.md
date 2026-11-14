@@ -810,6 +810,8 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 
 - [ ] Red→green: each recorded mutation appears with its description; Undo reverses it and removes the entry; undoing a delete restores the task and sessions with the same ids; capacity trims the oldest. Capture `ledger-*`. Commit: `feat: a session ledger with undo`.
 
+*Correction (2026-11-14, owner ruling):* the shortcut is `Ctrl+Shift+L` (`⌘⇧L` on macOS, where `⌘H` hides the app), and the footer reads its key text from `IKeymapService`. The copy table is the owner's of 2026-11-14 (progress file, "Owner rulings, 2026-11-14"), which also changes the approval toast to the mockup's wording and the deadline toast to `Moved the deadline of “{title}” to {Fri, Nov 21}`, and adds rows for an editor's removals and for skipping, moving and restoring one occurrence. Undoing a deleted task restores, with the same ids, everything the owner's list names.
+
 ## Task H4: Week compact card and date-picker polish
 
 **Files:** `CalendarBlockView.axaml` (a `compact` class applied under 44px height: single line, title only, mono time on hover), `OverlapLayout` consumers pass column width so three-way overlaps switch to compact; the date pickers in both editors get a `Watermark`-free template with mono `MMM d, yyyy` display and a 32px hit area.
@@ -841,3 +843,6 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 - Margin answers are heuristic until project 2 lands; the surface and anchors are built for it.
 - The Horizon moves deadlines only to the same weekday of another week.
 - The ledger is session-only and does not survive restart.
+- A file first listed while online-only is not content-indexed after it is downloaded, until it is edited or renamed (owner, 2026-11-14).
+- On a date field reached by Tab, a screen reader may say the field's name twice (the field and its inner button both carry it); this cannot be checked without a screen reader (owner, 2026-11-14).
+- Undoing a deleted task does not bring back pending plan proposals for it; drafts are transient (owner, 2026-11-14).

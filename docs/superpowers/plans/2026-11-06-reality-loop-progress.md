@@ -16,8 +16,8 @@ Read this file first when resuming.
 - **Slice F is closed** (2026-11-12). F1 (`954fd9c`), F2 (`0b64f99`), F3 (`2cc0e47`, `d98ab90`, `fe3472a`, `1146b36`) and F4 (`3e15c45`, `525a2bb`, `f3ac320`, `7d71503`, `bb425c8`, `84104a8`, `fe4fd21`, `2b54197`) are committed, reviewed, and ticked; the gate passed at `0334fa3`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
 - **Slice G is closed** (2026-11-12). G1 (`7b7ee1a`, `420eb59`), G2 (`f9e7e00`, `da03438`, `f12ef81`) and G3 (`5022ac3`, `23288fd`) are committed, reviewed, and ticked; the gate passed at `23288fd`; the verification record has the counts and the capture review.
-- **Current slice and task:** Slice H, task H2b (the Week grid's swap-or-push flyout, ghost and undo entries), being built. H1 is done and ticked. H2a is done (`71ad215`, fix `65d0a73`; reviewed and re-reviewed). H4 is built (`95c6904`, fix `7632751`; re-review requested) and is ticked once that closes and the owner has ruled on the squeezed block. **H3 does not start until the owner rules on the copy table and the three decisions under "Open with the owner".** Slice H has no spec stop.
-- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. At `d6e0559` (owner rulings before G1): 1184; 1302 / 15. At `f12ef81` (G1 and G2 with fixes): 1184; 1376 / 16. At `5022ac3` (G3): 1184; 1401 / 17. At `23288fd` (G3 fix, the Slice G gate, the Slice H baseline): 1184; 1422 / 18. At `b8bf6a5` (H1a): 1214; 1422 / 18. At `e0b7db8` (the open allowlist): 1214; 1505 / 18. At `2cb0342` (H1b): 1275; 1508 / 18. At `0dc49c7` (29 types; Show in folder on the Desk): 1275; 1528 / 18. At `4476c3a` (H1c): 1299; 1532 / 18. At `cdf4662` (Explorer by full path): 1299; 1550 / 18. At `f7bd5fc` (H1d): 1299; 1596 / 19. At `43a9110` (H1c fix): 1313; 1597 / 19. At `7279e43` (H1d fix): 1313; 1620 / 19. At `def09fb` (the refused-reveal sentence): 1313; 1625 / 19. At `defe898` (H1e): 1316; 1678 / 21. At `97c6408` (no platform text in a launch notice): 1316; 1686 / 21. At `71ad215` (H2a): 1377; 1686 / 21. At `f652670` (the launch log leaves out paths and addresses): 1377; 1687 / 21. At `95c6904` (H4): 1377; 1713 / 23. At `65d0a73` (H2a fix): 1420; 1713 / 23. At `7632751` (H4 fix): 1420; 1730 / 23. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
+- **Current slice and task:** Slice H. H1, H2a and H4 are done; H2b is built (`2383edd`) and its fix round is being built. **Every open question has been ruled on (owner, 2026-11-14).** Remaining before the Slice H gate, in order: the H2b fix round; **H5** (the session editor's date and time fields open from the keyboard); **H4c** (on a squeezed block the controls never give way and chips drop whole); a small task for the failed-launch log fields and the Why line's `UnplacedReason`; then **H3** (the session ledger, to the approved copy table). Slice H has no spec stop.
+- **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. At `d6e0559` (owner rulings before G1): 1184; 1302 / 15. At `f12ef81` (G1 and G2 with fixes): 1184; 1376 / 16. At `5022ac3` (G3): 1184; 1401 / 17. At `23288fd` (G3 fix, the Slice G gate, the Slice H baseline): 1184; 1422 / 18. At `b8bf6a5` (H1a): 1214; 1422 / 18. At `e0b7db8` (the open allowlist): 1214; 1505 / 18. At `2cb0342` (H1b): 1275; 1508 / 18. At `0dc49c7` (29 types; Show in folder on the Desk): 1275; 1528 / 18. At `4476c3a` (H1c): 1299; 1532 / 18. At `cdf4662` (Explorer by full path): 1299; 1550 / 18. At `f7bd5fc` (H1d): 1299; 1596 / 19. At `43a9110` (H1c fix): 1313; 1597 / 19. At `7279e43` (H1d fix): 1313; 1620 / 19. At `def09fb` (the refused-reveal sentence): 1313; 1625 / 19. At `defe898` (H1e): 1316; 1678 / 21. At `97c6408` (no platform text in a launch notice): 1316; 1686 / 21. At `71ad215` (H2a): 1377; 1686 / 21. At `f652670` (the launch log leaves out paths and addresses): 1377; 1687 / 21. At `95c6904` (H4): 1377; 1713 / 23. At `65d0a73` (H2a fix): 1420; 1713 / 23. At `7632751` (H4 fix): 1420; 1730 / 23. At `2383edd` (H2b): 1422; 1776 / 24. At `dc09b7c` (H4 second fix): 1422; 1780 / 24. Migration 0019 (`linked_source_kind`) is taken; next free migration: 0020. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G's is approved with four conditions and one clarification (2026-11-12). On 2026-11-13 the owner ruled that superseding rulings are recorded as a dated **Amended** block at the top of a spec, the body left as approved; the Slice E, F and G specs carry one.
 - **Gate launch step (owner ruling, 2026-11-13):** wait for the main window, up to 60 s, and then run the 5 seconds. A cold start on a loaded machine is not a failure.
@@ -78,6 +78,8 @@ Read this file first when resuming.
 | 2026-11-14 | H4 review: changes required for one finding (a compact card's tooltip can open during a drag or a resize, showing the time from before it); the rest are test gaps and wording. It verified that the squeezed `Needs outcome` chip predates H4 (since `30232a1`, in 1.1.0). |
 | 2026-11-14 | H2a fix `65d0a73` (`CanSwap` and `PreviewPush`, each sharing its logic with the write it mirrors; three clauses of the undo's re-read pinned; an Inbox push refuses a non-positive duration). Re-review: approved with minors. H2a is done. |
 | 2026-11-14 | H4 fix `7632751` (a crowded card is its title alone; no tooltip opens during a move or a resize; a block's accessible name says "needs an outcome" and "done" as well as "conflict"; a date field's button reports the field's name). The fixer's full Desktop run was killed for memory; the controller ran it alone and committed. Re-review requested. |
+| 2026-11-14 | H2b `2383edd` (the swap-or-push flyout on the Week grid for both gestures; the displaced ghost; one undo entry per Swap and Push; the H1e leftovers; the owner's muted-row ruling). Review: approved with minors; fix round being built. H4 second fix round `dc09b7c` (a crowded card hides its `…` too; three paths pinned). Re-review: approved. |
+| 2026-11-14 | **Owner rulings on every open question** (keyboard gap: fix it here; squeezed block: option A; H3 copy table approved with changes; both log fields; `UnplacedReason`; the rest accepted). Folded in verbatim. |
 
 ## Baseline
 
@@ -234,43 +236,13 @@ Corrections to paths and assumptions in the plan (code wins):
 
 ## Open with the owner
 
-The owner settled this list on 2026-11-12; the rulings are below. Asked since then, no answer yet:
+The owner settled this list on 2026-11-12, and every question asked since then on 2026-11-14 ("Owner rulings, 2026-11-14" below). Nothing is waiting on the owner. Told the owner, for the record:
 
-- **Online-only, then kept on the device.** A file first listed while online-only is not content-indexed after it is downloaded, until it is edited or renamed (its modified time does not change). Follows from the ruling; told the owner.
-- **`UnplacedReason`** (`no open slot … fits 90 min`) still builds its duration by hand. The ruling named only the Why line; told the owner.
-- **Toast slot.** A B4 sentence can replace an approval's Undo toast (Decisions). Told the owner.
 - **G3 limitations, told the owner:** a dead approval entry can sit above a live deadline move and block `Ctrl+Z` from it; the drawer does not scroll during a drag; with both drawers open at 1100×720, a full Inbox and the composer's hint row showing, the Inbox covers the left third of the toast's `Undo`; the expanded chat covers the toast.
 - **H1 rulings, told the owner 2026-11-12** (Decisions): skipped occurrences stay on Today as a muted row; Skip acts at once, Move is staged; dragging a moved occurrence moves only it; chip casing; no undo in H1.
 - **H2 and H4 draft rulings, told the owner:** only one-off sessions with no recorded outcome can be displaced by a swap or a push; one shared style for every date field, the Today flyout included; an empty date shows `—`; a Week card is compact under 44px tall or when it shares its time with two or more others.
-- **H3 copy table, awaiting the owner (sent 2026-11-13; H3 does not start without it).** Settled by the plan: heading `This session`; empty state `Nothing to undo yet.`; the `Undo` button; rows `Marked “{title}” done`, `Moved “{title}” to {4:00 PM}`, `Deleted “{title}” and {2} sessions`. Already approved and reused as rows: `Deadline moved to {Fri, Nov 21}`, `Swapped “{a}” with “{b}”`, `Pushed “{title}” later`, `Pushed {n} sessions later`. **Needs a yes or the owner's words:**
-  1. Scheduled a task (from the mockup): `Scheduled “{title}” · {Mon 9:00 AM}`
-  2. Footer (from the mockup): `Ctrl+H toggles this list.`
-  3. Other outcomes (new): `Marked “{title}” needs more time` · `Marked “{title}” didn't happen`
-  4. A move to another day (the plan's row plus the weekday): `Moved “{title}” to {Thu 4:00 PM}`
-  5. Resize (new; the app's duration format): `Resized “{title}” to {1 h 30}`
-  6. Unschedule (new): `Unscheduled “{title}”`
-  7. Delete variants: `Deleted “{title}” and 1 session` · `Deleted “{title}”`
-  8. Skip and restore one occurrence (new; moving one occurrence reuses row 4): `Skipped “{title}” on {Tue, Nov 11}` · `Restored “{title}” on {Tue, Nov 11}`
-  9. An entry that can no longer be undone, one sentence for every new kind (approvals, deadlines, swap and push keep their own): `That has changed since, so it can't be undone.`
-- **H3, three decisions awaiting the owner.**
-  - **Approval rows.** The mockup shows `Approved plan · 6 sessions`. The toast today says `Plan approved · 6 blocks` and `Block approved`, and an undo entry has one description that serves both the toast and the row. Recommended: keep today's toast wording for both. Otherwise the toast changes to the mockup's wording as well.
-  - **Row time.** The mockup shows `10:42` and `09:58`, a 24-hour clock; everywhere else the app shows `4:00 PM`. Recommended: the app's own format (`10:42 AM`), so one screen does not mix two clocks.
-  - **Skip, move and restore of one occurrence in the ledger.** The plan's list does not name them, because H1 came later. Recommended: include them (row 8); skip and restore undo each other cleanly.
-- **Two optional fields for a failed launch's log entry, awaiting the owner (2026-11-13).** The entry holds what the owner ruled: the resource id, its kind, the exception's type and the system's error code (`f652670`). The review named two things it no longer tells, neither of which carries a path. Left out unless the owner wants them:
-  - **Where the item came from.** A mirrored file is stored with the kind `Link`, so a failed mirrored file and a failed web link both read `(Link)`. A `Source` field (mirrored folder, Drive, stored file, web link) would tell them apart.
-  - **The file's extension.** It would explain the likeliest real failure (for example `.ipynb` with no program installed, error 1155). It names no folder, but it is part of the file name.
-  - For the record: "scheme and host" is the whole host, so an internal server name or an IP address saved as a link is logged as it stands. The ruling hides ids, keys and paths, not which site.
 - **Grab cursor (told the owner 2026-11-13):** the owner asked that the ticks show no grab cursor over Projects and Settings. The deadline lines set no cursor in any section, so nothing changed.
-- **What gives way on a Week block that cannot hold everything, awaiting the owner (asked 2026-11-13; facts verified by the H4 review, 2026-11-14).** A block's one line holds a checkbox, the title, status chips and the `…` button. When they do not all fit, today the title is squeezed to nothing and a chip is drawn past its space.
-  - **It is in the installed 1.1.0 build**, since `30232a1` (2026-09-12). H4 did not cause it and did not change it.
-  - **`Needs outcome` on a lone elapsed session.** The chip needs about 102px. At 1100×720 it covers the whole `…` button and its last letter is cut by the block's edge. At 1280×800 it covers the left two thirds of the button. At 1440×960 it fits, but the title is left 4px. **So a lone elapsed session shows no title at any of the three window sizes.** Where the chip covers the `…` button, a click there lands on the chip and opens the session editor instead of the outcome menu; Tab and Enter still reach the menu.
-  - **`moved` on a short card in a two-way overlap.** The chip is cut to about `mo` at 1100×720 and `mov` at 1280×800. A lone moved block is fine at every size (the owner's long-title test passes).
-  - The owner's H4 rule is that the title trims first so the chips stay visible. In these cases even an empty title is not enough room, so the order beyond the title has to be chosen.
-  - **A (recommended): the title keeps a minimum, and a chip shows whole or not at all.** Order of giving way: the title trims down to its existing minimum (48px); then chips drop out, `Needs outcome` first and `moved` last; the checkbox and the `…` button never give way and are never covered. The `…` button shows only on a block that needs an outcome, and the banner above the grid still says so. A crowded or squeezed moved block still says `moved` in its accessible name.
-  - **B: chips before controls.** The `…` button, then the checkbox, give way before a chip does. Then "Needs more time" and "Didn't happen" cannot be reached by mouse from that block at the two smaller sizes.
-  - **C: leave it as it is.**
 - **H4, told the owner 2026-11-13 and 2026-11-14:** on a crowded card the session's checkbox (and a repeating occurrence's circle) is hidden as well: title only, as drawn. Enter on the block still completes it; a done crowded session can no longer be reopened by mouse from the grid, only from Today, the editor or the keyboard. A proposal keeps its button there, since it is the only way to act on that one block. A crowded card's accessible name will say "needs an outcome" as well as `conflict`, because its chip is hidden. The H4 review also found that a tooltip could open in the middle of a drag or a resize showing the old time; that is being fixed. All in H4's fix round. The compact card's tooltip reads `10:00 – 11:00 · 1 h · Lab app`: it reuses the block's own time text, so it carries the duration, where the mockup shows the range only.
-- **The session editor's date and time fields cannot be opened from the keyboard, awaiting the owner (2026-11-14).** Found while re-aiming an H4 test; the H1d and H4 reviews had flagged it as likely. In the session editor, Tab lands on each date and time field, but Enter or Space does not open the picker (the picker takes focus as a whole there, and Avalonia's picker has no key handling of its own). It predates H1, so it is in the installed build, and it covers the three move fields H1d added as well. So the session editor's date and times cannot be changed with the keyboard alone. The whole-task editor's Deadline field is not affected: there Tab lands on the field's inner button, which opens it. **Recommended:** fix it inside this program, before the Slice H gate, as a small task of its own (Enter or Space on a focused date or time field opens its picker, with real-key tests). The alternative is the backlog.
 - **H4 fix round, told the owner 2026-11-14:** a block's accessible name now says `, done` as well as `, conflict` (the fixer's extension of the controller's ruling for "needs an outcome"; on a crowded card the hidden checkbox was the only thing announcing a finished session). It applies to every conflicted block on the Week grid.
 - **H2, told the owner 2026-11-14:** when a push's chain would run past midnight, the flyout still appears and Push is still offered, labelled from what the drop overlaps and with no ghost; choosing it shows the midnight sentence with nothing changed. (The service's preview of such a push can be empty, and a flyout keyed on it would have written the overlap silently.)
 
@@ -368,6 +340,69 @@ The rulings from 2026-11-12:
 - **Date fields:** layering the text over the stock picker is fine; its hidden parts must stay out of the Tab order and must not be announced twice by a screen reader.
 - **20-minute blocks:** left as they are.
 - The owner had not received the H3 copy table or the note on the two optional log fields; both are now written out in full at the top of this section, and were pasted in the reply.
+
+### Owner rulings, 2026-11-14
+
+Copied verbatim from `docs/superpowers/plans/2026-11-14-owner-rulings.md`, which the owner wrote in the main checkout because two earlier replies had not reached the branch. That file has been deleted now that its content is here.
+
+#### 1. Session editor keyboard gap: fix it in this program
+
+A small task of its own, before the Slice H gate.
+- Enter or Space on a focused date or time field opens its picker.
+- Escape closes the picker and returns focus to the field.
+- Real key-event tests on all six fields (date, start, end, and the three move fields).
+- The possible double announcement of "Deadline" can't be checked without a screen reader: record it in Known limitations.
+
+#### 2. Squeezed Week block: Option A
+
+Controls never give way, and a chip shows whole or not at all.
+- Order of giving way: the title trims to its 48px minimum; then chips drop out, `Needs outcome` first and `moved` last. The checkbox and `…` never give way and are never covered.
+- A dropped `Needs outcome` is still carried by the `…` button, the Review bar and the accessible name. A dropped `moved` is still in the accessible name. Both also go in the block's tooltip, so a mouse user can recover them.
+- Layout test at 1100×720, 1280×800 and 1440×960, for a lone elapsed session and a two-way short overlap: no element on the block's line overlaps another, and a click on `…` opens the outcome menu (today a click there can land on the chip and open the session editor).
+- The correction about where outcomes live (Desk, Review bar, Today; editors never offered them) is noted. No change needed.
+
+#### 3. H3 copy table: approved with changes
+
+Shortcut: Ctrl+Shift+L everywhere (⌘⇧L on macOS, where ⌘H hides the app). Check it against existing gestures. Footer text comes from `IKeymapService`, never a literal: `{Ctrl+Shift+L} toggles this list.` Note the change in the mockup README's H3 row.
+
+Rows:
+- 1 Scheduled: `Scheduled “{title}” · {Mon 9:00 AM}`
+- 3 Other outcomes: `Marked “{title}” needs more time · {40 min} left` · `Marked “{title}” didn't happen`
+- 4 Move: `Moved “{title}” to {Thu 4:00 PM}`, weekday on every move
+- 5 Resize: `Resized “{title}” to {1 h 30}`
+- 6 Unschedule (one session): `Unscheduled “{title}” · {Thu 4:00 PM}`
+- 7 Delete: `Deleted “{title}” and 1 session` · `Deleted “{title}”`; a repeating schedule counts as one session
+- 8 One occurrence: `Skipped “{title}” on {Tue, Nov 11}` · `Restored “{title}” on {Tue, Nov 11}` · `Moved “{title}” on {Tue, Nov 11} to {Wed 7:00 AM}`
+- 9 Stale entry: `“{title}” has changed since, so this can't be undone.`
+
+Corrections to rows already approved:
+- Deadline row, toast and ledger: `Moved the deadline of “{title}” to {Fri, Nov 21}`
+- Editor removals get rows: `Removed a session of “{title}” · {Thu 4:00 PM}` · `Removed the repeating schedule of “{title}”` · `Unscheduled all {n} sessions of “{title}”`. Saving task fields is not an entry.
+
+Decisions:
+- Approvals use the mockup's wording for toast and row: `Approved plan · {6} sessions` · `Approved “{title}”`. Edit the old toast tests; record the change as deliberate ("blocks" is internal vocabulary).
+- Row time: the app's clock (`10:42 AM`).
+- Skip, move and restore of one occurrence: included.
+
+What undo must reverse:
+- Delete task restores, with the same ids: the task, its blocks, occurrence completions, occurrence exceptions, ledger rows, notes, and its priority ranks in every period. Pending proposal blocks are not restored (drafts are transient; record it). Test: dump every table before the delete and after the undo; assert identical.
+- Undoing Needs more time restores the previous estimate, removes the ledger row and the note, and discards B4's re-slot draft only if that draft is still the active one and untouched; otherwise the entry is stale.
+- Undoing Marked done clears the outcome and the note typed with it.
+- A stale entry is removed when its Undo is pressed and shows its sentence; the keypress never falls through to the next entry.
+
+#### 4. Failed-launch log fields: both included
+
+- Source: `mirrored folder`, `Drive`, `stored file` or `web link`.
+- Extension: lower-cased when it is at most 10 ASCII letters and digits; otherwise `(other)`.
+- Host: `Uri.Scheme` and `Uri.Host` only. Test with `https://user:pass@host:8443/path?token=x`: the entry contains `https` and `host`, and none of the user name, password, path or token.
+
+#### Other items open at 6adb9ad
+
+- UnplacedReason: through the shared duration formatter, as the Why line.
+- A file first seen online-only is not content-indexed until edited: accepted; record as a limitation.
+- Toast slot: once H3 lands the approval entry stays in the ledger, so a B4 sentence taking the toast costs nothing. Leave it.
+- Crowded card hides its checkbox; a crowded proposal keeps its button with no room for a title; `…` hidden on crowded cards at 2,800px and up: accepted.
+- `, done` in the accessible name; a push past midnight offered and then refused with the midnight sentence: fine.
 
 
 ### At Program close

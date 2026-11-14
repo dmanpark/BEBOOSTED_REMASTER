@@ -18,5 +18,5 @@ Frames are references for layout, hierarchy, and state; exact copy stays with th
 | G1-horizon-drawer.png | G2 | Approved | Coverage rule here is thicker than A1; A1's 2px treatment is canonical. |
 | H1-repeating-session-editor.png | H1 | Approved | |
 | H2-swap-or-push-on-drop.png | H2 | Approved | |
-| H3-session-ledger.png | H3 | Approved | |
+| H3-session-ledger.png | H3 | Approved | The app's shortcut is Ctrl+Shift+L (⌘⇧L on macOS, where ⌘H hides the app), not the frame's Ctrl+H; the footer reads its key text from the keymap (owner, 2026-11-14). Rows show the app's own clock (`10:42 AM`), not the frame's 24-hour times. |
 | H4-week-compact-cards.png | H4 | Approved | Compact cards are single-line with ellipsis in the app; the frame wraps to two. The frame shows the crowded case only (three or more blocks sharing a time), which is title-only. A short card that has the width keeps its one-line status beside the title: session label, lock, `Needs outcome`, `moved` (owner, 2026-11-13). |
