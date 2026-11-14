@@ -92,6 +92,21 @@ public sealed class WeekCompactCardTests
             return Window;
         }
 
+        /// <summary>
+        /// <see cref="Show(double, double)"/> over a completion store the test holds, so it can read
+        /// which occurrence a completion was recorded for.
+        /// </summary>
+        public MainWindow Show(double width, double height, InMemoryOccurrenceCompletionRepository completions)
+        {
+            Shell = TestShell.Create(tasks: Tasks, blocks: Blocks, exceptions: Exceptions, completions: completions);
+            Window = new MainWindow { DataContext = Shell, Width = width, Height = height };
+            Window.Show();
+            Shell.Calendar.ViewKind = CalendarViewKind.Week;
+            Shell.Calendar.Reload();
+            Render();
+            return Window;
+        }
+
         public void Render()
         {
             Dispatcher.UIThread.RunJobs();
@@ -564,6 +579,58 @@ public sealed class WeekCompactCardTests
         Assert.Equal(wednesday, scene.Blocks.GetById(dragged.Id)!.Date); // the drag itself still lands
     }
 
+    /// <summary>
+    /// A press that ends without its release reaching the block still gives the tooltips back
+    /// (fix round 2, RM2). A reload takes the pressed block away while the button is held, as a
+    /// sync can: the block loses the capture and never sees the release, so the resume in its
+    /// capture-lost handler is the only one. Afterwards, hovering another compact card opens its
+    /// tip. Without that resume the whole Week had no tooltips until the next press and release
+    /// on a block.
+    /// </summary>
+    [AvaloniaFact]
+    public void APressWhoseBlockIsTakenAway_GivesTheTooltipsBack()
+    {
+        using var scene = new Scene();
+        var wednesday = Today.AddDays(1);
+        var pressed = scene.Session("Email Ms. Rivera", Today, new TimeOnly(15, 0), new TimeOnly(15, 30));
+        var other = scene.Session("Lab app", wednesday, new TimeOnly(15, 0), new TimeOnly(15, 30));
+        var window = scene.Show(1440, 960);
+        var surface = window.GetVisualDescendants().OfType<TimelineSurfaceView>().Single();
+        var pressedView = scene.View(pressed, Today);
+        var start = CentreIn(window, pressedView);
+
+        window.MouseMove(start);
+        window.MouseDown(start, MouseButton.Left);
+        Assert.False(ToolTip.GetServiceEnabled(surface), "the premise: the press switched the tooltips off");
+
+        scene.Blocks.Delete(pressed.Id);
+        scene.Shell!.Calendar.Reload();
+        scene.Render();
+        Assert.Null(TopLevel.GetTopLevel(pressedView)); // the premise: the pressed card has left the window
+        Assert.Same(surface, window.GetVisualDescendants().OfType<TimelineSurfaceView>().Single());
+
+        window.MouseUp(start, MouseButton.Left);
+        scene.Render();
+
+        var otherView = scene.View(other, wednesday);
+        var otherBorder = BlockBorder(otherView);
+        Assert.Contains("compact", otherBorder.Classes);
+        ToolTip.SetShowDelay(otherBorder, 0);
+        window.MouseMove(CentreIn(window, otherView));
+        scene.Render();
+        try
+        {
+            Assert.True(
+                ToolTip.GetIsOpen(otherBorder),
+                "after a press whose block was taken away, hovering a compact card shows its time");
+        }
+        finally
+        {
+            ToolTip.SetIsOpen(otherBorder, false);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
     // ---- A crowded card is its title alone (fix round, item 2: "title-only, as drawn") ----
 
     private static readonly string[] CrowdedTitles = ["Research notes", "Lab app", "DECA slides"];
@@ -767,6 +834,121 @@ public sealed class WeekCompactCardTests
             Assert.True(checkbox.IsEffectivelyVisible, "a card shared by two keeps its checkbox");
             AssertInside(checkbox, view, "the checkbox");
         }
+    }
+
+    /// <summary>
+    /// The occurrence circle goes on a crowded card as the session checkbox does (fix round 2,
+    /// RM1). An occurrence of a repeating task, moved from this Tuesday to Thursday's 15:00,
+    /// shares that hour with two sessions: its circle is not drawn, takes no press, is no Tab stop
+    /// and is not in the automation tree, and the title has the room. Enter still completes the
+    /// occurrence, by its original date (the Tuesday it was moved from), not the day it is drawn on.
+    /// </summary>
+    [AvaloniaFact]
+    public void ACrowdedOccurrence_ShowsItsTitle_AndNoCircle_AndEnterCompletesIt()
+    {
+        using var scene = new Scene();
+        var completions = new InMemoryOccurrenceCompletionRepository();
+        var series = scene.MovedOccurrence("Morning run — 5 km", Thursday, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        scene.Session("Research notes", Thursday, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        scene.Session("DECA slides", Thursday, new TimeOnly(15, 0), new TimeOnly(16, 0));
+        var window = scene.Show(1440, 960, completions);
+        var view = scene.View(series, Thursday);
+        var model = Model(view);
+        var circle = view.FindControl<Button>("OccurrenceDoneButton")!;
+        Assert.True(model.ShowOccurrenceCompletionControl, "the premise: a repeating occurrence, which offers its circle");
+        Assert.Equal(Today, model.OriginalDate); // the premise: moved here from this Tuesday
+        Assert.Contains("crowded", BlockBorder(view).Classes);
+
+        Assert.False(circle.IsEffectivelyVisible, "a crowded card shows no occurrence circle");
+        Assert.DoesNotContain(
+            view.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible);
+        var title = Title(view);
+        Assert.True(
+            title.Bounds.Width > 0,
+            $"the title of a {view.Bounds.Width}px crowded card is {title.Bounds.Width}px wide");
+        AssertTheTitleLineIsWhole(view);
+
+        // No press lands on the circle's slot (border 1, accent edge 3, margin 8, half of its 20).
+        var slot = view.TranslatePoint(new Point(1 + 3 + 8 + 10, view.Bounds.Height / 2), window)!.Value;
+        var hit = Assert.IsAssignableFrom<Visual>(((Visual)window).GetVisualsAt(slot).First());
+        Assert.DoesNotContain((Visual)circle, hit.GetSelfAndVisualAncestors());
+
+        // Nothing in the automation tree offers to complete it.
+        Assert.DoesNotContain(model.OccurrenceCompletionControlName, AutomationNamesUnder(view));
+
+        // A Tab from the block goes past it.
+        view.Focus();
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Dispatcher.UIThread.RunJobs();
+        var focused = TopLevel.GetTopLevel(window)!.FocusManager!.GetFocusedElement() as Visual;
+        Assert.False(
+            focused is not null && focused.GetSelfAndVisualAncestors().Contains(circle),
+            "Tab from a crowded card lands on its hidden occurrence circle");
+
+        // Enter completes the occurrence, recorded for the date it was moved from.
+        view.Focus();
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        scene.Render();
+        Assert.NotNull(completions.Get(series.Id, Today));
+        Assert.Null(completions.Get(series.Id, Thursday));
+        Assert.Null(scene.Shell!.Calendar.ActiveTaskEditor);
+        var after = scene.View(series, Thursday);
+        Assert.True(Model(after).IsDone);
+        Assert.Contains("crowded", BlockBorder(after).Classes);
+    }
+
+    /// <summary>
+    /// A crowded card is its title alone at every window width (fix round 2, RN1, the controller's
+    /// ruling). On a window wide enough that three columns are wider than 123px, the narrow rule no
+    /// longer hides the overflow, and a crowded card hides its `…` as well. Its outcomes are
+    /// reached as a narrow card's are. Enter on a crowded card that needs an outcome does what it
+    /// did before: it finishes the session, and opens no flyout.
+    /// </summary>
+    [AvaloniaFact]
+    public void ACrowdedCard_OnAVeryWideWindow_IsStillItsTitleAlone()
+    {
+        using var scene = new Scene();
+        var sessions = CrowdedTitles
+            .Select(title => scene.Session(title, Today, new TimeOnly(9, 0), new TimeOnly(10, 0)))
+            .ToList();
+        var window = scene.Show(3440, 1440);
+
+        foreach (var session in sessions)
+        {
+            var view = scene.View(session, Today);
+            var model = Model(view);
+            Assert.True(
+                model.NeedsOutcome && model.ShowOutcomeAction,
+                "the premise: an elapsed open session, which offers its overflow");
+            Assert.True(
+                view.Bounds.Width > CalendarBlockView.OverflowFitWidth,
+                $"the premise: the card is {view.Bounds.Width}px wide, not wider than {CalendarBlockView.OverflowFitWidth}px");
+            Assert.DoesNotContain("narrow", BlockBorder(view).Classes);
+            Assert.Contains("crowded", BlockBorder(view).Classes);
+
+            Assert.False(
+                view.FindControl<Button>("OutcomeButton")!.IsEffectivelyVisible,
+                $"a {view.Bounds.Width}px crowded card shows no overflow");
+            Assert.DoesNotContain(
+                view.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible);
+            var title = Title(view);
+            Assert.True(
+                title.Bounds.Width > 0,
+                $"the title of a {view.Bounds.Width}px crowded card is {title.Bounds.Width}px wide");
+            AssertTheTitleLineIsWhole(view);
+        }
+
+        var first = scene.View(sessions[0], Today);
+        var overflow = Assert.IsType<Flyout>(first.FindControl<Button>("OutcomeButton")!.Flyout);
+        first.Focus();
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        scene.Render();
+        Assert.Equal(BlockOutcome.Done, scene.Blocks.GetById(sessions[0].Id)!.Outcome);
+        Assert.False(overflow.IsOpen, "Enter on a crowded card that needs an outcome opens no flyout");
+        Assert.Null(scene.Shell!.Calendar.ActiveTaskEditor);
     }
 
     // ---- A crowded card's name says what its hidden chip said (fix round, item 3) ----

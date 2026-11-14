@@ -98,11 +98,15 @@
          the tab keeps the tab's step down, and one too short for the tab takes the whole
          height. A short card keeps its right-hand group and its completion control under
          today's rules (the title gives way first; see the DockPanel below). .crowded is the
-         title alone, as drawn: the whole group goes, and so do the session checkbox and the
-         occurrence circle, so that the title has their room. Enter and Space still finish a
-         crowded session, because they ask the view model and not the button. A proposal keeps
-         its button: it is the only way to act on that one block. The block's accessible name
-         still carries what the hidden parts said: moved, done and needs an outcome. -->
+         title alone, as drawn, at every window width: the whole group goes, and so do the
+         session checkbox, the occurrence circle and the overflow, so that the title has their
+         room. The narrow rule alone would leave the overflow on a crowded card wider than
+         OverflowFitWidth (from a window about 2,800px wide); its outcomes are then reached as a
+         narrow card's are, set out above. Enter and Space still finish a crowded session,
+         because they ask the view model and not the button (Enter never opened the overflow on
+         an open session: it presses the checkbox). A proposal keeps its button: it is the only
+         way to act on that one block. The block's accessible name still carries what the hidden
+         parts said: moved, done and needs an outcome. -->
     <Style Selector="Border#BlockBorder.compact TextBlock#TimeText">
       <Setter Property="IsVisible" Value="False" />
     </Style>
@@ -123,7 +127,7 @@
     <Style Selector="Border#BlockBorder.crowded StackPanel#BlockMeta">
       <Setter Property="IsVisible" Value="False" />
     </Style>
-    <Style Selector="Border#BlockBorder.crowded Button#CompleteButton, Border#BlockBorder.crowded Button#OccurrenceDoneButton">
+    <Style Selector="Border#BlockBorder.crowded Button#CompleteButton, Border#BlockBorder.crowded Button#OccurrenceDoneButton, Border#BlockBorder.crowded Button#OutcomeButton">
       <Setter Property="IsVisible" Value="False" />
     </Style>
     <!-- The time a compact card no longer draws: its own time text, " · ", its title, in mono.

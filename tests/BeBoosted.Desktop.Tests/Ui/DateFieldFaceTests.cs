@@ -448,6 +448,35 @@ public sealed class DateFieldFaceTests
         AssertWhatIsHeard(picker, Focused(scene.Window), "Session date", TodayFace);
     }
 
+    /// <summary>
+    /// The move field, the one date field named through LabeledBy and not by a name of its own
+    /// (fix round 2, RN2). Reached by a real Tab from the move checkbox, the field itself takes
+    /// focus and reports its label, DATE; its button reports the same, through the template's
+    /// LabeledBy binding, and not a type name.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheMoveDateField_IsHeardByItsLabel_NotByATypeName()
+    {
+        using var scene = new Scene();
+        var series = scene.Session(
+            scene.Task("Morning run — 5 km"), new TimeOnly(16, 0), new TimeOnly(17, 0),
+            RecurrenceRule.Weekly(1, DayOfWeek.Tuesday));
+        var editor = Assert.IsType<SessionEditorViewModel>(
+            scene.Shell.Calendar.OpenSessionEditorForBlock(series.Id, Today));
+        editor.IsMovingOccurrence = true;
+        scene.Render();
+        var picker = scene.Picker("MoveDatePicker");
+        Assert.Null(AutomationProperties.GetName(picker)); // the premise: named by its label alone
+        Assert.NotNull(AutomationProperties.GetLabeledBy(picker));
+        scene.Window.GetVisualDescendants().OfType<CheckBox>()
+            .Single(c => c.Name == "SessionMoveBox").Focus(NavigationMethod.Tab);
+        Dispatcher.UIThread.RunJobs();
+        Tab(scene);
+        Assert.Same(picker, Focused(scene.Window));
+
+        AssertWhatIsHeard(picker, Focused(scene.Window), "DATE", TodayFace);
+    }
+
     // ---- One Tab stop ----
 
     /// <summary>The authored control owning the focus, by its accessible name or its name.</summary>
