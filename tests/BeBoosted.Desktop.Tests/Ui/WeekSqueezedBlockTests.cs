@@ -431,6 +431,125 @@ public sealed class WeekSqueezedBlockTests
         Assert.Null(ToolTip.GetTip(BlockBorder(view)));
     }
 
+    // ---- One tip control per block, whatever it drops (fix round 1, I1) ----
+
+    /// <summary>
+    /// Opens the block's tooltip as the tooltip service does on a hover (its open property), lets the
+    /// window lay out and draw, reads the text while it is open, and closes it again. Anything thrown
+    /// on the way is returned instead of the text.
+    /// </summary>
+    private static (string? Text, Exception? Error) OpenAndCloseTip(Scene scene, CalendarBlockView view)
+    {
+        var border = BlockBorder(view);
+        string? text = null;
+        var error = Record.Exception(() =>
+        {
+            ToolTip.SetIsOpen(border, true);
+            scene.Render();
+            text = (ToolTip.GetTip(border) as TextBlock)?.Text;
+            ToolTip.SetIsOpen(border, false);
+            scene.Render();
+        });
+        return (text, error);
+    }
+
+    /// <summary>
+    /// The review's case (I1). A lone 45-minute moved occurrence with a long title is a short card. At
+    /// 1280x800 it keeps `moved`; the same window resized to 1100x720, with no reload, drops it; and
+    /// resized back, keeps it again. Its tooltip is opened and closed in each state, and reads the
+    /// compact text, then that text and ` · moved`, then the compact text: nothing throws, and nothing
+    /// reaches the notice bar. Avalonia keeps the last tooltip it built for a control, with that
+    /// tooltip's content still parented, so a block whose tip alternated between two controls could
+    /// not show the first one again.
+    /// </summary>
+    [AvaloniaFact]
+    public void ATipThatDropsAndTakesBackAnItem_OpensEachTime()
+    {
+        using var scene = new Scene();
+        var series = scene.MovedOccurrence(LongTitle, Thursday, new TimeOnly(9, 0), new TimeOnly(9, 45));
+        var window = scene.Show(1280, 800);
+        var view = scene.View(series, Thursday);
+        var model = Model(view);
+        var compact = $"{model.TimeText} · {model.Title}";
+        var unhandled = new List<Exception>();
+        void Collect(object? sender, DispatcherUnhandledExceptionEventArgs e) => unhandled.Add(e.Exception);
+        Dispatcher.UIThread.UnhandledException += Collect;
+        try
+        {
+            Assert.Contains("compact", BlockBorder(view).Classes);
+            Assert.True(Shows(view, "moved"), "the premise: at 1280x800 the occurrence keeps moved");
+            var first = OpenAndCloseTip(scene, view);
+            Assert.True(first.Error is null, $"the first open threw: {first.Error}");
+            Assert.Equal(compact, first.Text);
+
+            window.Width = 1100;
+            window.Height = 720;
+            scene.Render();
+            Assert.Same(view, scene.View(series, Thursday)); // the same card: a resize reloads nothing
+            Assert.False(Shows(view, "moved"), "the premise: at 1100x720 the occurrence drops moved");
+            var second = OpenAndCloseTip(scene, view);
+            Assert.True(second.Error is null, $"the second open threw: {second.Error}");
+            Assert.Equal($"{compact} · moved", second.Text);
+
+            window.Width = 1280;
+            window.Height = 800;
+            scene.Render();
+            Assert.Same(view, scene.View(series, Thursday));
+            Assert.True(Shows(view, "moved"), "the premise: back at 1280x800 the occurrence keeps moved");
+            var third = OpenAndCloseTip(scene, view);
+            Assert.True(third.Error is null, $"the third open threw: {third.Error}");
+            Assert.Equal(compact, third.Text);
+        }
+        finally
+        {
+            Dispatcher.UIThread.UnhandledException -= Collect;
+        }
+
+        Assert.Empty(unhandled);
+        Assert.Null(scene.Shell!.Failures.Message);
+    }
+
+    // ---- A title shorter than 48px keeps only its own width (fix round 1, M1) ----
+
+    /// <summary>
+    /// A lone 45-minute moved occurrence titled "Run", at 1100x720. Its row is 84px. The title is never
+    /// trimmed, so it holds back only its own width (about 22px), not the 48px minimum a long title
+    /// keeps, and `moved` (49px) stays beside it: whole, inside the block, over nothing, with the
+    /// title whole too. Held to a flat 48px, `moved` would drop here (48 + 49 > 84).
+    /// </summary>
+    [AvaloniaFact]
+    public void AShortTitle_KeepsOnlyItsOwnWidth_SoMovedStaysBesideIt()
+    {
+        using var scene = new Scene();
+        var series = scene.MovedOccurrence("Run", Thursday, new TimeOnly(9, 0), new TimeOnly(9, 45));
+        scene.Show(1100, 720);
+        var view = scene.View(series, Thursday);
+        Assert.True(Model(view).IsMoved, "the premise: a moved occurrence");
+        Assert.True(
+            view.FindControl<DockPanel>("TitleRow")!.Bounds.Width < CalendarBlockView.MinimumSharedTitleWidth + 49,
+            "the premise: the row is too narrow for moved beside a 48px title");
+
+        var line = TheLine(view);
+        var report = Report(view, line);
+        Assert.True(Shows(view, "moved"), $"moved stays beside a short title: {report}");
+        var title = Title(view);
+        Assert.False(title.TextLayout.TextLines[0].HasCollapsed, $"the short title is whole: {report}");
+        for (var i = 0; i < line.Count; i++)
+        {
+            for (var j = i + 1; j < line.Count; j++)
+            {
+                Assert.True(
+                    line[i].Bounds.Right <= line[j].Bounds.Left + 0.5 || line[j].Bounds.Right <= line[i].Bounds.Left + 0.5,
+                    $"{line[i].What} and {line[j].What} overlap: {report}");
+            }
+        }
+
+        var moved = Assert.Single(line, item => item.What == "moved");
+        Assert.True(
+            moved.Bounds.Left >= 0.5 && moved.Bounds.Right <= view.Bounds.Width - 0.5,
+            $"moved is not wholly inside the block: {report}");
+    }
+
     // ---- The order of giving way ----
 
     /// <summary>The three items that give way, in that order, at their widths here (each with its 6px margin).</summary>
@@ -461,9 +580,10 @@ public sealed class WeekSqueezedBlockTests
     }
 
     /// <summary>
-    /// Whatever the room, the title keeps its 48px while anything of the group shows, and nothing
-    /// drops that would have fitted: putting back the last item dropped would take the title under
-    /// its minimum.
+    /// Whatever the room, the title keeps its 48px while anything of the group shows, and putting back
+    /// the last item dropped would take the title under its minimum. That is all it checks: an earlier
+    /// item can drop although it would fit once a later one has gone (at 160px the label drops, and
+    /// 48 + 60 + 49 would fit without `Needs outcome`), because the ruled order drops it first.
     /// </summary>
     [Fact]
     public void TheTitleKeeps48px_WhileAnythingShows_AndNothingDropsThatFits()

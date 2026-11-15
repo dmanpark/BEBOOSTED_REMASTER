@@ -105,8 +105,9 @@
          its outcomes are then reached as a narrow card's are, set out above. Enter and Space
          still finish a crowded session, because they ask the view model and not the button
          (Enter never opened the overflow on an open session: it presses the checkbox). A
-         proposal keeps its button: it is the only way to act on that one block. The block's accessible name still carries what the hidden
-         parts said: moved, done and needs an outcome. -->
+         proposal keeps its button: it is the only way to act on that one block. The block's
+         accessible name still carries what the hidden parts said: moved, done and needs an
+         outcome. -->
     <Style Selector="Border#BlockBorder.compact TextBlock#TimeText">
       <Setter Property="IsVisible" Value="False" />
     </Style>
@@ -130,30 +131,6 @@
     <Style Selector="Border#BlockBorder.crowded Button#CompleteButton, Border#BlockBorder.crowded Button#OccurrenceDoneButton, Border#BlockBorder.crowded Button#OutcomeButton">
       <Setter Property="IsVisible" Value="False" />
     </Style>
-    <!-- The time a compact card no longer draws: its own time text, " · ", its title, in mono.
-         Built per block from a template so no two blocks share one tip. A press puts it away,
-         and while a block is pressed, moved or resized the tooltip service is off for the whole
-         surface (CalendarBlockView.axaml.cs, _tipsPausedOn), so no tip opens mid-gesture with
-         the time from before it; it never stands between a press and a drag or a click. A block
-         that dropped an item of its right-hand group for room has its own tooltip, compact or
-         not: DroppedTip below, which outranks this one while it is set. -->
-    <Style Selector="Border#BlockBorder.compact">
-      <Setter Property="(ToolTip.Tip)">
-        <Template>
-          <TextBlock x:DataType="vm:CalendarBlockViewModel" Classes="mono"
-                     FontSize="{StaticResource TextSizeSmall}"
-                     Foreground="{StaticResource BrushPaperWhite}">
-            <TextBlock.Text>
-              <MultiBinding StringFormat="{}{0} · {1}">
-                <Binding Path="TimeText" />
-                <Binding Path="Title" />
-              </MultiBinding>
-            </TextBlock.Text>
-          </TextBlock>
-        </Template>
-      </Setter>
-    </Style>
-
     <!-- The items of the right-hand group that give way on a squeezed block (H4c; the title row
          below sets the rule out). .offered is HasSessionLabel, IsMoved and NeedsOutcome wearing a
          class, and .dropped, set in code when an item has no room, overrules it: style-driven for
@@ -182,11 +159,22 @@
               Click="OnFlyoutActionClick" />
     </Flyout>
 
-    <!-- The tooltip of a block that dropped an item of its right-hand group for room (H4c): the
-         compact tooltip's look and its text (the time, " · ", the title), then " · " and each
-         dropped item's own text, in the group's order. Each block has its own; its text is set
-         in code (SetGivingWay), and it is the block's tip only while something is dropped. -->
-    <TextBlock x:Key="DroppedTip" Classes="mono"
+    <!-- The block's tooltip, in mono: the time a compact card no longer draws (its own time text,
+         " · ", its title), then " · " and the words of each item of the right-hand group the
+         block dropped for room (H4c), in the group's order. It is the block's tip while the block
+         is compact or has dropped something, and a block that is neither has none. Its text is
+         set in code (SetTip in CalendarBlockView.axaml.cs).
+
+         One per block, and the only tip control a block ever has (H4c fix round, I1). Avalonia
+         keeps the last tooltip it built for a control with that tooltip's content still attached,
+         so a block whose tip alternated between two controls (this one and a compact style's
+         own, as it did) threw when it showed the first one again. That is also why there is no
+         compact style setting a tip any more.
+
+         A press puts it away, and while a block is pressed, moved or resized the tooltip service
+         is off for the whole surface (_tipsPausedOn), so no tip opens mid-gesture with the time
+         from before it; it never stands between a press and a drag or a click. -->
+    <TextBlock x:Key="BlockTip" Classes="mono"
                FontSize="{StaticResource TextSizeSmall}"
                Foreground="{StaticResource BrushPaperWhite}" />
   </UserControl.Resources>

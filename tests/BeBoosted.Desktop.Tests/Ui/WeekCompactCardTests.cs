@@ -198,11 +198,12 @@ public sealed class WeekCompactCardTests
     }
 
     /// <summary>
-    /// The owner's rule for a short card: the chips always stay; the title gives way first.
-    /// A 45-minute moved occurrence with a very long title, in the narrowest Week column (the
-    /// 1100x720 window), keeps its `moved` chip whole and inside the block, and its title ends
-    /// in an ellipsis. The `moved` chip is the only thing on the grid that says this occurrence
-    /// is detached from its series.
+    /// The owner's rule for a short card: the title gives way first, to its 48px minimum, and a chip
+    /// shows whole or not at all (owner ruling 2026-11-14, option A). A 45-minute moved occurrence
+    /// with a very long title, at 1280x800, where its 109px row holds `moved` beside a trimmed title,
+    /// keeps its `moved` chip whole and inside the block, and its title ends in an ellipsis. The
+    /// `moved` chip is the only thing on the grid that says this occurrence is detached from its
+    /// series. (At 1100x720 the row is 84px, so `moved` drops into the tooltip.)
     /// </summary>
     [AvaloniaFact]
     public void AShortMovedOccurrence_WithAVeryLongTitle_KeepsItsMovedChip_AndTrimsTheTitle()
@@ -230,13 +231,11 @@ public sealed class WeekCompactCardTests
     /// The same rule for `Needs outcome`, the only thing on the grid that says a block is waiting:
     /// a 45-minute session that ended before 14:10 with no outcome, with a very long title.
     ///
-    /// At 1440x960, not the narrowest column, and that is a finding rather than a choice. A lone
-    /// elapsed one-off at 1100x720 is 133px wide and offers both its checkbox (28) and its
-    /// overflow (26), which leaves its title and its group 58px; the chip and its margin need
-    /// 102. The title already gives way to nothing there, so trimming it first cannot make the
-    /// room: the chip runs past the block's edge and over the overflow, at any block height,
-    /// as it did before H4. Fixing that changes the overflow's own rule, which is not this
-    /// task's to make; it is reported for a ruling.
+    /// At 1920x1080, by the owner's ruling (2026-11-14, option A): the title keeps 48px before a chip
+    /// shows. There the block's row is 175px, which holds the chip and its margin (102) beside a
+    /// trimmed title. At 1100x720, 1280x800 and 1440x960 the row (58, 83, 106px) cannot, so the chip
+    /// drops into the tooltip instead of running over the title, the overflow and the block's edge
+    /// as it did before.
     /// </summary>
     [AvaloniaFact]
     public void AShortElapsedSession_WithAVeryLongTitle_KeepsNeedsOutcome_AndTrimsTheTitle()

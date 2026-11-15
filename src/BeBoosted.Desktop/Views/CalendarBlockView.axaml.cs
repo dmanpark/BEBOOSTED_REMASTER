@@ -203,13 +203,13 @@ public partial class CalendarBlockView : UserControl
 
     /// <summary>
     /// Applies <see cref="GiveWay"/> to this block: sets <c>dropped</c> on each item of the right-hand
-    /// group that has no room on the title row, and gives the block a tooltip that carries what
-    /// dropped. Run when the row is laid out at a new width, when the block becomes crowded or stops,
-    /// and when its view model changes. What the block offers, and the words, come from the view
-    /// model, current as soon as the data context changes; each item's width is worked out from its
-    /// words (<see cref="WidthOnTheLine"/>), so it is known while the item is hidden too. A crowded card
-    /// hides the whole group by its own rule and drops nothing here, and a row not yet laid out has
-    /// no width to judge.
+    /// group that has no room on the title row, and sets the block's tooltip (<see cref="SetTip"/>).
+    /// Run when the row is laid out at a new width, when the block becomes compact or crowded or
+    /// stops, and when its view model changes. What the block offers, and the words, come from the
+    /// view model, current as soon as the data context changes; each item's width is worked out from
+    /// its words (<see cref="WidthOnTheLine"/>), so it is known while the item is hidden too. A crowded
+    /// card hides the whole group by its own rule and drops nothing here, a row not yet laid out has
+    /// no width to judge, and a block that offers nothing that could drop measures nothing.
     /// </summary>
     private void SetGivingWay()
     {
@@ -226,6 +226,7 @@ public partial class CalendarBlockView : UserControl
 
         var room = TitleRow.Bounds.Width;
         var dropped = vm is not null && room > 0 && !BlockBorder.Classes.Contains("crowded")
+            && words.Any(word => word is not null)
             ? GiveWay(
                 room,
                 Math.Min(MinimumSharedTitleWidth, TextWidth(TitleText, vm.Title)),
@@ -240,7 +241,7 @@ public partial class CalendarBlockView : UserControl
 
         // The tooltip names them in the group's own order, as the card would: the label, moved,
         // Needs outcome.
-        SetDroppedTip(vm, new[] { 0, 2, 1 }.Where(i => dropped[i]).Select(i => words[i]).OfType<string>().ToList());
+        SetTip(vm, new[] { 0, 2, 1 }.Where(i => dropped[i]).Select(i => words[i]).OfType<string>().ToList());
     }
 
     /// <summary>
@@ -262,7 +263,12 @@ public partial class CalendarBlockView : UserControl
 
     /// <summary>
     /// The width of these words on one untrimmed line in this text block's face, rounded up to a whole
-    /// pixel as a text block lays itself out (and so never under what it takes at any screen scale).
+    /// pixel. At 100%, 150% and 200% that is never under what a text block takes, since it rounds
+    /// its size up to device pixels; at other scales the layout's rounding (of the text, a chip's
+    /// border, the margin) can take a fraction of a pixel more (up to about 0.4 at 125% and 175%),
+    /// and the worked-out width is that much under. The chip still shows whole, because the group is
+    /// laid out at its full width first: only the title gives up the fraction, a hair under its 48px
+    /// minimum.
     /// </summary>
     private static double TextWidth(TextBlock face, string? words)
     {
@@ -277,13 +283,17 @@ public partial class CalendarBlockView : UserControl
     }
 
     /// <summary>
-    /// The block's tooltip while it has dropped something: the compact tooltip's text (the time,
-    /// " · ", the title), then " · " and each dropped item's words. With nothing dropped the block
-    /// goes back to the tooltip its style gives it, the compact one or none.
+    /// The block's tooltip: its one tip control, <c>BlockTip</c>, set while the block is compact or
+    /// has dropped something, with the time text, " · ", the title, then " · " and each dropped
+    /// item's words. A block that is neither has no tooltip. Never a second control: Avalonia keeps
+    /// the last tooltip it built for the block with that tooltip's content still attached, so a tip
+    /// that alternated between two controls threw when the first one was shown again (H4c fix round,
+    /// I1).
     /// </summary>
-    private void SetDroppedTip(CalendarBlockViewModel? vm, IReadOnlyList<string> dropped)
+    private void SetTip(CalendarBlockViewModel? vm, IReadOnlyList<string> dropped)
     {
-        if (vm is null || dropped.Count == 0 || Resources["DroppedTip"] is not TextBlock tip)
+        var wanted = BlockBorder.Classes.Contains("compact") || dropped.Count > 0;
+        if (vm is null || !wanted || Resources["BlockTip"] is not TextBlock tip)
         {
             BlockBorder.ClearValue(ToolTip.TipProperty);
             return;
