@@ -798,7 +798,7 @@ Copy: `Skip this occurrence` · `Move only this occurrence` · `Restore to the s
 
 Copy: `Swap with {title}` · `Push {title} later` · `Keep the overlap` · `Cancel`.
 
-- [ ] Red→green: swap exchanges times atomically; push moves a two-block chain; the midnight refusal rolls back; hover renders the displaced ghost; the flyout appears only on overlap with a **local** block (external events are never moved). Commit: `feat: swap or push on drop`.
+- [x] Red→green: swap exchanges times atomically; push moves a two-block chain; the midnight refusal rolls back; hover renders the displaced ghost; the flyout appears only on overlap with a **local** block (external events are never moved). Commit: `feat: swap or push on drop`.
 
 *Correction (2026-11-13, owner ruling):* `OnDrop` handles only an Inbox task; moving an existing session is a separate gesture, and both are covered. **Swap** exchanges the two sessions' date and start, each keeping its length, and is offered only when an existing session is dropped onto exactly one other. **Push** puts the dragged session at the drop point and chains the overlapped ones after it; with several overlapped the line reads `Push {n} sessions later`. An Inbox drop gets Push, Keep the overlap and Cancel. External events, pending proposals and sessions with an outcome are never moved. A repeating target moves only that occurrence, through `MoveOccurrence`. Each choice is one transaction and records one `IUndoEntry`. Keyboard nudges keep today's behavior.
 
@@ -846,3 +846,4 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 - A file first listed while online-only is not content-indexed after it is downloaded, until it is edited or renamed (owner, 2026-11-14).
 - On a date field reached by Tab, a screen reader may say the field's name twice (the field and its inner button both carry it); this cannot be checked without a screen reader (owner, 2026-11-14).
 - Undoing a deleted task does not bring back pending plan proposals for it; drafts are transient (owner, 2026-11-14).
+- Inside an open date or time picker a screen reader hears nothing: the picker's columns have no accessible name or role, and the arrows change the value silently. This is Avalonia's picker as it is; the keyboard path through a picker is a sighted one (recorded 2026-11-14).
