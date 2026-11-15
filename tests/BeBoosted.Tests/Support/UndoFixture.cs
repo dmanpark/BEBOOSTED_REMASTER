@@ -1,4 +1,6 @@
+using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Calendar;
+using BeBoosted.Application.Projects;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
@@ -45,6 +47,12 @@ public sealed class UndoFixture : IDisposable
 
     public static TimeOnly At(int hour, int minute = 0) => new(hour, minute);
 
+    /// <summary>
+    /// Moves the clock on a minute, so a row written next is stamped with a time no earlier row
+    /// has: a restore that stamped the time of the restore, or swapped two stamps, shows.
+    /// </summary>
+    public void Later() => World.Now = World.Now.AddMinutes(1);
+
     /// <summary>The service over this profile, through <paramref name="mutations"/> when given.</summary>
     public CalendarService CreateService(ICalendarMutations? mutations = null)
         => new(
@@ -61,23 +69,28 @@ public sealed class UndoFixture : IDisposable
         return project;
     }
 
+    /// <summary>A task (60 minutes) given its deadline a minute after it was made, so its two stamps differ.</summary>
     public TaskItem AddTask(string title, ProjectId? projectId = null)
     {
         var task = TaskItem.Create(
-            title, World.Now, estimatedDuration: TimeSpan.FromMinutes(60),
-            deadline: Tuesday.AddDays(10), projectId: projectId);
+            title, World.Now, estimatedDuration: TimeSpan.FromMinutes(60), projectId: projectId);
+        Later();
+        task.SetDeadline(Tuesday.AddDays(10), World.Now);
         World.Tasks.Add(task);
+        Later();
         return task;
     }
 
     /// <summary>
-    /// A one-off session yesterday, 9:00–10:00, marked done with a handoff note: the session,
-    /// its outcome fields, its ledger row and its note.
+    /// A one-off session yesterday, 9:00–10:00, marked done with a handoff note a minute after
+    /// it was made: the session, its outcome fields, its ledger row and its note.
     /// </summary>
     public CalendarBlock AddResolvedOneOff(TaskItem task)
     {
         var session = World.AddOneOff(task, Tuesday.AddDays(-1), At(9), At(10));
+        Later();
         Service.RecordOutcome(session.Id, BlockOutcome.Done, handoffNote: "stopped at question 4");
+        Later();
         return session;
     }
 
@@ -91,10 +104,25 @@ public sealed class UndoFixture : IDisposable
         var series = CalendarBlock.CreateTaskSession(
             task.Id, Tuesday.AddDays(-21), At(16), At(17), World.Now, RecurrenceRule.Weekly(1, DayOfWeek.Tuesday));
         World.Blocks.Add(series);
+        Later();
         Service.SetOccurrenceCompletion(series.Id, Tuesday.AddDays(-7), completed: true, handoffNote: "read chapter 3");
+        Later();
         Service.SkipOccurrence(series.Id, Tuesday.AddDays(-14));
         Service.MoveOccurrence(series.Id, Tuesday, Tuesday.AddDays(2), At(9), At(10));
+        Later();
         return series;
+    }
+
+    /// <summary>The project use cases over this profile, so a project is deleted the way the app deletes one.</summary>
+    public ProjectService CreateProjectService()
+    {
+        var resources = new SqliteResourceRepository(Factory);
+        var storage = new LocalResourceStorage(new UnusedPaths());
+        return new ProjectService(
+            Projects, new SqliteProjectFileRepository(Factory), resources, storage,
+            new SqliteProjectMutations(Factory), new SimpleLocalIndexer(resources, storage, World),
+            World.Tasks, World.Blocks, World.Completions, World.Exceptions, World,
+            new SqliteResourceGroupRepository(Factory));
     }
 
     /// <summary>Rank rows for both tasks in today's period and this week's, and one comparison of them.</summary>
@@ -121,4 +149,16 @@ public sealed class UndoFixture : IDisposable
     }
 
     public void Dispose() => World.Dispose();
+
+    /// <summary>Paths no test here writes to: the projects these tests delete have no Files.</summary>
+    private sealed class UnusedPaths : IAppDataPaths
+    {
+        private static readonly string Root = Path.Combine(Path.GetTempPath(), $"beboosted-undo-{Guid.NewGuid():N}");
+
+        public string DataDirectory => Root;
+
+        public string LogsDirectory => Path.Combine(Root, "logs");
+
+        public string ResourcesDirectory => Path.Combine(Root, "resources");
+    }
 }

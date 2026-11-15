@@ -436,9 +436,22 @@ public sealed class CalendarService(
                 throw Stale(removed.Title);
             }
 
+            // Open work never goes back on a task completed since: the task was open when the
+            // sessions went. The refusal clears once the task is reopened, as it says.
+            var opensACompletedTask = removed.Sessions.Any(session => session.Session.IsOpenWork
+                && session.Session.TaskId is { } taskId
+                && taskRepo.GetById(taskId) is { IsCompleted: true });
+            if (opensACompletedTask)
+            {
+                throw new UndoBlockedException(TaskAlreadyComplete);
+            }
+
             PutBack(removed.Sessions, gone, blockRepo, completionRepo, ledger, noteRepo, exceptionRepo);
         });
     }
+
+    /// <summary>The refusal of new work on a completed task, as scheduling words it.</summary>
+    private const string TaskAlreadyComplete = "That task is already complete — reopen it before scheduling more work.";
 
     /// <summary>The refusal every restore and reverse makes when what it would put back has changed since.</summary>
     private static DomainException Stale(string title)
@@ -2026,7 +2039,7 @@ public sealed class CalendarService(
     /// </summary>
     public void UndoOutcome(RecordedOutcome recorded, PlanningProposalId? remainderDraft = null)
     {
-        var gone = GoneProjects([recorded.Before.LedgerRow?.ProjectId]);
+        var gone = GoneProjects([recorded.Before.LedgerRow?.ProjectId, recorded.TaskAfter?.ProjectId]);
         mutations.Execute((blockRepo, completionRepo, taskRepo, proposalRepo, ledger, noteRepo) =>
         {
             var (id, date) = (recorded.BlockId, recorded.OccurrenceDate);
@@ -2038,11 +2051,18 @@ public sealed class CalendarService(
                 && SameRow(after.LedgerRow, LedgerRowOf(ledger, recorded.TaskId, id, date))
                 && noteRepo.Get(id, date) == after.Note
                 && (recorded.TaskAfter is not { } taskAfter
-                    || (taskRepo.GetById(recorded.TaskId) is { } task && taskAfter.Matches(task)))
+                    || (taskRepo.GetById(recorded.TaskId) is { } task && taskAfter.MatchesUnlessUnlinkedFrom(task, gone)))
                 && (remainderDraft is not { } draftId || IsUntouchedActiveDraft(proposalRepo, draftId));
             if (!unchanged)
             {
                 throw Stale(recorded.Title);
+            }
+
+            // Taking back the outcome that resolved a one-off reopens it: never on a task
+            // completed since. The refusal clears once the task is reopened, as it says.
+            if (before.Session is { IsOpenWork: true } && taskRepo.GetById(recorded.TaskId) is { IsCompleted: true })
+            {
+                throw new UndoBlockedException(TaskAlreadyComplete);
             }
 
             if (before.Session is { } sessionBefore)
@@ -2073,7 +2093,7 @@ public sealed class CalendarService(
 
             if (recorded.TaskBefore is { } taskBefore)
             {
-                taskRepo.Update(taskBefore.ToTask(taskBefore.ProjectId));
+                taskRepo.Update(taskBefore.ToTask(Kept(taskBefore.ProjectId, gone)));
             }
 
             if (remainderDraft is { } draft)

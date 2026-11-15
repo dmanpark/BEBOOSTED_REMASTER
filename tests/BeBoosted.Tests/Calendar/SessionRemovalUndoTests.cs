@@ -1,3 +1,4 @@
+using BeBoosted.Application.Calendar;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Tasks;
@@ -31,6 +32,24 @@ public sealed class SessionRemovalUndoTests : IDisposable
         return (task, oneOff, series, project.Id);
     }
 
+    /// <summary>Unschedules one session a minute later than the seed, and moves the clock on again for the restore.</summary>
+    private RemovedSessions Unschedule(CalendarBlock session)
+    {
+        _world.Later();
+        var removed = _world.Service.UnscheduleSession(session.Id);
+        _world.Later();
+        return removed;
+    }
+
+    /// <summary>Unschedule all, a minute later than the seed, with the clock moved on again for the restore.</summary>
+    private RemovedSessions UnscheduleAll(TaskItem task)
+    {
+        _world.Later();
+        var removed = _world.Service.UnscheduleAllSessions(task.Id);
+        _world.Later();
+        return removed;
+    }
+
     // ---- Each removal comes back exactly ----
 
     [Fact]
@@ -39,7 +58,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
         var (_, oneOff, _, _) = Seed();
         var before = _world.Dump();
 
-        var removed = _world.Service.UnscheduleSession(oneOff.Id);
+        var removed = Unschedule(oneOff);
         Assert.Null(_world.World.Blocks.GetById(oneOff.Id));
         _world.Service.RestoreSessions(removed);
 
@@ -52,7 +71,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
         var (_, _, series, _) = Seed();
         var before = _world.Dump();
 
-        var removed = _world.Service.UnscheduleSession(series.Id);
+        var removed = Unschedule(series);
         Assert.Empty(_world.World.Exceptions.GetForBlock(series.Id));
         _world.Service.RestoreSessions(removed);
 
@@ -65,7 +84,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
         var (task, _, _, _) = Seed();
         var before = _world.Dump();
 
-        var removed = _world.Service.UnscheduleAllSessions(task.Id);
+        var removed = UnscheduleAll(task);
         Assert.Empty(_world.World.Blocks.GetForTask(task.Id));
         Assert.Equal(2, removed.Sessions.Count);
         _world.Service.RestoreSessions(removed);
@@ -78,7 +97,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
     {
         var (task, oneOff, _, _) = Seed();
 
-        var removed = _world.Service.UnscheduleSession(oneOff.Id);
+        var removed = Unschedule(oneOff);
 
         Assert.Equal("Stats HW", removed.Title);
         var session = Assert.Single(removed.Sessions).Session;
@@ -90,7 +109,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
     {
         var (task, _, series, project) = Seed();
         var before = _world.Dump();
-        var removed = _world.Service.UnscheduleSession(series.Id);
+        var removed = Unschedule(series);
         _world.Projects.Delete(project);
 
         _world.Service.RestoreSessions(removed);
@@ -117,7 +136,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
     public void ASecondRestore_IsRefused_AndChangesNothing()
     {
         var (_, oneOff, _, _) = Seed();
-        var removed = _world.Service.UnscheduleSession(oneOff.Id);
+        var removed = Unschedule(oneOff);
         _world.Service.RestoreSessions(removed);
         var restored = _world.Dump();
 
@@ -134,8 +153,8 @@ public sealed class SessionRemovalUndoTests : IDisposable
     {
         var (task, oneOff, _, _) = Seed();
         var removed = which == "one"
-            ? _world.Service.UnscheduleSession(oneOff.Id)
-            : _world.Service.UnscheduleAllSessions(task.Id);
+            ? Unschedule(oneOff)
+            : UnscheduleAll(task);
         _world.Service.DeleteTask(task.Id);
         var changed = _world.Dump();
 
@@ -155,7 +174,7 @@ public sealed class SessionRemovalUndoTests : IDisposable
     public void ARestoreWhoseSecondSessionWriteFails_LeavesTheProfileAsTheRemovalLeftIt()
     {
         var (task, _, _, _) = Seed();
-        var removed = _world.Service.UnscheduleAllSessions(task.Id);
+        var removed = UnscheduleAll(task);
         var afterTheRemoval = _world.Dump();
         var service = _world.CreateService(new FailOnSecondCalendarWrite(_world.Factory));
 

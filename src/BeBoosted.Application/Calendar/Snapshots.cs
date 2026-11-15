@@ -28,6 +28,12 @@ public sealed class SessionSnapshot
 
     public bool IsRepeating => _block.Recurrence is not null;
 
+    /// <summary>
+    /// Whether the session is work still to do: a repeating schedule, or a one-off with no
+    /// outcome. A completed task may hold none.
+    /// </summary>
+    internal bool IsOpenWork => _block.Recurrence is not null || _block.Outcome == BlockOutcome.None;
+
     internal static SessionSnapshot Of(CalendarBlock block) => new(Copy(block));
 
     /// <summary>A live session with these fields, to write back.</summary>
@@ -89,14 +95,26 @@ public sealed class TaskSnapshot
     /// <summary>A live task with these fields, to write back, its project replaced by <paramref name="projectId"/>.</summary>
     internal TaskItem ToTask(ProjectId? projectId) => Copy(_task, projectId);
 
-    /// <summary>Whether <paramref name="task"/> has exactly these fields, every one of them.</summary>
-    internal bool Matches(TaskItem task)
+    /// <summary>
+    /// Whether <paramref name="task"/> has exactly these fields, or has them all but its project
+    /// and last-modified time because its project, one in <paramref name="gone"/>, was deleted
+    /// since: the app's delete of a project clears it from its tasks and stamps them, which is
+    /// no other change to the task.
+    /// </summary>
+    internal bool MatchesUnlessUnlinkedFrom(TaskItem task, IReadOnlySet<ProjectId> gone)
+        => Matches(task, unlinked: false)
+            || (_task.ProjectId is { } projectId
+                && gone.Contains(projectId)
+                && task.ProjectId is null
+                && Matches(task, unlinked: true));
+
+    private bool Matches(TaskItem task, bool unlinked)
         => task.Id == _task.Id
             && task.Title == _task.Title
             && task.EstimatedDuration == _task.EstimatedDuration
             && task.OriginalEstimate == _task.OriginalEstimate
             && task.Deadline == _task.Deadline
-            && task.ProjectId == _task.ProjectId
+            && (unlinked || task.ProjectId == _task.ProjectId)
             && task.Constraints == _task.Constraints
             && SessionSnapshot.SameRecurrence(task.Recurrence, _task.Recurrence)
             && task.Origin == _task.Origin
@@ -104,7 +122,7 @@ public sealed class TaskSnapshot
             && task.IsCompleted == _task.IsCompleted
             && task.CompletedAt == _task.CompletedAt
             && task.CreatedAt == _task.CreatedAt
-            && task.ModifiedAt == _task.ModifiedAt;
+            && (unlinked || task.ModifiedAt == _task.ModifiedAt);
 
     private static TaskItem Copy(TaskItem task, ProjectId? projectId)
         => TaskItem.Rehydrate(

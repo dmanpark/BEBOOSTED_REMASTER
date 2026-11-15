@@ -1,3 +1,4 @@
+using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Prioritization;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
@@ -35,6 +36,15 @@ public sealed class TaskDeletionUndoTests : IDisposable
         return (task, other, project.Id);
     }
 
+    /// <summary>Deletes the task a minute later than the seed, and moves the clock on again for the restore.</summary>
+    private DeletedTask Delete(TaskItem task)
+    {
+        _world.Later();
+        var deleted = _world.Service.DeleteTask(task.Id);
+        _world.Later();
+        return deleted;
+    }
+
     // ---- The owner's dump test ----
 
     [Fact]
@@ -44,7 +54,7 @@ public sealed class TaskDeletionUndoTests : IDisposable
         _world.AddDraft(other);
         var before = _world.Dump();
 
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
         Assert.NotEqual(before, _world.Dump());
         _world.Service.RestoreDeletedTask(deleted);
 
@@ -81,7 +91,7 @@ public sealed class TaskDeletionUndoTests : IDisposable
         var week = PlanningPeriod.ForWeek(Tuesday);
         var beforeRanks = DatabaseDump.Rows(_world.Factory, "priority_ranks");
         var before = _world.Dump();
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
         var sort = new PrioritySortService(_world.Ranks, _world.World);
         sort.Complete(sort.StartIncrementalSession(today, [other.Id]));
 
@@ -101,22 +111,48 @@ public sealed class TaskDeletionUndoTests : IDisposable
     {
         var (task, _, project) = SeedEveryKindOfRow();
         var before = _world.Dump();
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
         _world.Projects.Delete(project);
 
         _world.Service.RestoreDeletedTask(deleted);
 
-        // The project was the only one, so its table is left empty: its one row's line is blank.
-        var expected = string.Join(
-            "\n",
-            before.Replace($"project_id='{project}'", "project_id=NULL", StringComparison.Ordinal)
-                .Split('\n')
-                .Select(line => line.StartsWith($"id='{project}'", StringComparison.Ordinal) ? string.Empty : line));
-        Assert.Equal(expected, _world.Dump());
+        Assert.Equal(WithNoProject(before, project), _world.Dump());
         Assert.Null(_world.World.Tasks.GetById(task.Id)?.ProjectId);
         Assert.All(_world.World.Ledger.GetForTask(task.Id), row => Assert.Null(row.ProjectId));
         Assert.Equal(2, _world.World.Ledger.GetForTask(task.Id).Count);
     }
+
+    /// <summary>
+    /// The same, with the project deleted the way the app deletes one
+    /// (<see cref="BeBoosted.Application.Projects.ProjectService.DeleteProject"/>): the deleted task
+    /// is not there to be unlinked, and the restore leaves it and its ledger rows with no project.
+    /// </summary>
+    [Fact]
+    public void UndoingADelete_AfterItsProjectWasDeletedInTheApp_PutsTheTaskAndItsLedgerRowsBackWithNoProject()
+    {
+        var (task, _, project) = SeedEveryKindOfRow();
+        var before = _world.Dump();
+        var deleted = Delete(task);
+        _world.CreateProjectService().DeleteProject(project);
+        _world.Later();
+
+        _world.Service.RestoreDeletedTask(deleted);
+
+        Assert.Equal(WithNoProject(before, project), _world.Dump());
+        Assert.Null(_world.World.Tasks.GetById(task.Id)?.ProjectId);
+        Assert.All(_world.World.Ledger.GetForTask(task.Id), row => Assert.Null(row.ProjectId));
+    }
+
+    /// <summary>
+    /// <paramref name="dump"/> with <paramref name="project"/> gone: no row names it. It was the
+    /// only project, so its table's one row line is left blank.
+    /// </summary>
+    private static string WithNoProject(string dump, ProjectId project)
+        => string.Join(
+            "\n",
+            dump.Replace($"project_id='{project}'", "project_id=NULL", StringComparison.Ordinal)
+                .Split('\n')
+                .Select(line => line.StartsWith($"id='{project}'", StringComparison.Ordinal) ? string.Empty : line));
 
     [Fact]
     public void UndoingADelete_DoesNotPutBackTheTasksPendingProposalBlock_AndPutsBackEverythingElse()
@@ -124,7 +160,7 @@ public sealed class TaskDeletionUndoTests : IDisposable
         var (task, other, _) = SeedEveryKindOfRow();
         var draft = _world.AddDraft(task, other);
         var before = _world.Dump();
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
 
         _world.Service.RestoreDeletedTask(deleted);
 
@@ -143,7 +179,7 @@ public sealed class TaskDeletionUndoTests : IDisposable
     public void ASecondRestore_IsRefused_AndChangesNothing()
     {
         var (task, _, _) = SeedEveryKindOfRow();
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
         _world.Service.RestoreDeletedTask(deleted);
         var restored = _world.Dump();
 
@@ -157,7 +193,7 @@ public sealed class TaskDeletionUndoTests : IDisposable
     public void ARestore_IsRefused_WhenOneOfTheTasksSessionIdsIsTakenSince_AndChangesNothing()
     {
         var (task, other, _) = SeedEveryKindOfRow();
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
         var taken = deleted.Sessions[0].Session;
         _world.World.Blocks.Add(CalendarBlock.Rehydrate(
             taken.Id, other.Id, null, Tuesday.AddDays(3), UndoFixture.At(8), UndoFixture.At(9),
@@ -182,13 +218,34 @@ public sealed class TaskDeletionUndoTests : IDisposable
     public void ARestoreWhoseSecondSessionWriteFails_LeavesTheProfileAsTheDeleteLeftIt()
     {
         var (task, _, _) = SeedEveryKindOfRow();
-        var deleted = _world.Service.DeleteTask(task.Id);
+        var deleted = Delete(task);
         var afterTheDelete = _world.Dump();
         var service = _world.CreateService(new FailOnSecondCalendarWrite(_world.Factory));
 
         var failure = Assert.Throws<InvalidOperationException>(() => service.RestoreDeletedTask(deleted));
 
         Assert.Equal(FailOnSecondCalendarWrite.Message, failure.Message);
+        Assert.Equal(afterTheDelete, _world.Dump());
+    }
+
+    /// <summary>
+    /// A later failure: the first note's write fails (<see cref="FailOnFirstNoteWrite"/>), after
+    /// the task, every session, and the first session's completion, exceptions and ledger row
+    /// have been written inside the transaction. Nothing of the restore survives.
+    /// </summary>
+    [Fact]
+    public void ARestoreWhoseFirstNoteWriteFails_LeavesTheProfileAsTheDeleteLeftIt()
+    {
+        var (task, _, _) = SeedEveryKindOfRow();
+        var deleted = Delete(task);
+        var afterTheDelete = _world.Dump();
+        var failing = new FailOnFirstNoteWrite(_world.Factory);
+        var service = _world.CreateService(failing);
+
+        var failure = Assert.Throws<InvalidOperationException>(() => service.RestoreDeletedTask(deleted));
+
+        Assert.Equal(FailOnFirstNoteWrite.Message, failure.Message);
+        Assert.True(failing.RowsWrittenBefore >= 3, $"{failing.RowsWrittenBefore} rows were written before the failure.");
         Assert.Equal(afterTheDelete, _world.Dump());
     }
 

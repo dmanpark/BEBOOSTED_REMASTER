@@ -1,5 +1,6 @@
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Planning;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
@@ -185,6 +186,64 @@ public sealed class OutcomeUndoTests : IDisposable
 
         Assert.Equal(before, _world.Dump());
         Assert.Equal(TimeSpan.FromMinutes(60), _world.World.Tasks.GetById(task.Id)?.EstimatedDuration);
+    }
+
+    /// <summary>
+    /// The app deletes a project through <see cref="ProjectService.DeleteProject"/>, which unlinks
+    /// its tasks and stamps them. That is not a change to the task the reverse cares about: the
+    /// estimate and the rest of the task come back as they were, with no project (ruling 8), and
+    /// the ledger row the deletion cleared is still the one Needs more time wrote.
+    /// </summary>
+    [Fact]
+    public void UndoingNeedsMoreTime_AfterTheAppDeletedTheTasksProject_PutsTheTaskBackWithNoProject()
+    {
+        var project = _world.AddProject();
+        var task = _world.AddTask("Stats HW", project.Id);
+        var session = _world.World.AddOneOff(task, Tuesday, UndoFixture.At(9), UndoFixture.At(10));
+        Later();
+        var before = _world.Dump();
+        var recorded = _world.Service.RecordOutcome(
+            session.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(40), "half the proof left");
+        Later();
+        _world.CreateProjectService().DeleteProject(project.Id);
+        Assert.Null(_world.World.Tasks.GetById(task.Id)?.ProjectId);
+        Later();
+
+        _world.Service.UndoOutcome(recorded);
+
+        // The project's row is gone (it was the only one, so its table's one line is blank) and
+        // the task names no project; everything else, the task's estimate and stamps included,
+        // is as it was before Needs more time.
+        var expected = string.Join(
+            "\n",
+            before.Replace($"project_id='{project.Id}'", "project_id=NULL", StringComparison.Ordinal)
+                .Split('\n')
+                .Select(line => line.StartsWith($"id='{project.Id}'", StringComparison.Ordinal) ? string.Empty : line));
+        Assert.Equal(expected, _world.Dump());
+        Assert.Equal(TimeSpan.FromMinutes(60), _world.World.Tasks.GetById(task.Id)?.EstimatedDuration);
+    }
+
+    /// <summary>
+    /// A project the user took the task out of, while the project still exists, is a change to
+    /// the task: the reverse is refused and writes nothing.
+    /// </summary>
+    [Fact]
+    public void UndoingNeedsMoreTime_IsRefused_WhenTheUserTookTheTaskOutOfItsProject_AndWritesNothing()
+    {
+        var project = _world.AddProject();
+        var task = _world.AddTask("Stats HW", project.Id);
+        var session = _world.World.AddOneOff(task, Tuesday, UndoFixture.At(9), UndoFixture.At(10));
+        Later();
+        var recorded = _world.Service.RecordOutcome(session.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(40));
+        Later();
+        _world.Service.UpdateTaskDetails(
+            task.Id, new TaskDetailsRequest("Stats HW", null, task.Deadline, TimeSpan.FromMinutes(40)));
+        var changed = _world.Dump();
+
+        var refusal = Assert.Throws<DomainException>(() => _world.Service.UndoOutcome(recorded));
+
+        Assert.Equal(Stale("Stats HW"), refusal.Message);
+        Assert.Equal(changed, _world.Dump());
     }
 
     [Theory]
