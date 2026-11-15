@@ -181,6 +181,26 @@ public sealed class LaunchNoticeTests
         return failure;
     }
 
+    /// <summary>The value the failed launch logged under <paramref name="name"/>, or null when it logged none.</summary>
+    private static object? PropertyOf(LogEvent failure, string name)
+        => failure.Properties.TryGetValue(name, out var value) ? Assert.IsType<ScalarValue>(value).Value : null;
+
+    /// <summary>
+    /// Everything the event says, with the resource's id taken out: a fresh id is random hex,
+    /// so it could hold a run of digits a test means to find nowhere else.
+    /// </summary>
+    private static string EverythingButTheId(LogEvent failure, Resource resource)
+        => (failure.RenderMessage() + " " + string.Join(" ", failure.Properties.Values.Select(value => value.ToString())))
+            .Replace(resource.Id.Value.ToString(), string.Empty, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Opens the resource over a platform that fails every launch, and returns what was logged.</summary>
+    private static List<LogEvent> FailedOpen(Resource resource, string? storedAbsolutePath)
+    {
+        var opener = new ResourceOpener(new FailingReveal());
+        return Logged(
+            () => Assert.Equal(OpenOutcome.CouldNotOpen, opener.Open(resource, storedAbsolutePath).Outcome));
+    }
+
     // ---- Show in folder refused: Explorer has no full path to start from ----
 
     [Fact]
@@ -284,6 +304,118 @@ public sealed class LaunchNoticeTests
             logged, link, "1AbC-shared-TOKEN", "SECRET", "usp=", "document/d", "heading", "Group notes",
             "sam", "hunter2", ":8443");
         Assert.Contains("https://docs.example.com", failure.RenderMessage(), StringComparison.Ordinal);
+    }
+
+    // ---- Where the failed launch came from ----
+
+    [Fact]
+    public void AFailedFolderItemOpen_NamesItsSourceAsAMirroredFolder_AndItsExtension()
+    {
+        using var disk = new ResourceOpenPathTests.TempFile("Week 3 reading.md");
+        var item = ResourceOpenPathTests.FolderItem(ProjectFileId.New(), "Week 3 reading", disk.Path);
+
+        var failure = AssertTheFailureIsLogged(
+            FailedOpen(item, storedAbsolutePath: null), item, disk.Path, "Week 3 reading");
+
+        Assert.Equal("mirrored folder", PropertyOf(failure, "Source"));
+        Assert.Equal("md", PropertyOf(failure, "Extension"));
+    }
+
+    [Theory]
+    [InlineData(ResourceKind.Document, "syllabus.pdf", "pdf")]
+    [InlineData(ResourceKind.Image, "diagram.png", "png")]
+    public void AFailedStoredFileOpen_NamesItsSourceAsAStoredFile_AndItsExtension(
+        ResourceKind kind, string name, string extension)
+    {
+        using var disk = new ResourceOpenPathTests.TempFile(name);
+        var stored = Resource.CreateStored(
+            ProjectFileId.New(), kind, "Course reading", name, "Schoolwork/Reading/" + name, Now);
+
+        var failure = AssertTheFailureIsLogged(
+            FailedOpen(stored, disk.Path), stored, disk.Path, name, "Course reading", "Schoolwork");
+
+        Assert.Equal("stored file", PropertyOf(failure, "Source"));
+        Assert.Equal(extension, PropertyOf(failure, "Extension"));
+    }
+
+    [Fact]
+    public void AFailedDriveItemOpen_NamesItsSourceAsDrive_WithNoExtension()
+    {
+        var drive = Resource.CreateFromDrive(
+            ProjectFileId.New(),
+            "Syllabus",
+            "https://drive.google.com/file/d/1AbC-drive-ID/view?usp=drivesdk",
+            new DriveItem("1AbC-drive-ID", "application/pdf", Now, null),
+            groupId: null,
+            Now);
+
+        var failure = AssertTheFailureIsLogged(
+            FailedOpen(drive, storedAbsolutePath: null), drive, "1AbC-drive-ID", "drivesdk", "file/d", "Syllabus");
+
+        Assert.Equal("Drive", PropertyOf(failure, "Source"));
+        Assert.False(failure.Properties.ContainsKey("Extension"));
+        Assert.Contains("https://drive.google.com", failure.RenderMessage(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The owner's address: only its scheme and host may reach the log.</summary>
+    [Fact]
+    public void AFailedWebLinkOpen_NamesItsSourceAsAWebLink_AndKeepsOnlyTheSchemeAndHost()
+    {
+        var link = Resource.CreateLink(
+            ProjectFileId.New(), "Shared reading", "https://user:pass@host:8443/path?token=x", Now);
+
+        var failure = AssertTheFailureIsLogged(FailedOpen(link, storedAbsolutePath: null), link, "Shared reading");
+
+        Assert.Equal("web link", PropertyOf(failure, "Source"));
+        Assert.False(failure.Properties.ContainsKey("Extension"));
+        var everything = EverythingButTheId(failure, link);
+        Assert.Contains("https", everything, StringComparison.Ordinal);
+        Assert.Contains("host", everything, StringComparison.Ordinal);
+        foreach (var hidden in new[] { "user", "pass", "8443", "/path", "token" })
+        {
+            Assert.DoesNotContain(hidden, everything, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // ---- What the log keeps of a local file's name: its extension, and nothing else ----
+
+    [Theory]
+    [InlineData("Syllabus.PDF", "pdf")]
+    [InlineData("analysis.ipynb", "ipynb")]
+    [InlineData("backup.tar.gz", "gz")]
+    [InlineData("notes.abcdefghij", "abcdefghij")] // ten: the longest kept
+    [InlineData("notes.abcdefghijkl", "(other)")] // twelve
+    [InlineData("notes.p_df", "(other)")]
+    [InlineData("notes.pdé", "(other)")] // a letter, but not an ASCII one
+    [InlineData("README", "(none)")]
+    [InlineData("report.pdf.", "pdf")] // Windows ignores the trailing dot, and so does the opener
+    public void AFailedLaunch_LogsTheExtensionOfThePathItLaunched(string name, string extension)
+    {
+        using var disk = new ResourceOpenPathTests.TempFile(name);
+        var stored = Resource.CreateStored(
+            ProjectFileId.New(), ResourceKind.Document, "Course reading", name, "Schoolwork/" + name, Now);
+
+        var failure = AssertTheFailureIsLogged(FailedOpen(stored, disk.Path), stored, disk.Path, name);
+
+        Assert.Equal(extension, PropertyOf(failure, "Extension"));
+    }
+
+    /// <summary>
+    /// A name holding <c>:</c> names a stream, and what follows its last dot is the stream's name,
+    /// not the file's type: the opener reads no type from it, and neither does the log.
+    /// </summary>
+    [Fact]
+    public void AFailedLaunchOfAStream_LogsNoExtensionFromTheStreamsName()
+    {
+        using var disk = new ResourceOpenPathTests.TempFile("setup.exe");
+        var stream = disk.Path + ":notes.txt";
+        System.IO.File.WriteAllText(stream, "bytes");
+        var stored = Resource.CreateStored(
+            ProjectFileId.New(), ResourceKind.Document, "Setup", "setup.exe", "Schoolwork/setup.exe", Now);
+
+        var failure = AssertTheFailureIsLogged(FailedOpen(stored, stream), stored, stream, "notes.txt");
+
+        Assert.Equal("(other)", PropertyOf(failure, "Extension"));
     }
 
     // ---- Open refused: cannot happen today, and has its sentence all the same ----

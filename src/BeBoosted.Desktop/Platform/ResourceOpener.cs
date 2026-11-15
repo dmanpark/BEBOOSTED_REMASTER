@@ -135,10 +135,12 @@ public sealed class ResourceOpener(IFileRevealService reveal)
     /// extension. A name with no extension has no type, and is not openable.
     /// </summary>
     private static bool IsOpenable(string path)
-        => !NamesAStream(path)
-            && OpenableFolderItems.Extensions.Contains(Path.GetExtension(path.TrimEnd('.', ' ')));
+        => !NamesAStream(path) && OpenableFolderItems.Extensions.Contains(TypeOf(path));
 
     private static bool NamesAStream(string path) => Path.GetFileName(path).Contains(':');
+
+    /// <summary>The name's extension with its dot, read once trailing dots and spaces are trimmed.</summary>
+    private static string TypeOf(string path) => Path.GetExtension(path.TrimEnd('.', ' '));
 
     /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
     private static OpenResult LaunchLocal(
@@ -171,35 +173,81 @@ public sealed class ResourceOpener(IFileRevealService reveal)
             or InvalidOperationException
             or PlatformNotSupportedException)
         {
-            LogFailure(resource, otherwise, exception, isWebAddress ? OriginOf(target) : null);
+            LogFailure(resource, otherwise, exception, target, isWebAddress);
             return new OpenResult(otherwise);
         }
     }
 
     /// <summary>
-    /// What a failed launch leaves in the log: which resource, its kind, the exception's type and
-    /// the system's error code. Never the exception itself, because the platform writes the launch
-    /// target into its message, and a log is what people attach to a bug report: a file's path
-    /// carries folder names, and a web address can carry a document id or a key. So a path is
-    /// left out altogether, and an address is cut down to its scheme and host.
+    /// What a failed launch leaves in the log: which resource, its kind, where it came from, the
+    /// exception's type and the system's error code, and then a local file's extension or a web
+    /// address's scheme and host. Never the exception itself, because the platform writes the
+    /// launch target into its message, and a log is what people attach to a bug report: a file's
+    /// path carries folder names, and a web address can carry a document id or a key. So a path
+    /// is cut down to its extension, and an address to its scheme and host.
     /// </summary>
-    private static void LogFailure(Resource resource, OpenOutcome outcome, Exception exception, string? origin)
+    private static void LogFailure(
+        Resource resource, OpenOutcome outcome, Exception exception, string target, bool isWebAddress)
     {
         var errorCode = exception is System.ComponentModel.Win32Exception win32
             ? win32.NativeErrorCode
             : exception.HResult;
-        if (origin is null)
+        var source = SourceOf(resource);
+        if (!isWebAddress)
         {
             Log.Error(
-                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}): {ExceptionType}, system error {ErrorCode}",
-                outcome, resource.Id.Value, resource.Kind, exception.GetType().Name, errorCode);
+                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}, {Source}, extension {Extension}): {ExceptionType}, system error {ErrorCode}",
+                outcome, resource.Id.Value, resource.Kind, source, ExtensionOf(target), exception.GetType().Name, errorCode);
+        }
+        else if (OriginOf(target) is { } origin)
+        {
+            Log.Error(
+                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}, {Source}) at {Origin}: {ExceptionType}, system error {ErrorCode}",
+                outcome, resource.Id.Value, resource.Kind, source, origin, exception.GetType().Name, errorCode);
         }
         else
         {
             Log.Error(
-                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}) at {Origin}: {ExceptionType}, system error {ErrorCode}",
-                outcome, resource.Id.Value, resource.Kind, origin, exception.GetType().Name, errorCode);
+                "A launch failed ({Outcome}) for resource {ResourceId} ({Kind}, {Source}): {ExceptionType}, system error {ErrorCode}",
+                outcome, resource.Id.Value, resource.Kind, source, exception.GetType().Name, errorCode);
         }
+    }
+
+    /// <summary>
+    /// Where the resource came from, told apart in the order <see cref="Open"/> takes its paths: a
+    /// folder item has <see cref="Resource.Folder"/>; a Drive item is a link with
+    /// <see cref="Resource.Drive"/>; any other link is a web link; the rest launch a stored path.
+    /// </summary>
+    private static string SourceOf(Resource resource) => resource switch
+    {
+        { Folder: not null } => "mirrored folder",
+        { Drive: not null } => "Drive",
+        { Kind: ResourceKind.Link } => "web link",
+        _ => "stored file",
+    };
+
+    /// <summary>
+    /// What the log keeps of a local file's name: its extension, read as <see cref="IsOpenable"/>
+    /// reads it, without the dot and lower-cased when it is 1 to 10 ASCII letters and digits.
+    /// Anything longer, or with any other character, is <c>(other)</c>, as is a name that names a
+    /// stream (its last dot belongs to the stream's name, not the file's); a name with no
+    /// extension is <c>(none)</c>.
+    /// </summary>
+    private static string ExtensionOf(string path)
+    {
+        if (NamesAStream(path))
+        {
+            return "(other)";
+        }
+
+        var extension = TypeOf(path);
+        if (extension.Length == 0)
+        {
+            return "(none)";
+        }
+
+        var type = extension[1..];
+        return type.Length <= 10 && type.All(char.IsAsciiLetterOrDigit) ? type.ToLowerInvariant() : "(other)";
     }
 
     /// <summary>
