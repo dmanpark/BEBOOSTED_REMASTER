@@ -377,6 +377,26 @@ public sealed class LaunchNoticeTests
         }
     }
 
+    /// <summary>
+    /// An address that does not parse has no scheme and host to keep, so the log keeps nothing of
+    /// it. The missing <c>Origin</c> shows that the entry for an unparsed address was the one written.
+    /// </summary>
+    [Fact]
+    public void AFailedOpenOfAnAddressThatDoesNotParse_NamesItsSourceAsAWebLink_AndKeepsNothingOfTheAddress()
+    {
+        const string address = "my notes?token=x";
+        Assert.False(Uri.TryCreate(address, UriKind.Absolute, out _));
+        Assert.False(Uri.TryCreate("https://" + address, UriKind.Absolute, out _)); // as the opener reads it
+        var link = Resource.CreateLink(ProjectFileId.New(), "Shared reading", address, Now);
+
+        var failure = AssertTheFailureIsLogged(
+            FailedOpen(link, storedAbsolutePath: null), link, "notes", "token", "Shared reading");
+
+        Assert.Equal("web link", PropertyOf(failure, "Source"));
+        Assert.False(failure.Properties.ContainsKey("Extension"));
+        Assert.False(failure.Properties.ContainsKey("Origin"));
+    }
+
     // ---- What the log keeps of a local file's name: its extension, and nothing else ----
 
     [Theory]
@@ -389,6 +409,9 @@ public sealed class LaunchNoticeTests
     [InlineData("notes.pdé", "(other)")] // a letter, but not an ASCII one
     [InlineData("README", "(none)")]
     [InlineData("report.pdf.", "pdf")] // Windows ignores the trailing dot, and so does the opener
+    [InlineData("notes.abcdefghijk", "(other)")] // eleven: one past the longest kept
+    [InlineData("notes.ABCDEFGHIJ", "abcdefghij")] // ten, lower-cased
+    [InlineData(".gitignore", "gitignore")] // a dot-only name: the owner's rule as written
     public void AFailedLaunch_LogsTheExtensionOfThePathItLaunched(string name, string extension)
     {
         using var disk = new ResourceOpenPathTests.TempFile(name);
@@ -416,6 +439,45 @@ public sealed class LaunchNoticeTests
         var failure = AssertTheFailureIsLogged(FailedOpen(stored, stream), stored, stream, "notes.txt");
 
         Assert.Equal("(other)", PropertyOf(failure, "Extension"));
+    }
+
+    /// <summary>A dot in a folder above the file is not the file's: the extension is read from its name alone.</summary>
+    [Fact]
+    public void AFailedLaunchOfANameWithNoExtension_UnderADottedFolder_LogsNone()
+    {
+        var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"beboosted-open-{Guid.NewGuid():N}");
+        var folder = System.IO.Path.Combine(root, "a.b");
+        var path = System.IO.Path.Combine(folder, "README");
+        System.IO.Directory.CreateDirectory(folder);
+        System.IO.File.WriteAllText(path, "bytes");
+        try
+        {
+            var stored = Resource.CreateStored(
+                ProjectFileId.New(), ResourceKind.Document, "Course reading", "README", "Schoolwork/README", Now);
+
+            var failure = AssertTheFailureIsLogged(FailedOpen(stored, path), stored, path, "a.b", "README");
+
+            Assert.Equal("(none)", PropertyOf(failure, "Extension"));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AFailedFolderItemReveal_NamesItsSourceAsAMirroredFolder_AndItsExtension()
+    {
+        using var disk = new ResourceOpenPathTests.TempFile("setup.exe");
+        var item = ResourceOpenPathTests.FolderItem(ProjectFileId.New(), "Installer", disk.Path);
+        var opener = new ResourceOpener(new FailingReveal());
+
+        var logged = Logged(
+            () => Assert.Equal(OpenOutcome.CouldNotReveal, opener.Reveal(item, storedAbsolutePath: null).Outcome));
+
+        var failure = AssertTheFailureIsLogged(logged, item, disk.Path, "setup.exe", "Installer");
+        Assert.Equal("mirrored folder", PropertyOf(failure, "Source"));
+        Assert.Equal("exe", PropertyOf(failure, "Extension"));
     }
 
     // ---- Open refused: cannot happen today, and has its sentence all the same ----
