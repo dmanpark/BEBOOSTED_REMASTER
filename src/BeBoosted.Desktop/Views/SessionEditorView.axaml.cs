@@ -222,9 +222,7 @@ public partial class SessionEditorView : UserControl
     /// button raises Click, which is what the picker listens for. The field is
     /// the Tab stop, not that button, and Avalonia's DatePicker and TimePicker
     /// handle no keys, so Enter and Space did nothing. Focus then goes to the
-    /// picker's first column, where the picker's own initial focus means it to
-    /// be but does not always land, so the picker's keys work at once: the
-    /// arrows, Enter to take the value, Escape to close it.
+    /// picker's first column (<see cref="PickerFields.FocusFirstColumn"/>).
     /// </summary>
     private static bool OpenPicker(Button button, Popup popup)
     {
@@ -234,19 +232,9 @@ public partial class SessionEditorView : UserControl
         }
 
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (popup is { IsOpen: true, Child: Visual content } && FirstColumn(content) is { } column)
-        {
-            FocusWhenReady(column);
-        }
-
+        PickerFields.FocusFirstColumn(popup);
         return popup.IsOpen;
     }
-
-    /// <summary>The picker's leftmost column (the month or the hour, in en-US), as its own initial focus picks it.</summary>
-    private static DateTimePickerPanel? FirstColumn(Visual content)
-        => content.GetVisualDescendants().OfType<DateTimePickerPanel>()
-            .Where(column => column.IsEffectivelyVisible)
-            .MinBy(column => column.TranslatePoint(default, content)?.X ?? double.MaxValue);
 
     private Visual ActiveFocusScope()
     {

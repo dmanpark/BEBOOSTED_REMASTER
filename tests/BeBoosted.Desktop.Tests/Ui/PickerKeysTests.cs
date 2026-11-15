@@ -106,6 +106,24 @@ public sealed class PickerKeysTests
             return Assert.IsType<WholeTaskEditorViewModel>(Shell.Calendar.ActiveTaskEditor);
         }
 
+        /// <summary>
+        /// Today, one unscheduled task, its schedule flyout opened by a real click on its Schedule:
+        /// the form's date is today and its start 14:15 (the clock reads 14:10).
+        /// </summary>
+        public (Flyout Flyout, ScheduleFlyoutContent Content) OpenTodayFlyout()
+        {
+            Tasks.Add(TaskItem.Create("Finish personal statement draft", Clock.Now));
+            Shell.Calendar.ViewKind = CalendarViewKind.Today;
+            Shell.Calendar.Reload();
+            Render();
+            var schedule = Window.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.IsEffectivelyVisible && b.Flyout is Flyout { Content: ScheduleFlyoutContent });
+            var flyout = Assert.IsType<Flyout>(schedule.Flyout);
+            Click(schedule);
+            Assert.True(flyout.IsOpen, "the premise: a click on Schedule opens its flyout");
+            return (flyout, Assert.IsType<ScheduleFlyoutContent>(flyout.Content));
+        }
+
         private TaskItem AddTask(string title)
         {
             var task = TaskItem.Create(title, Clock.Now);
@@ -350,9 +368,9 @@ public sealed class PickerKeysTests
     }
 
     /// <summary>
-    /// Tab between the columns works here too. Focus is put in the picker's first column with the
-    /// call the picker's own initial focus makes (headless never lands that one); then Tab moves
-    /// to the second column and the picker stays open, and Down and Enter set it.
+    /// Tab between the columns works here too. Enter opens the picker with focus on its first
+    /// column; then Tab moves to the second column and the picker stays open, and Down and Enter
+    /// set it.
     /// </summary>
     [AvaloniaTheory]
     [InlineData("TaskDeadlinePicker", "2026-08-20", "2026-08-21")]
@@ -371,7 +389,6 @@ public sealed class PickerKeysTests
         scene.FocusAndCheck(FlyoutButton(control));
         scene.Press(Key.Enter, PhysicalKey.Enter);
         Assert.True(popup.IsOpen, $"Enter on {field}'s button does not open its picker");
-        FirstColumn(control).Focus(NavigationMethod.Pointer);
         scene.Render();
         Assert.True(
             ReferenceEquals(FirstColumn(control), scene.Focused),
@@ -390,6 +407,109 @@ public sealed class PickerKeysTests
         Assert.False(popup.IsOpen, $"Enter in {field}'s picker leaves it open; focus is on {Describe(scene.Focused)}");
         Assert.Equal(after, ValueOf(editor, field));
         Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+    }
+
+    // ---- Round 2, item 1: Enter on the whole-task editor's fields puts focus in the picker ----
+
+    /// <summary>
+    /// Enter on the field (its button is the Tab stop here) opens the picker with focus on its
+    /// first column, so the arrows work at once: Down steps the month of a date, or the hour of a
+    /// time, on by one, and Enter takes it into the view model.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("TaskDeadlinePicker", "2026-08-20", "2026-09-20")]
+    [InlineData("InlineDatePicker", "2026-08-11", "2026-09-11")]
+    [InlineData("InlineStartPicker", "09:00", "10:00")]
+    [InlineData("InlineEndPicker", "10:00", "11:00")]
+    public void WholeTaskEditor_Enter_PutsFocusInTheFirstColumn_AndTheKeyboardSetsIt(string field, string before, string after)
+    {
+        using var scene = new Scene();
+        var editor = scene.OpenNewTaskEditor();
+        editor.Deadline = new DateTimeOffset(new DateTime(2026, 8, 20));
+        scene.Render();
+        Assert.Equal(before, ValueOf(editor, field));
+        var control = scene.Field(field);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(FlyoutButton(control));
+
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+
+        Assert.True(popup.IsOpen, $"Enter on {field}'s button does not open its picker");
+        Assert.True(
+            ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"after Enter on {field}, focus is on {Describe(scene.Focused)}, not its first column");
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+
+        Assert.False(popup.IsOpen, $"Enter in {field}'s picker leaves it open; focus is on {Describe(scene.Focused)}");
+        Assert.Equal(after, ValueOf(editor, field));
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+    }
+
+    /// <summary>Space opens the picker too (the button's own key), and focus goes in just the same.</summary>
+    [AvaloniaTheory]
+    [InlineData("TaskDeadlinePicker")]
+    [InlineData("InlineDatePicker")]
+    [InlineData("InlineStartPicker")]
+    [InlineData("InlineEndPicker")]
+    public void WholeTaskEditor_Space_PutsFocusInTheFirstColumn(string field)
+    {
+        using var scene = new Scene();
+        scene.OpenNewTaskEditor();
+        var control = scene.Field(field);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(FlyoutButton(control));
+
+        scene.Press(Key.Space, PhysicalKey.Space);
+
+        Assert.True(popup.IsOpen, $"Space on {field}'s button does not open its picker");
+        Assert.True(
+            ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"after Space on {field}, focus is on {Describe(scene.Focused)}, not its first column");
+    }
+
+    /// <summary>
+    /// M1. Escape from inside the open picker (focus on its first column, after Enter) closes only
+    /// the picker: focus is back on the field's button, the editor is still open with the title as
+    /// typed, nothing asks. Enter again opens it with focus in its first column again.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("TaskDeadlinePicker")]
+    [InlineData("InlineDatePicker")]
+    [InlineData("InlineStartPicker")]
+    [InlineData("InlineEndPicker")]
+    public void WholeTaskEditor_EscapeFromInsideThePicker_ClosesOnlyThePicker(string field)
+    {
+        using var scene = new Scene();
+        var editor = scene.OpenNewTaskEditor();
+        scene.FocusAndCheck(Assert.IsType<TextBox>(scene.Field("TaskTitleBox")));
+        scene.Window.KeyTextInput("Lab report");
+        scene.Render();
+        var control = scene.Field(field);
+        var button = FlyoutButton(control);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(button);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.True(
+            popup.IsOpen && ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"the premise: after Enter on {field}, the picker is open with focus on its first column; focus is on {Describe(scene.Focused)}");
+
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+        Assert.False(popup.IsOpen, $"Escape leaves {field}'s picker open; focus is on {Describe(scene.Focused)}");
+        Assert.True(ReferenceEquals(button, scene.Focused), $"after Escape, focus is on {Describe(scene.Focused)}, not {field}");
+        Assert.Equal("Lab report", editor.Title);
+        Assert.Null(editor.Gate);
+        Assert.Null(editor.Confirmation);
+
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+
+        Assert.True(popup.IsOpen, $"a second Enter on {field}'s button does not open its picker");
+        Assert.True(
+            ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"after a second Enter on {field}, focus is on {Describe(scene.Focused)}, not its first column");
     }
 
     // ---- Item 2: Today's schedule flyout ----
@@ -429,6 +549,239 @@ public sealed class PickerKeysTests
         Assert.False(popup.IsOpen, $"Escape leaves the {fieldName} picker open; focus is on {Describe(scene.Focused)}");
         Assert.True(flyout.IsOpen, "Escape in the picker closed the flyout too");
         Assert.True(ReferenceEquals(button, scene.Focused), $"after Escape, focus is on {Describe(scene.Focused)}, not the {fieldName} field");
+    }
+
+    // ---- Round 2: the Today flyout's pickers from the keyboard ----
+
+    /// <summary>
+    /// Item 1. Enter on the field's button opens the picker with focus on its first column: Down
+    /// steps the month, or the hour, on by one, and Enter takes it into the form. The flyout stays.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("Date", "2026-08-11", "2026-09-11")]
+    [InlineData("Start time", "14:15", "15:15")]
+    public void TodayFlyout_Enter_PutsFocusInTheFirstColumn_AndTheKeyboardSetsIt(string fieldName, string before, string after)
+    {
+        using var scene = new Scene();
+        var (flyout, content) = scene.OpenTodayFlyout();
+        var control = FlyoutField(content, fieldName);
+        var popup = PickerPopup(control);
+        Assert.Equal(before, ValueOf(content, fieldName));
+        scene.FocusAndCheck(FlyoutButton(control));
+
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+
+        Assert.True(popup.IsOpen, $"Enter on the {fieldName} field's button does not open its picker");
+        Assert.True(
+            ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"after Enter on the {fieldName} field, focus is on {Describe(scene.Focused)}, not its first column");
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+
+        Assert.False(popup.IsOpen, $"Enter in the {fieldName} picker leaves it open; focus is on {Describe(scene.Focused)}");
+        Assert.Equal(after, ValueOf(content, fieldName));
+        Assert.True(flyout.IsOpen, $"Enter in the {fieldName} picker closed the flyout");
+    }
+
+    /// <summary>Item 1. Space on the field's button opens the picker with focus on its first column too.</summary>
+    [AvaloniaTheory]
+    [InlineData("Date")]
+    [InlineData("Start time")]
+    public void TodayFlyout_Space_PutsFocusInTheFirstColumn(string fieldName)
+    {
+        using var scene = new Scene();
+        var (_, content) = scene.OpenTodayFlyout();
+        var control = FlyoutField(content, fieldName);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(FlyoutButton(control));
+
+        scene.Press(Key.Space, PhysicalKey.Space);
+
+        Assert.True(popup.IsOpen, $"Space on the {fieldName} field's button does not open its picker");
+        Assert.True(
+            ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"after Space on the {fieldName} field, focus is on {Describe(scene.Focused)}, not its first column");
+    }
+
+    /// <summary>
+    /// Item 1. From that first column, Tab moves to the second (the day; the minute, in steps of
+    /// 15 here) and the picker stays open; Down and Enter set it.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("Date", "2026-08-12")]
+    [InlineData("Start time", "14:30")]
+    public void TodayFlyout_Tab_MovesToTheSecondColumn_AndTheKeyboardSetsIt(string fieldName, string after)
+    {
+        using var scene = new Scene();
+        var (flyout, content) = scene.OpenTodayFlyout();
+        var control = FlyoutField(content, fieldName);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(FlyoutButton(control));
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.True(
+            popup.IsOpen && ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"the premise: after Enter on the {fieldName} field, the picker is open with focus on its first column; focus is on {Describe(scene.Focused)}");
+
+        scene.Tab();
+
+        Assert.True(popup.IsOpen, $"Tab closed the {fieldName} picker; focus is on {Describe(scene.Focused)}");
+        Assert.True(
+            ReferenceEquals(SecondColumn(control), scene.Focused),
+            $"Tab in the {fieldName} picker put focus on {Describe(scene.Focused)}, not its second column");
+
+        scene.Press(Key.Down, PhysicalKey.ArrowDown);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+
+        Assert.False(popup.IsOpen, $"Enter in the {fieldName} picker leaves it open; focus is on {Describe(scene.Focused)}");
+        Assert.Equal(after, ValueOf(content, fieldName));
+        Assert.True(flyout.IsOpen, $"Enter in the {fieldName} picker closed the flyout");
+    }
+
+    /// <summary>
+    /// M1. Escape from inside the open picker (focus on its first column, after Enter) closes only
+    /// the picker, with focus back on the field's button. Headless draws the flyout inside the
+    /// window, where the window's own Escape binding never closes the flyout, so "the flyout is
+    /// still open" cannot fail here; the picker closing and the focus can.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("Date")]
+    [InlineData("Start time")]
+    public void TodayFlyout_EscapeFromInsideThePicker_ClosesOnlyThePicker(string fieldName)
+    {
+        using var scene = new Scene();
+        var (flyout, content) = scene.OpenTodayFlyout();
+        var control = FlyoutField(content, fieldName);
+        var button = FlyoutButton(control);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(button);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        Assert.True(
+            popup.IsOpen && ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"the premise: after Enter on the {fieldName} field, the picker is open with focus on its first column; focus is on {Describe(scene.Focused)}");
+
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+
+        Assert.False(popup.IsOpen, $"Escape leaves the {fieldName} picker open; focus is on {Describe(scene.Focused)}");
+        Assert.True(ReferenceEquals(button, scene.Focused), $"after Escape, focus is on {Describe(scene.Focused)}, not the {fieldName} field");
+        Assert.True(flyout.IsOpen, "Escape in the picker closed the flyout too");
+    }
+
+    /// <summary>
+    /// Item 2. Shift+Tab inside the flyout's picker moves back a column and the picker stays open;
+    /// from the first column it stays inside the picker too. Escape then closes only the picker.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("Date")]
+    [InlineData("Start time")]
+    public void TodayFlyout_ShiftTab_MovesBackAColumn_AndStaysInThePicker(string fieldName)
+    {
+        using var scene = new Scene();
+        var (flyout, content) = scene.OpenTodayFlyout();
+        var control = FlyoutField(content, fieldName);
+        var button = FlyoutButton(control);
+        var popup = PickerPopup(control);
+        scene.FocusAndCheck(button);
+        scene.Press(Key.Enter, PhysicalKey.Enter);
+        scene.Tab();
+        Assert.True(
+            popup.IsOpen && ReferenceEquals(SecondColumn(control), scene.Focused),
+            $"the premise: Enter, Tab put focus on the {fieldName} picker's second column; focus is on {Describe(scene.Focused)}");
+
+        scene.ShiftTab();
+
+        Assert.True(popup.IsOpen, $"Shift+Tab closed the {fieldName} picker; focus is on {Describe(scene.Focused)}");
+        Assert.True(
+            ReferenceEquals(FirstColumn(control), scene.Focused),
+            $"Shift+Tab in the {fieldName} picker put focus on {Describe(scene.Focused)}, not back on its first column");
+
+        scene.ShiftTab();
+
+        Assert.True(popup.IsOpen, $"Shift+Tab from the first column closed the {fieldName} picker");
+        Assert.True(
+            IsInsideThePicker(control, scene.Focused),
+            $"Shift+Tab from the {fieldName} picker's first column left the picker for {Describe(scene.Focused)}");
+
+        scene.Press(Key.Escape, PhysicalKey.Escape);
+
+        Assert.False(popup.IsOpen, $"Escape leaves the {fieldName} picker open; focus is on {Describe(scene.Focused)}");
+        Assert.True(ReferenceEquals(button, scene.Focused), $"after Escape, focus is on {Describe(scene.Focused)}, not the {fieldName} field");
+        Assert.True(flyout.IsOpen, "Escape in the picker closed the flyout too");
+    }
+
+    // ---- Round 2, N1: a picker closes when focus leaves it ----
+
+    /// <summary>
+    /// A picker opened with a click, then Tab: focus moves on to the next stop and the picker
+    /// closes with it, rather than staying on screen over the rest of the editor.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("SessionDatePicker", "SessionStartPicker")]
+    [InlineData("SessionStartPicker", "SessionEndPicker")]
+    [InlineData("MoveDatePicker", "MoveStartPicker")]
+    [InlineData("MoveStartPicker", "MoveEndPicker")]
+    public void SessionEditor_Tab_FromAClickOpenedPicker_ClosesIt(string field, string next)
+    {
+        using var scene = new Scene();
+        var (editor, control) = scene.OpenSessionEditorWith(field);
+        var popup = PickerPopup(control);
+        ClickOpen(scene, control, popup, field);
+
+        scene.Tab();
+
+        Assert.False(popup.IsOpen, $"Tab from {field} leaves its picker open; focus is on {Describe(scene.Focused)}");
+        Assert.True(IsOnOrIn(scene.Field(next), scene.Focused), $"Tab from {field} put focus on {Describe(scene.Focused)}, not {next}");
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+    }
+
+    /// <inheritdoc cref="SessionEditor_Tab_FromAClickOpenedPicker_ClosesIt"/>
+    [AvaloniaTheory]
+    [InlineData("TaskDeadlinePicker", "TaskEstimateBox")]
+    [InlineData("InlineDatePicker", "InlineStartPicker")]
+    [InlineData("InlineStartPicker", "InlineEndPicker")]
+    public void WholeTaskEditor_Tab_FromAClickOpenedPicker_ClosesIt(string field, string next)
+    {
+        using var scene = new Scene();
+        var editor = scene.OpenNewTaskEditor();
+        var control = scene.Field(field);
+        var popup = PickerPopup(control);
+        ClickOpen(scene, control, popup, field);
+
+        scene.Tab();
+
+        Assert.False(popup.IsOpen, $"Tab from {field} leaves its picker open; focus is on {Describe(scene.Focused)}");
+        Assert.True(IsOnOrIn(scene.Field(next), scene.Focused), $"Tab from {field} put focus on {Describe(scene.Focused)}, not {next}");
+        Assert.Same(editor, scene.Shell.Calendar.ActiveTaskEditor);
+    }
+
+    /// <inheritdoc cref="SessionEditor_Tab_FromAClickOpenedPicker_ClosesIt"/>
+    [AvaloniaTheory]
+    [InlineData("Date", "Start time")]
+    [InlineData("Start time", "Duration minutes")]
+    public void TodayFlyout_Tab_FromAClickOpenedPicker_ClosesIt(string fieldName, string next)
+    {
+        using var scene = new Scene();
+        var (flyout, content) = scene.OpenTodayFlyout();
+        var control = FlyoutField(content, fieldName);
+        var popup = PickerPopup(control);
+        ClickOpen(scene, control, popup, fieldName);
+
+        scene.Tab();
+
+        var nextField = content.GetVisualDescendants().OfType<Control>().Single(c => AutomationProperties.GetName(c) == next);
+        Assert.False(popup.IsOpen, $"Tab from the {fieldName} field leaves its picker open; focus is on {Describe(scene.Focused)}");
+        Assert.True(IsOnOrIn(nextField, scene.Focused), $"Tab from the {fieldName} field put focus on {Describe(scene.Focused)}, not {next}");
+        Assert.True(flyout.IsOpen, $"Tab from the {fieldName} field closed the flyout");
+    }
+
+    /// <summary>A real click opens the field's picker; focus is on the field (or its button), not inside the picker.</summary>
+    private static void ClickOpen(Scene scene, Control field, Popup popup, string name)
+    {
+        scene.Click(field);
+        Assert.True(popup.IsOpen, $"the premise: a click on {name} opens its picker");
+        Assert.True(
+            IsOnOrIn(field, scene.Focused),
+            $"the premise: after a click on {name}, focus is on {Describe(scene.Focused)}, not the field");
     }
 
     private static Popup PickerPopup(Control field)
@@ -491,4 +844,25 @@ public sealed class PickerKeysTests
         "InlineEndPicker" => editor.InlineSchedule.End,
         _ => throw new ArgumentOutOfRangeException(nameof(field), field, null),
     });
+
+    /// <summary>One of the schedule flyout's two fields, by its accessible name.</summary>
+    private static TemplatedControl FlyoutField(ScheduleFlyoutContent content, string fieldName)
+        => content.GetVisualDescendants().OfType<TemplatedControl>()
+            .Single(c => c is DatePicker or TimePicker && AutomationProperties.GetName(c) == fieldName);
+
+    /// <summary>The schedule flyout's field value, as its view model holds it.</summary>
+    private static string ValueOf(ScheduleFlyoutContent content, string fieldName)
+    {
+        var form = Assert.IsType<ScheduleFlyoutViewModel>(content.DataContext);
+        return Format(fieldName switch
+        {
+            "Date" => (object?)form.Date,
+            "Start time" => form.Start,
+            _ => throw new ArgumentOutOfRangeException(nameof(fieldName), fieldName, null),
+        });
+    }
+
+    /// <summary>Whether focus is on <paramref name="target"/> or inside it (a numeric field's text box).</summary>
+    private static bool IsOnOrIn(Visual target, Visual? focused)
+        => focused is not null && focused.GetSelfAndVisualAncestors().Contains(target);
 }
