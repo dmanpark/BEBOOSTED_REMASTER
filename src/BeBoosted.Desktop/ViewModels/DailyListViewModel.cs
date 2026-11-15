@@ -625,7 +625,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     /// Restore to the schedule: a moved or skipped occurrence goes back where its series puts
     /// it, named by its original date. One reload and one announcement when it changed; nothing
     /// announced when it was already there. Focus stays on its row, or the nearest row if the
-    /// occurrence left the day shown.
+    /// occurrence left the day shown. A restore that changed it is recorded on the ledger.
     /// </summary>
     internal void RestoreOccurrence(DailyRowViewModel row)
     {
@@ -637,9 +637,15 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         var original = row.OriginalDate;
         var position = RowsInOrder().IndexOf(row);
         var restored = false;
+        OccurrenceChange? change = null;
         TryMutate(
-            () => restored = _calendar.RestoreOccurrence(id, original),
+            () => restored = _calendar.RestoreOccurrence(id, original, out change),
             refresh: _owner.RebuildAndAnnounceIf(() => restored));
+        if (change is not null)
+        {
+            _owner.Offer(_owner.OccurrenceEntry(change, PlaceChange.Move));
+        }
+
         FocusOccurrenceRow(id, original, position);
     }
 
@@ -752,7 +758,8 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     /// repeating row a move of that one occurrence (its series is untouched). Success refreshes
     /// once and asks the view to focus the scheduled row; a domain error keeps the task where it
     /// was and surfaces inline. A move to where the occurrence already sits changes nothing and
-    /// announces nothing.
+    /// announces nothing. A change that committed is recorded on the ledger: the schedule with the
+    /// session it created, the move or resize of a session, the move of one occurrence.
     /// </summary>
     internal bool ConfirmSchedule(DailyRowViewModel row, ScheduleFlyoutViewModel editor)
     {
@@ -774,6 +781,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             ? (Id: seriesId, Original: row.OriginalDate, Position: RowsInOrder().IndexOf(row))
             : ((CalendarBlockId Id, DateOnly Original, int Position)?)null;
         var changed = true;
+        IUndoEntry? entry;
         try
         {
             if (occurrence is { } moving)
@@ -781,16 +789,20 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
                 // One occurrence, named by its original date; the end is clamped before
                 // midnight exactly as the one-off path's is.
                 changed = _calendar.MoveOccurrence(
-                    moving.Id, moving.Original, day, startTime, ClampedEnd(startTime, duration));
+                    moving.Id, moving.Original, day, startTime, ClampedEnd(startTime, duration), out var change);
+                entry = change is null ? null : _owner.OccurrenceEntry(change, PlaceChange.Move);
             }
             else if (row.Kind == DailyRowKind.Session && row.BlockId is { } blockId)
             {
                 // One operation: date, start, and end move together or not at all.
-                _calendar.RescheduleSession(blockId, day, startTime, duration);
+                _calendar.RescheduleSession(blockId, day, startTime, duration, out var rescheduled);
+                entry = _owner.ChangeTimeEntry(rescheduled);
             }
             else
             {
-                _calendar.ScheduleTask(taskId, day, startTime, duration);
+                // The entry keeps the session the schedule created, by its id.
+                _calendar.ScheduleTask(taskId, day, startTime, duration, out var scheduled);
+                entry = _owner.ScheduledEntry(scheduled);
             }
         }
         catch (DomainException exception)
@@ -815,6 +827,11 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         {
             // Already where it was asked to go: nothing written, nothing to reload or announce.
             return true;
+        }
+
+        if (entry is not null)
+        {
+            _owner.Offer(entry);
         }
 
         _owner.NotifyTasksMutated();

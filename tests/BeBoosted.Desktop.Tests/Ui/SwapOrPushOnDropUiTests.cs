@@ -530,7 +530,7 @@ public sealed class SwapOrPushOnDropUiTests
     }
 
     [AvaloniaFact]
-    public void KeepTheOverlap_MovesAsToday_AndRecordsNoUndo()
+    public void KeepTheOverlap_MovesAsToday_AndRecordsTheMove()
     {
         using var scene = new Scene();
         var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
@@ -544,12 +544,15 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
         Assert.Equal(1, scene.Announcements);
-        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        // H3c (ruling 6): Keep the overlap is a plain move, and a plain move is an entry.
+        Assert.Equal(
+            UndoEntryText.Moved("Read 1 paper", Tuesday, At(16)),
+            Assert.IsType<MoveUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries)).Description);
         Assert.True(((CalendarBlockViewModel)scene.View(paper, Tuesday).DataContext!).IsConflicted);
     }
 
     [AvaloniaFact]
-    public void KeepTheOverlap_FromTheInbox_SchedulesAsToday_AndRecordsNoUndo()
+    public void KeepTheOverlap_FromTheInbox_SchedulesAsToday_AndRecordsTheSchedule()
     {
         using var scene = new Scene();
         var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
@@ -562,7 +565,10 @@ public sealed class SwapOrPushOnDropUiTests
         var created = Assert.Single(scene.Blocks.GetAll(), block => block.TaskId == paper.Id);
         Assert.Equal((Tuesday, At(15, 30), At(16, 30)), (created.Date, created.StartTime, created.EndTime));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
-        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        // H3c (ruling 6): Keep the overlap on an Inbox drop is a plain schedule, and an entry.
+        var entry = Assert.IsType<ScheduleUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries));
+        Assert.Equal(UndoEntryText.Scheduled("Read 1 paper", Tuesday, At(15, 30)), entry.Description);
+        Assert.Equal(created.Id, entry.Scheduled.Session.Id);
     }
 
     [AvaloniaFact]
@@ -734,6 +740,7 @@ public sealed class SwapOrPushOnDropUiTests
 
         scene.Drag(scene.View(paper, Tuesday), 0, 2 * HourHeight);
         scene.Click(scene.Choice("Push Lab app later"));
+        var push = Assert.IsType<SwapOrPushUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries));
 
         var moved = scene.Exceptions.Get(series.Id, Tuesday);
         Assert.Equal(
@@ -747,11 +754,12 @@ public sealed class SwapOrPushOnDropUiTests
         var row = Assert.Single(scene.Shell.Calendar.Daily.ScheduledRows, r => r.BlockId == series.Id);
         row.RestoreOccurrenceCommand.Execute(null);
         scene.Render();
-        scene.Shell.Calendar.UndoNewestEntryCommand.Execute(null);
+        // H3c: the Restore is an entry of its own now, the newest, so the push's is undone directly.
+        scene.Shell.Calendar.UndoEntry(push);
         scene.Render();
 
         Assert.Equal("Those sessions have changed since, so the move can't be undone.", scene.Failure);
-        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.IsType<OccurrenceUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
         Assert.Null(scene.Exceptions.Get(series.Id, Tuesday));
     }
@@ -1611,7 +1619,8 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.True(ToolTip.GetServiceEnabled(scene.Surface));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
-        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        // H3c: the move committed, so it is recorded, though the reload after it failed.
+        Assert.IsType<MoveUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries));
         Assert.Equal(RefreshFailed, scene.Failure);
 
         // Mended, and moved away and back (a reload), the grid takes the next drop as usual.
@@ -1657,7 +1666,7 @@ public sealed class SwapOrPushOnDropUiTests
     /// An Inbox task dropped on a session while the store fails: the overlap query throws, so the
     /// drop schedules it at once, as before H2, with no flyout and no ghost. That path's own write
     /// creates the session, and its own guard reports the reload that failed after it; the session
-    /// it landed on and the undo list are untouched.
+    /// it landed on is untouched, and the schedule is on the undo list (H3c: it committed).
     /// </summary>
     [AvaloniaFact]
     public void AnInboxDropOnASessionWhileTheStoreFailsToRead_TakesTodaysPath_WithNoFlyout()
@@ -1678,7 +1687,9 @@ public sealed class SwapOrPushOnDropUiTests
         var created = Assert.Single(scene.Blocks.GetAll(), block => block.TaskId == paper.Id);
         Assert.Equal((Tuesday, At(15, 30), At(16, 30)), (created.Date, created.StartTime, created.EndTime));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
-        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.Equal(
+            created.Id,
+            Assert.IsType<ScheduleUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries)).Scheduled.Session.Id);
         Assert.Equal(RefreshFailed, scene.Failure);
 
         // Mended, and moved away and back, the grid takes the next Inbox drop as usual.
@@ -1753,7 +1764,8 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
         Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
         Assert.Equal(1, scene.Announcements);
-        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        // H3c: today's path is a plain move, and a plain move is an entry.
+        Assert.IsType<MoveUndoEntry>(Assert.Single(scene.Shell.Calendar.UndoEntries));
         Assert.True(ToolTip.GetServiceEnabled(scene.Surface));
         Assert.All(scene.Lanes(), lane => Assert.True(lane.DisplacedStartMinutes < 0));
     }

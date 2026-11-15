@@ -121,7 +121,10 @@ public sealed partial class CalendarViewModel
         }
     }
 
-    /// <summary>Keep the overlap: exactly what the gesture does without a flyout. It records no undo entry.</summary>
+    /// <summary>
+    /// Keep the overlap: exactly what the gesture does without a flyout, so it records the plain
+    /// move's or schedule's entry (H3c, ruling 6).
+    /// </summary>
     internal void KeepOverlapOnDrop(DropResolutionViewModel drop)
     {
         if (drop.Block is { } block)

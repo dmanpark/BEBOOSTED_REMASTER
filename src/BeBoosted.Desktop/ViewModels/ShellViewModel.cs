@@ -97,6 +97,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // silent pick. Sessions are no longer rows of their own here.
         Projects.SessionEditRequested += (id, date) => Calendar.OpenTaskEditorForBlock(id, date);
         Projects.TasksMutated += Calendar.NotifyTasksMutated;
+        // An undoable change made in a project goes on the Calendar's one ledger (H3c).
+        Projects.ChangeRecorded += Calendar.Offer;
         // The header's "New task" button opens the same editor as the shell's own
         // New task button, with the project already chosen.
         Projects.NewTaskRequested += Calendar.OpenNewTaskEditorInProject;

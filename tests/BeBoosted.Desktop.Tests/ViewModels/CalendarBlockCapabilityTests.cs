@@ -135,8 +135,9 @@ public sealed class CalendarBlockCapabilityTests
         Assert.Equal(BlockOutcome.Done, context.Blocks.GetById(oneOff.Id)!.Outcome);
         Assert.False(context.Tasks.GetById(taskId)!.IsCompleted);
 
-        // Nothing was rejected, so nothing is announced as a notice.
-        Assert.False(context.Calendar.IsUndoToastVisible);
+        // Nothing was rejected, so nothing is announced as a notice: the toast offers the
+        // outcome's undo entry (H3c), not a notice.
+        Assert.True(context.Calendar.IsUndoAvailable);
     }
 
     [Fact]

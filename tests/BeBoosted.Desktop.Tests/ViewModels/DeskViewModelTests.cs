@@ -409,7 +409,10 @@ public sealed class DeskViewModelTests
         Assert.True(desk.IsDone);
         Assert.Equal(string.Empty, desk.HandoffDraft);
         Assert.Same(desk, rig.Shell.ActiveDesk);
-        Assert.False(rig.Shell.Calendar.IsUndoToastVisible);
+        // H3c: the outcome is an entry; the toast offers it, and the Desk mirrors only plain notices.
+        Assert.IsType<OutcomeUndoEntry>(Assert.Single(rig.Shell.Calendar.UndoEntries));
+        Assert.True(rig.Shell.Calendar.IsUndoAvailable);
+        Assert.Null(desk.CalendarNotice);
     }
 
     [Fact]
@@ -747,7 +750,9 @@ public sealed class DeskViewModelTests
 
         Assert.Null(rig.Shell.ActiveDesk);
         Assert.False(rig.Shell.Failures.HasMessage);
-        Assert.False(rig.Shell.Calendar.IsUndoToastVisible);
+        // H3c: the removal is an entry, and the toast offers it.
+        Assert.IsType<RemovalUndoEntry>(Assert.Single(rig.Shell.Calendar.UndoEntries));
+        Assert.True(rig.Shell.Calendar.IsUndoAvailable);
     }
 
     [Fact]

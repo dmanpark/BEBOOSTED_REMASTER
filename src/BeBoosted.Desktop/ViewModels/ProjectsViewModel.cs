@@ -87,6 +87,14 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     internal void NotifyTasksMutated() => TasksMutated?.Invoke();
 
+    /// <summary>
+    /// Raised with the entry of an undoable change made in a project (an occurrence ticked done),
+    /// for the shell to record on the Calendar's one ledger.
+    /// </summary>
+    internal event Action<IUndoEntry>? ChangeRecorded;
+
+    internal void RecordChange(IUndoEntry entry) => ChangeRecorded?.Invoke(entry);
+
     public string? GetProjectName(Domain.ProjectId? id)
         => id is { } projectId ? _projects.GetById(projectId)?.Name : null;
 

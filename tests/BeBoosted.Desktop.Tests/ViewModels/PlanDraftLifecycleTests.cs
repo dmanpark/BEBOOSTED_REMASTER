@@ -164,6 +164,10 @@ public sealed class PlanDraftLifecycleTests
         calendar.MoveBlock(approvedId, TestShell.DesignDate, new TimeOnly(9, 0));
         calendar.ResizeBlockTo(approvedId, new TimeOnly(11, 0));
 
+        // The resize and the move are entries of their own (H3c), above the approval: the
+        // third press reaches it.
+        calendar.UndoNewestEntryCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
         calendar.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(blocks.GetAll());

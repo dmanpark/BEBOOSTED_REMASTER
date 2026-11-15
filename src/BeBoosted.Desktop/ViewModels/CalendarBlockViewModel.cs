@@ -387,7 +387,11 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
 
     // ---- Movement (pointer + keyboard) ----
 
-    public void MoveTo(DateOnly date, TimeOnly start)
+    /// <summary>A drag's move (or a drop's Keep the overlap): one ledger entry.</summary>
+    public void MoveTo(DateOnly date, TimeOnly start) => MoveTo(date, start, PlaceChange.Move);
+
+    /// <summary>A move by a drag or by an arrow key, whose presses in a row make one ledger entry.</summary>
+    internal void MoveTo(DateOnly date, TimeOnly start, PlaceChange change)
     {
         if (IsProposal)
         {
@@ -400,16 +404,21 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         if (IsMoved)
         {
             _owner.MoveOccurrence(
-                Id, OriginalDate, date, start, DailyListViewModel.ClampedEnd(start, EndTime - StartTime));
+                Id, OriginalDate, date, start, DailyListViewModel.ClampedEnd(start, EndTime - StartTime), change);
             return;
         }
 
         // A repeating task moves as a whole series: the time change applies to
         // every occurrence and the anchor date never silently follows one occurrence.
-        _owner.MoveBlock(Id, IsRecurring ? Block.Date : date, start);
+        // Its entry names the day of the occurrence it was moved from.
+        _owner.MoveBlock(Id, IsRecurring ? Block.Date : date, start, change, IsRecurring ? Date : null);
     }
 
-    public void ResizeTo(TimeOnly end)
+    /// <summary>A drag's resize: one ledger entry.</summary>
+    public void ResizeTo(TimeOnly end) => ResizeTo(end, PlaceChange.Resize);
+
+    /// <summary>A resize by a drag or by Shift and an arrow key, whose presses in a row make one ledger entry.</summary>
+    internal void ResizeTo(TimeOnly end, PlaceChange change)
     {
         if (IsProposal)
         {
@@ -417,11 +426,11 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         }
         else if (IsMoved)
         {
-            _owner.MoveOccurrence(Id, OriginalDate, Date, StartTime, end);
+            _owner.MoveOccurrence(Id, OriginalDate, Date, StartTime, end, change);
         }
         else
         {
-            _owner.ResizeBlockTo(Id, end);
+            _owner.ResizeBlockTo(Id, end, change);
         }
     }
 

@@ -35,6 +35,23 @@ internal sealed class MutationLedger(IClock clock)
         }
     }
 
+    /// <summary>
+    /// Puts <paramref name="replacement"/> in the place of <paramref name="newest"/>, stamped with the
+    /// clock's time, while <paramref name="newest"/> is still the newest entry (H3c, ruling 5: a run
+    /// of key presses on one session is one entry, its time the latest press's). False, changing
+    /// nothing, when another entry was recorded since, or <paramref name="newest"/> left the ledger.
+    /// </summary>
+    public bool TryReplaceNewest(IUndoEntry newest, IUndoEntry replacement)
+    {
+        if (_entries.Count == 0 || !ReferenceEquals(_entries[0].Entry, newest))
+        {
+            return false;
+        }
+
+        _entries[0] = new RecordedEntry(replacement, clock.Now);
+        return true;
+    }
+
     public bool Contains(IUndoEntry entry) => _entries.Exists(recorded => ReferenceEquals(recorded.Entry, entry));
 
     /// <summary>Takes the entry off the ledger; false when it was not on it.</summary>

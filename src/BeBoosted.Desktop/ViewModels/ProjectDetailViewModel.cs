@@ -537,12 +537,23 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// <summary>
     /// The occurrence half: a repeating task completes per occurrence, so its row ticks
     /// off the one its affix names. The same service call the Today list and the Week
-    /// timeline already make — only the way it is reached is new.
+    /// timeline already make — only the way it is reached is new. A completion is recorded on the
+    /// Calendar's ledger, as theirs is (H3c); reopening is not an entry.
     /// </summary>
     internal void SetOccurrenceRowDone(Domain.CalendarBlockId blockId, DateOnly date, bool done)
-        => TryMutate(
-            () => _ = _calendar.SetOccurrenceCompletion(blockId, date, done),
+    {
+        Application.Calendar.RecordedOutcome? recorded = null;
+        TryMutate(
+            () => _ = done
+                ? _calendar.CompleteOccurrence(blockId, date, handoffNote: null, out recorded)
+                : _calendar.SetOccurrenceCompletion(blockId, date, completed: false),
             refresh: _owner.NotifyTasksMutated);
+        if (recorded is not null)
+        {
+            _owner.RecordChange(new OutcomeUndoEntry(
+                _calendar, recorded, remainderDraft: null, UndoEntryText.MarkedDone(recorded.Title)));
+        }
+    }
 
     /// <summary>Every edit affordance routes to the one canonical Task editor.</summary>
     internal void RequestTaskEdit(TaskItem task) => _owner.RequestTaskEdit(task.Id);

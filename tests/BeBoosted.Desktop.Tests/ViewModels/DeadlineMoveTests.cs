@@ -700,7 +700,7 @@ public sealed class DeadlineMoveTests
     }
 
     [Fact]
-    public void AMoveUnderAnApproval_WhenTheApprovalIsPrunedToNothing_TheToastHides_AndCtrlZReachesTheMove()
+    public void AMoveUnderAnApproval_WhenTheApprovalIsPrunedToNothing_CtrlZReachesTheMoveAfterTheDelete()
     {
         var scene = new Scene();
         var outline = scene.AddTask("Outline", null);
@@ -711,10 +711,17 @@ public sealed class DeadlineMoveTests
 
         DeleteThroughTheEditor(scene, outline);
 
-        Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
-        Assert.False(scene.Calendar.IsUndoToastVisible);
+        // The approval is pruned; the delete is an entry of its own (H3c), and the toast offers it.
+        Assert.Collection(
+            scene.Calendar.UndoEntries,
+            entry => Assert.IsType<DeadlineMoveUndoEntry>(entry),
+            entry => Assert.IsType<DeleteTaskUndoEntry>(entry));
+        Assert.True(scene.Calendar.IsUndoToastVisible);
+        Assert.Equal(scene.Calendar.UndoEntries[^1].Description, scene.Calendar.UndoToastText);
 
-        scene.Shell.UndoNewestEntryCommand.Execute(null); // Ctrl+Z
+        scene.Shell.UndoNewestEntryCommand.Execute(null); // Ctrl+Z: the delete
+        Assert.Equal("Outline", scene.Stored(outline).Title);
+        scene.Shell.UndoNewestEntryCommand.Execute(null); // Ctrl+Z: the move
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -722,7 +729,7 @@ public sealed class DeadlineMoveTests
     }
 
     [Fact]
-    public void AMoveAboveAnApproval_WhenTheApprovalIsPruned_KeepsItsToast()
+    public void AMoveAboveAnApproval_WhenTheApprovalIsPruned_StaysUndoable()
     {
         using var culture = new EnglishCulture();
         var scene = new Scene();
@@ -733,15 +740,16 @@ public sealed class DeadlineMoveTests
 
         DeleteThroughTheEditor(scene, outline);
 
-        Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
-        Assert.True(scene.Calendar.IsUndoToastVisible);
-        Assert.True(scene.Calendar.IsUndoAvailable);
-        Assert.Equal("Moved the deadline of “Essay” to Fri, Nov 20", scene.Calendar.UndoToastText);
+        // The approval is pruned and the move stays; the delete is an entry of its own (H3c), the
+        // newest, so the move is undone directly, as a row of the ledger will.
+        var move = Assert.IsType<DeadlineMoveUndoEntry>(scene.Calendar.UndoEntries[0]);
+        Assert.IsType<DeleteTaskUndoEntry>(Assert.Single(scene.Calendar.UndoEntries, entry => entry is not DeadlineMoveUndoEntry));
+        Assert.Equal("Moved the deadline of “Essay” to Fri, Nov 20", move.Description);
 
-        scene.Calendar.UndoNewestEntryCommand.Execute(null); // the toast's Undo
+        scene.Calendar.UndoEntry(move);
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
-        Assert.Empty(scene.Calendar.UndoEntries);
+        Assert.IsType<DeleteTaskUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
     }
 
     [Fact]
