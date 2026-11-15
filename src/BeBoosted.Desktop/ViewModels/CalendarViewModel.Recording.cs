@@ -48,21 +48,31 @@ public sealed partial class CalendarViewModel
 
     private static bool IsResize(PlaceChange change) => change is PlaceChange.Resize or PlaceChange.ResizeKey;
 
-    /// <summary>A one-off session or a whole series moved, from the Week; <paramref name="shownOn"/> is the occurrence a series was moved from.</summary>
+    /// <summary>
+    /// A one-off session or a whole series moved, from the Week; <paramref name="shownOn"/> is the
+    /// occurrence a series was moved from. A move to the date and start it already has (a drag
+    /// released on its own place) keeps its length too, so it changes nothing and writes nothing.
+    /// </summary>
     internal void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly start, PlaceChange change, DateOnly? shownOn)
-        => Reschedule(id, change, shownOn, () =>
-        {
-            var block = _calendar.MoveBlock(id, date, start, out var moved);
-            return (block, moved);
-        });
+        => Reschedule(
+            id, change, shownOn,
+            unchanged: stored => stored.Date == date && stored.StartTime == start,
+            write: () =>
+            {
+                var block = _calendar.MoveBlock(id, date, start, out var moved);
+                return (block, moved);
+            });
 
-    /// <summary>A one-off session or a whole series resized, from the Week.</summary>
+    /// <summary>A one-off session or a whole series resized, from the Week; to the end it already has, it writes nothing.</summary>
     internal void ResizeBlockTo(CalendarBlockId id, TimeOnly end, PlaceChange change)
-        => Reschedule(id, change, shownOn: null, () =>
-        {
-            var block = _calendar.ResizeBlock(id, end, out var resized);
-            return (block, resized);
-        });
+        => Reschedule(
+            id, change, shownOn: null,
+            unchanged: stored => stored.EndTime == end,
+            write: () =>
+            {
+                var block = _calendar.ResizeBlock(id, end, out var resized);
+                return (block, resized);
+            });
 
     /// <summary>
     /// One occurrence already moved off its series, moved or resized on the Week. A press of the
@@ -83,16 +93,10 @@ public sealed partial class CalendarViewModel
             return;
         }
 
-        if (run is { Entry: OccurrenceUndoEntry { Change: var first } } && first.After == record.Before)
-        {
-            record = record with { Title = first.Title, Before = first.Before };
-        }
-        else
-        {
-            run = null;
-        }
-
-        OfferStep(OccurrenceEntry(record, change), run, change, id, originalDate, left: null);
+        var joined = run is { Entry: OccurrenceUndoEntry { Change: var first } } && first.After == record.Before
+            ? OccurrenceEntry(record with { Title = first.Title, Before = first.Before }, change)
+            : null;
+        OfferStep(OccurrenceEntry(record, change), joined, run, change, id, originalDate, left: null);
     }
 
     /// <summary>
@@ -100,11 +104,17 @@ public sealed partial class CalendarViewModel
     /// press joins the newest entry when that is the same key's on the same session and the session
     /// is exactly as that entry left it; anything that wrote to it in between and is not an entry
     /// (an editor's Save, a Reopen) starts a new one, so an undo never takes that write back too.
+    /// A change that changes nothing (<paramref name="unchanged"/> of the session as stored) writes
+    /// nothing, records nothing and announces nothing, as one occurrence's move already does: a
+    /// write would stamp the session, and the entry before it, which matches the session exactly,
+    /// would turn stale though nothing the user can see had changed. The view is rebuilt either
+    /// way, so a drag's preview never outlives the gesture.
     /// </summary>
     private void Reschedule(
         CalendarBlockId id,
         PlaceChange change,
         DateOnly? shownOn,
+        Func<CalendarBlock, bool> unchanged,
         Func<(CalendarBlock Block, RescheduledSession Record)> write)
     {
         var run = RunJoinedBy(change, id, default);
@@ -114,7 +124,14 @@ public sealed partial class CalendarViewModel
         TryMutate(
             () =>
             {
-                if (run is not null && SessionFields.Of(_calendar.GetBlock(id)) != run.Left)
+                // A session that is gone goes on to the write, which refuses it as before.
+                var stored = _calendar.GetBlock(id);
+                if (stored is not null && unchanged(stored))
+                {
+                    return;
+                }
+
+                if (run is not null && SessionFields.Of(stored) != run.Left)
                 {
                     run = null;
                 }
@@ -128,17 +145,13 @@ public sealed partial class CalendarViewModel
             return;
         }
 
-        if (run is { Entry: MoveUndoEntry { Moved: var first } })
-        {
-            var joined = new RescheduledSession(first.Title, first.Before, record.After);
-            OfferStep(
-                new MoveUndoEntry(_calendar, joined, RescheduledText(joined, change, shownOn)),
-                run, change, id, default, left);
-        }
-        else if (RescheduledEntry(record, change, shownOn) is { } entry)
-        {
-            OfferStep(entry, run: null, change, id, default, left);
-        }
+        var joined = run is { Entry: MoveUndoEntry { Moved: var first } }
+            ? new RescheduledSession(first.Title, first.Before, record.After)
+            : null;
+        OfferStep(
+            RescheduledEntry(record, change, shownOn),
+            joined is null ? null : new MoveUndoEntry(_calendar, joined, RescheduledText(joined, change, shownOn)),
+            run, change, id, default, left);
     }
 
     /// <summary>The run a press of <paramref name="change"/> on this session joins, if the newest entry is that run's.</summary>
@@ -153,15 +166,35 @@ public sealed partial class CalendarViewModel
                 : null;
 
     /// <summary>
-    /// Records a move's or resize's entry, or puts it in the place of the run it joins (its time
-    /// the latest press's), and offers it on the toast as <see cref="Offer"/> does.
+    /// Puts the run's <paramref name="joined"/> entry in the place of the run it joins (its time the
+    /// latest press's), or else records the press's <paramref name="own"/> entry, and offers it on
+    /// the toast as <see cref="Offer"/> does. A replace refused because another entry was recorded
+    /// meanwhile records the press's own step, never the joined one: that one would start from
+    /// where the run began and overlap the run's entry still on the ledger. Nothing is recorded
+    /// when the press has no entry of its own and joins nothing.
     /// </summary>
     private void OfferStep(
-        IUndoEntry entry, KeyRun? run, PlaceChange change, CalendarBlockId id, DateOnly occurrenceDate, SessionFields? left)
+        IUndoEntry? own,
+        IUndoEntry? joined,
+        KeyRun? run,
+        PlaceChange change,
+        CalendarBlockId id,
+        DateOnly occurrenceDate,
+        SessionFields? left)
     {
-        if (run is null || !_ledger.TryReplaceNewest(run.Entry, entry))
+        IUndoEntry entry;
+        if (run is not null && joined is not null && _ledger.TryReplaceNewest(run.Entry, joined))
         {
-            _ledger.Record(entry);
+            entry = joined;
+        }
+        else if (own is not null)
+        {
+            entry = own;
+            _ledger.Record(own);
+        }
+        else
+        {
+            return;
         }
 
         _keyRun = IsKey(change) ? new KeyRun(entry, change, id, occurrenceDate, left) : null;

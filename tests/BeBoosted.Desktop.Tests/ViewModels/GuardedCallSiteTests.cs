@@ -1419,6 +1419,7 @@ public sealed class GuardedCallSiteTests
         calendar.Reload();
 
         var editor = calendar.Daily.ScheduledRows.Single().ScheduleEditor!;
+        editor.Start = new TimeSpan(11, 0, 0);
 
         var confirmed = editor.Confirm();
 

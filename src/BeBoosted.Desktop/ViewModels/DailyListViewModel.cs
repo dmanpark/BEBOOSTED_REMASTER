@@ -790,10 +790,20 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
                 // midnight exactly as the one-off path's is.
                 changed = _calendar.MoveOccurrence(
                     moving.Id, moving.Original, day, startTime, ClampedEnd(startTime, duration), out var change);
-                entry = change is null ? null : _owner.OccurrenceEntry(change, PlaceChange.Move);
+                // Kept where it is shown with only its length changed, it is a resize.
+                var how = day == row.Date && startTime == row.StartTime ? PlaceChange.Resize : PlaceChange.Move;
+                entry = change is null ? null : _owner.OccurrenceEntry(change, how);
             }
             else if (row.Kind == DailyRowKind.Session && row.BlockId is { } blockId)
             {
+                // Saved as it was, it changes nothing and writes nothing, as the occurrence's
+                // branch: a write would stamp the session and make the entry before it stale.
+                if (_calendar.GetBlock(blockId) is { } stored
+                    && (stored.Date, stored.StartTime, stored.EndTime) == (day, startTime, ClampedEnd(startTime, duration)))
+                {
+                    return true;
+                }
+
                 // One operation: date, start, and end move together or not at all.
                 _calendar.RescheduleSession(blockId, day, startTime, duration, out var rescheduled);
                 entry = _owner.ChangeTimeEntry(rescheduled);

@@ -137,6 +137,8 @@ public sealed class CalendarBlockCapabilityTests
 
         // Nothing was rejected, so nothing is announced as a notice: the toast offers the
         // outcome's undo entry (H3c), not a notice.
+        Assert.IsType<OutcomeUndoEntry>(Assert.Single(context.Calendar.UndoEntries));
+        Assert.True(context.Calendar.IsUndoToastVisible);
         Assert.True(context.Calendar.IsUndoAvailable);
     }
 
