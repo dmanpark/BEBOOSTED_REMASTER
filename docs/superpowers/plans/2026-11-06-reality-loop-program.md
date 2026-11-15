@@ -816,7 +816,7 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 
 **Files:** `CalendarBlockView.axaml` (a `compact` class applied under 44px height: single line, title only, mono time on hover), `OverlapLayout` consumers pass column width so three-way overlaps switch to compact; the date pickers in both editors get a `Watermark`-free template with mono `MMM d, yyyy` display and a 32px hit area.
 
-- [ ] Red→green: a 20-minute block renders compact; a 3-way overlap renders compact; pickers show the formatted date. Capture `week-compact-*`. Commit: `fix: compact Week cards and legible date pickers`.
+- [x] Red→green: a 20-minute block renders compact; a 3-way overlap renders compact; pickers show the formatted date. Capture `week-compact-*`. Commit: `fix: compact Week cards and legible date pickers`.
 
 *Correction (2026-11-13, owner ruling):* there are two kinds of compact. A **crowded** card (three or more blocks sharing its time) is title-only, as the mockup draws it; the mockup shows only that case. A **short** card (under 44px tall, with the width) is one line with the time line dropped, and keeps its status beside the title (session label, lock, `Needs outcome`, `moved`); the title is trimmed with an ellipsis first, so the status always stays visible. "Title only" was written from the mockup without the status chips of a full-width block in mind. Every date field is Avalonia's `DatePicker`, which has no `Watermark`; the single `MMM d, yyyy` text is layered over the stock control, whose own parts stay in place, hidden.
 
