@@ -298,10 +298,10 @@ public sealed class PlanningService(
     /// before any write — non-empty, no duplicates, the proposal still undoable
     /// against the live active draft, every id an approved block of the proposal,
     /// and every physical calendar block still the one-off local session that its
-    /// approval created, with no outcome, ledger row or note since. Only then are
-    /// the calendar blocks removed and the draft blocks reverted, with one proposal
-    /// save. A failure restores the approved proposal and every calendar block
-    /// together.
+    /// approval created, with no outcome, ledger row or note since; and last, because
+    /// it alone can clear, no newer draft in the way. Only then are the calendar blocks
+    /// removed and the draft blocks reverted, with one proposal save. A failure
+    /// restores the approved proposal and every calendar block together.
     /// </summary>
     public void UndoApproval(PlanningProposalId proposalId, IReadOnlyList<CalendarBlockId> blockIds)
     {
@@ -319,7 +319,8 @@ public sealed class PlanningService(
         {
             var proposal = proposalRepo.GetById(proposalId)
                 ?? throw new DomainException("That plan draft no longer exists.");
-            RequireUndoable(proposal, proposalRepo.GetActiveDraft());
+            var activeDraft = proposalRepo.GetActiveDraft();
+            RequireUndoable(proposal, activeDraft);
 
             var targets = blockIds.Select(proposal.GetBlock).ToList();
             foreach (var block in targets)
@@ -360,6 +361,10 @@ public sealed class PlanningService(
                 }
             }
 
+            // Every refusal above is for good. Only once all of them have passed is a newer draft
+            // in the way worth saying: its sentence asks the user to discard it, and that will help.
+            RequireNoNewerDraft(proposal, activeDraft);
+
             var now = clock.Now;
             foreach (var block in targets)
             {
@@ -372,23 +377,13 @@ public sealed class PlanningService(
     }
 
     /// <summary>
-    /// Undo may never leave two active plans behind, and never resurrects a plan the
-    /// user has already replaced. Checked against the live active draft read through
-    /// the same transaction, before the first delete or revert: a replaced plan is
-    /// gone for good, a plan still in Draft must be the current one, and a fully
-    /// approved plan may only reopen while no newer draft is waiting. The newer plan
-    /// is never discarded or altered to make room. That last refusal is the only one
-    /// that can clear: nothing about the approval has changed, and once the newer
-    /// draft is discarded the undo runs, so it is an <see cref="UndoBlockedException"/>.
+    /// Undo never resurrects a plan the user has already replaced. Checked against the live
+    /// active draft read through the same transaction, before the first delete or revert: a
+    /// replaced plan is gone for good, and a plan still in Draft must be the current one. Both
+    /// refusals are for good; the one that can clear is <see cref="RequireNoNewerDraft"/>.
     /// </summary>
     private static void RequireUndoable(PlanningProposal proposal, PlanningProposal? activeDraft)
     {
-        if (proposal.State == ProposalState.Approved && activeDraft is not null)
-        {
-            throw new UndoBlockedException(
-                "A newer plan draft is active — discard it before undoing this approval.");
-        }
-
         var rejection = proposal.State switch
         {
             ProposalState.Discarded =>
@@ -401,6 +396,23 @@ public sealed class PlanningService(
         if (rejection is not null)
         {
             throw new DomainException(rejection);
+        }
+    }
+
+    /// <summary>
+    /// Undo may never leave two active plans behind: a fully approved plan reopens only while no
+    /// newer draft is waiting, and the newer plan is never discarded or altered to make room. This
+    /// is the one refusal that can clear: nothing about the approval has changed, and once that
+    /// draft is discarded the undo runs, so it is an <see cref="UndoBlockedException"/>. It is
+    /// checked after every refusal that is for good, so its sentence is shown only when doing what
+    /// it asks will let the undo go ahead.
+    /// </summary>
+    private static void RequireNoNewerDraft(PlanningProposal proposal, PlanningProposal? activeDraft)
+    {
+        if (proposal.State == ProposalState.Approved && activeDraft is not null)
+        {
+            throw new UndoBlockedException(
+                "A newer plan draft is active — discard it before undoing this approval.");
         }
     }
 

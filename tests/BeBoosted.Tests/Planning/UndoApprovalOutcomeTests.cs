@@ -119,4 +119,96 @@ public sealed class UndoApprovalOutcomeTests : IDisposable
         Assert.Equal(ProposalState.Approved, proposal.State);
         Assert.All(approved, id => Assert.Equal(ProposedBlockStatus.Approved, proposal.GetBlock(id).Status));
     }
+
+    // ---- H3a-O1 fix round: a refusal for good comes before one that can clear ----
+
+    /// <summary>
+    /// Another draft in the way would clear once discarded, but a session given an outcome since
+    /// never will. So the undo says it can't be reverted, for good, rather than ask the user to
+    /// discard the draft and then refuse anyway (the review's Needs-more-time scenario).
+    /// </summary>
+    [Fact]
+    public void AnApprovalWithAnOutcomeSince_IsRefusedForGood_EvenWhileANewerDraftIsActive()
+    {
+        var essay = AddTask("Essay outline");
+        var vocab = AddTask("Vocab review");
+        var (draft, approved) = ApproveAPlanOf(essay, vocab);
+        CreateCalendar().RecordOutcome(approved[0], BlockOutcome.Done, null, "Stopped after the second paragraph");
+        var newer = SaveADraftFor(AddTask("Lab report"));
+        Assert.Equal(newer.Id, Assert.IsType<PlanningProposal>(new SqlitePlanningProposalRepository(_database.Factory).GetActiveDraft()).Id);
+
+        var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
+
+        Assert.Equal(NoLongerMatches, refusal.Message);
+        AssertNothingWasUndone(draft, approved);
+        Assert.NotNull(new SqliteSessionNoteRepository(_database.Factory).Get(approved[0], Tuesday));
+        Assert.Equal(newer.Id, Assert.IsType<PlanningProposal>(new SqlitePlanningProposalRepository(_database.Factory).GetActiveDraft()).Id);
+    }
+
+    // ---- Each clause of the check on its own ----
+
+    /// <summary>
+    /// No path in the app leaves a ledger row on a one-off session whose outcome is None (rows are
+    /// written with an outcome and removed with it), so the row is put there through the store.
+    /// </summary>
+    [Fact]
+    public void UndoingAnApproval_OneOfWhoseSessionsHasALedgerRowButNoOutcome_IsRefusedAsStale_AndDeletesNothing()
+    {
+        var essay = AddTask("Essay outline");
+        var vocab = AddTask("Vocab review");
+        var (draft, approved) = ApproveAPlanOf(essay, vocab);
+        var ledger = new SqliteSessionOutcomeLedger(_database.Factory);
+        ledger.Upsert(new SessionOutcomeRecord(approved[0], Tuesday, essay.Id, null, BlockOutcome.Done, 60, null, _clock.Now));
+
+        var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
+
+        Assert.Equal(NoLongerMatches, refusal.Message);
+        AssertNothingWasUndone(draft, approved);
+        Assert.Single(new SqliteSessionOutcomeLedger(_database.Factory).GetForTask(essay.Id), row => row.BlockId == approved[0]);
+    }
+
+    /// <summary>
+    /// No path in the app leaves a note on a one-off session whose outcome is None (a handoff note
+    /// is written with an outcome and removed with it), so the note is put there through the store.
+    /// </summary>
+    [Fact]
+    public void UndoingAnApproval_OneOfWhoseSessionsHasANoteButNoOutcome_IsRefusedAsStale_AndDeletesNothing()
+    {
+        var essay = AddTask("Essay outline");
+        var vocab = AddTask("Vocab review");
+        var (draft, approved) = ApproveAPlanOf(essay, vocab);
+        new SqliteSessionNoteRepository(_database.Factory).Upsert(
+            new SessionNote(approved[0], Tuesday, "Bring the annotated reading", _clock.Now));
+
+        var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
+
+        Assert.Equal(NoLongerMatches, refusal.Message);
+        AssertNothingWasUndone(draft, approved);
+        Assert.Equal(
+            "Bring the annotated reading",
+            Assert.IsType<SessionNote>(new SqliteSessionNoteRepository(_database.Factory).Get(approved[0], Tuesday)).Note);
+    }
+
+    /// <summary>A draft of one session for the task, saved as the active draft.</summary>
+    private PlanningProposal SaveADraftFor(TaskItem task)
+    {
+        var draft = PlanningProposal.CreateDraft(
+            PlanningPeriod.ForToday(Tuesday),
+            [new ProposedBlock(
+                CalendarBlockId.New(), task.Id, Tuesday, new TimeOnly(19, 0), new TimeOnly(20, 0),
+                new WhyEvidence(null, "1 h", null, "free", null))],
+            _clock.Now);
+        _proposals.Save(draft);
+        return draft;
+    }
+
+    /// <summary>Read back through fresh repositories: every session is there and the approval still stands.</summary>
+    private void AssertNothingWasUndone(PlanningProposal draft, IReadOnlyList<CalendarBlockId> approved)
+    {
+        var blocks = new SqliteCalendarBlockRepository(_database.Factory);
+        Assert.All(approved, id => Assert.NotNull(blocks.GetById(id)));
+        var proposal = Assert.IsType<PlanningProposal>(new SqlitePlanningProposalRepository(_database.Factory).GetById(draft.Id));
+        Assert.Equal(ProposalState.Approved, proposal.State);
+        Assert.All(approved, id => Assert.Equal(ProposedBlockStatus.Approved, proposal.GetBlock(id).Status));
+    }
 }
