@@ -40,6 +40,10 @@ public sealed class PlanningService(
     CoverageService? coverage = null,
     ProjectSortService? projectSort = null)
 {
+    /// <summary>An approval's undo refused because a session it would delete is not the one it created.</summary>
+    private const string NoLongerMatchesItsApproval =
+        "A calendar block no longer matches its approval — it can't be reverted.";
+
     /// <summary>
     /// Creates a fresh draft for the period, replacing any existing draft. The
     /// replacement is planned first without touching persistence; then one
@@ -294,9 +298,10 @@ public sealed class PlanningService(
     /// before any write — non-empty, no duplicates, the proposal still undoable
     /// against the live active draft, every id an approved block of the proposal,
     /// and every physical calendar block still the one-off local session that its
-    /// approval created. Only then are the calendar blocks removed and the draft
-    /// blocks reverted, with one proposal save. A failure restores the approved
-    /// proposal and every calendar block together.
+    /// approval created, with no outcome, ledger row or note since. Only then are
+    /// the calendar blocks removed and the draft blocks reverted, with one proposal
+    /// save. A failure restores the approved proposal and every calendar block
+    /// together.
     /// </summary>
     public void UndoApproval(PlanningProposalId proposalId, IReadOnlyList<CalendarBlockId> blockIds)
     {
@@ -310,7 +315,7 @@ public sealed class PlanningService(
             throw new DomainException("An undo request can't name the same block twice.");
         }
 
-        mutations.Execute((blockRepo, _, _, proposalRepo) =>
+        mutations.Execute((blockRepo, _, _, proposalRepo, ledger, noteRepo) =>
         {
             var proposal = proposalRepo.GetById(proposalId)
                 ?? throw new DomainException("That plan draft no longer exists.");
@@ -331,8 +336,7 @@ public sealed class PlanningService(
                     || physical.Provider != CalendarBlock.LocalProvider
                     || physical.TaskId != block.TaskId)
                 {
-                    throw new DomainException(
-                        "A calendar block no longer matches its approval — it can't be reverted.");
+                    throw new DomainException(NoLongerMatchesItsApproval);
                 }
 
                 // The approval created a one-off session. Once that session stands
@@ -342,6 +346,17 @@ public sealed class PlanningService(
                 {
                     throw new DomainException(
                         "That block now repeats — undoing its approval would delete the whole series.");
+                }
+
+                // A session given an outcome since (Done, Needs more time, Didn't happen) has
+                // changed since its approval: deleting it would take its outcome, its ledger row
+                // and its note with it. The whole undo is refused as stale, before anything is
+                // written, as a swap's or a push's is when a session gained an outcome.
+                if (physical.Outcome != BlockOutcome.None
+                    || ledger.GetForTask(block.TaskId).Any(row => row.BlockId == block.Id)
+                    || noteRepo.GetForBlock(block.Id).Count > 0)
+                {
+                    throw new DomainException(NoLongerMatchesItsApproval);
                 }
             }
 

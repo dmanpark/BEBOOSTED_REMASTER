@@ -25,7 +25,6 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 public sealed class UndoLedgerTests
 {
     private const string DeadlineRefusal = "That deadline has changed since, so the move can't be undone.";
-    private const string NewerDraftRefusal = "A newer plan draft is active — discard it before undoing this approval.";
     private const string ReplacedPlanRefusal = "That plan was replaced — its approvals can no longer be undone.";
 
     private static readonly DateOnly Today = new(2026, 11, 12);
@@ -313,9 +312,11 @@ public sealed class UndoLedgerTests
     }
 
     /// <summary>
-    /// The owner's ruling of 2026-11-14 changes G3's ruling 2: an approval whose undo is refused
-    /// leaves the ledger like any other entry, its sentence goes to the notice sink as written, and
-    /// the press that found it stale does not go on to the entry under it.
+    /// The owner's ruling of 2026-11-14 changes G3's ruling 2: an approval whose undo is refused for
+    /// good (a stale entry) leaves the ledger like any other, its sentence goes to the notice sink as
+    /// written, and the press that found it stale does not go on to the entry under it. A refusal
+    /// that can clear keeps its entry instead (<see cref="UndoRefusalTests"/>). Here the plan is
+    /// partly approved and then discarded, as Discard draft does, so its approval can never be undone.
     /// </summary>
     [Fact]
     public void AStaleApproval_LeavesTheLedgerWithItsSentence_AndThatPressLeavesTheNextEntryAlone()
@@ -330,8 +331,7 @@ public sealed class UndoLedgerTests
         var approval = Assert.IsType<ApprovalUndoEntry>(rig.Calendar.Ledger.Newest);
         var approved = rig.Blocks.GetAll().Select(block => block.Id).ToList();
         Assert.NotEmpty(approved);
-        rig.AddTask("Vocab review", null);
-        rig.Planning.CreateDraft(PlanningPeriod.ForWeek(Today)); // behind the Calendar's back
+        rig.Calendar.DiscardDraftCommand.Execute(null); // the partly approved plan is discarded
         rig.ResetCounts();
 
         rig.Calendar.UndoNewestEntryCommand.Execute(null);
