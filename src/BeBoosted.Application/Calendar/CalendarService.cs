@@ -1,4 +1,5 @@
 using BeBoosted.Application.Abstractions;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
@@ -47,6 +48,8 @@ public sealed record TaskDetailsRequest(
 /// <summary>
 /// Calendar and task-schedule use cases: the unified Task editor's persistence path,
 /// direct scheduling, movement, outcomes, and per-occurrence completion.
+/// <paramref name="projects"/> is read only by a restore, to tell a project deleted since; a
+/// service without it knows of no project that is gone.
 /// </summary>
 public sealed class CalendarService(
     ICalendarBlockRepository blocks,
@@ -55,7 +58,8 @@ public sealed class CalendarService(
     ITaskRepository tasks,
     IClock clock,
     ISessionNoteRepository notes,
-    IOccurrenceExceptionRepository exceptions)
+    IOccurrenceExceptionRepository exceptions,
+    IProjectRepository? projects = null)
 {
     // Read only through this field; inside a mutation, exceptions are written through the
     // transaction's own repository, never through this one.
@@ -327,17 +331,23 @@ public sealed class CalendarService(
         return block;
     }
 
-    /// <summary>Removes every session of a task (with completion rows) in one transaction; the task survives.</summary>
-    public void UnscheduleAllSessions(TaskId taskId)
+    /// <summary>
+    /// Removes every session of a task (with completion rows) in one transaction; the task
+    /// survives. Returns what it removed, read in that transaction, for <see cref="RestoreSessions"/>.
+    /// </summary>
+    public RemovedSessions UnscheduleAllSessions(TaskId taskId)
     {
         _ = RequireTask(taskId);
-        mutations.Execute((blockRepo, completionRepo, _) =>
+        RemovedSessions? removed = null;
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
         {
-            foreach (var session in blockRepo.GetForTask(taskId))
-            {
-                RemoveSession(blockRepo, completionRepo, session);
-            }
+            var title = taskRepo.GetById(taskId)?.Title ?? string.Empty;
+            removed = new RemovedSessions(
+                title,
+                RemoveWithEverythingKeyedToThem(
+                    blockRepo.GetForTask(taskId), blockRepo, completionRepo, ledger, noteRepo, exceptionRepo));
         });
+        return removed ?? throw new InvalidOperationException("The removal finished without its record.");
     }
 
     /// <summary>
@@ -345,17 +355,19 @@ public sealed class CalendarService(
     /// planning-proposal block that references it — one transaction, so a failure
     /// leaves the whole aggregate (proposals included) exactly as it was. Drafts left
     /// with nothing pending are normalized rather than surviving as empty drafts.
+    /// Returns everything it removed from the calendar, read in that transaction, for
+    /// <see cref="RestoreDeletedTask"/>.
     /// </summary>
-    public void DeleteTask(TaskId taskId)
+    public DeletedTask DeleteTask(TaskId taskId)
     {
         _ = RequireTask(taskId);
         var now = clock.Now;
-        mutations.Execute((blockRepo, completionRepo, taskRepo, proposalRepo) =>
+        DeletedTask? deleted = null;
+        mutations.Execute((blockRepo, completionRepo, taskRepo, proposalRepo, ledger, noteRepo, exceptionRepo) =>
         {
-            foreach (var session in blockRepo.GetForTask(taskId))
-            {
-                RemoveSession(blockRepo, completionRepo, session);
-            }
+            var task = taskRepo.GetById(taskId) ?? throw new DomainException($"Task {taskId} no longer exists.");
+            var sessions = RemoveWithEverythingKeyedToThem(
+                blockRepo.GetForTask(taskId), blockRepo, completionRepo, ledger, noteRepo, exceptionRepo);
 
             foreach (var proposal in proposalRepo.GetAll())
             {
@@ -366,7 +378,135 @@ public sealed class CalendarService(
             }
 
             taskRepo.Delete(taskId);
+            deleted = new DeletedTask(TaskSnapshot.Of(task), sessions);
         });
+        return deleted ?? throw new InvalidOperationException("The delete finished without its record.");
+    }
+
+    /// <summary>
+    /// Puts a deleted task back with the same ids, in one transaction, in foreign-key order:
+    /// the task, its sessions, then their completions, exceptions, ledger rows and notes. Its
+    /// ranks and comparisons were never removed, so they are not written: a sort of a period
+    /// since then that dropped the task leaves it unranked there. Its plan-draft blocks are not
+    /// restored. A project deleted since leaves the task and its ledger rows with no project,
+    /// as ON DELETE SET NULL would have. Refused, changing nothing, when the task's id or any of
+    /// its sessions' ids is taken (a second restore, for one).
+    /// </summary>
+    public void RestoreDeletedTask(DeletedTask deleted)
+    {
+        var gone = GoneProjects(
+            [deleted.Task.ProjectId, .. deleted.Sessions.SelectMany(session => session.LedgerRows).Select(row => row.ProjectId)]);
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
+        {
+            if (taskRepo.GetById(deleted.Task.Id) is not null || AnyIdTaken(deleted.Sessions, blockRepo))
+            {
+                throw Stale(deleted.Title);
+            }
+
+            taskRepo.Add(deleted.Task.ToTask(Kept(deleted.Task.ProjectId, gone)));
+            PutBack(deleted.Sessions, gone, blockRepo, completionRepo, ledger, noteRepo, exceptionRepo);
+        });
+    }
+
+    /// <summary>
+    /// Puts back sessions a removal took off the calendar, with the same ids, in one
+    /// transaction: each session, then every completion, exception, ledger row and note it had.
+    /// A project deleted since leaves its ledger rows with no project. Refused, changing
+    /// nothing, when a session's task is gone or any session's id is taken.
+    /// </summary>
+    public void RestoreSessions(RemovedSessions removed)
+    {
+        var gone = GoneProjects(removed.Sessions.SelectMany(session => session.LedgerRows).Select(row => row.ProjectId));
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
+        {
+            var taskGone = removed.Sessions.Any(
+                session => session.Session.TaskId is { } taskId && taskRepo.GetById(taskId) is null);
+            if (taskGone || AnyIdTaken(removed.Sessions, blockRepo))
+            {
+                throw Stale(removed.Title);
+            }
+
+            PutBack(removed.Sessions, gone, blockRepo, completionRepo, ledger, noteRepo, exceptionRepo);
+        });
+    }
+
+    /// <summary>The refusal every restore and reverse makes when what it would put back has changed since.</summary>
+    private static DomainException Stale(string title)
+        => new($"“{title}” has changed since, so this can't be undone.");
+
+    private static bool AnyIdTaken(IEnumerable<RemovedSession> sessions, ICalendarBlockRepository blockRepo)
+        => sessions.Any(removed => blockRepo.GetById(removed.Session.Id) is not null);
+
+    /// <summary>
+    /// Writes removed sessions back inside a restore's transaction, in foreign-key order: every
+    /// session first, then each one's completions, exceptions, ledger rows and notes. A ledger
+    /// row whose project is in <paramref name="gone"/> comes back with no project.
+    /// </summary>
+    private static void PutBack(
+        IReadOnlyList<RemovedSession> sessions,
+        HashSet<ProjectId> gone,
+        ICalendarBlockRepository blockRepo,
+        IOccurrenceCompletionRepository completionRepo,
+        ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
+        IOccurrenceExceptionRepository exceptionRepo)
+    {
+        foreach (var removed in sessions)
+        {
+            blockRepo.Add(removed.Session.ToBlock());
+        }
+
+        foreach (var removed in sessions)
+        {
+            foreach (var completion in removed.Completions)
+            {
+                completionRepo.Add(completion);
+            }
+
+            foreach (var exception in removed.Exceptions)
+            {
+                exceptionRepo.Upsert(exception);
+            }
+
+            foreach (var row in removed.LedgerRows)
+            {
+                ledger.Upsert(row with { ProjectId = Kept(row.ProjectId, gone) });
+            }
+
+            foreach (var note in removed.Notes)
+            {
+                noteRepo.Upsert(note);
+            }
+        }
+    }
+
+    /// <summary>The project a restored row names: none when that project is gone.</summary>
+    private static ProjectId? Kept(ProjectId? projectId, HashSet<ProjectId> gone)
+        => projectId is { } id && gone.Contains(id) ? null : projectId;
+
+    /// <summary>
+    /// The projects among <paramref name="ids"/> that no longer exist, so a restore writes no
+    /// project there, as ON DELETE SET NULL would have left it. Read just before the restore's
+    /// transaction, because the transaction's unit of work has no project repository; every
+    /// write in the app comes from its one UI thread, so no project is deleted in between.
+    /// </summary>
+    private HashSet<ProjectId> GoneProjects(IEnumerable<ProjectId?> ids)
+    {
+        var gone = new HashSet<ProjectId>();
+        if (projects is null)
+        {
+            return gone;
+        }
+
+        foreach (var id in ids)
+        {
+            if (id is { } projectId && !gone.Contains(projectId) && projects.GetById(projectId) is null)
+            {
+                gone.Add(projectId);
+            }
+        }
+
+        return gone;
     }
 
     private CalendarBlock BuildSession(TaskId taskId, TaskScheduleRequest schedule)
@@ -385,6 +525,46 @@ public sealed class CalendarService(
         }
 
         blockRepo.Delete(session.Id);
+    }
+
+    /// <summary>
+    /// Removes each session as <see cref="RemoveSession"/> does, after reading, through the same
+    /// transaction, everything keyed to it: its completions, exceptions, ledger rows and notes.
+    /// </summary>
+    private static List<RemovedSession> RemoveWithEverythingKeyedToThem(
+        IReadOnlyList<CalendarBlock> sessions,
+        ICalendarBlockRepository blockRepo,
+        IOccurrenceCompletionRepository completionRepo,
+        ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
+        IOccurrenceExceptionRepository exceptionRepo)
+    {
+        var rowsByTask = new Dictionary<TaskId, IReadOnlyList<SessionOutcomeRecord>>();
+        var removed = new List<RemovedSession>();
+        foreach (var session in sessions)
+        {
+            IReadOnlyList<SessionOutcomeRecord> rows = [];
+            if (session.TaskId is { } taskId)
+            {
+                if (!rowsByTask.TryGetValue(taskId, out var taskRows))
+                {
+                    taskRows = ledger.GetForTask(taskId);
+                    rowsByTask[taskId] = taskRows;
+                }
+
+                rows = [.. taskRows.Where(row => row.BlockId == session.Id)];
+            }
+
+            removed.Add(new RemovedSession(
+                SessionSnapshot.Of(session),
+                completionRepo.GetForBlock(session.Id),
+                exceptionRepo.GetForBlock(session.Id),
+                rows,
+                noteRepo.GetForBlock(session.Id)));
+            RemoveSession(blockRepo, completionRepo, session);
+        }
+
+        return removed;
     }
 
     /// <summary>
@@ -840,8 +1020,12 @@ public sealed class CalendarService(
 
     // ---- Direct scheduling and movement ----
 
-    /// <summary>Removes a session from the calendar (its task stays open).</summary>
-    public void UnscheduleSession(CalendarBlockId id)
+    /// <summary>
+    /// Removes a session from the calendar (its task stays open): a one-off, or a whole
+    /// repeating schedule. Returns what it removed, read in its transaction, for
+    /// <see cref="RestoreSessions"/>.
+    /// </summary>
+    public RemovedSessions UnscheduleSession(CalendarBlockId id)
     {
         var block = Require(id);
         if (block.Kind != BlockKind.TaskSession || block.IsExternal)
@@ -849,8 +1033,18 @@ public sealed class CalendarService(
             throw new DomainException("External events are never edited by BeBoosted.");
         }
 
-        mutations.Execute((blockRepo, completionRepo, _) =>
-            RemoveSession(blockRepo, completionRepo, block));
+        RemovedSessions? removed = null;
+        mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
+        {
+            var session = blockRepo.GetById(id) ?? throw new DomainException($"Calendar block {id} no longer exists.");
+            var title = (session.TaskId is { } taskId ? taskRepo.GetById(taskId)?.Title : null)
+                ?? session.Title
+                ?? string.Empty;
+            removed = new RemovedSessions(
+                title,
+                RemoveWithEverythingKeyedToThem([session], blockRepo, completionRepo, ledger, noteRepo, exceptionRepo));
+        });
+        return removed ?? throw new InvalidOperationException("The removal finished without its record.");
     }
 
     /// <summary>Directly schedules a task (drag from the Inbox onto the calendar).</summary>

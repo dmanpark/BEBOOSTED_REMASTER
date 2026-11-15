@@ -64,7 +64,14 @@ public sealed class InMemoryTaskRepository : ITaskRepository
         _tasks[index] = task;
     }
 
-    public void Delete(TaskId id) => _tasks.RemoveAll(t => t.Id == id);
+    /// <summary>Raised after a task is deleted, so a store can cascade as ON DELETE CASCADE does.</summary>
+    public event Action<TaskId>? Deleted;
+
+    public void Delete(TaskId id)
+    {
+        _tasks.RemoveAll(t => t.Id == id);
+        Deleted?.Invoke(id);
+    }
 
     public TaskItem? GetById(TaskId id) => _tasks.FirstOrDefault(t => t.Id == id);
 
@@ -160,9 +167,36 @@ public sealed class InMemoryOccurrenceCompletionRepository : IOccurrenceCompleti
             .ToList();
 }
 
+/// <summary>
+/// One ledger row per (block, occurrence date). It cascades as SQLite's foreign keys do: a
+/// session's rows go when an in-memory block repository it follows deletes the session, and a
+/// task's rows when an in-memory task repository it follows deletes the task, for good, so a
+/// session or task put back with the same id comes back without them. It follows the
+/// repositories it is built with and those of every <see cref="InMemoryCalendarMutations"/> it
+/// is handed to. A row is never refused or dropped because its session or task is not held:
+/// calibration tests seed rows on their own.
+/// </summary>
 public sealed class InMemorySessionOutcomeLedger : ISessionOutcomeLedger
 {
     private readonly Dictionary<(CalendarBlockId, DateOnly), SessionOutcomeRecord> _records = [];
+    private readonly HashSet<object> _followed = new(ReferenceEqualityComparer.Instance);
+
+    public InMemorySessionOutcomeLedger(ICalendarBlockRepository? blocks = null, ITaskRepository? tasks = null)
+        => Follow(blocks, tasks);
+
+    /// <summary>Cascades from these repositories' deletions too, when they are the in-memory ones.</summary>
+    public void Follow(ICalendarBlockRepository? blocks, ITaskRepository? tasks)
+    {
+        if (blocks is InMemoryCalendarBlockRepository memoryBlocks && _followed.Add(memoryBlocks))
+        {
+            memoryBlocks.Deleted += blockId => RemoveWhere(record => record.BlockId == blockId);
+        }
+
+        if (tasks is InMemoryTaskRepository memoryTasks && _followed.Add(memoryTasks))
+        {
+            memoryTasks.Deleted += taskId => RemoveWhere(record => record.TaskId == taskId);
+        }
+    }
 
     public void Upsert(SessionOutcomeRecord record)
         => _records[(record.BlockId, record.OccurrenceDate)] = record;
@@ -187,41 +221,97 @@ public sealed class InMemorySessionOutcomeLedger : ISessionOutcomeLedger
             .Where(record => record.OccurrenceDate >= from && record.OccurrenceDate <= to)
             .OrderBy(record => record.OccurrenceDate)
             .ToList();
+
+    private void RemoveWhere(Func<SessionOutcomeRecord, bool> doomed)
+    {
+        foreach (var key in _records.Where(pair => doomed(pair.Value)).Select(pair => pair.Key).ToList())
+        {
+            _records.Remove(key);
+        }
+    }
 }
 
 /// <summary>
 /// One handoff note per (block, occurrence date). Reads go through the block repository
 /// it is given: <see cref="GetForTask"/> joins through it as the SQL joins through
-/// calendar_blocks, and a note whose block is gone is never returned, as the
-/// ON DELETE CASCADE guarantees in SQLite.
+/// calendar_blocks, and a note whose block is gone is never returned. A deleted block's notes
+/// are deleted with it, for good, as ON DELETE CASCADE does in SQLite (at once when the block
+/// repository is the in-memory one, else at the next use of this store), so a block put back
+/// with the same id comes back without them.
 /// </summary>
-public sealed class InMemorySessionNoteRepository(ICalendarBlockRepository blocks) : ISessionNoteRepository
+public sealed class InMemorySessionNoteRepository : ISessionNoteRepository
 {
+    private readonly ICalendarBlockRepository _blocks;
     private readonly Dictionary<(CalendarBlockId, DateOnly), SessionNote> _notes = [];
 
-    public void Upsert(SessionNote note) => _notes[(note.BlockId, note.OccurrenceDate)] = note;
+    public InMemorySessionNoteRepository(ICalendarBlockRepository blocks)
+    {
+        _blocks = blocks;
+        if (blocks is InMemoryCalendarBlockRepository memory)
+        {
+            memory.Deleted += Cascade;
+        }
+    }
+
+    public void Upsert(SessionNote note)
+    {
+        PurgeDeleted();
+        _notes[(note.BlockId, note.OccurrenceDate)] = note;
+    }
 
     public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
-        => _notes.Remove((blockId, occurrenceDate));
+    {
+        PurgeDeleted();
+        _notes.Remove((blockId, occurrenceDate));
+    }
 
     public SessionNote? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
-        => blocks.GetById(blockId) is null
+    {
+        PurgeDeleted();
+        return _blocks.GetById(blockId) is null
             ? null
             : _notes.GetValueOrDefault((blockId, occurrenceDate));
+    }
 
     public IReadOnlyList<SessionNote> GetForBlock(CalendarBlockId blockId)
-        => blocks.GetById(blockId) is null
+    {
+        PurgeDeleted();
+        return _blocks.GetById(blockId) is null
             ? []
             : _notes.Values
                 .Where(note => note.BlockId == blockId)
                 .OrderBy(note => note.OccurrenceDate)
                 .ToList();
+    }
 
     public IReadOnlyList<SessionNote> GetForTask(TaskId taskId)
-        => _notes.Values
-            .Where(note => blocks.GetById(note.BlockId)?.TaskId == taskId)
+    {
+        PurgeDeleted();
+        return _notes.Values
+            .Where(note => _blocks.GetById(note.BlockId)?.TaskId == taskId)
             .OrderBy(note => note.OccurrenceDate)
             .ToList();
+    }
+
+    private void Cascade(CalendarBlockId blockId)
+    {
+        foreach (var key in _notes.Keys.Where(key => key.Item1 == blockId).ToList())
+        {
+            _notes.Remove(key);
+        }
+    }
+
+    /// <summary>For a block repository that announces no deletions: drop what it no longer holds.</summary>
+    private void PurgeDeleted()
+    {
+        foreach (var blockId in _notes.Keys.Select(key => key.Item1).Distinct().ToList())
+        {
+            if (_blocks.GetById(blockId) is null)
+            {
+                Cascade(blockId);
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -312,7 +402,8 @@ public sealed class InMemoryOccurrenceExceptionRepository : IOccurrenceException
 
 /// <summary>
 /// Passes the shared in-memory repositories straight through — no rollback, so
-/// atomicity itself is proven against real SQLite in BeBoosted.Tests.
+/// atomicity itself is proven against real SQLite in BeBoosted.Tests. An in-memory ledger it
+/// is given (or makes) follows its block and task repositories, so it cascades as SQLite's does.
 /// </summary>
 public sealed class InMemoryCalendarMutations(
     ICalendarBlockRepository blocks,
@@ -325,7 +416,7 @@ public sealed class InMemoryCalendarMutations(
 {
     private readonly IPlanningProposalRepository _proposals =
         proposals ?? new InMemoryPlanningProposalRepository();
-    private readonly ISessionOutcomeLedger _ledger = ledger ?? new InMemorySessionOutcomeLedger();
+    private readonly ISessionOutcomeLedger _ledger = Following(ledger ?? new InMemorySessionOutcomeLedger(), blocks, tasks);
     private ISessionNoteRepository? _notes = notes;
     private IOccurrenceExceptionRepository? _exceptions = exceptions;
 
@@ -341,6 +432,13 @@ public sealed class InMemoryCalendarMutations(
             IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
             IOccurrenceExceptionRepository> mutation)
         => mutation(blocks, completions, tasks, _proposals, _ledger, Notes, Exceptions);
+
+    private static ISessionOutcomeLedger Following(
+        ISessionOutcomeLedger ledger, ICalendarBlockRepository blocks, ITaskRepository tasks)
+    {
+        (ledger as InMemorySessionOutcomeLedger)?.Follow(blocks, tasks);
+        return ledger;
+    }
 }
 
 /// <summary>
