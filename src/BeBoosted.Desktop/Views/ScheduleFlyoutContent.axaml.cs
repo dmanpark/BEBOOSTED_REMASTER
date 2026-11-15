@@ -1,5 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
 
@@ -10,6 +12,11 @@ public partial class ScheduleFlyoutContent : UserControl
     public ScheduleFlyoutContent()
     {
         InitializeComponent();
+        // Escape in the date or start field's open picker closes only the picker and puts
+        // focus back on the field; the flyout stays open. The fields and the Escape binding
+        // keep the helper alive as long as this content.
+        _ = new PickerFields(
+            this, this.GetLogicalDescendants().OfType<TemplatedControl>().Where(c => c is DatePicker or TimePicker));
     }
 
     /// <summary>Success closes the flyout; a domain error keeps it open with the message inline.</summary>

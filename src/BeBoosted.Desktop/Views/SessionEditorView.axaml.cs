@@ -7,7 +7,6 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
-using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.Views;
 
@@ -15,7 +14,8 @@ namespace BeBoosted.Desktop.Views;
 /// Focus behavior for the session editor: Tab cycles inside the card (or the
 /// active prompt), and prompts take focus on open, returning it to their
 /// trigger on dismissal. Enter or Space on a date or time field opens its
-/// picker, and Escape closes an open picker before it does anything else.
+/// picker; inside an open picker Tab moves between its columns, and Escape
+/// closes it before it does anything else (<see cref="PickerFields"/>).
 /// </summary>
 public partial class SessionEditorView : UserControl
 {
@@ -26,8 +26,7 @@ public partial class SessionEditorView : UserControl
         "MoveDatePicker", "MoveStartPicker", "MoveEndPicker",
     ];
 
-    private readonly Dictionary<TemplatedControl, (Button Button, Popup Popup)> _pickers = [];
-    private readonly RelayCommand _closeOpenPicker;
+    private readonly PickerFields _pickers;
     private IInputElement? _promptReturnFocus;
     private Control? _lastBodyFocus;
     private SessionEditorViewModel? _viewModel;
@@ -35,15 +34,8 @@ public partial class SessionEditorView : UserControl
     public SessionEditorView()
     {
         InitializeComponent();
-        _closeOpenPicker = new RelayCommand(CloseOpenPicker, () => OpenPickerField() is not null);
-        KeyBindings.Add(EscapeClosesOpenPicker());
-        foreach (var name in PickerFieldNames)
-        {
-            if (this.FindControl<TemplatedControl>(name) is { } field)
-            {
-                field.TemplateApplied += OnPickerTemplateApplied;
-            }
-        }
+        _pickers = new PickerFields(
+            this, PickerFieldNames.Select(name => this.FindControl<TemplatedControl>(name)).OfType<TemplatedControl>());
 
         DataContextChanged += (_, _) =>
         {
@@ -204,42 +196,24 @@ public partial class SessionEditorView : UserControl
     }
 
     /// <summary>
-    /// Tab is trapped: the maintained semantic cycle, prompts first. Enter or
-    /// Space on a focused date or time field opens its picker.
+    /// Tab is trapped: the maintained semantic cycle, prompts first, except a
+    /// Tab or Shift+Tab from inside an open picker, which moves between its
+    /// columns. Enter or Space on a focused date or time field opens its picker.
     /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Tab)
         {
-            EditorTabCycle.Handle(this, TabOrder(), e);
+            if (!_pickers.TabStaysInOpenPicker(e))
+            {
+                EditorTabCycle.Handle(this, TabOrder(), e);
+            }
         }
         else if (e.Key is (Key.Enter or Key.Space) && e.KeyModifiers == KeyModifiers.None
-            && e.Source is TemplatedControl field && _pickers.TryGetValue(field, out var parts)
+            && _pickers.TryGetParts(e.Source, out var parts)
             && OpenPicker(parts.Button, parts.Popup))
         {
             e.Handled = true;
-        }
-    }
-
-    /// <summary>A field's button and popup, kept from its template; its picker's content gets the Escape binding.</summary>
-    private void OnPickerTemplateApplied(object? sender, TemplateAppliedEventArgs e)
-    {
-        if (sender is not TemplatedControl field)
-        {
-            return;
-        }
-
-        if (e.NameScope.Find<Button>("PART_FlyoutButton") is not { } button
-            || e.NameScope.Find<Popup>("PART_Popup") is not { } popup)
-        {
-            _pickers.Remove(field);
-            return;
-        }
-
-        _pickers[field] = (button, popup);
-        if (popup.Child is InputElement content)
-        {
-            content.KeyBindings.Add(EscapeClosesOpenPicker());
         }
     }
 
@@ -273,41 +247,6 @@ public partial class SessionEditorView : UserControl
         => content.GetVisualDescendants().OfType<DateTimePickerPanel>()
             .Where(column => column.IsEffectivelyVisible)
             .MinBy(column => column.TranslatePoint(default, content)?.X ?? double.MaxValue);
-
-    /// <summary>
-    /// Escape while a field's picker is open closes the picker and puts focus
-    /// back on the field, as the picker's own Escape does, and goes no further.
-    /// Key bindings are matched from the focused element up before the key
-    /// event is raised, so the window's Escape binding (the editor's own
-    /// Escape) would take the key first: from the field, and from inside the
-    /// picker wherever its popup is drawn in the window. This binding sits
-    /// below that one on both paths, on this view and on each picker's content.
-    /// With no picker open it does nothing and Escape goes on as before.
-    /// </summary>
-    private KeyBinding EscapeClosesOpenPicker()
-        => new() { Gesture = new KeyGesture(Key.Escape), Command = _closeOpenPicker };
-
-    private TemplatedControl? OpenPickerField()
-    {
-        foreach (var (field, parts) in _pickers)
-        {
-            if (parts.Popup.IsOpen)
-            {
-                return field;
-            }
-        }
-
-        return null;
-    }
-
-    private void CloseOpenPicker()
-    {
-        if (OpenPickerField() is { } field && _pickers.TryGetValue(field, out var parts))
-        {
-            parts.Popup.Close();
-            field.Focus();
-        }
-    }
 
     private Visual ActiveFocusScope()
     {
