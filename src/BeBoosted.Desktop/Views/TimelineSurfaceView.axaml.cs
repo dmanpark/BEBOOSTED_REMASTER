@@ -9,6 +9,7 @@ using BeBoosted.Application.Calendar;
 using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain;
+using CommunityToolkit.Mvvm.Input;
 using Serilog;
 
 namespace BeBoosted.Desktop.Views;
@@ -348,7 +349,7 @@ public partial class TimelineSurfaceView : UserControl
             ClearPreviews();
             ClearValue(ToolTip.ServiceEnabledProperty);
             closed?.Invoke();
-            if (resolution.IsChosen && content.HeldKey is { } held)
+            if (content.HeldKey is { } held)
             {
                 ReturnFocusOnRelease(held, content, returnTo, focusedBefore);
             }
@@ -406,15 +407,16 @@ public partial class TimelineSurfaceView : UserControl
     }
 
     /// <summary>
-    /// After a choice made with a key that is still down (Enter presses an item on its key-down),
-    /// focus goes back only once that key is released, so the key held, or pressed again before it
-    /// is released, never acts on the block focus goes back to (the controller's ruling with N2).
-    /// Focus is never left nowhere: if that release does not come (let go while another window had
-    /// focus, or kept by the popup's own window), focus goes back at the first other key-down, the
-    /// first pointer press in the window, or the window's next activation, unless that input put
-    /// focus somewhere itself. Keys are listened for on the closed flyout's content, where they go
-    /// while focus is left on its item (overlay popups), and on the window, where they go once a
-    /// popup window of its own has closed.
+    /// After a close made with a key that is still down, whatever closed it (Enter presses an item
+    /// on its key-down, a choice or Cancel; Escape closes the flyout on its own), focus goes back
+    /// only once that key is released, and until then the key's repeats reach nothing: not the
+    /// block, which may have focus already, nor the window's own bindings (the controller's ruling
+    /// with N2, and H2b fix round 2). Focus is never left nowhere: if that release does not come
+    /// (let go while another window had focus, or kept by the popup's own window), focus goes back
+    /// at the first other key-down, the first pointer press in the window, or the window's next
+    /// activation, unless that input put focus somewhere itself. Keys are listened for on the
+    /// closed flyout's content, where they go while focus is left on its item (overlay popups),
+    /// and on the window, where they go once a popup window of its own has closed.
     /// </summary>
     private void ReturnFocusOnRelease(
         Key key, DropResolutionFlyout content, CalendarBlockViewModel? block, IInputElement? before)
@@ -422,6 +424,12 @@ public partial class TimelineSurfaceView : UserControl
         var top = TopLevel.GetTopLevel(this);
         var window = top as WindowBase;
         var waiting = true;
+
+        // Key bindings are matched from the focused element up before any key event is raised,
+        // so marking a repeat handled in OnKey would come after the window's own bindings (a held
+        // Escape would close the Horizon or the Inbox). While the wait lasts, this one comes first
+        // among them and takes the key's repeats itself.
+        var repeats = new KeyBinding { Gesture = new KeyGesture(key), Command = new RelayCommand(() => { }) };
 
         void Stop()
         {
@@ -431,6 +439,7 @@ public partial class TimelineSurfaceView : UserControl
             }
 
             waiting = false;
+            top?.KeyBindings.Remove(repeats);
             content.RemoveHandler(KeyDownEvent, OnKey);
             content.RemoveHandler(KeyUpEvent, OnKey);
             top?.RemoveHandler(KeyDownEvent, OnKey);
@@ -457,12 +466,18 @@ public partial class TimelineSurfaceView : UserControl
             {
                 Stop();
             }
+            else if (e.RoutedEvent == KeyDownEvent)
+            {
+                // A repeat of the held key: handled here, in the tunnel, so it reaches nothing.
+                e.Handled = true;
+            }
         }
 
         void OnPress(object? sender, PointerPressedEventArgs e) => Stop();
 
         void OnActivated(object? sender, EventArgs e) => Stop();
 
+        top?.KeyBindings.Insert(0, repeats);
         content.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
         content.AddHandler(KeyUpEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
         top?.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);

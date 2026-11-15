@@ -1434,7 +1434,115 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
     }
 
-    // ---- A read that fails never escapes a handler (M1) ----
+    // ---- Whatever closed the flyout, a key still down on it reaches nothing (H2b fix round 2) ----
+
+    /// <summary>
+    /// "Read 1 paper" dropped on "Lab app", and Cancel chosen with Enter held (I1): the key repeats
+    /// before it is released. Cancel rebuilds nothing, so the dragged block survives, and the
+    /// repeats still run nothing and mark nothing done. Once the key is released, focus is on the
+    /// block.
+    /// </summary>
+    [AvaloniaFact]
+    public void CancelChosenWithEnterHeld_MarksNothingDone_AndOnceReleasedFocusIsOnTheBlock()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        var lab = scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+        var view = scene.View(paper, Tuesday);
+
+        scene.Drag(view, 0, 2 * HourHeight);
+        scene.Tap(Key.Up, PhysicalKey.ArrowUp);
+        Assert.Same(scene.Choice("Cancel"), scene.Focused);
+        for (var repeat = 0; repeat < 4; repeat++)
+        {
+            scene.Press(Key.Enter, PhysicalKey.Enter);
+        }
+
+        Assert.Empty(scene.Choices());
+        Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(lab));
+        Assert.Equal(0, scene.Announcements);
+        Assert.Empty(scene.Shell.Calendar.UndoEntries);
+        Assert.Null(scene.Shell.Calendar.ActiveTaskEditor);
+
+        scene.Window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        scene.Render();
+
+        Assert.Same(view, scene.Focused);
+        Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
+    }
+
+    /// <summary>
+    /// The Horizon is open, and Escape closes the flyout and is held (I1). Its repeats do not reach
+    /// the window's Escape, which would close the Horizon. Once the key is released, focus is on
+    /// the dragged block, and Escape is the window's again: a new press closes the Horizon.
+    /// </summary>
+    [AvaloniaFact]
+    public void EscapeHeldAfterItClosesTheFlyout_LeavesAnOpenHorizonOpen()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+        scene.Shell.IsHorizonOpen = true;
+        scene.Render();
+        var view = scene.View(paper, Tuesday);
+
+        scene.Drag(view, 0, 2 * HourHeight);
+        Assert.NotEmpty(scene.Choices());
+        for (var repeat = 0; repeat < 4; repeat++)
+        {
+            scene.Press(Key.Escape, PhysicalKey.Escape);
+        }
+
+        Assert.Empty(scene.Choices());
+        Assert.True(scene.Shell.IsHorizonOpen);
+        Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
+        Assert.Equal(0, scene.Announcements);
+
+        scene.Window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        scene.Render();
+
+        Assert.Same(view, scene.Focused);
+        Assert.True(scene.Shell.IsHorizonOpen);
+        scene.Tap(Key.Escape, PhysicalKey.Escape);
+        Assert.False(scene.Shell.IsHorizonOpen);
+    }
+
+    /// <summary>
+    /// A key raised on the dragged block's old view, after the reload of a choice discarded it, does
+    /// nothing (N1). In the app keys can still go to that view once the popup window has closed. A
+    /// discarded view usually loses its view model with its container, which silences it already;
+    /// this one keeps it, set on the view itself, so only its being detached keeps Enter from
+    /// marking the session done.
+    /// </summary>
+    [AvaloniaFact]
+    public void AKeyRaisedOnTheBlockViewAChoicesReloadDiscarded_DoesNothing()
+    {
+        using var scene = new Scene();
+        var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
+        scene.Session("Lab app", Tuesday, At(16), At(17));
+        scene.Show();
+        var old = scene.View(paper, Tuesday);
+        old.DataContext = Assert.IsType<CalendarBlockViewModel>(old.DataContext);
+
+        scene.Drag(old, 0, 2 * HourHeight);
+        Assert.Same(scene.Choice("Swap with Lab app"), scene.Focused);
+        scene.Tap(Key.Enter, PhysicalKey.Enter);
+        Assert.Equal((Tuesday, At(16), At(17)), scene.PlaceOf(paper));
+        Assert.False(old.IsAttachedToVisualTree());
+        Assert.IsType<CalendarBlockViewModel>(old.DataContext);
+        Assert.Equal(1, scene.Announcements);
+
+        old.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        scene.Render();
+
+        Assert.Equal(BlockOutcome.None, scene.Stored(paper).Outcome);
+        Assert.Equal(1, scene.Announcements);
+    }
+
     // The exception store the shell reads starts failing, as a locked or broken database does: the
     // overlap query, the swap's check and the push preview all read it. Each fact below throws out
     // of the real input call (the pointer move, the release, the drag-over or the drop) when the

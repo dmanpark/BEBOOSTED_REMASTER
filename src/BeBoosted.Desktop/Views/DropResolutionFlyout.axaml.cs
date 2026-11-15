@@ -23,12 +23,17 @@ public partial class DropResolutionFlyout : UserControl
         // Escape is Cancel. Key bindings are matched from the focused control up before any key
         // event is raised, so without this one the window's own Escape binding would take the key
         // first and the flyout would stay open.
-        KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.Escape), Command = new RelayCommand(Close) });
+        KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.Escape), Command = new RelayCommand(CloseOnEscape) });
     }
 
-    /// <summary>Closes the hosting flyout with nothing chosen.</summary>
-    private void Close()
+    /// <summary>
+    /// Escape: closes the hosting flyout with nothing chosen. The binding runs before any key
+    /// event, so the key-down handler never sees this Escape; it is recorded as the key held
+    /// here, and the surface waits for its release as after any close made with a key.
+    /// </summary>
+    private void CloseOnEscape()
     {
+        HeldKey = Key.Escape;
         if (this.FindAncestorOfType<FlyoutPresenter>() is { Parent: Popup popup })
         {
             popup.IsOpen = false;
@@ -52,8 +57,9 @@ public partial class DropResolutionFlyout : UserControl
 
     /// <summary>
     /// The key down on the flyout now, until it is released. Enter presses an item on its
-    /// key-down, so after a choice made with Enter it is still down when the flyout closes, and
-    /// the surface gives focus back only once it is released.
+    /// key-down (a choice, or Cancel) and Escape closes the flyout on its own, so after a close
+    /// made with either it is still down when the flyout closes, and the surface gives focus back
+    /// only once it is released.
     /// </summary>
     internal Key? HeldKey { get; private set; }
 

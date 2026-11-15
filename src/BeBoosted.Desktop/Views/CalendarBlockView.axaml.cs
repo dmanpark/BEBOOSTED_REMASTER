@@ -428,7 +428,10 @@ public partial class CalendarBlockView : UserControl
 
     private void OnKeyDownHandler(object? sender, KeyEventArgs e)
     {
-        if (Vm is null)
+        // A view a reload discarded acts on nothing, whatever it still holds: in the app a key
+        // can still be raised on the dragged block's old view once the drop's popup window has
+        // closed, and its view model would still mark the session done (H2b N1).
+        if (Vm is null || this.IsAttachedToVisualTree() is false)
         {
             return;
         }
