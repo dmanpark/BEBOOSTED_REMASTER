@@ -90,7 +90,7 @@ public sealed class PlanningDeletionTests
         Assert.False(shell.Calendar.IsUndoToastVisible);
 
         var exception = Record.Exception(
-            () => shell.Calendar.UndoLastApprovalCommand.Execute(null));
+            () => shell.Calendar.UndoNewestEntryCommand.Execute(null));
 
         Assert.Null(exception);
         Assert.False(shell.Calendar.HasDraft);
@@ -128,7 +128,7 @@ public sealed class PlanningDeletionTests
         Assert.False(shell.Calendar.IsUndoToastVisible);
 
         // Ctrl+Z still reaches the older approval per session semantics.
-        shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        shell.Calendar.UndoNewestEntryCommand.Execute(null);
         var reverted = Assert.Single(RenderedProposals(shell));
         Assert.Equal("Essay outline", reverted.Title);
         Assert.Empty(blocks.GetAll());
@@ -154,9 +154,10 @@ public sealed class PlanningDeletionTests
             new BeBoosted.Application.Tasks.InboxQueryService(tasks, blocks),
             new InMemoryPrioritizationRepository(), service,
             new SwitchedMutations(mutations, trip), clock);
+        var notices = new FailureNotice();
         var calendar = TestShell.CreateCalendarViewModel(
             new InMemorySettingsStore(), clock, tasks, blocks,
-            new InMemoryProjectRepository(), service, planning);
+            new InMemoryProjectRepository(), service, planning, notices: notices);
         tasks.Add(Domain.Tasks.TaskItem.Create("Essay outline", clock.Now));
         calendar.CreateDraft(Domain.Prioritization.PlanningPeriod.ForToday(TestShell.DesignDate));
         calendar.ApproveDraftCommand.Execute(null);
@@ -165,15 +166,15 @@ public sealed class PlanningDeletionTests
         calendar.DataChanged += () => changes++;
 
         trip.Armed = true;
-        Assert.ThrowsAny<InvalidOperationException>(
-            () => calendar.UndoLastApprovalCommand.Execute(null));
+        calendar.UndoNewestEntryCommand.Execute(null);
+        Assert.Contains("didn't save", Assert.IsType<string>(notices.Message), StringComparison.OrdinalIgnoreCase);
 
         // Nothing announced, nothing half-undone.
         Assert.Equal(0, changes);
         Assert.Single(blocks.GetAll());
 
         // The recovery entry survived the failure: a plain retry undoes the approval.
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
         Assert.Empty(blocks.GetAll());
         Assert.True(calendar.HasDraft);
         Assert.Equal(1, changes);
@@ -229,7 +230,7 @@ public sealed class PlanningDeletionTests
 
         // The other task's approval remains undoable.
         Assert.True(shell.Calendar.IsUndoToastVisible);
-        shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        shell.Calendar.UndoNewestEntryCommand.Execute(null);
 
         // Undo reverted only the surviving task's block — nothing for the deleted one.
         var reverted = Assert.Single(RenderedProposals(shell));

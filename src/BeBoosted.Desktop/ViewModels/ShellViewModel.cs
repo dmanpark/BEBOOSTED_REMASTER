@@ -135,7 +135,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
                 // The editor covers the Horizon's chip and holds its shortcut while it is open,
                 // and Ctrl+Z with it.
                 ToggleHorizonCommand.NotifyCanExecuteChanged();
-                UndoApprovalCommand.NotifyCanExecuteChanged();
+                UndoNewestEntryCommand.NotifyCanExecuteChanged();
             }
         };
         // Completing scheduled work changes the live set without touching the inbox
@@ -369,7 +369,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     {
         StartProjectSortCommand.NotifyCanExecuteChanged();
         ToggleHorizonCommand.NotifyCanExecuteChanged();
-        UndoApprovalCommand.NotifyCanExecuteChanged();
+        UndoNewestEntryCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The period ranks apply to — follows the visible calendar view and date.</summary>
@@ -488,7 +488,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     {
         StartProjectSortCommand.NotifyCanExecuteChanged();
         ToggleHorizonCommand.NotifyCanExecuteChanged();
-        UndoApprovalCommand.NotifyCanExecuteChanged();
+        UndoNewestEntryCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The week the project sort orders: the visible one.</summary>
@@ -779,12 +779,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         IsInboxOpen = false;
     }
 
-    /// <summary>
-    /// Ctrl+Z / ⌘Z: undoes the newest entry on the Calendar's undo stack, a plan approval or a
-    /// deadline move. The name predates the deadline entry.
-    /// </summary>
+    /// <summary>Ctrl+Z / ⌘Z: undoes the newest entry on the Calendar's ledger, whichever kind it is.</summary>
     [RelayCommand(CanExecute = nameof(CanUndo))]
-    private void UndoApproval() => Calendar.UndoLastApproval();
+    private void UndoNewestEntry() => Calendar.UndoNewestEntry();
 
     /// <summary>
     /// The Horizon toggle's condition: not under the task editor, the task sort or the project sort.

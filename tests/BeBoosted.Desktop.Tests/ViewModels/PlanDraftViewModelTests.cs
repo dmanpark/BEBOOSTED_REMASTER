@@ -187,7 +187,7 @@ public sealed class PlanDraftViewModelTests
 
         Assert.False(shell.Calendar.HasDraft);
         Assert.True(shell.Calendar.IsUndoToastVisible);
-        Assert.Contains("4 blocks", shell.Calendar.UndoToastText);
+        Assert.Contains("Approved plan · 4 sessions", shell.Calendar.UndoToastText);
         Assert.Equal(4, blocks.GetAll().Count);
         Assert.Empty(shell.Inbox.Tasks); // scheduled work leaves the Inbox queue
         Assert.DoesNotContain(
@@ -196,13 +196,13 @@ public sealed class PlanDraftViewModelTests
     }
 
     [Fact]
-    public void UndoLastApproval_RestoresTheDraftAndTheInbox()
+    public void UndoNewestEntry_RestoresTheDraftAndTheInbox()
     {
         var (shell, _, blocks) = CreateShell();
         shell.PlanCommand.Execute(null);
         shell.Calendar.ApproveDraftCommand.Execute(null);
 
-        shell.UndoApprovalCommand.Execute(null);
+        shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(blocks.GetAll());
         Assert.True(shell.Calendar.HasDraft);
@@ -313,12 +313,23 @@ public sealed class PlanDraftViewModelTests
         Assert.Contains("Rank #1", proposals[0].Why!.Priority);
     }
 
-    /// <summary>A calendar VM over shared in-memory doubles (no shell), for guard tests.</summary>
+    /// <summary>Every message a guard reported, in order.</summary>
+    private sealed class RecordingSink : INoticeSink
+    {
+        public List<string> Messages { get; } = [];
+
+        public void Report(string message) => Messages.Add(message);
+    }
+
+    /// <summary>
+    /// A calendar VM over shared in-memory doubles (no shell), for guard tests. Without
+    /// <paramref name="notices"/> it reports into the strict default sink.
+    /// </summary>
     private static (Desktop.ViewModels.CalendarViewModel Calendar, InMemoryTaskRepository Tasks,
         InMemoryCalendarBlockRepository Blocks, InMemoryPlanningProposalRepository Proposals,
         Application.Calendar.CalendarService Service, Application.Planning.PlanningService Planning,
         FakeClock Clock)
-        CreateBareCalendar()
+        CreateBareCalendar(INoticeSink? notices = null)
     {
         var clock = new FakeClock(TestShell.DesignDate);
         var tasks = new InMemoryTaskRepository();
@@ -333,7 +344,7 @@ public sealed class PlanDraftViewModelTests
             new InMemoryPrioritizationRepository(), service, mutations, clock);
         var calendar = TestShell.CreateCalendarViewModel(
             new InMemorySettingsStore(), clock, tasks, blocks,
-            new InMemoryProjectRepository(), service, planning);
+            new InMemoryProjectRepository(), service, planning, notices: notices);
         return (calendar, tasks, blocks, proposals, service, planning, clock);
     }
 
@@ -364,20 +375,23 @@ public sealed class PlanDraftViewModelTests
         Assert.Empty(blocks.GetAll());
         Assert.Equal(0, changes);
         Assert.True(calendar.HasDraft);
-        calendar.UndoLastApprovalCommand.Execute(null); // no recovery entry exists
+        calendar.UndoNewestEntryCommand.Execute(null); // no recovery entry exists
         Assert.Empty(blocks.GetAll());
         Assert.Equal(0, changes);
     }
 
     /// <summary>
     /// Undo validates every physical block before deleting anything — safe even on
-    /// the pass-through in-memory double, which has no rollback: a rejected undo
-    /// keeps its recovery entry, announces no success, and refreshes nothing.
+    /// the pass-through in-memory double, which has no rollback. A rejected undo is
+    /// stale for good (the owner's rule of 2026-11-14, which H3 applies to approvals
+    /// too): its entry leaves the ledger, its sentence reaches the notice sink
+    /// unchanged, and it announces no success.
     /// </summary>
     [Fact]
-    public void AnUndoAgainstACorruptedBlock_KeepsTheEntry_AndAnnouncesNoSuccess()
+    public void AnUndoAgainstACorruptedBlock_RemovesTheEntry_AndShowsItsSentence()
     {
-        var (calendar, tasks, blocks, _, _, _, clock) = CreateBareCalendar();
+        var notices = new RecordingSink();
+        var (calendar, tasks, blocks, _, _, _, clock) = CreateBareCalendar(notices);
         var task = TaskItem.Create("Essay outline", clock.Now);
         tasks.Add(task);
         calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
@@ -394,23 +408,24 @@ public sealed class PlanDraftViewModelTests
         var changes = 0;
         calendar.DataChanged += () => changes++;
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         // Rejected before any write: the block survives, nothing announced as undone.
-        Assert.False(calendar.IsUndoAvailable);
+        Assert.Equal(["A calendar block no longer matches its approval — it can't be reverted."], notices.Messages);
+        Assert.False(calendar.IsUndoToastVisible && calendar.IsUndoAvailable, "the toast still offers Undo");
         Assert.Equal(0, changes);
         Assert.NotNull(blocks.GetById(block.Id));
 
-        // Restoring the block's owner lets a plain retry undo the approval.
+        // The entry is gone: restoring the block's owner and pressing again does nothing.
         blocks.Update(Domain.Calendar.CalendarBlock.Rehydrate(
             block.Id, task.Id, title: null, block.Date, block.StartTime, block.EndTime,
             Domain.Calendar.BlockKind.TaskSession, recurrence: null,
             Domain.Calendar.CalendarBlock.LocalProvider, externalId: null, syncState: 0,
             Domain.Calendar.BlockOutcome.None, outcomeRecordedAt: null, clock.Now, clock.Now));
-        calendar.UndoLastApprovalCommand.Execute(null);
-        Assert.Empty(blocks.GetAll());
-        Assert.Equal(1, changes);
-        Assert.True(calendar.HasDraft);
+        calendar.UndoNewestEntryCommand.Execute(null);
+        Assert.Empty(calendar.UndoEntries);
+        Assert.NotNull(blocks.GetById(block.Id));
+        Assert.Equal(0, changes);
     }
 
     /// <summary>

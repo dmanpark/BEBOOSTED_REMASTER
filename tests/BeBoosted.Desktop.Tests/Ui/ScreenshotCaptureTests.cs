@@ -118,7 +118,7 @@ public sealed class ScreenshotCaptureTests
             Capture(window, directory!, $"plan-draft-{width}x{height}.png");
             shell.Calendar.ApproveDraftCommand.Execute(null);
             Capture(window, directory!, $"plan-approved-undo-toast-{width}x{height}.png");
-            shell.UndoApprovalCommand.Execute(null);
+            shell.UndoNewestEntryCommand.Execute(null);
             shell.Calendar.DiscardDraftCommand.Execute(null);
 
             shell.StartPrioritySortCommand.Execute(null);

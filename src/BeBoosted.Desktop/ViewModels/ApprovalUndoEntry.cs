@@ -14,7 +14,7 @@ internal sealed class ApprovalUndoEntry(
     PlanningProposalId proposalId,
     IReadOnlyList<CalendarBlockId> blockIds) : IUndoEntry
 {
-    /// <summary><c>Block approved</c> or <c>Plan approved · 4 blocks</c>: the toast's text.</summary>
+    /// <summary><c>Approved “Essay”</c> or <c>Approved plan · 4 sessions</c>: the toast's text, fixed at the approval.</summary>
     public string Description { get; } = description;
 
     public PlanningProposalId ProposalId { get; } = proposalId;

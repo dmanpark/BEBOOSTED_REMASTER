@@ -5,13 +5,16 @@ using BeBoosted.Domain;
 namespace BeBoosted.Desktop.ViewModels;
 
 /// <summary>
-/// A deadline moved on the Horizon. It keeps the task id and the two dates and no other task
-/// data (the owner's condition): undoing reads the task fresh and writes back its current title,
-/// project and estimate with the old date, so an edit made after the move survives the undo.
+/// A deadline moved on the Horizon. For its undo it keeps the task id and the two dates and no
+/// other task data (the owner's condition): undoing reads the task fresh and writes back its
+/// current title, project and estimate with the old date, so an edit made after the move survives
+/// the undo. Besides those it keeps only its own text, written when the move was made (H3, ruling
+/// 4), which the undo never reads.
 /// </summary>
 internal sealed class DeadlineMoveUndoEntry(
     CalendarService calendar,
     TaskId taskId,
+    string title,
     DateOnly oldDate,
     DateOnly newDate) : IUndoEntry
 {
@@ -23,11 +26,13 @@ internal sealed class DeadlineMoveUndoEntry(
 
     public DateOnly NewDate { get; } = newDate;
 
-    /// <summary><c>Deadline moved to Fri, Nov 21</c>: the toast's text, in the current culture.</summary>
-    public string Description
-        => string.Create(
-            CultureInfo.CurrentCulture,
-            $"Deadline moved to {NewDate.ToString("ddd, MMM d", CultureInfo.CurrentCulture)}");
+    /// <summary>
+    /// <c>Moved the deadline of “Essay” to Fri, Nov 21</c>, in the current culture: the task's title
+    /// as it was at the move, whatever the task is called later.
+    /// </summary>
+    public string Description { get; } = string.Create(
+        CultureInfo.CurrentCulture,
+        $"Moved the deadline of “{title}” to {newDate.ToString("ddd, MMM d", CultureInfo.CurrentCulture)}");
 
     public void Undo()
     {

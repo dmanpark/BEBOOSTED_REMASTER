@@ -14,8 +14,8 @@
 
   <Window.KeyBindings>
     <KeyBinding Gesture="Escape" Command="{Binding EscapePressedCommand}" />
-    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoApprovalCommand}" />
-    <KeyBinding Gesture="Meta+Z" Command="{Binding UndoApprovalCommand}" />
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoNewestEntryCommand}" />
+    <KeyBinding Gesture="Meta+Z" Command="{Binding UndoNewestEntryCommand}" />
     <KeyBinding Gesture="Ctrl+J" Command="{Binding FocusComposerCommand}" />
     <KeyBinding Gesture="Meta+J" Command="{Binding FocusComposerCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+H" Command="{Binding ToggleHorizonCommand}" />

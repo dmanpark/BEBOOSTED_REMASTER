@@ -1170,9 +1170,10 @@ public sealed class GuardedCallSiteTests
     /// A harness like <see cref="CreatePlanningHarness"/> but exposing the
     /// <see cref="FailingProposalRepository"/> itself, so a test can let an earlier save
     /// (creating the fixture) succeed and arm the failure only for the call under test.
+    /// Without <paramref name="notices"/> it reports into the strict default sink.
     /// </summary>
     private static (CalendarViewModel Calendar, InMemoryTaskRepository Tasks, FailingProposalRepository Proposals)
-        CreateArmablePlanningHarness()
+        CreateArmablePlanningHarness(INoticeSink? notices = null)
     {
         var clock = new FakeClock(TestShell.DesignDate);
         var tasks = new InMemoryTaskRepository();
@@ -1188,7 +1189,7 @@ public sealed class GuardedCallSiteTests
         var planning = new PlanningService(failingProposals, inboxQuery, ranks, calendarService, mutations, clock);
         var projects = new InMemoryProjectRepository();
         var calendar = TestShell.CreateCalendarViewModel(
-            new InMemorySettingsStore(), clock, tasks, blocks, projects, calendarService, planning, ranks);
+            new InMemorySettingsStore(), clock, tasks, blocks, projects, calendarService, planning, ranks, notices);
         return (calendar, tasks, failingProposals);
     }
 
@@ -1260,27 +1261,41 @@ public sealed class GuardedCallSiteTests
     }
 
     /// <summary>
-    /// <c>CalendarViewModel.UndoLastApproval</c> (<c>CalendarViewModel.cs:999</c>,
+    /// <c>CalendarViewModel.UndoNewestEntry</c> (<c>CalendarViewModel.cs:999</c>,
     /// bucket B). The first approval succeeds (pushing the undo entry); only the undo's
-    /// own save is failed.
+    /// own save is failed. Unlike the rest of this bucket it passes its own sink: since
+    /// H3 (ruling 3) an approval's undo takes the guard like every other entry's, so the
+    /// storage failure is reported there, and the entry stays for a retry.
     /// </summary>
     [Fact]
-    public void UndoingAnApprovalWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    public void UndoingAnApprovalWhoseStoreWriteFails_ReportsThroughTheGuard_AndKeepsTheEntry()
     {
-        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness();
+        var notices = new FailureNotice();
+        var reports = 0;
+        notices.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FailureNotice.Message))
+            {
+                reports++;
+            }
+        };
+        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness(notices);
         var task = TaskItem.Create(
             "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
         tasks.Add(task);
         calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
         calendar.ApproveDraftCommand.Execute(null); // succeeds; pushes the undo entry
+        var entry = Assert.IsType<ApprovalUndoEntry>(Assert.Single(calendar.UndoEntries));
 
         failingProposals.FailNextSaveWith = new SqliteException("database is locked", 5);
-        var exception = Record.Exception(() => calendar.UndoLastApprovalCommand.Execute(null));
+        var exception = Record.Exception(() => calendar.UndoNewestEntryCommand.Execute(null));
 
         Assert.Null(exception);
-        Assert.True(calendar.IsUndoToastVisible);
-        Assert.False(calendar.IsUndoAvailable);
-        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, reports);
+        var message = Assert.IsType<string>(notices.Message);
+        Assert.Contains("didn't save", message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("database is locked", message, StringComparison.Ordinal);
+        Assert.Same(entry, Assert.Single(calendar.UndoEntries));
     }
 
     /// <summary>

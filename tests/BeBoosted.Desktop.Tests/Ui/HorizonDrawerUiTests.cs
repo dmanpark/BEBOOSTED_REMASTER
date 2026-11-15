@@ -1134,7 +1134,7 @@ public sealed class HorizonDrawerUiTests
         Assert.True(Holds(WeekRow(window, 49), "Problem set 7"));
         Assert.False(Holds(WeekRow(window, 47), "Problem set 7"));
         Assert.Empty(Ghosts(window));
-        Assert.Contains(Visible<TextBlock>(window), text => text.Text == "Deadline moved to Wed, Dec 2");
+        Assert.Contains(Visible<TextBlock>(window), text => text.Text == "Moved the deadline of “Problem set 7” to Wed, Dec 2");
 
         Click(window, Visible<Button>(window).Single(button => PeerName(button) == "Undo"));
 

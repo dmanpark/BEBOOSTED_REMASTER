@@ -37,7 +37,8 @@ public sealed class HorizonViewModel : ViewModelBase
     /// </param>
     /// <param name="movesAllowed">
     /// Whether a deadline may be moved now. The shell's answers true only while the Calendar section
-    /// shows, because the move's undo toast lives there. Left out, moves are always allowed.
+    /// shows, because the move's undo toast lives there. Required, so no caller allows moves by
+    /// leaving it out.
     /// </param>
     public HorizonViewModel(
         ITaskRepository tasks,
@@ -47,7 +48,7 @@ public sealed class HorizonViewModel : ViewModelBase
         Func<DateOnly> visibleDate,
         Action<TaskId> openTask,
         Func<TaskId, DateOnly, DateOnly, bool> moveDeadline,
-        Func<bool>? movesAllowed = null)
+        Func<bool> movesAllowed)
     {
         _tasks = tasks;
         _projects = projects;
@@ -56,7 +57,7 @@ public sealed class HorizonViewModel : ViewModelBase
         _visibleDate = visibleDate;
         _openTask = openTask;
         _moveDeadline = moveDeadline;
-        _movesAllowed = movesAllowed ?? (() => true);
+        _movesAllowed = movesAllowed;
         Reload();
     }
 

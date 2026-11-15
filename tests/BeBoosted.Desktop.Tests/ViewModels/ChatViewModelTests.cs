@@ -147,7 +147,7 @@ public sealed class ChatViewModelTests
         var message = Assert.IsType<ChatAssistantMessageViewModel>(shell.Chat.Items[^1]);
         Assert.Contains("undoable", message.Text);
 
-        shell.UndoApprovalCommand.Execute(null);
+        shell.UndoNewestEntryCommand.Execute(null);
         Assert.Empty(blocks.GetAll());
         Assert.True(shell.Calendar.HasDraft);
     }

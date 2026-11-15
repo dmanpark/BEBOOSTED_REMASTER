@@ -270,9 +270,10 @@
         </StackPanel>
       </Border>
 
-      <!-- 10-second undo toast after an approval or a deadline move; Undo takes back the newest.
+      <!-- 10-second undo toast offering the ledger's newest entry; Undo takes it back.
            A notice too long for the room (beside the open Horizon) wraps inside the toast, and
-           Undo keeps its place at the right; text that fits stays on one line. -->
+           Undo keeps its place at the right; text that fits stays on one line. The message comes
+           first among the children, so it is read before Undo; the columns keep Undo at the right. -->
       <Border Classes="undoToast" Classes.besideHorizon="{Binding IsHorizonOpen}"
               HorizontalAlignment="Center" VerticalAlignment="Bottom"
               IsVisible="{Binding IsUndoToastVisible}"
@@ -280,17 +281,17 @@
               CornerRadius="{StaticResource RadiusPanel}"
               BoxShadow="{StaticResource ShadowPanel}"
               Padding="16,9">
-        <DockPanel>
-          <Button DockPanel.Dock="Right" Margin="14,0,0,0"
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0" Text="{Binding UndoToastText}" TextWrapping="Wrap"
+                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Margin="14,0,0,0"
                   Content="Undo" Height="26" Padding="12,0" FontWeight="SemiBold"
                   Background="{StaticResource BrushHighlighterLime}"
                   BorderBrush="{StaticResource BrushHighlighterLime}"
                   IsVisible="{Binding IsUndoAvailable}"
-                  Command="{Binding UndoLastApprovalCommand}"
+                  Command="{Binding UndoNewestEntryCommand}"
                   AutomationProperties.Name="Undo" />
-          <TextBlock Text="{Binding UndoToastText}" TextWrapping="Wrap"
-                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
-        </DockPanel>
+        </Grid>
       </Border>
     </Panel>
 

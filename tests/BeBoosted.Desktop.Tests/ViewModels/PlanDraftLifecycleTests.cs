@@ -81,7 +81,7 @@ public sealed class PlanDraftLifecycleTests
         var changes = 0;
         calendar.DataChanged += () => changes++;
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         // …and Ctrl+Z has nothing to target: no attempt, no rejection notice, and
         // certainly no damage to the approved block or the newer plan.
@@ -141,7 +141,7 @@ public sealed class PlanDraftLifecycleTests
         var changes = 0;
         calendar.DataChanged += () => changes++;
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         // Undo can never take the series with it.
         Assert.False(calendar.IsUndoToastVisible);
@@ -164,7 +164,7 @@ public sealed class PlanDraftLifecycleTests
         calendar.MoveBlock(approvedId, TestShell.DesignDate, new TimeOnly(9, 0));
         calendar.ResizeBlockTo(approvedId, new TimeOnly(11, 0));
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(blocks.GetAll());
         Assert.True(calendar.HasDraft);

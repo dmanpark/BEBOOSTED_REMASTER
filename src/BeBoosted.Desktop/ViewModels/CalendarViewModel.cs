@@ -57,10 +57,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private IReadOnlyList<UnplacedTask>? _lastUnplaced;
 
     /// <summary>
-    /// The session's undo stack, newest last: plan approvals and deadline moves. The toast's Undo
-    /// and Ctrl+Z undo the newest entry, whichever kind it is. Slice H's ledger grows from this list.
+    /// The session's one ledger of undoable changes, newest first: plan approvals, deadline moves,
+    /// swaps and pushes. The toast offers the newest entry, Ctrl+Z undoes the newest, and
+    /// <see cref="UndoEntry"/> undoes any entry still on it, all by the same path.
     /// </summary>
-    private readonly List<IUndoEntry> _undoStack = [];
+    private readonly MutationLedger _ledger;
 
     /// <summary>The entry the visible undo toast offers (null = none).</summary>
     private IUndoEntry? _visibleToastEntry;
@@ -82,6 +83,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     {
         _settings = settings;
         _clock = clock;
+        _ledger = new MutationLedger(clock);
         _calendar = calendar;
         _tasks = tasks;
         _planning = planning;
@@ -1037,7 +1039,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 // their approvals would resurrect a replaced plan beside this one, so the
                 // service rejects it. Withdraw those offers instead of letting Ctrl+Z
                 // retry an obsolete plan over and over.
-                _undoStack.RemoveAll(
+                _ledger.RemoveAll(
                     entry => entry is ApprovalUndoEntry approval && approval.ProposalId != result.Proposal.Id);
                 // Withdrawn here, not by the reload below: a reload that fails prunes nothing, and
                 // the toast would go on offering an entry that is gone over one it does not name.
@@ -1079,11 +1081,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        Offer(new ApprovalUndoEntry(
-            _planning,
-            created.Count == 1 ? "Block approved" : $"Plan approved · {created.Count} blocks",
-            draft.Id,
-            created));
+        Offer(new ApprovalUndoEntry(_planning, ApprovalText(created), draft.Id, created));
         _lastUnplaced = null;
         Reload();
         DataChanged?.Invoke();
@@ -1113,10 +1111,24 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        Offer(new ApprovalUndoEntry(_planning, "Block approved", draft.Id, [created]));
+        Offer(new ApprovalUndoEntry(_planning, ApprovalText([created]), draft.Id, [created]));
         Reload();
         DataChanged?.Invoke();
     }
+
+    /// <summary>
+    /// The owner's words for an approval (2026-11-14), fixed when it is made: <c>Approved “Essay”</c>
+    /// for one session, with its task's title as it is now, and <c>Approved plan · 4 sessions</c>
+    /// for more. A session or task gone by the time its title is read cannot be undone anyway: the
+    /// reload that follows the approval prunes the entry and withdraws its toast.
+    /// </summary>
+    private string ApprovalText(IReadOnlyList<CalendarBlockId> created)
+        => created.Count == 1 && TaskTitleOf(created[0]) is { } title
+            ? $"Approved “{title}”"
+            : $"Approved plan · {created.Count} sessions";
+
+    private string? TaskTitleOf(CalendarBlockId sessionId)
+        => _calendar.GetBlock(sessionId)?.TaskId is { } taskId ? _calendar.GetTask(taskId)?.Title : null;
 
     public void RemoveProposalBlock(CalendarBlockId blockId)
     {
@@ -1234,6 +1246,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         var moved = false;
+        var title = string.Empty;
         TryMutate(
             () =>
             {
@@ -1247,6 +1260,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
                 _calendar.UpdateTaskDetails(
                     taskId, new TaskDetailsRequest(task.Title, task.ProjectId, newDate, task.EstimatedDuration));
+                title = task.Title;
                 moved = true;
             },
             refresh: RebuildAndAnnounceIf(() => moved));
@@ -1256,57 +1270,57 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return false;
         }
 
-        Offer(new DeadlineMoveUndoEntry(_calendar, taskId, deadline, newDate));
+        Offer(new DeadlineMoveUndoEntry(_calendar, taskId, title, deadline, newDate));
         return true;
     }
 
     // ---- Undo ----
 
-    /// <summary>The undo stack, oldest first, as the toast and Ctrl+Z see it.</summary>
-    internal IReadOnlyList<IUndoEntry> UndoEntries => _undoStack;
+    /// <summary>The ledger: every entry still undoable, newest first, with when it was recorded.</summary>
+    internal MutationLedger Ledger => _ledger;
 
-    /// <summary>Pushes an entry and offers it on the toast, in its own words.</summary>
+    /// <summary>The ledger's entries oldest first, the order the tests of the earlier undo stack read.</summary>
+    internal IReadOnlyList<IUndoEntry> UndoEntries => [.. _ledger.Entries.Select(recorded => recorded.Entry).Reverse()];
+
+    /// <summary>Records an entry on the ledger and offers it on the toast, in its own words.</summary>
     private void Offer(IUndoEntry entry)
     {
-        _undoStack.Add(entry);
+        _ledger.Record(entry);
         _visibleToastEntry = entry;
         ShowUndoToast(entry.Description);
     }
 
     /// <summary>
-    /// Session-level undo (Ctrl+Z / ⌘Z), also driven by the 10s toast: undoes the newest entry on
-    /// the stack, whichever kind it is. The name predates the deadline entry; the approval tests,
-    /// the toast and the shell's Ctrl+Z all reach it by this name.
+    /// Ctrl+Z / ⌘Z and the toast's Undo: undoes the newest entry on the ledger, whichever kind it
+    /// is, and only that one.
     /// </summary>
     [RelayCommand]
-    public void UndoLastApproval()
+    public void UndoNewestEntry()
     {
-        if (_undoStack.Count == 0)
+        if (_ledger.Newest is { } newest)
         {
-            return;
-        }
-
-        // The pop rule differs by kind: see the two methods below.
-        if (_undoStack[^1] is ApprovalUndoEntry approval)
-        {
-            UndoApprovalEntry(approval);
-        }
-        else
-        {
-            UndoThroughTheGuard(_undoStack[^1]);
+            UndoEntry(newest);
         }
     }
 
     /// <summary>
-    /// Every other kind (today, a deadline move) undoes through the guard, so a refusal reaches
-    /// the notice sink unchanged. Its entry leaves the stack once the undo succeeded or was
-    /// refused: a refused entry can never succeed later. After a storage failure it stays, as an
-    /// approval's does, because that failure says nothing about the entry and a retry decides
-    /// afresh. A successful undo reloads once and announces once; a refusal only rebuilds this
-    /// view.
+    /// Undoes one entry on the ledger, the newest or an older one, by the one path every kind takes:
+    /// through the guard, so a refusal's sentence reaches the notice sink as written. The entry
+    /// leaves the ledger once its undo succeeded or was refused (the owner's stale rule: a refused
+    /// undo can never succeed later, because the thing changed since); after a storage failure it
+    /// stays, because that failure says nothing about the entry and a retry decides afresh. Only
+    /// this entry is tried: a refusal never goes on to the next one. A success reloads once and
+    /// announces once; a refusal only rebuilds this view. The toast is withdrawn only when the
+    /// entry it offers is gone, so undoing an older entry leaves the newest on offer. An entry no
+    /// longer on the ledger is left alone.
     /// </summary>
-    private void UndoThroughTheGuard(IUndoEntry entry)
+    public void UndoEntry(IUndoEntry entry)
     {
+        if (!_ledger.Contains(entry))
+        {
+            return;
+        }
+
         var undone = false;
         TryMutate(
             () =>
@@ -1317,56 +1331,21 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 }
                 catch (DomainException)
                 {
-                    _undoStack.Remove(entry);
+                    _ledger.Remove(entry);
                     throw;
                 }
 
-                _undoStack.Remove(entry);
+                _ledger.Remove(entry);
                 undone = true;
             },
             refresh: RebuildAndAnnounceIf(() => undone));
 
-        // An offer whose entry has left the stack is withdrawn: a click would reach an older one.
-        if (!_undoStack.Contains(entry))
-        {
-            IsUndoToastVisible = false;
-        }
+        // The reload withdraws an orphaned offer too, but none runs after a storage failure or a
+        // failed refresh; a click on an offer whose entry is gone would reach an older one.
+        WithdrawAnOrphanedOffer();
     }
 
-    /// <summary>
-    /// An approval's undo, exactly as before the stack held other kinds: it reports on the toast,
-    /// and its entry stays until the undo commits.
-    /// </summary>
-    private void UndoApprovalEntry(ApprovalUndoEntry entry)
-    {
-        // Peek only: the recovery entry leaves the stack after the undo commits,
-        // so a failed undo keeps it available for a retry and announces nothing.
-        try
-        {
-            entry.Undo();
-        }
-        catch (DomainException exception)
-        {
-            ShowNotice(exception.Message);
-            return;
-        }
-        catch (SqliteException error)
-        {
-            Log.Error(error, "A guarded approval undo failed");
-            ShowNotice(StorageFailureNotice);
-            return;
-        }
-
-        _undoStack.Remove(entry);
-        IsUndoToastVisible = false;
-        Reload();
-        DataChanged?.Invoke();
-    }
-
-    /// <summary>
-    /// The toast's Undo action: shown while the toast offers an undo entry (a plan approval or a
-    /// deadline move), hidden for plain notices.
-    /// </summary>
+    /// <summary>The toast's Undo action: shown while the toast offers a ledger entry, hidden for plain notices.</summary>
     [ObservableProperty]
     public partial bool IsUndoAvailable { get; private set; } = true;
 
@@ -1408,15 +1387,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Ordinary moves and resizes of the original session change nothing here. A
     /// deadline entry is never pruned: it reads its task afresh when it is undone.
     /// </summary>
-    private void PruneApprovalUndoStack()
+    private void PruneApprovalEntries()
     {
-        for (var i = _undoStack.Count - 1; i >= 0; i--)
+        foreach (var approval in _ledger.Entries.Select(recorded => recorded.Entry).OfType<ApprovalUndoEntry>().ToList())
         {
-            if (_undoStack[i] is not ApprovalUndoEntry approval)
-            {
-                continue;
-            }
-
             var alive = approval.BlockIds.Where(id => _calendar.GetBlock(id) is { Recurrence: null }).ToList();
             if (alive.Count == approval.BlockIds.Count)
             {
@@ -1425,7 +1399,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
             if (alive.Count == 0)
             {
-                _undoStack.RemoveAt(i);
+                _ledger.Remove(approval);
             }
             else
             {
@@ -1444,7 +1418,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private void WithdrawAnOrphanedOffer()
     {
         if (IsUndoToastVisible && IsUndoAvailable
-            && (_visibleToastEntry is null || !_undoStack.Contains(_visibleToastEntry)))
+            && (_visibleToastEntry is null || !_ledger.Contains(_visibleToastEntry)))
         {
             IsUndoToastVisible = false;
         }
@@ -1843,7 +1817,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         RefreshWeekAllocation(occurrences, projectOf);
-        PruneApprovalUndoStack();
+        PruneApprovalEntries();
         RefreshReviewNotice(titles);
         OnPropertyChanged(nameof(HeaderMeta));
         OnPropertyChanged(nameof(HasDraft));

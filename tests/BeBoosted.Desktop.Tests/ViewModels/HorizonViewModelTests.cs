@@ -181,7 +181,8 @@ public sealed class HorizonViewModelTests
                 {
                     Moves.Add((taskId, shown, week));
                     return MoveResult;
-                });
+                },
+                movesAllowed: () => true);
     }
 
     private static List<string> Titles(HorizonWeekViewModel week) => [.. week.Deadlines.Select(d => d.Title)];

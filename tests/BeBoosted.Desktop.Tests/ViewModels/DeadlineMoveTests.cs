@@ -270,7 +270,7 @@ public sealed class DeadlineMoveTests
         public TaskItem Stored(TaskItem task) => Assert.IsType<TaskItem>(Tasks.GetById(task.Id));
 
         /// <summary>The toast's Undo button runs this command; Ctrl+Z reaches the same method.</summary>
-        public void Undo() => Calendar.UndoLastApprovalCommand.Execute(null);
+        public void Undo() => Calendar.UndoNewestEntryCommand.Execute(null);
 
         /// <summary>
         /// The Calendar as <see cref="TestShell.CreateCalendarViewModel"/> builds it, except that its
@@ -318,7 +318,7 @@ public sealed class DeadlineMoveTests
         Assert.Equal(1, scene.Announcements);
         Assert.True(scene.Calendar.IsUndoToastVisible);
         Assert.True(scene.Calendar.IsUndoAvailable);
-        Assert.Equal("Deadline moved to Fri, Nov 20", scene.Calendar.UndoToastText);
+        Assert.Equal("Moved the deadline of “Essay” to Fri, Nov 20", scene.Calendar.UndoToastText);
         Assert.False(scene.Week(ThisMonday).HasDeadlines);
         Assert.Equal(NextFriday, Assert.Single(scene.Week(NextMonday).Deadlines).Deadline);
         Assert.False(scene.Shell.Failures.HasMessage);
@@ -419,7 +419,7 @@ public sealed class DeadlineMoveTests
         Assert.True(scene.Shell.Horizon.Move(scene.Deadline(essay), scene.Week(NextMonday)));
         scene.ResetCounts();
 
-        scene.Calendar.UndoLastApprovalCommand.Execute(null); // the toast's Undo button
+        scene.Calendar.UndoNewestEntryCommand.Execute(null); // the toast's Undo button
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -437,13 +437,13 @@ public sealed class DeadlineMoveTests
         var essay = scene.AddTask("Essay", ThisFriday);
         Assert.True(scene.Shell.Horizon.Move(scene.Deadline(essay), scene.Week(NextMonday)));
 
-        scene.Shell.UndoApprovalCommand.Execute(null); // Ctrl+Z
+        scene.Shell.UndoNewestEntryCommand.Execute(null); // Ctrl+Z
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
         scene.ResetCounts();
 
-        scene.Shell.UndoApprovalCommand.Execute(null);
+        scene.Shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Equal(0, scene.Announcements);
@@ -599,13 +599,13 @@ public sealed class DeadlineMoveTests
         Assert.NotEqual(0, approved);
         Assert.True(scene.Shell.Horizon.Move(scene.Deadline(essay), scene.Week(NextMonday)));
 
-        scene.Shell.UndoApprovalCommand.Execute(null);
+        scene.Shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Equal(approved, scene.Blocks.GetAll().Count);
         Assert.False(scene.Calendar.HasDraft);
 
-        scene.Shell.UndoApprovalCommand.Execute(null);
+        scene.Shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(scene.Blocks.GetAll());
         Assert.True(scene.Calendar.HasDraft);
@@ -624,13 +624,13 @@ public sealed class DeadlineMoveTests
         scene.Calendar.ApproveDraftCommand.Execute(null);
         Assert.NotEmpty(scene.Blocks.GetAll());
 
-        scene.Shell.UndoApprovalCommand.Execute(null);
+        scene.Shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(scene.Blocks.GetAll());
         Assert.True(scene.Calendar.HasDraft);
         Assert.Equal(NextFriday, scene.Stored(essay).Deadline);
 
-        scene.Shell.UndoApprovalCommand.Execute(null);
+        scene.Shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -657,22 +657,24 @@ public sealed class DeadlineMoveTests
                 Assert.Equal(essay.Id, move.TaskId);
                 Assert.Equal(ThisFriday, move.OldDate);
                 Assert.Equal(NextFriday, move.NewDate);
-                Assert.Equal("Deadline moved to Fri, Nov 20", move.Description);
+                Assert.Equal("Moved the deadline of “Essay” to Fri, Nov 20", move.Description);
             });
 
         // The owner's shape: exactly a description and an undo.
         Assert.Equal(["Description"], typeof(IUndoEntry).GetProperties().Select(p => p.Name));
         Assert.Equal(["Undo", "get_Description"], typeof(IUndoEntry).GetMethods().Select(m => m.Name).Order(StringComparer.Ordinal));
 
-        // The task id and the two dates are its only state; the service is how it reads and writes.
+        // The task id and the two dates are its only task state, beside the one string of its text
+        // fixed at the move (H3, ruling 4); the service is how it reads and writes.
         var state = typeof(DeadlineMoveUndoEntry)
             .GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(field => field.FieldType)
             .Where(type => type != typeof(CalendarService))
             .ToList();
-        Assert.Equal(3, state.Count);
+        Assert.Equal(4, state.Count);
         Assert.Single(state, type => type == typeof(TaskId));
         Assert.Equal(2, state.Count(type => type == typeof(DateOnly)));
+        Assert.Single(state, type => type == typeof(string));
     }
 
     // ---- Mixed stacks: an approval pruned or withdrawn beside a move ----
@@ -712,7 +714,7 @@ public sealed class DeadlineMoveTests
         Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
         Assert.False(scene.Calendar.IsUndoToastVisible);
 
-        scene.Shell.UndoApprovalCommand.Execute(null); // Ctrl+Z
+        scene.Shell.UndoNewestEntryCommand.Execute(null); // Ctrl+Z
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -734,9 +736,9 @@ public sealed class DeadlineMoveTests
         Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
         Assert.True(scene.Calendar.IsUndoToastVisible);
         Assert.True(scene.Calendar.IsUndoAvailable);
-        Assert.Equal("Deadline moved to Fri, Nov 20", scene.Calendar.UndoToastText);
+        Assert.Equal("Moved the deadline of “Essay” to Fri, Nov 20", scene.Calendar.UndoToastText);
 
-        scene.Calendar.UndoLastApprovalCommand.Execute(null); // the toast's Undo
+        scene.Calendar.UndoNewestEntryCommand.Execute(null); // the toast's Undo
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -760,7 +762,7 @@ public sealed class DeadlineMoveTests
         Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
         Assert.False(scene.Calendar.IsUndoToastVisible);
 
-        scene.Shell.UndoApprovalCommand.Execute(null); // Ctrl+Z
+        scene.Shell.UndoNewestEntryCommand.Execute(null); // Ctrl+Z
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -784,9 +786,9 @@ public sealed class DeadlineMoveTests
         Assert.IsType<DeadlineMoveUndoEntry>(Assert.Single(scene.Calendar.UndoEntries));
         Assert.True(scene.Calendar.IsUndoToastVisible);
         Assert.True(scene.Calendar.IsUndoAvailable);
-        Assert.Equal("Deadline moved to Fri, Nov 20", scene.Calendar.UndoToastText);
+        Assert.Equal("Moved the deadline of “Essay” to Fri, Nov 20", scene.Calendar.UndoToastText);
 
-        scene.Calendar.UndoLastApprovalCommand.Execute(null); // the toast's Undo
+        scene.Calendar.UndoNewestEntryCommand.Execute(null); // the toast's Undo
 
         Assert.Equal(ThisFriday, scene.Stored(essay).Deadline);
         Assert.Empty(scene.Calendar.UndoEntries);
@@ -795,7 +797,7 @@ public sealed class DeadlineMoveTests
     /// <summary>
     /// A replacement draft withdraws the approval its toast offers. When the reload that follows
     /// fails, nothing prunes: the toast must already have stopped offering Undo, or a click would
-    /// undo the move underneath under the words "Block approved".
+    /// undo the move underneath under the approval's words ("Approved plan · …").
     /// </summary>
     [Fact]
     public void AReplacementDraftWhoseReloadFails_StopsOfferingTheWithdrawnApproval_AndKeepsTheMoveUnderIt()

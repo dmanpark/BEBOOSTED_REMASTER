@@ -446,7 +446,7 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal("Swapped “Read 1 paper” with “Lab app”", scene.Shell.Calendar.UndoToastText);
         Assert.Empty(scene.Surface.FindControl<Canvas>("DragPreviewCanvas")!.Children);
 
-        scene.Shell.Calendar.UndoLastApprovalCommand.Execute(null);   // the toast's Undo
+        scene.Shell.Calendar.UndoNewestEntryCommand.Execute(null);   // the toast's Undo
         scene.Render();
 
         Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
@@ -473,7 +473,7 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal("Pushed “Lab app” later", entry.Description);
         Assert.Equal("Pushed “Lab app” later", scene.Shell.Calendar.UndoToastText);
 
-        scene.Shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        scene.Shell.Calendar.UndoNewestEntryCommand.Execute(null);
         scene.Render();
 
         Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
@@ -497,7 +497,7 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal("Pushed 2 sessions later", Assert.Single(scene.Shell.Calendar.UndoEntries).Description);
         Assert.Equal("Pushed 2 sessions later", scene.Shell.Calendar.UndoToastText);
 
-        scene.Shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        scene.Shell.Calendar.UndoNewestEntryCommand.Execute(null);
         scene.Render();
 
         Assert.Equal((Tuesday, At(14), At(15)), scene.PlaceOf(paper));
@@ -522,7 +522,7 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal(1, scene.Announcements);
         Assert.Equal("Pushed “Lab app” later", Assert.Single(scene.Shell.Calendar.UndoEntries).Description);
 
-        scene.Shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        scene.Shell.Calendar.UndoNewestEntryCommand.Execute(null);
         scene.Render();
 
         Assert.DoesNotContain(scene.Blocks.GetAll(), block => block.TaskId == paper.Id);
@@ -747,7 +747,7 @@ public sealed class SwapOrPushOnDropUiTests
         var row = Assert.Single(scene.Shell.Calendar.Daily.ScheduledRows, r => r.BlockId == series.Id);
         row.RestoreOccurrenceCommand.Execute(null);
         scene.Render();
-        scene.Shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        scene.Shell.Calendar.UndoNewestEntryCommand.Execute(null);
         scene.Render();
 
         Assert.Equal("Those sessions have changed since, so the move can't be undone.", scene.Failure);
