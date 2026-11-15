@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Globalization;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
@@ -126,7 +127,32 @@ public sealed class DeterministicSchedulerTests
         var unplaced = Assert.Single(result.Unplaced);
         Assert.Equal("Urgent", unplaced.Title);
         Assert.Contains("no open slot before", unplaced.Reason);
-        Assert.Contains("60 min", unplaced.Reason);
+        Assert.Contains("1\u00A0h", unplaced.Reason);
+    }
+
+    [Theory]
+    [InlineData(30, "30\u00A0min")]
+    [InlineData(60, "1\u00A0h")]
+    [InlineData(90, "1\u00A0h\u00A030")]
+    [InlineData(150, "2\u00A0h\u00A030")]
+    public void Plan_UnplacedReason_WritesItsDurationWithTheSharedFormatter(int minutes, string duration)
+    {
+        var busy = new[] { Fixed(Today, 8, 0, 21, 0) };
+
+        var result = Plan([Task("Urgent", minutes, deadline: Today)], busy);
+
+        var day = Today.ToString("ddd", CultureInfo.CurrentCulture);
+        Assert.Equal($"no open slot before {day} fits {duration}", Assert.Single(result.Unplaced).Reason);
+    }
+
+    [Fact]
+    public void Plan_UnplacedReasonWithNoDeadline_WritesItsDurationWithTheSharedFormatter()
+    {
+        var busy = new[] { Fixed(Today, 8, 0, 21, 0) };
+
+        var result = Plan([Task("Essay draft", 90)], busy, end: Today);
+
+        Assert.Equal("no open slot fits 1\u00A0h\u00A030", Assert.Single(result.Unplaced).Reason);
     }
 
     [Fact]

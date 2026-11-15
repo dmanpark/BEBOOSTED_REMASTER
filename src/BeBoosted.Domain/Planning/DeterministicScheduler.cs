@@ -391,14 +391,15 @@ public static class DeterministicScheduler
             + $"{owner} run about {ratio:0.0}× estimate");
     }
 
+    /// <summary>Why a task stays unplaced; its duration is written as the Why line writes one.</summary>
     private static string UnplacedReason(TaskItem task, TimeSpan plannedDuration)
     {
-        var minutes = (int)plannedDuration.TotalMinutes;
+        var duration = DurationText.Format(plannedDuration);
         return task.Deadline is { } deadline
             ? string.Create(
                 CultureInfo.CurrentCulture,
-                $"no open slot before {deadline:ddd} fits {minutes} min")
-            : string.Create(CultureInfo.CurrentCulture, $"no open slot fits {minutes} min");
+                $"no open slot before {deadline:ddd} fits {duration}")
+            : string.Create(CultureInfo.CurrentCulture, $"no open slot fits {duration}");
     }
 
     private sealed record DurationSizing(TimeSpan Estimate, TimeSpan Planned, double? Ratio);
