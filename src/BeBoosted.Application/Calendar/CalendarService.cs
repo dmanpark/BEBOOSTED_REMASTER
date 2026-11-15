@@ -1,8 +1,10 @@
 using BeBoosted.Application.Abstractions;
+using BeBoosted.Application.Planning;
 using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -311,6 +313,13 @@ public sealed class CalendarService(
 
     /// <summary>A new session for an existing task; the only entry that may create a second repeating schedule.</summary>
     public CalendarBlock AddSession(TaskId taskId, TaskScheduleRequest schedule)
+        => AddSession(taskId, schedule, out _);
+
+    /// <summary>
+    /// <see cref="AddSession(TaskId, TaskScheduleRequest)"/>, also handing back the session as it
+    /// created it, for <see cref="UndoSchedule"/>.
+    /// </summary>
+    public CalendarBlock AddSession(TaskId taskId, TaskScheduleRequest schedule, out ScheduledSession scheduled)
     {
         var task = RequireTask(taskId);
         if (task.IsCompleted)
@@ -328,6 +337,7 @@ public sealed class CalendarService(
             taskId, schedule.Date, schedule.StartTime, schedule.EndTime, clock.Now,
             schedule.Recurrence, schedule.Title);
         blocks.Add(block);
+        scheduled = new ScheduledSession(task.Title, SessionSnapshot.Of(block));
         return block;
     }
 
@@ -794,7 +804,16 @@ public sealed class CalendarService(
     /// occurrence was already complete (a quiet no-op, so callers announce no change).
     /// </summary>
     public bool CompleteOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
-        => CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote: null);
+        => CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote: null, out _);
+
+    /// <summary>
+    /// Checks off one occurrence with its handoff note, as <see cref="SetOccurrenceCompletion"/>
+    /// does, and hands back its rows as the completion found and left them, for
+    /// <see cref="UndoOutcome"/>; null when the occurrence was already complete.
+    /// </summary>
+    public bool CompleteOccurrence(
+        CalendarBlockId id, DateOnly occurrenceDate, string? handoffNote, out RecordedOutcome? recorded)
+        => CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote, out recorded);
 
     /// <summary>
     /// Checks off one occurrence and writes its handoff note in the same transaction.
@@ -802,8 +821,9 @@ public sealed class CalendarService(
     /// the note included.
     /// </summary>
     private bool CompleteOccurrenceWithNote(
-        CalendarBlockId id, DateOnly occurrenceDate, string? handoffNote)
+        CalendarBlockId id, DateOnly occurrenceDate, string? handoffNote, out RecordedOutcome? recorded)
     {
+        recorded = null;
         var block = Require(id);
         block.EnsureOccurrenceCompletable(occurrenceDate);
         if (completions.Get(id, occurrenceDate) is not null)
@@ -819,8 +839,12 @@ public sealed class CalendarService(
             block, task, occurrenceDate, BlockOutcome.Done, null, now,
             OccurrenceLength(block, occurrenceDate));
         var note = BuildHandoffNote(id, occurrenceDate, handoffNote, now);
+        SessionOutcomeRecord? priorRow = null;
+        SessionNote? priorNote = null;
         mutations.Execute((_, completionRepo, _, _, ledger, noteRepo) =>
         {
+            priorRow = LedgerRowOf(ledger, task.Id, id, occurrenceDate);
+            priorNote = noteRepo.Get(id, occurrenceDate);
             completionRepo.Add(completion);
             ledger.Upsert(outcome);
             if (note is not null)
@@ -828,8 +852,20 @@ public sealed class CalendarService(
                 noteRepo.Upsert(note);
             }
         });
+        recorded = new RecordedOutcome(
+            task.Title, task.Id, id, occurrenceDate, BlockOutcome.Done,
+            new OutcomeRows(null, null, priorRow, priorNote),
+            new OutcomeRows(null, completion, outcome, note ?? priorNote),
+            TaskBefore: null,
+            TaskAfter: null);
         return true;
     }
+
+    /// <summary>The ledger row of one session or occurrence, read through the given ledger; null when it has none.</summary>
+    private static SessionOutcomeRecord? LedgerRowOf(
+        ISessionOutcomeLedger ledger, TaskId taskId, CalendarBlockId blockId, DateOnly occurrenceDate)
+        => ledger.GetForTask(taskId)
+            .FirstOrDefault(row => row.BlockId == blockId && row.OccurrenceDate == occurrenceDate);
 
     /// <summary>Reopens a checked-off occurrence. Returns false when it was not complete.</summary>
     public bool ReopenOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
@@ -858,7 +894,7 @@ public sealed class CalendarService(
     public bool SetOccurrenceCompletion(
         CalendarBlockId id, DateOnly occurrenceDate, bool completed, string? handoffNote = null)
         => completed
-            ? CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote)
+            ? CompleteOccurrenceWithNote(id, occurrenceDate, handoffNote, out _)
             : ReopenOccurrence(id, occurrenceDate);
 
     public bool IsOccurrenceCompleted(CalendarBlockId id, DateOnly occurrenceDate)
@@ -870,7 +906,16 @@ public sealed class CalendarService(
 
     /// <summary>Skips one occurrence. Returns false when it was skipped already.</summary>
     public bool SkipOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
+        => SkipOccurrence(id, occurrenceDate, out _);
+
+    /// <summary>
+    /// <see cref="SkipOccurrence(CalendarBlockId, DateOnly)"/>, also handing back the exception the
+    /// occurrence had before and the one it left, for <see cref="UndoOccurrenceChange"/>; null
+    /// when nothing changed.
+    /// </summary>
+    public bool SkipOccurrence(CalendarBlockId id, DateOnly occurrenceDate, out OccurrenceChange? change)
     {
+        change = null;
         var block = Require(id);
         var skip = OccurrenceException.Skip(block, occurrenceDate);
         if (_exceptions.Get(id, occurrenceDate) == skip)
@@ -878,7 +923,13 @@ public sealed class CalendarService(
             return false;
         }
 
-        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => exceptionRepo.Upsert(skip));
+        OccurrenceException? before = null;
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) =>
+        {
+            before = exceptionRepo.Get(id, occurrenceDate);
+            exceptionRepo.Upsert(skip);
+        });
+        change = new OccurrenceChange(TitleOf(block), id, occurrenceDate, before, skip);
         return true;
     }
 
@@ -889,16 +940,39 @@ public sealed class CalendarService(
     /// </summary>
     public bool MoveOccurrence(
         CalendarBlockId id, DateOnly occurrenceDate, DateOnly newDate, TimeOnly start, TimeOnly end)
+        => MoveOccurrence(id, occurrenceDate, newDate, start, end, out _);
+
+    /// <summary>
+    /// <see cref="MoveOccurrence(CalendarBlockId, DateOnly, DateOnly, TimeOnly, TimeOnly)"/>, also
+    /// handing back the exception the occurrence had before and the one it left (none, for a
+    /// move to where the series puts it), for <see cref="UndoOccurrenceChange"/>; null when
+    /// nothing changed.
+    /// </summary>
+    public bool MoveOccurrence(
+        CalendarBlockId id,
+        DateOnly occurrenceDate,
+        DateOnly newDate,
+        TimeOnly start,
+        TimeOnly end,
+        out OccurrenceChange? change)
     {
+        change = null;
         var block = Require(id);
         var move = OccurrenceException.Move(block, occurrenceDate, newDate, start, end);
         var existing = _exceptions.Get(id, occurrenceDate);
-        if (IsWhereTheSeriesPutsIt(block, move) ? existing is null : existing == move)
+        var restores = IsWhereTheSeriesPutsIt(block, move);
+        if (restores ? existing is null : existing == move)
         {
             return false;
         }
 
-        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => WriteOccurrenceMove(exceptionRepo, block, move));
+        OccurrenceException? before = null;
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) =>
+        {
+            before = exceptionRepo.Get(id, occurrenceDate);
+            WriteOccurrenceMove(exceptionRepo, block, move);
+        });
+        change = new OccurrenceChange(TitleOf(block), id, occurrenceDate, before, restores ? null : move);
         return true;
     }
 
@@ -922,11 +996,60 @@ public sealed class CalendarService(
 
     /// <summary>Puts one occurrence back where the series puts it. Returns false when it was there already.</summary>
     public bool RestoreOccurrence(CalendarBlockId id, DateOnly occurrenceDate)
+        => RestoreOccurrence(id, occurrenceDate, out _);
+
+    /// <summary>
+    /// <see cref="RestoreOccurrence(CalendarBlockId, DateOnly)"/>, also handing back the exception
+    /// the occurrence had before (and none after), for <see cref="UndoOccurrenceChange"/>; null
+    /// when nothing changed.
+    /// </summary>
+    public bool RestoreOccurrence(CalendarBlockId id, DateOnly occurrenceDate, out OccurrenceChange? change)
     {
+        change = null;
         var block = Require(id);
         OccurrenceException.EnsureOccurrence(block, occurrenceDate);
-        return RemoveException(id, occurrenceDate, _exceptions.Get(id, occurrenceDate));
+        if (_exceptions.Get(id, occurrenceDate) is null)
+        {
+            return false;
+        }
+
+        OccurrenceException? before = null;
+        mutations.Execute((_, _, _, _, _, _, exceptionRepo) =>
+        {
+            before = exceptionRepo.Get(id, occurrenceDate);
+            exceptionRepo.Remove(id, occurrenceDate);
+        });
+        change = new OccurrenceChange(TitleOf(block), id, occurrenceDate, before, null);
+        return true;
     }
+
+    /// <summary>
+    /// Puts back the exception one occurrence had before its skip, move or restore (a skip, a
+    /// move with its times, or none), in one transaction. Re-read first, and refused, changing
+    /// nothing, unless the occurrence is still one its local repeating session has and its
+    /// exception is exactly the one the change left.
+    /// </summary>
+    public void UndoOccurrenceChange(OccurrenceChange change)
+        => mutations.Execute((blockRepo, _, _, _, _, _, exceptionRepo) =>
+        {
+            var (id, date) = (change.BlockId, change.OccurrenceDate);
+            var stillAnOccurrence =
+                blockRepo.GetById(id) is { IsExternal: false, Kind: BlockKind.TaskSession, Recurrence: not null } block
+                && block.OccursOn(date);
+            if (!stillAnOccurrence || exceptionRepo.Get(id, date) != change.After)
+            {
+                throw Stale(change.Title);
+            }
+
+            if (change.Before is { } before)
+            {
+                exceptionRepo.Upsert(before);
+            }
+            else
+            {
+                exceptionRepo.Remove(id, date);
+            }
+        });
 
     /// <summary>
     /// The exception of one occurrence, named by its original date, while it still applies
@@ -974,18 +1097,6 @@ public sealed class CalendarService(
             .OrderBy(o => o.Date)
             .ThenBy(o => o.StartTime)
             .ToList();
-    }
-
-    /// <summary>Removes the occurrence's stored exception; false, writing nothing, when it has none.</summary>
-    private bool RemoveException(CalendarBlockId id, DateOnly occurrenceDate, OccurrenceException? existing)
-    {
-        if (existing is null)
-        {
-            return false;
-        }
-
-        mutations.Execute((_, _, _, _, _, _, exceptionRepo) => exceptionRepo.Remove(id, occurrenceDate));
-        return true;
     }
 
     /// <summary>Whether a move puts the occurrence on its own original date at the series' own times.</summary>
@@ -1049,13 +1160,28 @@ public sealed class CalendarService(
 
     /// <summary>Directly schedules a task (drag from the Inbox onto the calendar).</summary>
     public CalendarBlock ScheduleTask(TaskId taskId, DateOnly date, TimeOnly startTime)
+        => ScheduleTask(taskId, date, startTime, out _);
+
+    /// <summary>
+    /// <see cref="ScheduleTask(TaskId, DateOnly, TimeOnly)"/>, also handing back the session as it
+    /// created it, for <see cref="UndoSchedule"/>.
+    /// </summary>
+    public CalendarBlock ScheduleTask(TaskId taskId, DateOnly date, TimeOnly startTime, out ScheduledSession scheduled)
     {
         var task = RequireTask(taskId);
-        return ScheduleTask(taskId, date, startTime, task.EstimatedDuration ?? DefaultTaskBlockDuration);
+        return ScheduleTask(taskId, date, startTime, task.EstimatedDuration ?? DefaultTaskBlockDuration, out scheduled);
     }
 
     /// <summary>Schedules a task with an explicit duration (manual Schedule flyout).</summary>
     public CalendarBlock ScheduleTask(TaskId taskId, DateOnly date, TimeOnly startTime, TimeSpan duration)
+        => ScheduleTask(taskId, date, startTime, duration, out _);
+
+    /// <summary>
+    /// <see cref="ScheduleTask(TaskId, DateOnly, TimeOnly, TimeSpan)"/>, also handing back the
+    /// session as it created it, for <see cref="UndoSchedule"/>.
+    /// </summary>
+    public CalendarBlock ScheduleTask(
+        TaskId taskId, DateOnly date, TimeOnly startTime, TimeSpan duration, out ScheduledSession scheduled)
     {
         var task = RequireTask(taskId);
 
@@ -1076,18 +1202,67 @@ public sealed class CalendarService(
         var endTime = ClampEnd(startTime, duration);
         var block = CalendarBlock.CreateTaskSession(taskId, date, startTime, endTime, clock.Now);
         blocks.Add(block);
+        scheduled = new ScheduledSession(task.Title, SessionSnapshot.Of(block));
         return block;
     }
 
+    /// <summary>
+    /// Removes the session a schedule created, in one transaction. It is re-read first, and
+    /// refused, changing nothing, when it is gone, when any of its fields differs from how the
+    /// schedule created it, or when anything is keyed to it now (a completion, an exception, a
+    /// ledger row, a note).
+    /// </summary>
+    public void UndoSchedule(ScheduledSession scheduled)
+        => mutations.Execute((blockRepo, completionRepo, _, _, ledger, noteRepo, exceptionRepo) =>
+        {
+            if (blockRepo.GetById(scheduled.Session.Id) is not { } block
+                || !scheduled.Session.Matches(block)
+                || completionRepo.GetForBlock(block.Id).Count > 0
+                || exceptionRepo.GetForBlock(block.Id).Count > 0
+                || noteRepo.GetForBlock(block.Id).Count > 0
+                || (block.TaskId is { } taskId && ledger.GetForTask(taskId).Any(row => row.BlockId == block.Id)))
+            {
+                throw Stale(scheduled.Title);
+            }
+
+            RemoveSession(blockRepo, completionRepo, block);
+        });
+
     public CalendarBlock MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly startTime)
+        => MoveBlock(id, date, startTime, out _);
+
+    /// <summary>
+    /// <see cref="MoveBlock(CalendarBlockId, DateOnly, TimeOnly)"/>, also handing back the session
+    /// as it found it and as it left it, for <see cref="UndoMove"/>.
+    /// </summary>
+    public CalendarBlock MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly startTime, out RescheduledSession moved)
     {
         var block = Require(id);
+        var before = SessionSnapshot.Of(block);
         var previousDate = block.Date;
         var endTime = ClampEnd(startTime, block.Duration);
         block.Reschedule(date, startTime, endTime, clock.Now);
         PersistMove(block, previousDate);
+        moved = new RescheduledSession(TitleOf(block), before, SessionSnapshot.Of(block));
         return block;
     }
+
+    /// <summary>
+    /// Puts a moved or resized session back at its prior date, start and end, through the path a
+    /// move takes (<see cref="WriteMove"/>), so a resolved one-off's ledger row and note follow it
+    /// back; every field returns to what it was, its last-modified time included. It is re-read
+    /// first, and refused, changing nothing, unless it is exactly as the change left it.
+    /// </summary>
+    public void UndoMove(RescheduledSession moved)
+        => mutations.Execute((blockRepo, _, _, _, ledger, noteRepo) =>
+        {
+            if (blockRepo.GetById(moved.After.Id) is not { } block || !moved.After.Matches(block))
+            {
+                throw Stale(moved.Title);
+            }
+
+            WriteMove(blockRepo, ledger, noteRepo, moved.Before.ToBlock(), previousDate: block.Date);
+        });
 
     /// <summary>
     /// Reschedules a session's date, start, and duration together — one validated
@@ -1096,6 +1271,14 @@ public sealed class CalendarService(
     /// </summary>
     public CalendarBlock RescheduleSession(
         CalendarBlockId id, DateOnly date, TimeOnly startTime, TimeSpan duration)
+        => RescheduleSession(id, date, startTime, duration, out _);
+
+    /// <summary>
+    /// <see cref="RescheduleSession(CalendarBlockId, DateOnly, TimeOnly, TimeSpan)"/>, also handing
+    /// back the session as it found it and as it left it, for <see cref="UndoMove"/>.
+    /// </summary>
+    public CalendarBlock RescheduleSession(
+        CalendarBlockId id, DateOnly date, TimeOnly startTime, TimeSpan duration, out RescheduledSession moved)
     {
         var block = Require(id);
         if (duration <= TimeSpan.Zero)
@@ -1103,28 +1286,52 @@ public sealed class CalendarService(
             throw new DomainException("A block needs a positive duration.");
         }
 
+        var before = SessionSnapshot.Of(block);
         var previousDate = block.Date;
         var endTime = ClampEnd(startTime, duration);
         block.Reschedule(date, startTime, endTime, clock.Now);
         PersistMove(block, previousDate);
+        moved = new RescheduledSession(TitleOf(block), before, SessionSnapshot.Of(block));
         return block;
     }
 
     public CalendarBlock ResizeBlock(CalendarBlockId id, TimeOnly endTime)
+        => ResizeBlock(id, endTime, out _);
+
+    /// <summary>
+    /// <see cref="ResizeBlock(CalendarBlockId, TimeOnly)"/>, also handing back the session as it
+    /// found it and as it left it, for <see cref="UndoMove"/>.
+    /// </summary>
+    public CalendarBlock ResizeBlock(CalendarBlockId id, TimeOnly endTime, out RescheduledSession resized)
     {
         var block = Require(id);
+        var before = SessionSnapshot.Of(block);
         block.Reschedule(block.Date, block.StartTime, endTime, clock.Now);
         blocks.Update(block);
+        resized = new RescheduledSession(TitleOf(block), before, SessionSnapshot.Of(block));
         return block;
     }
 
     /// <summary>Writes a moved block, its ledger row, and its handoff note in one transaction.</summary>
     private void PersistMove(CalendarBlock block, DateOnly previousDate)
         => mutations.Execute((blockRepo, _, _, _, ledger, noteRepo) =>
-        {
-            blockRepo.Update(block);
-            MoveOutcomeRowWithBlock(ledger, noteRepo, block, previousDate);
-        });
+            WriteMove(blockRepo, ledger, noteRepo, block, previousDate));
+
+    /// <summary>A move's write inside its transaction: the block, then its ledger row and note re-keyed to its date.</summary>
+    private static void WriteMove(
+        ICalendarBlockRepository blockRepo,
+        ISessionOutcomeLedger ledger,
+        ISessionNoteRepository noteRepo,
+        CalendarBlock block,
+        DateOnly previousDate)
+    {
+        blockRepo.Update(block);
+        MoveOutcomeRowWithBlock(ledger, noteRepo, block, previousDate);
+    }
+
+    /// <summary>The title a refusal names for a change to this session: its task's, else its own.</summary>
+    private string TitleOf(CalendarBlock block)
+        => (block.TaskId is { } taskId ? tasks.GetById(taskId)?.Title : null) ?? block.Title ?? string.Empty;
 
     /// <summary>
     /// A resolved one-off session's ledger row is keyed by the session's date, so it
@@ -1732,12 +1939,14 @@ public sealed class CalendarService(
     /// sends the task back to the Inbox; Didn't happen leaves the task open for
     /// replanning. A non-blank <paramref name="handoffNote"/> is written for this session
     /// in the same transaction, replacing any it had. Everything validates before
-    /// anything persists.
+    /// anything persists. Returns the session's rows as the outcome found and left them (and
+    /// for Needs more time the task before and after), for <see cref="UndoOutcome"/>.
     /// </summary>
-    public void RecordOutcome(
+    public RecordedOutcome RecordOutcome(
         CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining = null, string? handoffNote = null)
     {
         var block = Require(id);
+        var sessionBefore = SessionSnapshot.Of(block);
 
         // An orphaned local session must fail without changing the block.
         TaskItem? task = null;
@@ -1754,6 +1963,7 @@ public sealed class CalendarService(
         block.RecordOutcome(outcome, now); // local one-off validation in the domain
         var outcomeTask = task
             ?? throw new DomainException("That session's task no longer exists.");
+        var taskBefore = outcome == BlockOutcome.NeedsMoreTime ? TaskSnapshot.Of(outcomeTask) : null;
 
         int? remainingMinutes = null;
 
@@ -1777,8 +1987,12 @@ public sealed class CalendarService(
         var record = BuildOutcomeRecord(
             block, outcomeTask, block.Date, outcome, remainingMinutes, now);
         var note = BuildHandoffNote(block.Id, block.Date, handoffNote, now);
+        SessionOutcomeRecord? priorRow = null;
+        SessionNote? priorNote = null;
         mutations.Execute((blockRepo, _, taskRepo, _, ledger, noteRepo) =>
         {
+            priorRow = LedgerRowOf(ledger, outcomeTask.Id, block.Id, block.Date);
+            priorNote = noteRepo.Get(block.Id, block.Date);
             blockRepo.Update(block);
             if (outcome == BlockOutcome.NeedsMoreTime)
             {
@@ -1791,7 +2005,101 @@ public sealed class CalendarService(
                 noteRepo.Upsert(note);
             }
         });
+        return new RecordedOutcome(
+            outcomeTask.Title, outcomeTask.Id, block.Id, block.Date, outcome,
+            new OutcomeRows(sessionBefore, null, priorRow, priorNote),
+            new OutcomeRows(SessionSnapshot.Of(block), null, record, note ?? priorNote),
+            taskBefore,
+            taskBefore is null ? null : TaskSnapshot.Of(outcomeTask));
     }
+
+    /// <summary>
+    /// Takes back one recorded outcome in one transaction, putting back exactly what it
+    /// replaced: a one-off's outcome fields (or an occurrence's completion, removed), the ledger
+    /// row and the note it had (a note a blank note left untouched stays; one it overwrote comes
+    /// back), and for Needs more time the task's estimate and last-modified time. A ledger row
+    /// whose project is gone since comes back with no project. <paramref name="remainderDraft"/>
+    /// is the re-slot draft Needs more time made, if it made one: it is deleted with the rest,
+    /// and only while it is still the active draft and untouched. Re-read first, and refused,
+    /// changing nothing, unless everything the outcome wrote is still exactly there and the
+    /// draft, if any, is still the active, untouched one.
+    /// </summary>
+    public void UndoOutcome(RecordedOutcome recorded, PlanningProposalId? remainderDraft = null)
+    {
+        var gone = GoneProjects([recorded.Before.LedgerRow?.ProjectId]);
+        mutations.Execute((blockRepo, completionRepo, taskRepo, proposalRepo, ledger, noteRepo) =>
+        {
+            var (id, date) = (recorded.BlockId, recorded.OccurrenceDate);
+            var (before, after) = (recorded.Before, recorded.After);
+            var unchanged =
+                (after.Session is { } session
+                    ? blockRepo.GetById(id) is { } block && session.Matches(block)
+                    : completionRepo.Get(id, date) == after.Completion)
+                && SameRow(after.LedgerRow, LedgerRowOf(ledger, recorded.TaskId, id, date))
+                && noteRepo.Get(id, date) == after.Note
+                && (recorded.TaskAfter is not { } taskAfter
+                    || (taskRepo.GetById(recorded.TaskId) is { } task && taskAfter.Matches(task)))
+                && (remainderDraft is not { } draftId || IsUntouchedActiveDraft(proposalRepo, draftId));
+            if (!unchanged)
+            {
+                throw Stale(recorded.Title);
+            }
+
+            if (before.Session is { } sessionBefore)
+            {
+                blockRepo.Update(sessionBefore.ToBlock());
+            }
+
+            if (before.Completion is { } completionBefore)
+            {
+                completionRepo.Add(completionBefore);
+            }
+            else if (after.Completion is not null)
+            {
+                completionRepo.Remove(id, date);
+            }
+
+            ledger.Remove(id, date);
+            if (before.LedgerRow is { } rowBefore)
+            {
+                ledger.Upsert(rowBefore with { ProjectId = Kept(rowBefore.ProjectId, gone) });
+            }
+
+            noteRepo.Remove(id, date);
+            if (before.Note is { } noteBefore)
+            {
+                noteRepo.Upsert(noteBefore);
+            }
+
+            if (recorded.TaskBefore is { } taskBefore)
+            {
+                taskRepo.Update(taskBefore.ToTask(taskBefore.ProjectId));
+            }
+
+            if (remainderDraft is { } draft)
+            {
+                proposalRepo.Delete(draft);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Whether a ledger row is still the one a change wrote: the same row, or the same row with
+    /// its project cleared, as deleting that project since (ON DELETE SET NULL) leaves it.
+    /// </summary>
+    private static bool SameRow(SessionOutcomeRecord? written, SessionOutcomeRecord? current)
+        => current == written
+            || (current is { ProjectId: null } && written is not null && current == written with { ProjectId = null });
+
+    /// <summary>
+    /// Whether Needs more time's re-slot draft is still the active draft and untouched: in Draft,
+    /// every block still pending, and never modified since it was made.
+    /// </summary>
+    private static bool IsUntouchedActiveDraft(IPlanningProposalRepository proposalRepo, PlanningProposalId id)
+        => proposalRepo.GetById(id) is { State: ProposalState.Draft } draft
+            && proposalRepo.GetActiveDraft()?.Id == id
+            && draft.ModifiedAt == draft.CreatedAt
+            && draft.Blocks.All(block => block.Status == ProposedBlockStatus.Pending);
 
     /// <summary>
     /// The handoff note a resolution writes: none for a blank note (null, empty, or
