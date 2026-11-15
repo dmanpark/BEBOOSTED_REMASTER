@@ -1,21 +1,33 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
+using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.Views;
 
 /// <summary>
 /// Focus behavior for the session editor: Tab cycles inside the card (or the
 /// active prompt), and prompts take focus on open, returning it to their
-/// trigger on dismissal.
+/// trigger on dismissal. Enter or Space on a date or time field opens its
+/// picker, and Escape closes an open picker before it does anything else.
 /// </summary>
 public partial class SessionEditorView : UserControl
 {
+    /// <summary>The date and time fields: each is a Tab stop itself, not its inner button.</summary>
+    private static readonly string[] PickerFieldNames =
+    [
+        "SessionDatePicker", "SessionStartPicker", "SessionEndPicker",
+        "MoveDatePicker", "MoveStartPicker", "MoveEndPicker",
+    ];
+
+    private readonly Dictionary<TemplatedControl, (Button Button, Popup Popup)> _pickers = [];
+    private readonly RelayCommand _closeOpenPicker;
     private IInputElement? _promptReturnFocus;
     private Control? _lastBodyFocus;
     private SessionEditorViewModel? _viewModel;
@@ -23,6 +35,16 @@ public partial class SessionEditorView : UserControl
     public SessionEditorView()
     {
         InitializeComponent();
+        _closeOpenPicker = new RelayCommand(CloseOpenPicker, () => OpenPickerField() is not null);
+        KeyBindings.Add(EscapeClosesOpenPicker());
+        foreach (var name in PickerFieldNames)
+        {
+            if (this.FindControl<TemplatedControl>(name) is { } field)
+            {
+                field.TemplateApplied += OnPickerTemplateApplied;
+            }
+        }
+
         DataContextChanged += (_, _) =>
         {
             if (_viewModel is not null)
@@ -181,12 +203,109 @@ public partial class SessionEditorView : UserControl
         return EditorTabCycle.Focusables([.. order]);
     }
 
-    /// <summary>Tab is trapped: the maintained semantic cycle, prompts first.</summary>
+    /// <summary>
+    /// Tab is trapped: the maintained semantic cycle, prompts first. Enter or
+    /// Space on a focused date or time field opens its picker.
+    /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Tab)
         {
             EditorTabCycle.Handle(this, TabOrder(), e);
+        }
+        else if (e.Key is (Key.Enter or Key.Space) && e.KeyModifiers == KeyModifiers.None
+            && e.Source is TemplatedControl field && _pickers.TryGetValue(field, out var parts)
+            && OpenPicker(parts.Button, parts.Popup))
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>A field's button and popup, kept from its template; its picker's content gets the Escape binding.</summary>
+    private void OnPickerTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        if (sender is not TemplatedControl field)
+        {
+            return;
+        }
+
+        if (e.NameScope.Find<Button>("PART_FlyoutButton") is not { } button
+            || e.NameScope.Find<Popup>("PART_Popup") is not { } popup)
+        {
+            _pickers.Remove(field);
+            return;
+        }
+
+        _pickers[field] = (button, popup);
+        if (popup.Child is InputElement content)
+        {
+            content.KeyBindings.Add(EscapeClosesOpenPicker());
+        }
+    }
+
+    /// <summary>
+    /// Opens a field's picker as a click on the field does: the field's own
+    /// button raises Click, which is what the picker listens for. The field is
+    /// the Tab stop, not that button, and Avalonia's DatePicker and TimePicker
+    /// handle no keys, so Enter and Space did nothing. Focus then goes to the
+    /// picker's first column, where the picker's own initial focus means it to
+    /// be but does not always land, so the picker's keys work at once: the
+    /// arrows, Enter to take the value, Escape to close it.
+    /// </summary>
+    private static bool OpenPicker(Button button, Popup popup)
+    {
+        if (!button.IsEffectivelyEnabled)
+        {
+            return false;
+        }
+
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (popup is { IsOpen: true, Child: Visual content } && FirstColumn(content) is { } column)
+        {
+            FocusWhenReady(column);
+        }
+
+        return popup.IsOpen;
+    }
+
+    /// <summary>The picker's leftmost column (the month or the hour, in en-US), as its own initial focus picks it.</summary>
+    private static DateTimePickerPanel? FirstColumn(Visual content)
+        => content.GetVisualDescendants().OfType<DateTimePickerPanel>()
+            .Where(column => column.IsEffectivelyVisible)
+            .MinBy(column => column.TranslatePoint(default, content)?.X ?? double.MaxValue);
+
+    /// <summary>
+    /// Escape while a field's picker is open closes the picker and puts focus
+    /// back on the field, as the picker's own Escape does, and goes no further.
+    /// Key bindings are matched from the focused element up before the key
+    /// event is raised, so the window's Escape binding (the editor's own
+    /// Escape) would take the key first: from the field, and from inside the
+    /// picker wherever its popup is drawn in the window. This binding sits
+    /// below that one on both paths, on this view and on each picker's content.
+    /// With no picker open it does nothing and Escape goes on as before.
+    /// </summary>
+    private KeyBinding EscapeClosesOpenPicker()
+        => new() { Gesture = new KeyGesture(Key.Escape), Command = _closeOpenPicker };
+
+    private TemplatedControl? OpenPickerField()
+    {
+        foreach (var (field, parts) in _pickers)
+        {
+            if (parts.Popup.IsOpen)
+            {
+                return field;
+            }
+        }
+
+        return null;
+    }
+
+    private void CloseOpenPicker()
+    {
+        if (OpenPickerField() is { } field && _pickers.TryGetValue(field, out var parts))
+        {
+            parts.Popup.Close();
+            field.Focus();
         }
     }
 
