@@ -1,3 +1,4 @@
+using BeBoosted.Application.Calendar;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Tasks;
@@ -9,10 +10,12 @@ namespace BeBoosted.Tests.Calendar;
 /// An undo never puts open work back on a task completed since, on SQLite. The service forbids
 /// that state elsewhere (a completed task takes no new session, and a repeating task never
 /// completes as a whole), and the state never existed: when the change was made the task was
-/// open. Restoring a removed repeating schedule or pending session, or taking back the outcome
-/// that resolved a session, is refused with "That task is already complete — reopen it before
-/// scheduling more work." as an <see cref="UndoBlockedException"/> (the refusal clears when the
-/// task is reopened), before anything is written. A resolved session may come back.
+/// open. Restoring a removed repeating schedule or pending session, or taking back the Didn't
+/// happen that resolved a session, is refused with "That task is already complete — reopen it
+/// before scheduling more work." as an <see cref="UndoBlockedException"/> (the refusal clears when
+/// the task is reopened), before anything is written. Taking back a Done is refused as changed
+/// since, the dead kind: reopening the task takes back the Done itself. A resolved session may
+/// come back.
 /// </summary>
 public sealed class CompletedTaskUndoTests : IDisposable
 {
@@ -94,10 +97,35 @@ public sealed class CompletedTaskUndoTests : IDisposable
 
     // ---- An outcome's undo ----
 
-    [Theory]
-    [InlineData(BlockOutcome.Done)]
-    [InlineData(BlockOutcome.DidntHappen)]
-    public void TakingBackTheOutcomeOfASession_OfATaskCompletedSince_IsBlocked_AndWritesNothing(BlockOutcome outcome)
+    [Fact]
+    public void TakingBackDidntHappen_OfATaskCompletedSince_IsBlocked_AndWritesNothing()
+    {
+        var (recorded, completed) = ResolvedThenTaskCompleted(BlockOutcome.DidntHappen);
+
+        var refusal = Assert.Throws<UndoBlockedException>(() => _world.Service.UndoOutcome(recorded));
+
+        Assert.Equal(AlreadyComplete, refusal.Message);
+        Assert.Equal(completed, _world.Dump());
+    }
+
+    /// <summary>
+    /// Done is the dead kind (the controller's ruling): reopening the task, as the blocked
+    /// sentence would say, takes back every Done outcome of its one-off sessions itself, so it
+    /// can never let this undo go ahead. It is refused as changed since, writing nothing.
+    /// </summary>
+    [Fact]
+    public void TakingBackDone_OfATaskCompletedSince_IsRefusedAsChangedSince_AndWritesNothing()
+    {
+        var (recorded, completed) = ResolvedThenTaskCompleted(BlockOutcome.Done);
+
+        var refusal = Assert.Throws<DomainException>(() => _world.Service.UndoOutcome(recorded));
+
+        Assert.Equal("“Stats HW” has changed since, so this can't be undone.", refusal.Message);
+        Assert.Equal(completed, _world.Dump());
+    }
+
+    /// <summary>A pending one-off of "Stats HW" resolved with <paramref name="outcome"/>, then its task completed.</summary>
+    private (RecordedOutcome Recorded, string Completed) ResolvedThenTaskCompleted(BlockOutcome outcome)
     {
         var task = _world.AddTask("Stats HW");
         var session = AddSession(task, "a pending one-off");
@@ -105,12 +133,7 @@ public sealed class CompletedTaskUndoTests : IDisposable
         var recorded = _world.Service.RecordOutcome(session.Id, outcome, handoffNote: "stopped at question 4");
         _world.Later();
         Assert.True(_world.Service.CompleteTask(task.Id));
-        var completed = _world.Dump();
-
-        var refusal = Assert.Throws<UndoBlockedException>(() => _world.Service.UndoOutcome(recorded));
-
-        Assert.Equal(AlreadyComplete, refusal.Message);
-        Assert.Equal(completed, _world.Dump());
+        return (recorded, _world.Dump());
     }
 
     [Fact]

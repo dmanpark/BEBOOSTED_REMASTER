@@ -2059,10 +2059,13 @@ public sealed class CalendarService(
             }
 
             // Taking back the outcome that resolved a one-off reopens it: never on a task
-            // completed since. The refusal clears once the task is reopened, as it says.
+            // completed since. Reopening the task lets Didn't happen's undo go ahead, as the
+            // refusal says; it takes back a Done itself, so Done's undo is stale for good.
             if (before.Session is { IsOpenWork: true } && taskRepo.GetById(recorded.TaskId) is { IsCompleted: true })
             {
-                throw new UndoBlockedException(TaskAlreadyComplete);
+                throw recorded.Outcome == BlockOutcome.Done
+                    ? Stale(recorded.Title)
+                    : new UndoBlockedException(TaskAlreadyComplete);
             }
 
             if (before.Session is { } sessionBefore)
