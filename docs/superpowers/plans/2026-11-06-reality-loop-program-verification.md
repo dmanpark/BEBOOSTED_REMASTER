@@ -797,3 +797,10 @@ Found while checking the above. It is not one of the six.
 - **In the installed app:** it is visible when it happens (another block's circle fills and the focus ring moves), and unticking that circle reverses it.
 - **Fixed on this branch** by `7279e43`: focus is remembered by session id and original date, with real-key tests. It ships with 1.2.0.
 - The owner was told on 2026-11-13, before H2b.
+
+### Two more defects that are in the installed 1.1.0 build
+
+Both were found by this slice's reviews, fixed on this branch, and ship with 1.2.0. The owner was told when each was found.
+
+- **Escape in a whole-task editor's date picker discarded the whole editor.** In the installed build, Escape inside the open Deadline (or a session's date or time) picker reached the window's Escape binding and closed the editor, discarding every unsaved edit with no prompt. Fixed in `654294a` (H5): Escape closes only the picker and returns focus to its field, with real-key tests on all four fields.
+- **Undoing an approval deleted a session that had an outcome since.** At `13a3475`, `PlanningService.UndoApproval` deleted the sessions an approval created without checking whether one had since been marked Done, Needs more time or Didn't happen; the database deleted its outcome record and note with it. In the installed build it could be reached only while the approval's toast still showed (1.1.0 has no `Ctrl+Z` for approvals). Fixed in `cd6279d` (H3a-O1): the undo is refused with its existing sentence, "A calendar block no longer matches its approval — it can't be reverted.", with SQLite tests for all three outcomes.

@@ -847,3 +847,5 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 - On a date field reached by Tab, a screen reader may say the field's name twice (the field and its inner button both carry it); this cannot be checked without a screen reader (owner, 2026-11-14).
 - Undoing a deleted task does not bring back pending plan proposals for it; drafts are transient (owner, 2026-11-14).
 - Inside an open date or time picker a screen reader hears nothing: the picker's columns have no accessible name or role, and the arrows change the value silently. This is Avalonia's picker as it is; the keyboard path through a picker is a sighted one (recorded 2026-11-14).
+- Undoing a task's deletion does not restore the undo of the approval that scheduled its sessions: the delete already removes that approval's undo (recorded 2026-11-14).
+- Undoing an older change out of order can be refused for good when a newer change removed what it needs. Undoing a session's removal after its task was deleted removes that entry, and the task's later restore lacks that session. Undo the newer change first (recorded 2026-11-14).
