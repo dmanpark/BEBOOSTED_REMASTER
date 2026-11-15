@@ -1130,7 +1130,8 @@ public static class TestShell
         IProjectPrioritizationRepository? projectRanks = null,
         BeBoosted.Application.Linked.IFolderSource? folderSource = null,
         ITaskRepository? deskTasks = null,
-        IOccurrenceExceptionRepository? exceptions = null)
+        IOccurrenceExceptionRepository? exceptions = null,
+        BeBoosted.Desktop.Platform.IKeymapService? keymap = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1227,7 +1228,7 @@ public static class TestShell
             prioritySort,
             projectSort,
             aiPermissions,
-            new BeBoosted.Desktop.Platform.DefaultKeymapService(),
+            keymap ?? new BeBoosted.Desktop.Platform.DefaultKeymapService(),
             clock,
             failureNotice,
             failureNotice,

@@ -20,6 +20,8 @@
     <KeyBinding Gesture="Meta+J" Command="{Binding FocusComposerCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+H" Command="{Binding ToggleHorizonCommand}" />
     <KeyBinding Gesture="Meta+Shift+H" Command="{Binding ToggleHorizonCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+L" Command="{Binding ToggleLedgerCommand}" />
+    <KeyBinding Gesture="Meta+Shift+L" Command="{Binding ToggleLedgerCommand}" />
   </Window.KeyBindings>
 
   <Window.Resources>
@@ -65,6 +67,16 @@
     </Style>
     <Style Selector="Button.hintRemove:pointerover Border#HintRemoveMark">
       <Setter Property="Background" Value="{StaticResource BrushHoverWash}" />
+    </Style>
+    <!-- The undo toast centres on the surface. While the Horizon or the session ledger (in the
+         Horizon's place) is open it centres in the room beside the drawer, which at the smallest
+         window would otherwise cover its Undo. -->
+    <Style Selector="Border.undoToast">
+      <Setter Property="Margin" Value="0,0,0,18" />
+    </Style>
+    <!-- 454 = the HorizonDrawer's and the LedgerDrawer's Width (440) + their right Margin (14). -->
+    <Style Selector="Border.undoToast.besideDrawer">
+      <Setter Property="Margin" Value="0,0,454,18" />
     </Style>
     <Style Selector="Path.returnGlyph">
       <Setter Property="Width" Value="12" />
@@ -181,7 +193,8 @@
 
       <ContentControl Grid.Row="0" Name="SectionHost" Content="{Binding CurrentSection}" />
 
-      <!-- Recedes the surface behind an open drawer (the Inbox, the Horizon, or both) so
+      <!-- Recedes the surface behind an open drawer (the Inbox, the Horizon or the session
+           ledger, or the Inbox beside one of the other two) so
            the duplicate list stops competing with it. Deliberately light and non-blocking:
            the drawers are dismissible and do not trap focus, so this must not read as a
            modal. -->
@@ -193,6 +206,7 @@
           <MultiBinding Converter="{x:Static BoolConverters.Or}">
             <Binding Path="IsInboxOpen" />
             <Binding Path="IsHorizonOpen" />
+            <Binding Path="IsLedgerOpen" />
           </MultiBinding>
         </Border.IsVisible>
       </Border>
@@ -280,6 +294,70 @@
           </DockPanel>
           <views:HorizonDrawerView Name="HorizonDrawerContent" DataContext="{Binding Horizon}" Margin="0,0,0,12" />
         </DockPanel>
+      </Border>
+
+      <!-- The session ledger (H3d): in the Horizon's place, the same size and treatment, so the
+           two are never open together and the Inbox can stay open beside either. Every change
+           of this session that can still be undone, newest first; its rows scroll inside it,
+           and it ends where the surface does, above the composer. -->
+      <Border Grid.Row="0"
+              Name="LedgerDrawer"
+              IsVisible="{Binding IsLedgerOpen}"
+              Width="440"
+              HorizontalAlignment="Right" VerticalAlignment="Top"
+              Margin="0,74,14,0"
+              Background="{StaticResource BrushPaperWhite}"
+              BorderBrush="{StaticResource BrushBorderDefault}"
+              BorderThickness="1"
+              CornerRadius="{StaticResource RadiusDrawer}"
+              BoxShadow="{StaticResource ShadowDrawer}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="16,13,14,10">
+            <TextBlock Text="This session" FontSize="{StaticResource TextSizeHeading}" FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Classes="icon" Name="LedgerCloseButton" HorizontalAlignment="Right"
+                    Command="{Binding CloseLedgerCommand}"
+                    AutomationProperties.Name="Close">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
+            </Button>
+          </DockPanel>
+          <views:LedgerDrawerView Name="LedgerDrawerContent" DataContext="{Binding Ledger}" />
+        </DockPanel>
+      </Border>
+
+      <!-- The Calendar's 10-second undo toast, offering the ledger's newest entry; Undo takes it
+           back. It belongs to the Calendar section and shows only there, but it is drawn here,
+           after the drawers, so that where a full Inbox and the toast share room at the smallest
+           window the toast is on top and takes the press (ruling 10). A notice too long for the
+           room (beside the open Horizon or ledger) wraps inside the toast, and Undo keeps its
+           place at the right; text that fits stays on one line. The message comes first among
+           the children, so it is read before Undo; the columns keep Undo at the right. Its
+           10-second timer lives in CalendarView.axaml.cs. -->
+      <Border Grid.Row="0" Name="UndoToast"
+              Classes="undoToast" Classes.besideDrawer="{Binding Calendar.IsRightDrawerOpen}"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom"
+              Background="{StaticResource BrushGraphite}"
+              CornerRadius="{StaticResource RadiusPanel}"
+              BoxShadow="{StaticResource ShadowPanel}"
+              Padding="16,9">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="IsCalendarActive" />
+            <Binding Path="Calendar.IsUndoToastVisible" />
+          </MultiBinding>
+        </Border.IsVisible>
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0" Text="{Binding Calendar.UndoToastText}" TextWrapping="Wrap"
+                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Margin="14,0,0,0"
+                  Content="Undo" Height="26" Padding="12,0" FontWeight="SemiBold"
+                  Background="{StaticResource BrushHighlighterLime}"
+                  BorderBrush="{StaticResource BrushHighlighterLime}"
+                  IsVisible="{Binding Calendar.IsUndoAvailable}"
+                  Command="{Binding Calendar.UndoNewestEntryCommand}"
+                  AutomationProperties.Name="Undo" />
+        </Grid>
       </Border>
 
       <!-- Collapsed chatbot composer. The input line stays 44px; the hint chips row,

@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.LedgerDrawerView"
+             x:DataType="vm:LedgerViewModel">
+
+  <UserControl.Styles>
+    <!-- A row's Undo reads as quiet text at the row's right edge, as the mockup draws it; the
+         buttons' own focus ring still shows when it is reached by the keyboard. -->
+    <Style Selector="Button.ledgerUndo">
+      <Setter Property="Foreground" Value="{DynamicResource BrushPencilGray}" />
+      <Setter Property="Padding" Value="4,2" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusSmall}" />
+    </Style>
+    <Style Selector="Button.ledgerUndo:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="Button.ledgerUndo:disabled">
+      <Setter Property="Foreground" Value="{DynamicResource BrushGraphite55}" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+
+    <!-- The footer: the keymap's own key text, never a literal (the owner, 2026-11-14). -->
+    <Border DockPanel.Dock="Bottom" Name="LedgerFooter" Margin="16,0" Padding="0,10,0,13"
+            BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
+      <TextBlock Name="LedgerFooterText" Classes="mono" Text="{Binding FooterText}"
+                 FontSize="{StaticResource TextSizeSmall}"
+                 Foreground="{StaticResource BrushPencilGray}" TextWrapping="Wrap" />
+    </Border>
+
+    <Panel>
+
+      <!-- Nothing recorded yet: the sentence in place of the rows. -->
+      <Border Name="LedgerEmpty" IsVisible="{Binding IsEmpty}"
+              Margin="16,0" Padding="0,14"
+              BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
+        <TextBlock Name="LedgerEmptyText" Text="Nothing to undo yet." TextWrapping="Wrap" />
+      </Border>
+
+      <!-- The rows, newest first, each between fine rules. The time is the app's clock in mono, in
+           one column shared by every row so the words line up; the words wrap in their own column,
+           and Undo keeps its place at the right, on the row's first line. The rows scroll inside
+           the drawer and never sideways. -->
+      <ScrollViewer Name="LedgerScroll" IsVisible="{Binding !IsEmpty}"
+                    HorizontalScrollBarVisibility="Disabled">
+        <Border Margin="16,0" BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,0,1">
+          <ItemsControl Name="LedgerRows" ItemsSource="{Binding Rows}" Grid.IsSharedSizeScope="True">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:LedgerRowViewModel">
+                <Border Name="LedgerRow" Padding="0,10"
+                        BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto" SharedSizeGroup="LedgerTime" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Name="LedgerRowTime" Grid.Column="0" Classes="mono"
+                               Text="{Binding TimeText}"
+                               FontSize="{StaticResource TextSizeSmall}"
+                               Foreground="{StaticResource BrushPencilGray}"
+                               VerticalAlignment="Top" Margin="0,1,0,0" />
+                    <!-- The plan's `{time} · {description}`: the spaces are the margins, since a
+                         text's trailing space takes no room. -->
+                    <TextBlock Name="LedgerRowSeparator" Grid.Column="1" Text="·" Margin="5,0"
+                               Foreground="{StaticResource BrushPencilGray}"
+                               VerticalAlignment="Top" />
+                    <TextBlock Name="LedgerRowDescription" Grid.Column="2"
+                               Text="{Binding Description}" TextWrapping="Wrap"
+                               VerticalAlignment="Top" />
+                    <Button Name="LedgerRowUndo" Grid.Column="3" Classes="link ledgerUndo"
+                            Content="Undo" Command="{Binding UndoCommand}"
+                            Margin="12,-2,0,0" VerticalAlignment="Top"
+                            AutomationProperties.Name="Undo"
+                            AutomationProperties.HelpText="{Binding Description}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+      </ScrollViewer>
+
+    </Panel>
+
+  </DockPanel>
+
+</UserControl>

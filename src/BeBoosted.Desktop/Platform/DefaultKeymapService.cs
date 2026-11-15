@@ -10,6 +10,8 @@ public sealed class DefaultKeymapService : IKeymapService
 
     public KeyGesture ComposerGesture => new(Key.J, PrimaryModifier);
 
+    public KeyGesture LedgerGesture => new(Key.L, PrimaryModifier | KeyModifiers.Shift);
+
     public string DisplayString(KeyGesture gesture)
     {
         var key = gesture.Key.ToString();

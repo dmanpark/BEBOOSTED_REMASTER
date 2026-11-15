@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private IInputElement? _taskEditorReturnFocus;
     private IInputElement? _drawerReturnFocus;
     private IInputElement? _horizonReturnFocus;
+    private IInputElement? _ledgerReturnFocus;
     private (CalendarBlockId Id, DateOnly Date)? _deskInvoker;
     private readonly DispatcherTimer _failureBarTimer;
 
@@ -106,6 +107,51 @@ public partial class MainWindow : Window
                 FirstFocusable(SectionHost)?.Focus();
             });
         };
+
+        // The session ledger does as the Horizon does: on open, focus moves to the newest row's
+        // Undo (or the close control when the list is empty); on close, it goes back to the
+        // invoker when that survived. The ledger has no chip of its own (the shortcut opens it),
+        // so otherwise focus goes to the first control of the section showing.
+        LedgerDrawer.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty)
+            {
+                return;
+            }
+
+            if (e.NewValue is true)
+            {
+                _ledgerReturnFocus = FocusManager?.GetFocusedElement();
+                PostFocus(() => FocusLedgerRowAt(0));
+                return;
+            }
+
+            var invoker = _ledgerReturnFocus as Control;
+            _ledgerReturnFocus = null;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (invoker is { IsLoaded: true, IsEffectivelyVisible: true } && invoker.Focus())
+                {
+                    return;
+                }
+
+                FirstFocusable(SectionHost)?.Focus();
+            });
+        };
+
+        // A row's Undo takes its row away, or keeps it when the undo is refused for a reason that
+        // can clear. Either way focus stays in the list: on the row now in that place, the last
+        // row, or the close control once the list is empty. Click comes before the command runs,
+        // so the move is posted until after it.
+        LedgerDrawer.AddHandler(Button.ClickEvent, (_, e) =>
+        {
+            if (e.Source is Button { Name: "LedgerRowUndo", DataContext: LedgerRowViewModel row }
+                && DataContext is ShellViewModel shell)
+            {
+                var index = shell.Ledger.Rows.IndexOf(row);
+                PostFocus(() => !DrawerShowsLedger() || FocusLedgerRowAt(index));
+            }
+        });
 
         // D on a focused session row or block opens its Desk.
         AddHandler(KeyDownEvent, OnDeskKeyDown, RoutingStrategies.Bubble);
@@ -319,6 +365,18 @@ public partial class MainWindow : Window
         => DataContext is ShellViewModel { Horizon.IsEmpty: true }
             ? HorizonCloseButton.Focus()
             : HorizonDrawerContent.FocusFirstTitle();
+
+    private bool DrawerShowsLedger() => LedgerDrawer.IsEffectivelyVisible;
+
+    /// <summary>
+    /// The Undo of the ledger's row at <paramref name="index"/> (or its last row), or the close
+    /// control when the list is empty. Rows are made by layout, so until then this reports false
+    /// and <see cref="PostFocus"/> tries again.
+    /// </summary>
+    private bool FocusLedgerRowAt(int index)
+        => DataContext is ShellViewModel { Ledger.IsEmpty: true }
+            ? LedgerCloseButton.Focus()
+            : LedgerDrawerContent.FocusUndoAt(index);
 
     private static Control? FirstFocusable(Visual within)
         => within.GetVisualDescendants().OfType<Control>()

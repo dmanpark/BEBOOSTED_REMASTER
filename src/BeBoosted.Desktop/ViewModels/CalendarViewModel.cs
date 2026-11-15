@@ -150,7 +150,16 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     /// <summary>The Horizon is open: the chip shows checked.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRightDrawerOpen))]
     public partial bool IsHorizonOpen { get; internal set; }
+
+    /// <summary>The session ledger's drawer is open, in the Horizon's place (H3d); the shell keeps it in step.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRightDrawerOpen))]
+    public partial bool IsLedgerOpen { get; internal set; }
+
+    /// <summary>A drawer stands on the right, the Horizon or the ledger: the undo toast centres in the room beside it.</summary>
+    public bool IsRightDrawerOpen => IsHorizonOpen || IsLedgerOpen;
 
     internal void AttachHorizon(IRelayCommand toggle)
     {

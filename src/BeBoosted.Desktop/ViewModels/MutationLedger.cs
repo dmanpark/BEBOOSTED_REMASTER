@@ -25,6 +25,13 @@ internal sealed class MutationLedger(IClock clock)
     /// <summary>The entry the toast offers and Ctrl+Z undoes; null when the ledger is empty.</summary>
     public IUndoEntry? Newest => _entries.Count == 0 ? null : _entries[0].Entry;
 
+    /// <summary>
+    /// Raised once after every change to the list (H3d: the drawer's rows follow it live): an entry
+    /// recorded, with the oldest trimmed past fifty; the newest replaced by a run of key presses; an
+    /// entry removed, or several at once. A call that changes nothing raises nothing.
+    /// </summary>
+    public event Action? Changed;
+
     /// <summary>Puts the entry first, stamped with the clock's time, and drops the oldest past fifty.</summary>
     public void Record(IUndoEntry entry)
     {
@@ -33,6 +40,8 @@ internal sealed class MutationLedger(IClock clock)
         {
             _entries.RemoveAt(_entries.Count - 1);
         }
+
+        Changed?.Invoke();
     }
 
     /// <summary>
@@ -49,14 +58,26 @@ internal sealed class MutationLedger(IClock clock)
         }
 
         _entries[0] = new RecordedEntry(replacement, clock.Now);
+        Changed?.Invoke();
         return true;
     }
 
     public bool Contains(IUndoEntry entry) => _entries.Exists(recorded => ReferenceEquals(recorded.Entry, entry));
 
     /// <summary>Takes the entry off the ledger; false when it was not on it.</summary>
-    public bool Remove(IUndoEntry entry) => _entries.RemoveAll(recorded => ReferenceEquals(recorded.Entry, entry)) > 0;
+    public bool Remove(IUndoEntry entry) => Take(recorded => ReferenceEquals(recorded.Entry, entry)) > 0;
 
     /// <summary>Takes off every entry that matches, keeping the others in order.</summary>
-    public void RemoveAll(Func<IUndoEntry, bool> match) => _entries.RemoveAll(recorded => match(recorded.Entry));
+    public void RemoveAll(Func<IUndoEntry, bool> match) => Take(recorded => match(recorded.Entry));
+
+    private int Take(Predicate<RecordedEntry> match)
+    {
+        var removed = _entries.RemoveAll(match);
+        if (removed > 0)
+        {
+            Changed?.Invoke();
+        }
+
+        return removed;
+    }
 }

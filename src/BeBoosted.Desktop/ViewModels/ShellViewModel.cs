@@ -40,6 +40,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         _desk = desk;
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
         Calendar = calendar;
+        // The session ledger's drawer: the Calendar's one ledger as rows, its footer naming the
+        // keymap's gesture, and each row's Undo gated as Ctrl+Z is.
+        Ledger = new LedgerViewModel(calendar, keymap.DisplayString(keymap.LedgerGesture), () => CanUndo);
         // The Horizon starts at the Calendar's visible week, and a title opens the same
         // whole-task editor every other task row opens. A deadline moves only while the Calendar
         // section shows: the move's undo toast lives there.
@@ -135,9 +138,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             if (e.PropertyName == nameof(CalendarViewModel.ActiveTaskEditor))
             {
                 // The editor covers the Horizon's chip and holds its shortcut while it is open,
-                // and Ctrl+Z with it.
+                // and Ctrl+Z with it; the ledger's shortcut and its rows' Undo too.
                 ToggleHorizonCommand.NotifyCanExecuteChanged();
                 UndoNewestEntryCommand.NotifyCanExecuteChanged();
+                ToggleLedgerCommand.NotifyCanExecuteChanged();
+                Ledger.RefreshCanUndo();
             }
         };
         // Completing scheduled work changes the live set without touching the inbox
@@ -267,7 +272,10 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     /// <summary>Eight weeks of deadlines from the visible week; current whether or not the drawer is open.</summary>
     public HorizonViewModel Horizon { get; }
 
-    /// <summary>A drawer like the Inbox, on the other side; the two can be open together.</summary>
+    /// <summary>
+    /// A drawer like the Inbox, on the other side; the two can be open together. The session ledger
+    /// shares its place, so opening the Horizon closes the ledger.
+    /// </summary>
     [ObservableProperty]
     public partial bool IsHorizonOpen { get; set; }
 
@@ -277,6 +285,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         Calendar.IsHorizonOpen = value;
         if (value)
         {
+            IsLedgerOpen = false;
+
             // As the Inbox does: the drawer opens under the Desk, so opening it — from the
             // chip, which binds this directly, the shortcut, or the command — leaves the Desk.
             CloseDesk();
@@ -341,6 +351,37 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [RelayCommand]
     private void CloseHorizon() => IsHorizonOpen = false;
 
+    // ---- The session ledger ----
+
+    /// <summary>Every change of this session that can still be undone, newest first (H3d).</summary>
+    public LedgerViewModel Ledger { get; }
+
+    /// <summary>
+    /// The ledger's drawer, in the Horizon's place on the right (ruling 9): opening one closes the
+    /// other, and the Inbox can stay open beside either.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsLedgerOpen { get; set; }
+
+    partial void OnIsLedgerOpenChanged(bool value)
+    {
+        // The undo toast stands beside the drawer, as it does beside the Horizon.
+        Calendar.IsLedgerOpen = value;
+        if (value)
+        {
+            IsHorizonOpen = false;
+            // As the other drawers do: it opens under the Desk, so opening it leaves the Desk.
+            CloseDesk();
+        }
+    }
+
+    /// <summary>Ctrl+Shift+L / ⇧⌘L: with the Horizon's condition, so not under the editor or the sorts.</summary>
+    [RelayCommand(CanExecute = nameof(CanToggleHorizon))]
+    private void ToggleLedger() => IsLedgerOpen = !IsLedgerOpen;
+
+    [RelayCommand]
+    private void CloseLedger() => IsLedgerOpen = false;
+
     /// <summary>The chip sits in the Calendar header, whose data context is the calendar: keep its copy current.</summary>
     private void RefreshHorizonChip()
     {
@@ -372,6 +413,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         StartProjectSortCommand.NotifyCanExecuteChanged();
         ToggleHorizonCommand.NotifyCanExecuteChanged();
         UndoNewestEntryCommand.NotifyCanExecuteChanged();
+        ToggleLedgerCommand.NotifyCanExecuteChanged();
+        Ledger.RefreshCanUndo();
     }
 
     /// <summary>The period ranks apply to — follows the visible calendar view and date.</summary>
@@ -491,6 +534,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         StartProjectSortCommand.NotifyCanExecuteChanged();
         ToggleHorizonCommand.NotifyCanExecuteChanged();
         UndoNewestEntryCommand.NotifyCanExecuteChanged();
+        ToggleLedgerCommand.NotifyCanExecuteChanged();
+        Ledger.RefreshCanUndo();
     }
 
     /// <summary>The week the project sort orders: the visible one.</summary>
@@ -661,8 +706,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
-    /// expanded chat, the Horizon, then the Inbox. One press closes one thing. A File open on
-    /// the Desk does not get a step of its own.
+    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox. One
+    /// press closes one thing. A File open on the Desk does not get a step of its own.
     /// </summary>
     [RelayCommand]
     private void EscapePressed()
@@ -703,6 +748,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         {
             // Both drawers can be open; the Horizon goes first, the Inbox on the next press.
             IsHorizonOpen = false;
+            return;
+        }
+
+        if (IsLedgerOpen)
+        {
+            // The ledger stands in the Horizon's place, so it takes the Horizon's step.
+            IsLedgerOpen = false;
             return;
         }
 
