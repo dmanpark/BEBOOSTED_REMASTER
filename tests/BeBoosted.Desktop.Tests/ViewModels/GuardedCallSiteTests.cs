@@ -1261,7 +1261,7 @@ public sealed class GuardedCallSiteTests
     }
 
     /// <summary>
-    /// <c>CalendarViewModel.UndoNewestEntry</c> (<c>CalendarViewModel.cs:999</c>,
+    /// <c>CalendarViewModel.UndoNewestEntry</c> (<c>CalendarViewModel.cs:1322</c>,
     /// bucket B). The first approval succeeds (pushing the undo entry); only the undo's
     /// own save is failed. Unlike the rest of this bucket it passes its own sink: since
     /// H3 (ruling 3) an approval's undo takes the guard like every other entry's, so the

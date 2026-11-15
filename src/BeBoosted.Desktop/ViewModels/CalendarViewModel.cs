@@ -1058,8 +1058,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         IReadOnlyList<CalendarBlockId> created;
+        IReadOnlyDictionary<CalendarBlockId, string> titles;
         try
         {
+            // The words are read before the write, from the draft as stored, whose pending sessions
+            // are the ones the approval takes: a read that fails is a failed approval, and nothing
+            // is written.
+            titles = SessionTitles(
+                _planning.GetActiveDraft() is { } stored && stored.Id == draft.Id ? stored.PendingBlocks : []);
             created = _planning.ApproveAll(draft.Id);
         }
         catch (DomainException exception)
@@ -1081,7 +1087,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        Offer(new ApprovalUndoEntry(_planning, ApprovalText(created), draft.Id, created));
+        Offer(new ApprovalUndoEntry(_planning, ApprovalText(created, titles), draft.Id, created));
         _lastUnplaced = null;
         Reload();
         DataChanged?.Invoke();
@@ -1095,8 +1101,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         CalendarBlockId created;
+        IReadOnlyDictionary<CalendarBlockId, string> titles;
         try
         {
+            // The words are read before the write: a read that fails is a failed approval, and
+            // nothing is written.
+            titles = SessionTitles([draft.GetBlock(blockId)]);
             created = _planning.ApproveBlock(draft.Id, blockId);
         }
         catch (DomainException exception)
@@ -1111,24 +1121,38 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        Offer(new ApprovalUndoEntry(_planning, ApprovalText([created]), draft.Id, [created]));
+        Offer(new ApprovalUndoEntry(_planning, ApprovalText([created], titles), draft.Id, [created]));
         Reload();
         DataChanged?.Invoke();
     }
 
     /// <summary>
     /// The owner's words for an approval (2026-11-14), fixed when it is made: <c>Approved “Essay”</c>
-    /// for one session, with its task's title as it is now, and <c>Approved plan · 4 sessions</c>
-    /// for more. A session or task gone by the time its title is read cannot be undone anyway: the
-    /// reload that follows the approval prunes the entry and withdraws its toast.
+    /// for one session and <c>Approved plan · 4 sessions</c> for more. The title is the one read
+    /// before the approval wrote. A session the service approved always has one: the service
+    /// approves a session only while its task exists, and the title came from that same store just
+    /// before, so a session whose task is gone is refused rather than given other words.
     /// </summary>
-    private string ApprovalText(IReadOnlyList<CalendarBlockId> created)
-        => created.Count == 1 && TaskTitleOf(created[0]) is { } title
-            ? $"Approved “{title}”"
+    private static string ApprovalText(
+        IReadOnlyList<CalendarBlockId> created, IReadOnlyDictionary<CalendarBlockId, string> titles)
+        => created.Count == 1
+            ? $"Approved “{titles[created[0]]}”"
             : $"Approved plan · {created.Count} sessions";
 
-    private string? TaskTitleOf(CalendarBlockId sessionId)
-        => _calendar.GetBlock(sessionId)?.TaskId is { } taskId ? _calendar.GetTask(taskId)?.Title : null;
+    /// <summary>The title of each session's task, read before an approval writes; a gone task gives none.</summary>
+    private Dictionary<CalendarBlockId, string> SessionTitles(IEnumerable<ProposedBlock> sessions)
+    {
+        var titles = new Dictionary<CalendarBlockId, string>();
+        foreach (var session in sessions)
+        {
+            if (_tasks.GetById(session.TaskId) is { } task)
+            {
+                titles[session.Id] = task.Title;
+            }
+        }
+
+        return titles;
+    }
 
     public void RemoveProposalBlock(CalendarBlockId blockId)
     {
@@ -1308,11 +1332,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// through the guard, so a refusal's sentence reaches the notice sink as written. The entry
     /// leaves the ledger once its undo succeeded or was refused (the owner's stale rule: a refused
     /// undo can never succeed later, because the thing changed since); after a storage failure it
-    /// stays, because that failure says nothing about the entry and a retry decides afresh. Only
-    /// this entry is tried: a refusal never goes on to the next one. A success reloads once and
-    /// announces once; a refusal only rebuilds this view. The toast is withdrawn only when the
-    /// entry it offers is gone, so undoing an older entry leaves the newest on offer. An entry no
-    /// longer on the ledger is left alone.
+    /// stays, because that failure says nothing about the entry and a retry decides afresh. A
+    /// refusal that can clear (<see cref="UndoBlockedException"/>: something else is in the way,
+    /// and its sentence says what to do) keeps the entry too, so a press after that has cleared
+    /// runs it. Only this entry is tried: a refusal never goes on to the next one. A success
+    /// reloads once and announces once; a refusal only rebuilds this view. The toast is withdrawn
+    /// only when the entry it offers is gone, so undoing an older entry leaves the newest on
+    /// offer. An entry no longer on the ledger is left alone.
     /// </summary>
     public void UndoEntry(IUndoEntry entry)
     {
@@ -1329,7 +1355,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 {
                     entry.Undo();
                 }
-                catch (DomainException)
+                catch (DomainException refusal) when (refusal is not UndoBlockedException)
                 {
                     _ledger.Remove(entry);
                     throw;

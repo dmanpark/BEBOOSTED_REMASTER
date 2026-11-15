@@ -107,7 +107,7 @@ public sealed class PlanDraftLifecycleTests
         AddTask(harness, "Vocab review");
         var replacement = planning.CreateDraft(Today).Proposal;
 
-        Assert.Throws<DomainException>(() => planning.UndoApproval(first.Id, [approved]));
+        Assert.Throws<UndoBlockedException>(() => planning.UndoApproval(first.Id, [approved]));
 
         Assert.NotNull(blocks.GetById(approved));
         Assert.Equal(ProposalState.Approved, proposals.GetById(first.Id)!.State);

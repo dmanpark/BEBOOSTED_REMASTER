@@ -26,6 +26,7 @@ public sealed class UndoLedgerTests
 {
     private const string DeadlineRefusal = "That deadline has changed since, so the move can't be undone.";
     private const string NewerDraftRefusal = "A newer plan draft is active — discard it before undoing this approval.";
+    private const string ReplacedPlanRefusal = "That plan was replaced — its approvals can no longer be undone.";
 
     private static readonly DateOnly Today = new(2026, 11, 12);
     private static readonly DateOnly ThisFriday = new(2026, 11, 13);
@@ -323,7 +324,10 @@ public sealed class UndoLedgerTests
         var essay = rig.AddTask("Essay", ThisFriday);
         rig.MoveToNextWeek(essay);
         rig.AddTask("Outline", null);
-        var approval = rig.PlanAndApproveTheWeek();
+        rig.Calendar.CreateDraft(PlanningPeriod.ForWeek(Today));
+        rig.Calendar.ApproveProposalBlock(Assert.Single(
+            rig.Calendar.Days.SelectMany(day => day.Blocks), block => block.IsProposal && block.Title == "Outline").Id);
+        var approval = Assert.IsType<ApprovalUndoEntry>(rig.Calendar.Ledger.Newest);
         var approved = rig.Blocks.GetAll().Select(block => block.Id).ToList();
         Assert.NotEmpty(approved);
         rig.AddTask("Vocab review", null);
@@ -332,7 +336,7 @@ public sealed class UndoLedgerTests
 
         rig.Calendar.UndoNewestEntryCommand.Execute(null);
 
-        Assert.Equal([NewerDraftRefusal], rig.Notices.Messages);
+        Assert.Equal([ReplacedPlanRefusal], rig.Notices.Messages);
         Assert.False(rig.Calendar.Ledger.Contains(approval), "the refused approval is still on the ledger");
         Assert.All(approved, id => Assert.NotNull(rig.Blocks.GetById(id)));
         Assert.Equal([essay.Id], rig.DeadlineEntries());

@@ -120,7 +120,7 @@ public sealed class UndoApprovalIntegrityTests : IDisposable
         var replacement = CreatePlanning().CreateDraft(Today).Proposal;
         Assert.NotEmpty(replacement.Blocks);
 
-        Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(first.Id, [approved]));
+        Assert.Throws<UndoBlockedException>(() => CreatePlanning().UndoApproval(first.Id, [approved]));
 
         // The physical block was never deleted…
         Assert.NotNull(RestartedBlocks().GetById(approved));

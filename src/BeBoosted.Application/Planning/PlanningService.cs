@@ -362,18 +362,24 @@ public sealed class PlanningService(
     /// the same transaction, before the first delete or revert: a replaced plan is
     /// gone for good, a plan still in Draft must be the current one, and a fully
     /// approved plan may only reopen while no newer draft is waiting. The newer plan
-    /// is never discarded or altered to make room.
+    /// is never discarded or altered to make room. That last refusal is the only one
+    /// that can clear: nothing about the approval has changed, and once the newer
+    /// draft is discarded the undo runs, so it is an <see cref="UndoBlockedException"/>.
     /// </summary>
     private static void RequireUndoable(PlanningProposal proposal, PlanningProposal? activeDraft)
     {
+        if (proposal.State == ProposalState.Approved && activeDraft is not null)
+        {
+            throw new UndoBlockedException(
+                "A newer plan draft is active — discard it before undoing this approval.");
+        }
+
         var rejection = proposal.State switch
         {
             ProposalState.Discarded =>
                 "That plan was replaced — its approvals can no longer be undone.",
             ProposalState.Draft when activeDraft?.Id != proposal.Id =>
                 "That plan is no longer the active one — its approvals can no longer be undone.",
-            ProposalState.Approved when activeDraft is not null =>
-                "A newer plan draft is active — discard it before undoing this approval.",
             _ => null,
         };
 
