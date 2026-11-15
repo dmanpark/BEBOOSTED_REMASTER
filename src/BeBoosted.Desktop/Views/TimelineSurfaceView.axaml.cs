@@ -9,7 +9,6 @@ using BeBoosted.Application.Calendar;
 using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain;
-using CommunityToolkit.Mvvm.Input;
 using Serilog;
 
 namespace BeBoosted.Desktop.Views;
@@ -416,84 +415,25 @@ public partial class TimelineSurfaceView : UserControl
     /// at the first other key-down, the first pointer press in the window, or the window's next
     /// activation, unless that input put focus somewhere itself. Keys are listened for on the
     /// closed flyout's content, where they go while focus is left on its item (overlay popups),
-    /// and on the window, where they go once a popup window of its own has closed.
+    /// and on the window, where they go once a popup window of its own has closed. The wait itself
+    /// is <see cref="KeyReleaseWait"/>, which a ledger row's Undo shares.
     /// </summary>
     private void ReturnFocusOnRelease(
         Key key, DropResolutionFlyout content, CalendarBlockViewModel? block, IInputElement? before)
-    {
-        var top = TopLevel.GetTopLevel(this);
-        var window = top as WindowBase;
-        var waiting = true;
-
-        // Key bindings are matched from the focused element up before any key event is raised,
-        // so marking a repeat handled in OnKey would come after the window's own bindings (a held
-        // Escape would close the Horizon or the Inbox). While the wait lasts, this one comes first
-        // among them and takes the key's repeats itself.
-        var repeats = new KeyBinding { Gesture = new KeyGesture(key), Command = new RelayCommand(() => { }) };
-
-        void Stop()
-        {
-            if (!waiting)
-            {
-                return;
-            }
-
-            waiting = false;
-            top?.KeyBindings.Remove(repeats);
-            content.RemoveHandler(KeyDownEvent, OnKey);
-            content.RemoveHandler(KeyUpEvent, OnKey);
-            top?.RemoveHandler(KeyDownEvent, OnKey);
-            top?.RemoveHandler(KeyUpEvent, OnKey);
-            top?.RemoveHandler(PointerPressedEvent, OnPress);
-            if (window is not null)
-            {
-                window.Activated -= OnActivated;
-            }
-
-            // Once the input that ended the wait has done its own work.
-            Dispatcher.UIThread.Post(() =>
+        => KeyReleaseWait.Start(
+            TopLevel.GetTopLevel(this),
+            key,
+            () =>
             {
                 if (FocusIsNowhere())
                 {
                     ReturnFocus(block, before);
                 }
-            });
-        }
-
-        void OnKey(object? sender, KeyEventArgs e)
-        {
-            if (e.RoutedEvent == KeyUpEvent ? e.Key == key : e.Key != key)
-            {
-                Stop();
-            }
-            else if (e.RoutedEvent == KeyDownEvent)
-            {
-                // A repeat of the held key: handled here, in the tunnel, so it reaches nothing.
-                e.Handled = true;
-            }
-        }
-
-        void OnPress(object? sender, PointerPressedEventArgs e) => Stop();
-
-        void OnActivated(object? sender, EventArgs e) => Stop();
-
-        top?.KeyBindings.Insert(0, repeats);
-        content.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
-        content.AddHandler(KeyUpEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
-        top?.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
-        top?.AddHandler(KeyUpEvent, OnKey, RoutingStrategies.Tunnel, handledEventsToo: true);
-        top?.AddHandler(PointerPressedEvent, OnPress, RoutingStrategies.Tunnel, handledEventsToo: true);
-        if (window is not null)
-        {
-            window.Activated += OnActivated;
-        }
-    }
+            },
+            alsoOn: content);
 
     /// <summary>Whether focus is on nothing a person can use: nothing, the window itself, or an element no longer shown.</summary>
-    private bool FocusIsNowhere()
-        => TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused
-            || focused is TopLevel
-            || TopLevel.GetTopLevel(focused) is null;
+    private bool FocusIsNowhere() => KeyReleaseWait.FocusIsNowhere(TopLevel.GetTopLevel(this));
 
     /// <summary>The block on this grid that <paramref name="focused"/> is, or is inside; null for anything else.</summary>
     private CalendarBlockViewModel? BlockHolding(IInputElement? focused)

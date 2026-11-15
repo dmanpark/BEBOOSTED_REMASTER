@@ -16,8 +16,10 @@ public partial class MainWindow : Window
 {
     private IInputElement? _taskEditorReturnFocus;
     private IInputElement? _drawerReturnFocus;
-    private IInputElement? _horizonReturnFocus;
-    private IInputElement? _ledgerReturnFocus;
+    private IInputElement? _rightDrawerReturnFocus;
+    private bool _rightDrawerHandOver;
+    private LedgerRowViewModel? _focusedLedgerRow;
+    private Key? _keyOnLedgerRow;
     private (CalendarBlockId Id, DateOnly Date)? _deskInvoker;
     private readonly DispatcherTimer _failureBarTimer;
 
@@ -73,7 +75,8 @@ public partial class MainWindow : Window
         // deadline title (or its close button when it has none); on close, it goes back to the
         // invoker when that survived, else to the header chip that owns the drawer. The chip is
         // on screen only with the Calendar, and the drawer opens over Projects and Settings too:
-        // there, the first control of the section showing, never a hidden title.
+        // there, the first control of the section showing, never a hidden title. When the session
+        // ledger takes its place, focus is the ledger's to give, and so is the invoker.
         HorizonDrawer.PropertyChanged += (_, e) =>
         {
             if (e.Property != IsVisibleProperty)
@@ -83,13 +86,18 @@ public partial class MainWindow : Window
 
             if (e.NewValue is true)
             {
-                _horizonReturnFocus = FocusManager?.GetFocusedElement();
+                TakeRightDrawerInvoker();
                 PostFocus(FocusIntoHorizon);
                 return;
             }
 
-            var invoker = _horizonReturnFocus as Control;
-            _horizonReturnFocus = null;
+            if (HandsOverToTheOtherRightDrawer(DataContext is ShellViewModel { IsLedgerOpen: true }))
+            {
+                return;
+            }
+
+            var invoker = _rightDrawerReturnFocus as Control;
+            _rightDrawerReturnFocus = null;
             Dispatcher.UIThread.Post(() =>
             {
                 if (invoker is { IsLoaded: true, IsEffectivelyVisible: true } && invoker.Focus())
@@ -111,7 +119,8 @@ public partial class MainWindow : Window
         // The session ledger does as the Horizon does: on open, focus moves to the newest row's
         // Undo (or the close control when the list is empty); on close, it goes back to the
         // invoker when that survived. The ledger has no chip of its own (the shortcut opens it),
-        // so otherwise focus goes to the first control of the section showing.
+        // so otherwise focus goes to the first control of the section showing. When the Horizon
+        // takes its place, focus is the Horizon's to give, and so is the invoker.
         LedgerDrawer.PropertyChanged += (_, e) =>
         {
             if (e.Property != IsVisibleProperty)
@@ -121,13 +130,18 @@ public partial class MainWindow : Window
 
             if (e.NewValue is true)
             {
-                _ledgerReturnFocus = FocusManager?.GetFocusedElement();
+                TakeRightDrawerInvoker();
                 PostFocus(() => FocusLedgerRowAt(0));
                 return;
             }
 
-            var invoker = _ledgerReturnFocus as Control;
-            _ledgerReturnFocus = null;
+            if (HandsOverToTheOtherRightDrawer(DataContext is ShellViewModel { IsHorizonOpen: true }))
+            {
+                return;
+            }
+
+            var invoker = _rightDrawerReturnFocus as Control;
+            _rightDrawerReturnFocus = null;
             Dispatcher.UIThread.Post(() =>
             {
                 if (invoker is { IsLoaded: true, IsEffectivelyVisible: true } && invoker.Focus())
@@ -139,19 +153,49 @@ public partial class MainWindow : Window
             });
         };
 
-        // A row's Undo takes its row away, or keeps it when the undo is refused for a reason that
-        // can clear. Either way focus stays in the list: on the row now in that place, the last
-        // row, or the close control once the list is empty. Click comes before the command runs,
-        // so the move is posted until after it.
-        LedgerDrawer.AddHandler(Button.ClickEvent, (_, e) =>
-        {
-            if (e.Source is Button { Name: "LedgerRowUndo", DataContext: LedgerRowViewModel row }
-                && DataContext is ShellViewModel shell)
+        // Which row's Undo has focus. Kept until focus goes elsewhere, so it is still known once
+        // that Undo has left with its row: focus is then on nothing, and no focus event says so.
+        AddHandler(
+            GotFocusEvent,
+            (_, e) => _focusedLedgerRow = e.Source is Button { Name: "LedgerRowUndo", DataContext: LedgerRowViewModel row }
+                ? row
+                : null,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+
+        // The key down on a row's Undo, until it comes up. Enter presses the Undo on its key-down,
+        // so when that takes the row away the key is still down, and its repeats are coming.
+        AddHandler(
+            KeyDownEvent,
+            (_, e) => _keyOnLedgerRow = e.Source is Button { Name: "LedgerRowUndo" } ? e.Key : null,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        AddHandler(
+            KeyUpEvent,
+            (_, e) =>
             {
-                var index = shell.Ledger.Rows.IndexOf(row);
-                PostFocus(() => !DrawerShowsLedger() || FocusLedgerRowAt(index));
-            }
-        });
+                if (e.Key == _keyOnLedgerRow)
+                {
+                    _keyOnLedgerRow = null;
+                }
+            },
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+
+        // One press undoes one change: the second press of a double click on a row's Undo presses
+        // nothing. The first click's row has left by then, and the next row's Undo, at the same
+        // place in its row, has slid under the pointer. Handled in the tunnel, before the button.
+        LedgerDrawer.AddHandler(
+            PointerPressedEvent,
+            (_, e) =>
+            {
+                if (e.ClickCount > 1
+                    && (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is { Name: "LedgerRowUndo" })
+                {
+                    e.Handled = true;
+                }
+            },
+            RoutingStrategies.Tunnel);
 
         // D on a focused session row or block opens its Desk.
         AddHandler(KeyDownEvent, OnDeskKeyDown, RoutingStrategies.Bubble);
@@ -167,6 +211,9 @@ public partial class MainWindow : Window
             {
                 return;
             }
+
+            // A ledger row leaving the list with focus on its Undo, by any path.
+            shell.Ledger.Rows.CollectionChanged += (_, args) => OnLedgerRowsChanged(args);
 
             // The Desk takes focus on open and gives it back to its session on close.
             shell.PropertyChanged += (_, args) =>
@@ -366,7 +413,67 @@ public partial class MainWindow : Window
             ? HorizonCloseButton.Focus()
             : HorizonDrawerContent.FocusFirstTitle();
 
-    private bool DrawerShowsLedger() => LedgerDrawer.IsEffectivelyVisible;
+    /// <summary>
+    /// A right-hand drawer (the Horizon or the session ledger) opening: what focus goes back to when
+    /// it closes. When it takes the other's place, the other's invoker is kept, so closing it
+    /// returns focus to where the person was before the first of them opened.
+    /// </summary>
+    private void TakeRightDrawerInvoker()
+    {
+        if (_rightDrawerHandOver)
+        {
+            _rightDrawerHandOver = false;
+            return;
+        }
+
+        _rightDrawerReturnFocus = FocusManager?.GetFocusedElement();
+    }
+
+    /// <summary>
+    /// A right-hand drawer closing: true when the other one is opening in its place (the shell
+    /// closes one as it opens the other), and then focus and the invoker are the other's to keep.
+    /// </summary>
+    private bool HandsOverToTheOtherRightDrawer(bool otherIsOpening)
+    {
+        _rightDrawerHandOver = otherIsOpening;
+        return otherIsOpening;
+    }
+
+    /// <summary>
+    /// When the row whose Undo has focus leaves the list, by any path (its own Undo, Ctrl+Z, the
+    /// toast's Undo, a prune, the trim at fifty), focus goes to the row now in its place, the one
+    /// before it, or the close control once the list is empty. When a key on that Undo took the
+    /// row away (Enter presses it on its key-down), focus moves only once that key comes up, and
+    /// until then its repeats reach nothing: H2b's wait, <see cref="KeyReleaseWait"/>.
+    /// </summary>
+    private void OnLedgerRowsChanged(NotifyCollectionChangedEventArgs args)
+    {
+        if (args.Action != NotifyCollectionChangedAction.Remove
+            || _focusedLedgerRow is not { } focused
+            || args.OldItems?.Contains(focused) != true
+            || !LedgerDrawer.IsEffectivelyVisible)
+        {
+            return;
+        }
+
+        _focusedLedgerRow = null;
+        var index = args.OldStartingIndex;
+        if (_keyOnLedgerRow is { } key)
+        {
+            _keyOnLedgerRow = null;
+            KeyReleaseWait.Start(this, key, () => FocusLedgerRowOnceLost(index));
+        }
+        else
+        {
+            FocusLedgerRowOnceLost(index);
+        }
+    }
+
+    /// <summary>The ledger's row at <paramref name="index"/>, unless the drawer has closed or focus has gone somewhere since.</summary>
+    private void FocusLedgerRowOnceLost(int index)
+        => PostFocus(() => !LedgerDrawer.IsEffectivelyVisible
+            || !KeyReleaseWait.FocusIsNowhere(this)
+            || FocusLedgerRowAt(index));
 
     /// <summary>
     /// The Undo of the ledger's row at <paramref name="index"/> (or its last row), or the close

@@ -7,6 +7,7 @@ using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -291,6 +292,78 @@ public sealed class LedgerViewModelTests
         Assert.True(row.UndoCommand.CanExecute(null));
         row.UndoCommand.Execute(null);
         Assert.Equal(BlockOutcome.None, rig.Stored(essay).Outcome);
+    }
+
+    /// <summary>
+    /// The review's N5: under each of the two sorts a row's Undo is disabled, and is told so, as
+    /// Ctrl+Z is; once the sort closes it is enabled again, and told so.
+    /// </summary>
+    [Fact]
+    public void ARowsUndo_IsDisabledUnderEachSort_AndToldSo_AndEnabledOnceItCloses()
+    {
+        using var rig = new Rig();
+        foreach (var (name, title) in new[] { ("Thesis", "Outline"), ("DECA", "Deck") })
+        {
+            var project = Project.Create(name, "#7B8FA6", rig.Clock.Now);
+            rig.Projects.Add(project);
+            rig.Tasks.Add(TaskItem.Create(title, rig.Clock.Now, estimatedDuration: TimeSpan.FromMinutes(60), projectId: project.Id));
+        }
+
+        var essay = rig.AddSession(rig.AddTask("Essay"), Tuesday, At(9), At(10));
+        rig.Show(CalendarViewKind.Week);
+        rig.Calendar.UnscheduleBlock(essay.Id);
+        var row = Assert.Single(rig.Ledger.Rows);
+        var flips = 0;
+        row.UndoCommand.CanExecuteChanged += (_, _) => flips++;
+
+        rig.Shell.StartPrioritySortCommand.Execute(null);
+        var taskSort = Assert.IsType<PrioritySortViewModel>(rig.Shell.ActiveSort);
+        Assert.False(row.UndoCommand.CanExecute(null));
+        Assert.Equal(1, flips);
+        taskSort.CloseCommand.Execute(null);
+        Assert.Null(rig.Shell.ActiveSort);
+        Assert.True(row.UndoCommand.CanExecute(null));
+        Assert.Equal(2, flips);
+
+        rig.Shell.StartProjectSortCommand.Execute(null);
+        var projectSort = Assert.IsType<ProjectSortViewModel>(rig.Shell.ActiveProjectSort);
+        Assert.False(row.UndoCommand.CanExecute(null));
+        Assert.Equal(3, flips);
+        projectSort.CloseCommand.Execute(null);
+        Assert.Null(rig.Shell.ActiveProjectSort);
+        Assert.True(row.UndoCommand.CanExecute(null));
+        Assert.Equal(4, flips);
+    }
+
+    /// <summary>
+    /// The H3c review's note (N4): when Needs more time cannot open its re-slot draft because a plan
+    /// draft is open, its sentence takes the toast and the entry is only on the ledger. Its row is
+    /// the way back.
+    /// </summary>
+    [Fact]
+    public void NeedsMoreTime_WhoseNoticeTakesTheToast_IsUndoneFromItsRow()
+    {
+        using var rig = new Rig();
+        var task = rig.AddTask("Essay");
+        var essay = rig.AddSession(task, Tuesday, At(9), At(10));
+        rig.AddTask("Outline", 45);
+        rig.Calendar.CreateDraft(PlanningPeriod.ForWeek(Tuesday));
+        Assert.True(rig.Calendar.HasDraft);
+
+        rig.Calendar.RecordOutcome(essay.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(40));
+
+        Assert.True(rig.Calendar.IsUndoToastVisible);
+        Assert.False(rig.Calendar.IsUndoAvailable, "the toast offers the entry, not the notice");
+        Assert.StartsWith("A plan draft is open, so the remaining", rig.Calendar.UndoToastText, StringComparison.Ordinal);
+        var row = Assert.Single(rig.Ledger.Rows);
+        Assert.Equal("Marked “Essay” needs more time · 40 min left", row.Description);
+
+        row.UndoCommand.Execute(null);
+
+        Assert.Equal(BlockOutcome.None, rig.Stored(essay).Outcome);
+        Assert.Equal(TimeSpan.FromMinutes(60), rig.Tasks.GetById(task.Id)?.EstimatedDuration);
+        Assert.True(rig.Ledger.IsEmpty);
+        Assert.Null(rig.Shell.Failures.Message);
     }
 
     /// <summary>

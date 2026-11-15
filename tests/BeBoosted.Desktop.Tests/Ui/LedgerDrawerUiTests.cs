@@ -216,6 +216,7 @@ public sealed class LedgerDrawerUiTests
             Key.Enter => PhysicalKey.Enter,
             Key.L => PhysicalKey.L,
             Key.H => PhysicalKey.H,
+            Key.Z => PhysicalKey.Z,
             _ => PhysicalKey.None,
         };
         scene.Window.KeyPress(key, modifiers, physical, keySymbol: null);
@@ -232,6 +233,41 @@ public sealed class LedgerDrawerUiTests
         scene.Window.KeyPress(Key.L, RawInputModifiers.Shift, PhysicalKey.L, keySymbol: "L");
         scene.Window.KeyTextInput("L");
         scene.Window.KeyRelease(Key.L, RawInputModifiers.Shift, PhysicalKey.L, keySymbol: "L");
+        scene.Render();
+    }
+
+    /// <summary>
+    /// A real double click: two presses and releases at the control's centre in quick succession,
+    /// with the window drawn after each, as the first click's change lands before the second press.
+    /// </summary>
+    private static void DoubleClick(Scene scene, Control control)
+    {
+        var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), scene.Window);
+        Assert.NotNull(centre);
+        scene.Window.MouseDown(centre.Value, MouseButton.Left);
+        scene.Window.MouseUp(centre.Value, MouseButton.Left);
+        scene.Render();
+        scene.Window.MouseDown(centre.Value, MouseButton.Left);
+        scene.Window.MouseUp(centre.Value, MouseButton.Left);
+        scene.Render();
+    }
+
+    /// <summary>
+    /// Enter held down: its first key-down and then <paramref name="repeats"/> auto-repeats, each a
+    /// key-down with no key-up between them, the window drawn after each.
+    /// </summary>
+    private static void HoldEnter(Scene scene, int repeats)
+    {
+        for (var press = 0; press <= repeats; press++)
+        {
+            scene.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: "\r");
+            scene.Render();
+        }
+    }
+
+    private static void ReleaseEnter(Scene scene)
+    {
+        scene.Window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: "\r");
         scene.Render();
     }
 
@@ -493,6 +529,230 @@ public sealed class LedgerDrawerUiTests
         Assert.Same(CloseButton(window), Focused(window));
     }
 
+    // ---- one press, one change (fix round 1, I1) -----------------------------------------------
+
+    /// <summary>Three changes: Essay marked done at 2:10, Lab report unscheduled at 2:13, Read chapter scheduled for Friday.</summary>
+    private static void ThreeChanges(Scene scene)
+    {
+        scene.TwoChanges();
+        scene.Calendar.ScheduleTask(scene.Reading.Id, Friday, At(9));
+        scene.Render();
+    }
+
+    /// <summary>
+    /// The review's first scenario: the first click undoes the newest change and its row leaves,
+    /// so the next row's Undo slides under the pointer. The second press of the double click
+    /// presses nothing.
+    /// </summary>
+    [AvaloniaFact]
+    public void ADoubleClickOnTheTopRowsUndo_UndoesExactlyOneEntry()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        ThreeChanges(scene);
+        CtrlShiftL(scene);
+        var top = RowUndo(Rows(window)[0]);
+        var next = RowUndo(Rows(window)[1]);
+        // One-line rows of one height, every Undo at the same x: the next one slides under the pointer.
+        Assert.Equal(BoundsIn(top, window).Size, BoundsIn(next, window).Size);
+        Assert.Equal(BoundsIn(top, window).Left, BoundsIn(next, window).Left, 0.5);
+        Assert.Equal(Rows(window)[0].Bounds.Height, Rows(window)[1].Bounds.Height, 0.5);
+
+        DoubleClick(scene, top);
+
+        Assert.Empty(scene.Blocks.GetForTask(scene.Reading.Id));
+        Assert.Null(scene.Blocks.GetById(scene.Lab.Id));
+        Assert.Equal(BlockOutcome.Done, scene.Stored(scene.Essay).Outcome);
+        Assert.Equal(
+            ["Unscheduled “Lab report” · Thu 4:00 PM", "Marked “Essay” done"],
+            Rows(window).Select(RowDescription));
+    }
+
+    /// <summary>
+    /// The review's second scenario: Enter held on a row's Undo. Its first key-down undoes that
+    /// row's change; its repeats reach nothing, so no other row is undone; focus moves to the row
+    /// now in its place only when Enter comes up.
+    /// </summary>
+    [AvaloniaFact]
+    public void EnterHeldOnARowsUndo_UndoesExactlyOneEntry_AndFocusMovesToTheNextUndoOnlyAtTheKeyUp()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        ThreeChanges(scene);
+        CtrlShiftL(scene);
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+
+        HoldEnter(scene, repeats: 4);
+
+        Assert.Empty(scene.Blocks.GetForTask(scene.Reading.Id));
+        Assert.Null(scene.Blocks.GetById(scene.Lab.Id));
+        Assert.Equal(BlockOutcome.Done, scene.Stored(scene.Essay).Outcome);
+        Assert.Equal(2, Rows(window).Count);
+        Assert.True(DrawerShows(window));
+        Assert.DoesNotContain(Focused(window), Rows(window).Select(RowUndo));
+
+        ReleaseEnter(scene);
+
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+        Assert.Equal(2, Rows(window).Count);
+        Assert.Null(scene.Blocks.GetById(scene.Lab.Id));
+    }
+
+    /// <summary>
+    /// Enter held on the last row's Undo: the list empties, and the repeats neither close the drawer
+    /// nor reach what opened it (here the composer, whose Enter would send its words); once Enter
+    /// comes up, focus is on the close control.
+    /// </summary>
+    [AvaloniaFact]
+    public void EnterHeldOnTheLastRowsUndo_EmptiesTheList_LeavesTheDrawerAndTheInvokerAlone_AndFocusesCloseAtTheKeyUp()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        scene.Calendar.UnscheduleBlock(scene.Lab.Id);
+        var composer = In<TextBox>(window, "ComposerInput");
+        Click(scene, composer);
+        scene.Shell.Chat.InputText = "call the dentist";
+        scene.Render();
+        Assert.Same(composer, Focused(window));
+        CtrlShiftL(scene);
+        Assert.Same(RowUndo(Assert.Single(Rows(window))), Focused(window));
+
+        HoldEnter(scene, repeats: 4);
+
+        Assert.NotNull(scene.Blocks.GetById(scene.Lab.Id));
+        Assert.Empty(Rows(window));
+        Assert.True(DrawerShows(window), "a repeat closed the drawer");
+        Assert.Equal("call the dentist", scene.Shell.Chat.InputText);
+        Assert.Empty(scene.Shell.Chat.Items);
+
+        ReleaseEnter(scene);
+
+        Assert.Same(CloseButton(window), Focused(window));
+        Assert.True(DrawerShows(window));
+        Assert.Equal("call the dentist", scene.Shell.Chat.InputText);
+    }
+
+    // ---- focus survives a row leaving by any path (M2) -------------------------------------------
+
+    [AvaloniaFact]
+    public void CtrlZ_WithFocusOnTheNewestUndo_UndoesItAndFocusGoesToTheNewNewestUndo()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        scene.TwoChanges();
+        CtrlShiftL(scene);
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+
+        Press(scene, Key.Z, RawInputModifiers.Control);
+
+        Assert.NotNull(scene.Blocks.GetById(scene.Lab.Id));
+        Assert.Equal(["Marked “Essay” done"], Rows(window).Select(RowDescription));
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+    }
+
+    /// <summary>
+    /// The focused row is an approval's, and its sessions are deleted by a write the Calendar only
+    /// learns of at its next reload, which prunes the entry: focus goes to the row now in its place.
+    /// </summary>
+    [AvaloniaFact]
+    public void APruneOfTheFocusedRow_MovesFocusToTheRowNowInItsPlace()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        scene.Calendar.RecordOutcome(scene.Essay.Id, BlockOutcome.Done, null);
+        scene.Calendar.CreateDraft(BeBoosted.Domain.Prioritization.PlanningPeriod.ForWeek(Tuesday));
+        scene.Calendar.ApproveDraftCommand.Execute(null);
+        scene.Render();
+        CtrlShiftL(scene);
+        var approval = Assert.IsType<ApprovalUndoEntry>(scene.Calendar.Ledger.Newest);
+        Assert.Equal(approval.Description, RowDescription(Rows(window)[0]));
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+
+        foreach (var id in approval.BlockIds)
+        {
+            scene.Blocks.Delete(id);
+        }
+
+        scene.Calendar.Reload();
+        scene.Render();
+
+        Assert.Equal(["Marked “Essay” done"], Rows(window).Select(RowDescription));
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+    }
+
+    // ---- one right-hand drawer replacing the other (N2) ------------------------------------------
+
+    [AvaloniaFact]
+    public void WhenTheLedgerReplacesTheHorizon_ClosingItReturnsFocusToWhereItWasBeforeTheHorizonOpened()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        scene.TwoChanges();
+        var invoker = In<Button>(window, "NewTaskButton");
+        invoker.Focus();
+        scene.Render();
+
+        Press(scene, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.True(HorizonDrawer(window).IsEffectivelyVisible);
+        CtrlShiftL(scene);
+        Assert.False(HorizonDrawer(window).IsEffectivelyVisible);
+        Assert.Same(RowUndo(Rows(window)[0]), Focused(window));
+
+        Press(scene, Key.Escape);
+
+        Assert.False(DrawerShows(window));
+        Assert.Same(invoker, Focused(window));
+    }
+
+    [AvaloniaFact]
+    public void WhenTheHorizonReplacesTheLedger_ClosingItReturnsFocusToWhereItWasBeforeTheLedgerOpened()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        scene.TwoChanges();
+        var invoker = In<Button>(window, "NewTaskButton");
+        invoker.Focus();
+        scene.Render();
+
+        CtrlShiftL(scene);
+        Assert.True(DrawerShows(window));
+        Press(scene, Key.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.False(DrawerShows(window));
+        Assert.True(HorizonDrawer(window).IsEffectivelyVisible);
+
+        Press(scene, Key.Escape);
+
+        Assert.False(HorizonDrawer(window).IsEffectivelyVisible);
+        Assert.Same(invoker, Focused(window));
+    }
+
+    // ---- Settings (N4) ---------------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void CtrlShiftL_OverSettings_DoesWhatTheShellsCanExecuteSays_AndNothingElse()
+    {
+        using var scene = new Scene();
+        var window = scene.Window;
+        scene.TwoChanges();
+        scene.Shell.NavigateCommand.Execute(AppSection.Settings);
+        scene.Render();
+        Assert.True(scene.Shell.ToggleLedgerCommand.CanExecute(null));
+
+        CtrlShiftL(scene);
+
+        Assert.True(DrawerShows(window));
+        Assert.Equal(AppSection.Settings, scene.Shell.ActiveSection);
+        Assert.False(scene.Shell.IsHorizonOpen);
+        Assert.False(scene.Shell.IsInboxOpen);
+        Assert.Null(scene.Calendar.ActiveTaskEditor);
+        Assert.Equal(2, Rows(window).Count);
+        Assert.Equal(BlockOutcome.Done, scene.Stored(scene.Essay).Outcome);
+        Assert.Null(scene.Blocks.GetById(scene.Lab.Id));
+
+        CtrlShiftL(scene);
+        Assert.False(DrawerShows(window));
+    }
+
     // ---- the drawer's place and its long rows --------------------------------------------------
 
     private const string LongTitle =
@@ -517,6 +777,39 @@ public sealed class LedgerDrawerUiTests
         var composer = BoundsIn(In<Border>(window, "ComposerStrip"), window);
         Assert.True(ledger.Bottom <= composer.Top, $"the drawer ends at {ledger.Bottom}, the composer starts at {composer.Top}");
         Assert.False(ledger.Intersects(inbox), $"the ledger {ledger} and the Inbox {inbox} overlap");
+    }
+
+    /// <summary>
+    /// The review's N1: with enough rows to reach its full height at the smallest window, and the
+    /// composer's hint row showing, the drawer stops above the composer and its rows scroll inside
+    /// it, and the toast's offset beside the open ledger keeps the toast clear of it.
+    /// </summary>
+    [AvaloniaFact]
+    public void AtTheSmallestWindow_AFullLedgerStopsAboveTheComposer_AndTheToastStandsClearOfIt()
+    {
+        using var scene = new Scene(1100, 720);
+        var window = scene.Window;
+        scene.Shell.Chat.InputText = "Finish the deck before Friday, about 2 hours";
+        CtrlShiftL(scene);
+        for (var step = 0; step < 16; step++)
+        {
+            scene.Clock.Now = scene.Clock.Now.AddMinutes(1);
+            // 5 PM, 4 PM, 5 PM, …: a move every time, never back onto its own place.
+            scene.Calendar.MoveBlock(scene.Lab.Id, Thursday, At(17 - (step % 2)));
+        }
+
+        scene.Render();
+        Assert.Equal(16, Rows(window).Count);
+        Assert.True(In<Control>(window, "ComposerHintsRow").IsEffectivelyVisible, "the hint row is not showing");
+        Assert.True(scene.Calendar.IsUndoToastVisible);
+
+        var drawer = BoundsIn(Drawer(window), window);
+        var composer = BoundsIn(In<Border>(window, "ComposerStrip"), window);
+        Assert.True(drawer.Bottom <= composer.Top, $"the drawer ends at {drawer.Bottom}, the composer starts at {composer.Top}");
+        var scroller = In<ScrollViewer>(Drawer(window), "LedgerScroll");
+        Assert.True(scroller.Extent.Height > scroller.Viewport.Height, "the rows do not reach the drawer's full height");
+        var toast = BoundsIn(Toast(window), window);
+        Assert.False(toast.Intersects(drawer), $"the toast ({toast}) is over the drawer ({drawer})");
     }
 
     /// <summary>
