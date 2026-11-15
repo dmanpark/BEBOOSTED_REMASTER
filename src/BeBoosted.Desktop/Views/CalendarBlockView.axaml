@@ -95,16 +95,17 @@
          height allows, and the title row spans both rows so it centres on the control beside
          it. These come after the NOTE rules because the later style wins: a compact card under
          the tab keeps the tab's step down, and one too short for the tab takes the whole
-         height. A short card keeps its right-hand group and its completion control under
-         today's rules (the title gives way first; see the DockPanel below). .crowded is the
-         title alone, as drawn, at every window width: the whole group goes, and so do the
-         session checkbox, the occurrence circle and the overflow, so that the title has their
-         room. The narrow rule alone would leave the overflow on a crowded card wider than
-         OverflowFitWidth (from a window about 2,800px wide); its outcomes are then reached as a
-         narrow card's are, set out above. Enter and Space still finish a crowded session,
-         because they ask the view model and not the button (Enter never opened the overflow on
-         an open session: it presses the checkbox). A proposal keeps its button: it is the only
-         way to act on that one block. The block's accessible name still carries what the hidden
+         height. A short card keeps its right-hand group and its completion control under the
+         rules every card follows (the title gives way first, to its minimum, and then the group's
+         items drop whole; see the DockPanel below). .crowded is the title alone, as drawn, at
+         every window width: the whole group goes, and so do the session checkbox, the occurrence
+         circle and the overflow, so that the title has their room. A crowded card drops nothing
+         for room, so its tooltip is the compact one. The narrow rule alone would leave the
+         overflow on a crowded card wider than OverflowFitWidth (from a window about 2,800px wide);
+         its outcomes are then reached as a narrow card's are, set out above. Enter and Space
+         still finish a crowded session, because they ask the view model and not the button
+         (Enter never opened the overflow on an open session: it presses the checkbox). A
+         proposal keeps its button: it is the only way to act on that one block. The block's accessible name still carries what the hidden
          parts said: moved, done and needs an outcome. -->
     <Style Selector="Border#BlockBorder.compact TextBlock#TimeText">
       <Setter Property="IsVisible" Value="False" />
@@ -133,7 +134,9 @@
          Built per block from a template so no two blocks share one tip. A press puts it away,
          and while a block is pressed, moved or resized the tooltip service is off for the whole
          surface (CalendarBlockView.axaml.cs, _tipsPausedOn), so no tip opens mid-gesture with
-         the time from before it; it never stands between a press and a drag or a click. -->
+         the time from before it; it never stands between a press and a drag or a click. A block
+         that dropped an item of its right-hand group for room has its own tooltip, compact or
+         not: DroppedTip below, which outranks this one while it is set. -->
     <Style Selector="Border#BlockBorder.compact">
       <Setter Property="(ToolTip.Tip)">
         <Template>
@@ -150,6 +153,21 @@
         </Template>
       </Setter>
     </Style>
+
+    <!-- The items of the right-hand group that give way on a squeezed block (H4c; the title row
+         below sets the rule out). .offered is HasSessionLabel, IsMoved and NeedsOutcome wearing a
+         class, and .dropped, set in code when an item has no room, overrules it: style-driven for
+         the overflow's reason, since a bound IsVisible would outrank .dropped. The lock keeps its
+         binding, because it never gives way. -->
+    <Style Selector="TextBlock#SessionLabel, Border#MovedChip, Border#NeedsOutcomeChip">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="TextBlock#SessionLabel.offered, Border#MovedChip.offered, Border#NeedsOutcomeChip.offered">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="TextBlock#SessionLabel.dropped, Border#MovedChip.dropped, Border#NeedsOutcomeChip.dropped">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
   </UserControl.Styles>
 
   <UserControl.Resources>
@@ -163,6 +181,14 @@
               AutomationProperties.Name="{Binding OpenDeskActionName}"
               Click="OnFlyoutActionClick" />
     </Flyout>
+
+    <!-- The tooltip of a block that dropped an item of its right-hand group for room (H4c): the
+         compact tooltip's look and its text (the time, " · ", the title), then " · " and each
+         dropped item's own text, in the group's order. Each block has its own; its text is set
+         in code (SetGivingWay), and it is the block's tip only while something is dropped. -->
+    <TextBlock x:Key="DroppedTip" Classes="mono"
+               FontSize="{StaticResource TextSizeSmall}"
+               Foreground="{StaticResource BrushPaperWhite}" />
   </UserControl.Resources>
 
   <Border Name="BlockBorder"
@@ -341,7 +367,20 @@
                are small, fixed and load-bearing: the chip is the "Needs outcome" copy an
                earlier task existed to unify, and the lock is the "synced — BeBoosted
                never edits it" contract. The title is the one thing here that can shrink
-               gracefully, because it trims. So it is the one that yields.
+               gracefully, because it trims. So it is the one that yields first.
+
+               But only so far (H4c, the owner's ruling on a squeezed block, option A). Laid
+               out at the width it wants on a row narrower than that, the group ran past its
+               own space: over the title, over the overflow in the next column (taking its
+               clicks), and past the block's edge. Now the controls either side never give way
+               and an item of the group shows whole or not at all. The title trims to
+               MinimumSharedTitleWidth (48px; less only when the title itself is shorter); then
+               the session label drops; then Needs outcome; then moved. The lock never drops: it
+               is all an external event has here, and it is 11px. Which items drop is worked out
+               in code from this row's laid-out width and each item's own (SetGivingWay in
+               CalendarBlockView.axaml.cs) and set as .dropped (the styles above). What dropped
+               goes in the block's tooltip, after the time and the title; the accessible name
+               carries it all along.
 
                Inside the group a StackPanel is fine and wanted: its children are small
                and fixed, and measuring them unconstrained is exactly right for them. The
@@ -349,10 +388,10 @@
                with every child hidden takes no width at all and costs the title nothing. -->
           <DockPanel Name="TitleRow" Grid.Row="0" Grid.Column="1">
             <StackPanel Name="BlockMeta" DockPanel.Dock="Right" Orientation="Horizontal">
-              <TextBlock Classes="meta" Text="{Binding SessionLabel}"
-                         IsVisible="{Binding HasSessionLabel}" VerticalAlignment="Center"
+              <TextBlock Name="SessionLabel" Classes="meta" Classes.offered="{Binding HasSessionLabel}"
+                         Text="{Binding SessionLabel}" VerticalAlignment="Center"
                          Margin="6,0,0,0" />
-              <Path Classes="icon" Data="{StaticResource IconLock}"
+              <Path Name="LockIcon" Classes="icon" Data="{StaticResource IconLock}"
                     Width="11" Height="11" Margin="6,0,0,0"
                     StrokeThickness="1.2" Stroke="{StaticResource BrushPencilGray}"
                     IsVisible="{Binding IsLocked}" VerticalAlignment="Center"
@@ -361,15 +400,15 @@
               <Border Name="MovedChip" Background="{StaticResource BrushWorkbenchCream}"
                       BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                       CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
-                      IsVisible="{Binding IsMoved}"
+                      Classes.offered="{Binding IsMoved}"
                       AutomationProperties.Name="{Binding MovedChipText}">
                 <TextBlock Classes="meta" Text="{Binding MovedChipText}" />
               </Border>
-              <Border Background="{StaticResource BrushWorkbenchCream}"
+              <Border Name="NeedsOutcomeChip" Background="{StaticResource BrushWorkbenchCream}"
                       BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                       CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
-                      IsVisible="{Binding NeedsOutcome}">
-                <TextBlock Classes="meta" Text="Needs outcome" />
+                      Classes.offered="{Binding NeedsOutcome}">
+                <TextBlock Name="NeedsOutcomeText" Classes="meta" Text="Needs outcome" />
               </Border>
             </StackPanel>
             <TextBlock Name="TitleText" Text="{Binding Title}"

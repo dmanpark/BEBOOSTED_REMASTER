@@ -209,7 +209,8 @@ public sealed class WeekCompactCardTests
     {
         using var scene = new Scene();
         var series = scene.MovedOccurrence(LongTitle, Thursday, new TimeOnly(9, 0), new TimeOnly(9, 45));
-        scene.Show(1100, 720);
+        // 1280x800: owner ruling 2026-11-14, option A: the title keeps 48px before a chip shows.
+        scene.Show(1280, 800);
         var view = scene.View(series, Thursday);
 
         Assert.Equal(42, view.Bounds.Height, 0);
@@ -242,7 +243,8 @@ public sealed class WeekCompactCardTests
     {
         using var scene = new Scene();
         var session = scene.Session(LongTitle, Today, new TimeOnly(9, 0), new TimeOnly(9, 45));
-        scene.Show(1440, 960);
+        // 1920x1080: owner ruling 2026-11-14, option A: the title keeps 48px before a chip shows.
+        scene.Show(1920, 1080);
         var view = scene.View(session, Today);
 
         Assert.True(Model(view).NeedsOutcome, "the premise: an elapsed session with no outcome");

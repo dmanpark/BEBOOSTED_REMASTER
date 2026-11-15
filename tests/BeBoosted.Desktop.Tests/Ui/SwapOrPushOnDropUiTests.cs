@@ -1543,6 +1543,7 @@ public sealed class SwapOrPushOnDropUiTests
         Assert.Equal(1, scene.Announcements);
     }
 
+    // ---- A read that fails never escapes a handler (M1) ----
     // The exception store the shell reads starts failing, as a locked or broken database does: the
     // overlap query, the swap's check and the push preview all read it. Each fact below throws out
     // of the real input call (the pointer move, the release, the drag-over or the drop) when the

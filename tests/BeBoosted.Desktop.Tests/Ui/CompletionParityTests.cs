@@ -29,10 +29,10 @@ public sealed class CompletionParityTests
 
     /// <summary>Shows the Week timeline over whatever the caller has already seeded.</summary>
     private static (MainWindow Window, ShellViewModel Shell) ShowWeek(
-        InMemoryTaskRepository tasks, InMemoryCalendarBlockRepository blocks)
+        InMemoryTaskRepository tasks, InMemoryCalendarBlockRepository blocks, double width = 1440, double height = 960)
     {
         var shell = TestShell.Create(tasks: tasks, blocks: blocks);
-        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();
         shell.Calendar.ViewKind = CalendarViewKind.Week;
         shell.Calendar.Reload();
@@ -649,7 +649,8 @@ public sealed class CompletionParityTests
         var elapsed = CalendarBlock.CreateTaskSession(
             task.Id, Date, new TimeOnly(9, 0), new TimeOnly(10, 0), DateTimeOffset.Now);
         blocks.Add(elapsed);
-        var (window, _) = ShowWeek(tasks, blocks);
+        // 1920x1080: owner ruling 2026-11-14, option A: the title keeps 48px before a chip shows.
+        var (window, _) = ShowWeek(tasks, blocks, 1920, 1080);
 
         Assert.True(SessionViewModel(window, elapsed).NeedsOutcome);
 

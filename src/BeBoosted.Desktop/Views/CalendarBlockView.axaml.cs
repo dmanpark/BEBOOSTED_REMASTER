@@ -4,6 +4,8 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.Controls;
@@ -94,6 +96,32 @@ public partial class CalendarBlockView : UserControl
     /// </summary>
     internal const int CrowdedColumnCount = 3;
 
+    /// <summary>
+    /// The owner's ruling on a squeezed block (H4c, option A), as arithmetic: which items of the
+    /// right-hand group drop for room. <paramref name="items"/> are the widths the droppable items
+    /// take on the line, in the order they give way (the session label, Needs outcome, moved), 0
+    /// for one the block does not offer. The title keeps <paramref name="titleMinimum"/> and what
+    /// never gives way in the group (the lock) keeps <paramref name="keptWidth"/>; then items drop,
+    /// first to last, until the rest fit the row's <paramref name="room"/>. An item shows whole or
+    /// not at all, so when even the title's minimum and the lock fill the row every item drops and
+    /// the title has what is left. The controls either side are not in the row and never give way.
+    /// </summary>
+    internal static bool[] GiveWay(double room, double titleMinimum, double keptWidth, IReadOnlyList<double> items)
+    {
+        var dropped = new bool[items.Count];
+        var wanted = titleMinimum + keptWidth + items.Sum();
+        for (var i = 0; i < items.Count && wanted > room; i++)
+        {
+            if (items[i] > 0)
+            {
+                dropped[i] = true;
+                wanted -= items[i];
+            }
+        }
+
+        return dropped;
+    }
+
     private TimelineSurfaceView? _surface;
 
     /// <summary>
@@ -129,8 +157,13 @@ public partial class CalendarBlockView : UserControl
         AddHandler(PointerCaptureLostEvent, OnPointerCaptureLostHandler);
         AddHandler(KeyDownEvent, OnKeyDownHandler);
         SizeChanged += OnSizeChangedHandler;
-        DataContextChanged += (_, _) => BlockBorder.ContextFlyout =
-            Vm is { CanOpenDesk: true } && Resources["DeskFlyout"] is FlyoutBase desk ? desk : null;
+        TitleRow.SizeChanged += (_, _) => SetGivingWay();
+        DataContextChanged += (_, _) =>
+        {
+            BlockBorder.ContextFlyout =
+                Vm is { CanOpenDesk: true } && Resources["DeskFlyout"] is FlyoutBase desk ? desk : null;
+            SetGivingWay();
+        };
     }
 
     /// <summary>
@@ -165,6 +198,99 @@ public partial class CalendarBlockView : UserControl
         var crowded = TimelinePanel.GetOverlapColumnCount(this) >= CrowdedColumnCount;
         BlockBorder.Classes.Set("crowded", crowded);
         BlockBorder.Classes.Set("compact", crowded || _laidOutHeight < ShortBlockHeight);
+        SetGivingWay();
+    }
+
+    /// <summary>
+    /// Applies <see cref="GiveWay"/> to this block: sets <c>dropped</c> on each item of the right-hand
+    /// group that has no room on the title row, and gives the block a tooltip that carries what
+    /// dropped. Run when the row is laid out at a new width, when the block becomes crowded or stops,
+    /// and when its view model changes. What the block offers, and the words, come from the view
+    /// model, current as soon as the data context changes; each item's width is worked out from its
+    /// words (<see cref="WidthOnTheLine"/>), so it is known while the item is hidden too. A crowded card
+    /// hides the whole group by its own rule and drops nothing here, and a row not yet laid out has
+    /// no width to judge.
+    /// </summary>
+    private void SetGivingWay()
+    {
+        // The order they give way in: the session label, then Needs outcome, then moved.
+        Control[] items = [SessionLabel, NeedsOutcomeChip, MovedChip];
+        var vm = Vm;
+        string?[] words = vm is null
+            ? [null, null, null]
+            : [
+                vm.HasSessionLabel ? vm.SessionLabel : null,
+                vm.NeedsOutcome ? NeedsOutcomeText.Text : null,
+                vm.IsMoved ? vm.MovedChipText : null,
+            ];
+
+        var room = TitleRow.Bounds.Width;
+        var dropped = vm is not null && room > 0 && !BlockBorder.Classes.Contains("crowded")
+            ? GiveWay(
+                room,
+                Math.Min(MinimumSharedTitleWidth, TextWidth(TitleText, vm.Title)),
+                vm.IsLocked ? LockIcon.Width + LockIcon.Margin.Left + LockIcon.Margin.Right : 0,
+                items.Select((item, i) => words[i] is { } text ? WidthOnTheLine(item, text) : 0).ToArray())
+            : new bool[items.Length];
+
+        for (var i = 0; i < items.Length; i++)
+        {
+            items[i].Classes.Set("dropped", dropped[i]);
+        }
+
+        // The tooltip names them in the group's own order, as the card would: the label, moved,
+        // Needs outcome.
+        SetDroppedTip(vm, new[] { 0, 2, 1 }.Where(i => dropped[i]).Select(i => words[i]).OfType<string>().ToList());
+    }
+
+    /// <summary>
+    /// The width an item of the group takes on the line when it shows these words: the words' own
+    /// width in the item's face, then the chip's padding and border, if it is a chip, and the item's
+    /// margin. These are the numbers its layout sums, so an item kept beside the title fits whole.
+    /// </summary>
+    private static double WidthOnTheLine(Control item, string words)
+    {
+        var face = item as TextBlock ?? (item as Border)?.Child as TextBlock;
+        var width = face is null ? 0 : TextWidth(face, words) + face.Padding.Left + face.Padding.Right;
+        if (item is Border chip)
+        {
+            width += chip.Padding.Left + chip.Padding.Right + chip.BorderThickness.Left + chip.BorderThickness.Right;
+        }
+
+        return width + item.Margin.Left + item.Margin.Right;
+    }
+
+    /// <summary>
+    /// The width of these words on one untrimmed line in this text block's face, rounded up to a whole
+    /// pixel as a text block lays itself out (and so never under what it takes at any screen scale).
+    /// </summary>
+    private static double TextWidth(TextBlock face, string? words)
+    {
+        using var layout = new TextLayout(
+            words,
+            new Typeface(face.FontFamily, face.FontStyle, face.FontWeight, face.FontStretch),
+            face.FontSize,
+            foreground: null,
+            letterSpacing: face.LetterSpacing,
+            fontFeatures: face.FontFeatures);
+        return Math.Ceiling(layout.WidthIncludingTrailingWhitespace);
+    }
+
+    /// <summary>
+    /// The block's tooltip while it has dropped something: the compact tooltip's text (the time,
+    /// " · ", the title), then " · " and each dropped item's words. With nothing dropped the block
+    /// goes back to the tooltip its style gives it, the compact one or none.
+    /// </summary>
+    private void SetDroppedTip(CalendarBlockViewModel? vm, IReadOnlyList<string> dropped)
+    {
+        if (vm is null || dropped.Count == 0 || Resources["DroppedTip"] is not TextBlock tip)
+        {
+            BlockBorder.ClearValue(ToolTip.TipProperty);
+            return;
+        }
+
+        tip.Text = string.Join(" · ", new[] { vm.TimeText, vm.Title }.Concat(dropped));
+        ToolTip.SetTip(BlockBorder, tip);
     }
 
     private CalendarBlockViewModel? Vm => DataContext as CalendarBlockViewModel;
@@ -428,9 +554,11 @@ public partial class CalendarBlockView : UserControl
 
     private void OnKeyDownHandler(object? sender, KeyEventArgs e)
     {
-        // A view a reload discarded acts on nothing, whatever it still holds: in the app a key
-        // can still be raised on the dragged block's old view once the drop's popup window has
-        // closed, and its view model would still mark the session done (H2b N1).
+        // A view a reload discarded acts on nothing. In the app a key can still be raised on the
+        // dragged block's old view once the drop's popup window has closed (H2b N1), but the reload
+        // has cleared that view's view model by then, so the Vm check alone already silences it.
+        // The attachment check is hardening for a detached view that keeps its own view model,
+        // which in the app is only the drag preview's clone, and that takes no input.
         if (Vm is null || this.IsAttachedToVisualTree() is false)
         {
             return;
