@@ -277,7 +277,7 @@ public sealed class OccurrenceExceptionEditorGuardTests
         editor.SaveCommand.Execute(null);
 
         Assert.Null(editor.Error);
-        Assert.Equal(1, rig.Announcements);
+        Assert.Equal(0, rig.Announcements); // H3e: a Save with nothing changed writes and announces nothing
         Assert.Null(rig.Calendar.ActiveTaskEditor);
         var moved = rig.Exceptions.Get(rig.Series.Id, Today);
         Assert.Equal((Thursday, Nine, NineFortyFive), (moved?.MovedDate, moved?.MovedStart, moved?.MovedEnd));

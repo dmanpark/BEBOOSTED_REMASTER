@@ -798,9 +798,11 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             {
                 // Saved as it was, it changes nothing and writes nothing, as the occurrence's
                 // branch: a write would stamp the session and make the entry before it stale.
+                // Focus still goes back to the row, as after a change.
                 if (_calendar.GetBlock(blockId) is { } stored
                     && (stored.Date, stored.StartTime, stored.EndTime) == (day, startTime, ClampedEnd(startTime, duration)))
                 {
+                    RowFocusRequested?.Invoke(taskId);
                     return true;
                 }
 

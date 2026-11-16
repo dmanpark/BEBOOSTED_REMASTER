@@ -103,6 +103,18 @@ public sealed class CalendarService(
     /// </summary>
     public TaskItem UpdateTaskDetails(
         TaskId taskId, TaskDetailsRequest details, TaskCompletionRequest? completion = null)
+        => UpdateTaskDetails(taskId, details, completion, out _);
+
+    /// <summary>
+    /// <see cref="UpdateTaskDetails(TaskId, TaskDetailsRequest, TaskCompletionRequest)"/>, also
+    /// saying whether it wrote anything. A save that would leave every value as it is stored (the
+    /// title as the task stores it, the project, the deadline, the estimate, and the Completed box
+    /// as the task already is) writes nothing (H3e): a write would stamp the task, and the entry
+    /// before it that matches the task exactly (Needs more time) would turn stale though nothing
+    /// changed. It is still checked first, as any save is.
+    /// </summary>
+    public TaskItem UpdateTaskDetails(
+        TaskId taskId, TaskDetailsRequest details, TaskCompletionRequest? completion, out bool changed)
     {
         var task = RequireTask(taskId);
         var wasCompleted = task.IsCompleted;
@@ -123,15 +135,21 @@ public sealed class CalendarService(
             throw new DomainException("A repeating task completes per occurrence, not as a whole.");
         }
 
+        var transition = completion is { } request && request.Completed != wasCompleted
+            ? request
+            : null;
+        changed = transition is not null || !HasDetails(task, details);
+        if (!changed)
+        {
+            return task;
+        }
+
         var now = clock.Now;
         task.Rename(details.Title, now);
         task.SetEstimatedDuration(details.EstimatedDuration, now);
         task.SetDeadline(details.Deadline, now);
         task.AssignToProject(details.ProjectId, now);
 
-        var transition = completion is { } request && request.Completed != wasCompleted
-            ? request
-            : null;
         List<CalendarBlock> touched = transition is not null
             ? ApplyAggregateCompletion(task, sessions, transition.Completed, now, out _)
             : [];
@@ -153,6 +171,23 @@ public sealed class CalendarService(
     }
 
     /// <summary>
+    /// Whether <paramref name="task"/> already has the details the whole-task editor saves: the
+    /// title as the task would store it, the project, the deadline and the estimate. Its first
+    /// estimate is not one of them: an estimate the task already holds is not one the user
+    /// supplies by saving it again. Worked out on a copy, since a repository may hand back its
+    /// live task.
+    /// </summary>
+    private static bool HasDetails(TaskItem task, TaskDetailsRequest details)
+    {
+        var renamed = TaskSnapshot.Of(task).ToTask(task.ProjectId);
+        renamed.Rename(details.Title, task.ModifiedAt);
+        return renamed.Title == task.Title
+            && details.ProjectId == task.ProjectId
+            && details.Deadline == task.Deadline
+            && details.EstimatedDuration == task.EstimatedDuration;
+    }
+
+    /// <summary>
     /// The session editor's save: one block's schedule plus the staged occurrence
     /// completion and the staged change to that occurrence's exception, atomically. Task
     /// detail fields are never touched here; the only task effect is conversion
@@ -166,6 +201,22 @@ public sealed class CalendarService(
         TaskScheduleRequest schedule,
         TaskCompletionRequest? occurrenceCompletion = null,
         OccurrenceExceptionRequest? occurrenceException = null)
+        => UpdateSessionSchedule(taskId, sessionId, schedule, occurrenceCompletion, occurrenceException, out _);
+
+    /// <summary>
+    /// <see cref="UpdateSessionSchedule(TaskId, CalendarBlockId, TaskScheduleRequest, TaskCompletionRequest, OccurrenceExceptionRequest)"/>,
+    /// also saying whether it wrote anything. A save that would leave every stored value as it is
+    /// writes nothing (H3e, <see cref="SavesAsStored"/>): a write would stamp the session, and the
+    /// entry before it that matches the session exactly (a schedule, a move, a resize, an outcome)
+    /// would turn stale though nothing changed. It is still checked first, as any save is.
+    /// </summary>
+    public CalendarBlock UpdateSessionSchedule(
+        TaskId taskId,
+        CalendarBlockId sessionId,
+        TaskScheduleRequest schedule,
+        TaskCompletionRequest? occurrenceCompletion,
+        OccurrenceExceptionRequest? occurrenceException,
+        out bool changed)
     {
         var task = RequireTask(taskId);
         var session = Require(sessionId);
@@ -190,6 +241,12 @@ public sealed class CalendarService(
         if (occurrenceException is { MoveTo: { } target })
         {
             EnsureMoveFits(schedule, occurrenceException.OpenedOccurrence, target.StartTime, target.EndTime);
+        }
+
+        changed = !SavesAsStored(task, session, schedule, occurrenceCompletion, occurrenceException);
+        if (!changed)
+        {
+            return session;
         }
 
         var now = clock.Now;
@@ -258,6 +315,58 @@ public sealed class CalendarService(
     }
 
     /// <summary>
+    /// Whether the session editor's save would leave every stored value as it is: the session's
+    /// fields as the domain would write them; the task and the session as a repeating schedule's
+    /// reconciliation would leave them; no completion or exception on a date the schedule does
+    /// not have; and the opened occurrence's completion and exception as the save would leave
+    /// them. The session's own writes are tried on a copy, stamped with the time it already has,
+    /// since a repository may hand back its live session.
+    /// </summary>
+    private bool SavesAsStored(
+        TaskItem task,
+        CalendarBlock session,
+        TaskScheduleRequest schedule,
+        TaskCompletionRequest? occurrenceCompletion,
+        OccurrenceExceptionRequest? occurrenceException)
+    {
+        var stored = SessionSnapshot.Of(session);
+        var saved = stored.ToBlock();
+        saved.Reschedule(schedule.Date, schedule.StartTime, schedule.EndTime, session.ModifiedAt);
+        saved.SetRecurrence(schedule.Recurrence, session.ModifiedAt);
+        saved.Retitle(schedule.Title, session.ModifiedAt);
+        if (!stored.Matches(saved))
+        {
+            return false;
+        }
+
+        // From here the stored session has the schedule being saved.
+        if (session.Recurrence is not null && (task.IsCompleted || session.Outcome != BlockOutcome.None))
+        {
+            return false;
+        }
+
+        if (completions.GetForBlock(session.Id).Any(row => Outlived(session, row.OccurrenceDate))
+            || _exceptions.GetForBlock(session.Id).Any(row => Outlived(session, row.OccurrenceDate)))
+        {
+            return false;
+        }
+
+        if (occurrenceCompletion is { } request
+            && session.Recurrence is not null
+            && session.OccursOn(request.OpenedOccurrence))
+        {
+            var completed = completions.Get(session.Id, request.OpenedOccurrence) is not null;
+            if (completed != request.Completed)
+            {
+                return false;
+            }
+        }
+
+        return occurrenceException is not { } staged
+            || ExceptionAfterSave(session, staged) == _exceptions.Get(session.Id, staged.OpenedOccurrence);
+    }
+
+    /// <summary>
     /// A staged move needs the saved schedule to repeat and to occur on the opened date, and
     /// it must end after it starts on its one date: ruling 2's checks, in its order, against
     /// the schedule as it will be. The session is local here, or the task check refused it.
@@ -283,17 +392,24 @@ public sealed class CalendarService(
     /// </summary>
     private static Action<IOccurrenceExceptionRepository> PlanExceptionChange(
         CalendarBlock session, OccurrenceExceptionRequest request)
+        => ExceptionAfterSave(session, request) is { } move
+            ? exceptionRepo => exceptionRepo.Upsert(move)
+            : exceptionRepo => exceptionRepo.Remove(session.Id, request.OpenedOccurrence);
+
+    /// <summary>
+    /// The opened occurrence's exception once a staged change is saved with the session as it
+    /// will be: none for a restore, or for a move to where the series puts it; else the move.
+    /// </summary>
+    private static OccurrenceException? ExceptionAfterSave(CalendarBlock session, OccurrenceExceptionRequest request)
     {
         if (request.MoveTo is not { } target)
         {
-            return exceptionRepo => exceptionRepo.Remove(session.Id, request.OpenedOccurrence);
+            return null;
         }
 
         var move = OccurrenceException.Move(
             session, request.OpenedOccurrence, target.Date, target.StartTime, target.EndTime);
-        return IsWhereTheSeriesPutsIt(session, move)
-            ? exceptionRepo => exceptionRepo.Remove(session.Id, request.OpenedOccurrence)
-            : exceptionRepo => exceptionRepo.Upsert(move);
+        return IsWhereTheSeriesPutsIt(session, move) ? null : move;
     }
 
     /// <summary>
@@ -602,7 +718,7 @@ public sealed class CalendarService(
     {
         foreach (var completion in completionRepo.GetForBlock(session.Id))
         {
-            if (session.Recurrence is null || !session.OccursOn(completion.OccurrenceDate))
+            if (Outlived(session, completion.OccurrenceDate))
             {
                 completionRepo.Remove(session.Id, completion.OccurrenceDate);
                 ledger.Remove(session.Id, completion.OccurrenceDate);
@@ -620,12 +736,16 @@ public sealed class CalendarService(
     {
         foreach (var exception in exceptionRepo.GetForBlock(session.Id))
         {
-            if (session.Recurrence is null || !session.OccursOn(exception.OccurrenceDate))
+            if (Outlived(session, exception.OccurrenceDate))
             {
                 exceptionRepo.Remove(session.Id, exception.OccurrenceDate);
             }
         }
     }
+
+    /// <summary>Whether a row keyed to <paramref name="occurrenceDate"/> has outlived its occurrence after a schedule edit.</summary>
+    private static bool Outlived(CalendarBlock session, DateOnly occurrenceDate)
+        => session.Recurrence is null || !session.OccursOn(occurrenceDate);
 
     private void ApplyOccurrenceCompletion(
         IOccurrenceCompletionRepository completionRepo,

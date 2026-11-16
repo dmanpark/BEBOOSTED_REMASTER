@@ -541,6 +541,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// Persists only. Reloads and announces exactly once on success and advances
     /// the editor's dirty snapshot. NEVER navigates — callers decide what follows.
+    /// A save with nothing changed writes nothing (H3e): it succeeds and reloads as any
+    /// save does, and announces nothing.
     /// </summary>
     internal bool TrySaveWholeTask(WholeTaskEditorViewModel editor)
     {
@@ -553,13 +555,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         try
         {
+            var changed = true;
             if (editor.TaskId is { } taskId)
             {
                 _calendar.UpdateTaskDetails(
                     taskId, editor.BuildDetails(),
                     editor.ShowCompletion
                         ? new TaskCompletionRequest(_clock.Today, editor.IsCompleted)
-                        : null);
+                        : null,
+                    out changed);
             }
             else
             {
@@ -578,7 +582,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             }
 
             editor.MarkSaved();
-            NotifyTasksMutated();
+            RebuildAfterSave(changed);
             return true;
         }
         catch (DomainException exception)
@@ -590,6 +594,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         {
             editor.Error = "Couldn't save — nothing was changed. Try again.";
             return false;
+        }
+    }
+
+    /// <summary>
+    /// After an editor's save: the view is rebuilt either way, and the other surfaces are told
+    /// only when the save wrote something.
+    /// </summary>
+    private void RebuildAfterSave(bool changed)
+    {
+        if (changed)
+        {
+            NotifyTasksMutated();
+        }
+        else
+        {
+            Reload();
         }
     }
 
@@ -783,7 +803,9 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Persists only. Reloads and announces exactly once on success and advances
     /// the editor's dirty snapshot. NEVER navigates — callers decide what follows.
     /// savedSessionId: the edited block's id, or the id AddSession returned in New
-    /// mode, so the caller can focus the exact new row.
+    /// mode, so the caller can focus the exact new row. A save with nothing changed
+    /// writes nothing (H3e): it succeeds and reloads as any save does, and announces
+    /// nothing.
     /// </summary>
     internal bool TrySaveSession(SessionEditorViewModel editor, out CalendarBlockId? savedSessionId)
     {
@@ -816,6 +838,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         try
         {
+            var changed = true;
             if (editor.Mode == SessionEditorMode.New)
             {
                 savedSessionId = _calendar.AddSession(editor.TaskId, schedule).Id;
@@ -828,12 +851,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                             editor.OccurrenceDate!.Value, editor.IsOccurrenceCompleted)
                         : null;
                 _calendar.UpdateSessionSchedule(
-                    editor.TaskId, editor.SessionId!.Value, schedule, occurrenceCompletion, occurrenceException);
+                    editor.TaskId, editor.SessionId!.Value, schedule, occurrenceCompletion, occurrenceException,
+                    out changed);
                 savedSessionId = editor.SessionId;
             }
 
             editor.MarkSaved();
-            NotifyTasksMutated();
+            RebuildAfterSave(changed);
             return true;
         }
         catch (DomainException) when (SessionIsGone(editor))
@@ -1217,7 +1241,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <see cref="DomainException"/> in silence, so there was no compliant silent
     /// precedent to match. Both now route through <see cref="TryMutate"/> and report,
     /// closing the same <c>SqliteException</c> hole on <c>proposals.Save</c>. Neither
-    /// announces <see cref="DataChanged"/> — plan drafts never did.
+    /// announces <see cref="DataChanged"/> — plan drafts never did. A drop on the place the
+    /// block already has (a move keeps its length) writes nothing (H3e): a write would stamp the
+    /// draft, and a Needs-more-time re-slot draft that is touched can no longer be taken back by
+    /// that outcome's undo. The view is rebuilt either way, so the block snaps back.
     /// </summary>
     public void MoveProposalBlock(CalendarBlockId blockId, DateOnly date, TimeOnly start)
     {
@@ -1227,11 +1254,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         TryMutate(
-            () => _planning.MoveBlock(draft.Id, blockId, date, start),
+            () =>
+            {
+                if (StoredPendingBlock(draft.Id, blockId) is { } stored && stored.Date == date && stored.StartTime == start)
+                {
+                    return;
+                }
+
+                _planning.MoveBlock(draft.Id, blockId, date, start);
+            },
             refresh: Reload);
     }
 
-    /// <summary>See the remark on <see cref="MoveProposalBlock"/> — same fix, same reason.</summary>
+    /// <summary>
+    /// See the remark on <see cref="MoveProposalBlock"/> — same fix, same reason; to the end the
+    /// block already has, it writes nothing.
+    /// </summary>
     public void ResizeProposalBlockTo(CalendarBlockId blockId, TimeOnly end)
     {
         if (_activeDraft is not { } draft)
@@ -1240,9 +1278,26 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         TryMutate(
-            () => _planning.ResizeBlock(draft.Id, blockId, end),
+            () =>
+            {
+                if (StoredPendingBlock(draft.Id, blockId) is { } stored && stored.EndTime == end)
+                {
+                    return;
+                }
+
+                _planning.ResizeBlock(draft.Id, blockId, end);
+            },
             refresh: Reload);
     }
+
+    /// <summary>
+    /// The draft's pending block as stored now; null when that draft is no longer the active one,
+    /// or the block is gone or no longer pending, and then the write goes on and refuses as before.
+    /// </summary>
+    private ProposedBlock? StoredPendingBlock(PlanningProposalId draftId, CalendarBlockId blockId)
+        => _planning.GetActiveDraft() is { } stored && stored.Id == draftId
+            ? stored.PendingBlocks.FirstOrDefault(block => block.Id == blockId)
+            : null;
 
     [RelayCommand]
     private void DiscardDraft()
