@@ -808,7 +808,7 @@ Copy: `Swap with {title}` · `Push {title} later` · `Keep the overlap` · `Canc
 
 Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Marked “Draft §2.1” done`, `Moved “Lab app” to 4:00 PM`, `Deleted “Read 1 paper” and 2 sessions`.
 
-- [ ] Red→green: each recorded mutation appears with its description; Undo reverses it and removes the entry; undoing a delete restores the task and sessions with the same ids; capacity trims the oldest. Capture `ledger-*`. Commit: `feat: a session ledger with undo`.
+- [x] Red→green: each recorded mutation appears with its description; Undo reverses it and removes the entry; undoing a delete restores the task and sessions with the same ids; capacity trims the oldest. Capture `ledger-*`. Commit: `feat: a session ledger with undo`.
 
 *Correction (2026-11-14, owner ruling):* the shortcut is `Ctrl+Shift+L` (`⌘⇧L` on macOS, where `⌘H` hides the app), and the footer reads its key text from `IKeymapService`. The copy table is the owner's of 2026-11-14 (progress file, "Owner rulings, 2026-11-14"), which also changes the approval toast to the mockup's wording and the deadline toast to `Moved the deadline of “{title}” to {Fri, Nov 21}`, and adds rows for an editor's removals and for skipping, moving and restoring one occurrence. Undoing a deleted task restores, with the same ids, everything the owner's list names.
 
@@ -822,7 +822,7 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 
 ### Slice H gate
 
-- [ ] As before; migration 20. Record under "Slice H".
+- [x] As before; migration 20. Record under "Slice H".
 
 ---
 

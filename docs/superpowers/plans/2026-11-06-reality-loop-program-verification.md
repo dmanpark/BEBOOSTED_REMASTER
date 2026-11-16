@@ -770,7 +770,28 @@ All seven were regenerated at `23288fd` and looked at. The mockup is `docs/desig
 
 ## Slice H
 
-In progress. The gate table, the counts and the capture review are added when the slice closes. This section already holds what the owner asked to have on record.
+Date closed: 2026-11-16
+Head verified: `7d47a18`.
+
+Slice H has no spec stop. Its rulings came from the owner on 2026-11-12, 2026-11-13 and 2026-11-14 (progress file, "Owner rulings"), and every task's brief, report, review and fix round is in the controller's workspace.
+
+Commits, by task (each fix round reviewed again before the task counted as done):
+- H1, skip or move one occurrence: `b8bf6a5` (H1a, storage, migration 0020), `2cb0342` (H1b), `4476c3a` + `43a9110` (H1c), `f7bd5fc` + `7279e43` (H1d), `defe898` (H1e).
+- H2, swap or push on drop: `71ad215` + `65d0a73` (H2a), `2383edd` + `7352f8b` + `8ea63b4` (H2b).
+- H3, the session ledger: `a5af745` + `4349830` (H3a), `cd6279d` + `f7bd989` (H3a-O1), `9548f18` + `4863738` + `c3f0448` + `6dc7b14` (H3b), `5950735` + `d35eb40` (H3c), `9755f64` + `d2d592e` (H3d), `7d47a18` (H3e).
+- H4, compact Week cards and date fields: `95c6904` + `7632751` + `dc09b7c` (H4), `773c632` + `98d590a` (H4c).
+- H5, the keyboard path through date and time pickers: `106648c` + `654294a` + `01f46a5`.
+- H6, two owner rulings: `6d47116` + `dd8cc89` + `8278568`.
+- Launch-path rulings made during the slice: `e0b7db8`, `0dc49c7`, `cdf4662`, `def09fb`, `97c6408`, `f652670`.
+
+What Slice H delivers:
+- **One occurrence of a repeating session** can be skipped, moved or restored, from the session editor, Today and the Week grid, without touching the rest of the series. Today, Projects, coverage and calibration follow the change.
+- **Swap or push on drop.** Dropping a session onto another offers `Swap with …`, `Push … later` and `Keep the overlap`; a push moves a chain in one transaction and refuses past midnight. Inbox drops offer Push and Keep the overlap.
+- **The session ledger.** One list of the session's last 50 undoable changes, in the owner's words, read by the toast, `Ctrl+Z` and a drawer, `This session`, on `Ctrl+Shift+L`. Every change in the owner's list is recorded on every surface, and its undo puts back exactly what it changed, deleted tasks included, with the same ids. A change that can no longer be undone says so and leaves the list; a refusal that can clear (another draft open, a task completed since) keeps its entry. A change that changes nothing writes nothing, so it never stales the one before it.
+- **Compact Week cards** under 44px or three-way overlaps, with a tooltip; on a squeezed block the checkbox and `…` never give way and chips drop whole (the owner's option A). Date fields read `MMM d, yyyy`.
+- **The keyboard** reaches every column of every date and time picker, and Escape closes only the picker.
+- **The launch path** opens only 29 known file types from a mirror, starts Explorer by its full path, and keeps paths, addresses and platform words out of notices and logs.
+- **Migrations:** 0020 `occurrence_exceptions`.
 
 ### H1: six wrong writes that never left the branch
 
@@ -804,3 +825,105 @@ Both were found by this slice's reviews, fixed on this branch, and ship with 1.2
 
 - **Escape in a whole-task editor's date picker discarded the whole editor.** In the installed build, Escape inside the open Deadline (or a session's date or time) picker reached the window's Escape binding and closed the editor, discarding every unsaved edit with no prompt. Fixed in `654294a` (H5): Escape closes only the picker and returns focus to its field, with real-key tests on all four fields.
 - **Undoing an approval deleted a session that had an outcome since.** At `13a3475`, `PlanningService.UndoApproval` deleted the sessions an approval created without checking whether one had since been marked Done, Needs more time or Didn't happen; the database deleted its outcome record and note with it. In the installed build it could be reached only while the approval's toast still showed (1.1.0 has no `Ctrl+Z` for approvals). Fixed in `cd6279d` (H3a-O1): the undo is refused with its existing sentence, "A calendar block no longer matches its approval — it can't be reverted.", with SQLite tests for all three outcomes.
+
+### Gate at `7d47a18`
+
+Each check ran as a separate command, one at a time, in the background, with nothing else building. Logs and TRX files are in the controller's scratchpad (`gateH`).
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **1530 passed**, 0 failed, 0 skipped. TRX kept. |
+| `dotnet test tests/BeBoosted.Desktop.Tests` | PASS on the first run: **2112 passed**, 0 failed, **25 skipped** (the opt-in screenshot captures). 8 m 15 s. TRX kept. |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, exit 0, no warnings. |
+| Disposable-profile launch of the freshly published `BeBoosted.exe` | PASS on the first run: the window appeared after 5.6 s (the gate waits up to 60 s, owner 2026-11-13), ran 5 s, closed through its window, and the app exited with **code 0** (11 s in all). |
+| Screenshots | 16 captures in `docs/implementation/screenshots/H/`, reviewed below. |
+
+The launch check ran against a fresh scratch `BEBOOSTED_DATA_DIR` under the temp folder (the script refuses a folder inside `%LOCALAPPDATA%\BeBoosted`):
+- The log shows migrations 1–20 applied, ending with `Applied migration 20 occurrence_exceptions`.
+- It has no warning, error or fatal line.
+- The scratch folder was deleted afterwards; the live profile was not touched.
+
+**Baseline for Program close:**
+- `BeBoosted.Tests`: 1530 passed.
+- `BeBoosted.Desktop.Tests`: 2112 passed / 25 skipped.
+- Next free migration: 0021.
+
+### Test counts through the slice
+
+The full list, commit by commit, is in the progress file. The milestones:
+
+| Head | `BeBoosted.Tests` | `BeBoosted.Desktop.Tests` | Measured by |
+| --- | --- | --- | --- |
+| `23288fd` (Slice G gate) | 1184 passed | 1422 passed / 18 skipped | gate run |
+| `defe898` (H1 done) | 1316 passed | 1678 passed / 21 skipped | implementer |
+| `8ea63b4` (H2 done) | 1422 passed | 1832 passed / 24 skipped | implementer |
+| `01f46a5` (H5 done) | 1422 passed | 1891 passed / 24 skipped | implementer |
+| `98d590a` (H4c done) | 1427 passed | 1936 passed / 24 skipped | implementer |
+| `8278568` (H6 done) | 1427 passed | 1942 passed / 24 skipped | implementer |
+| `6dc7b14` (H3b done) | 1515 passed | 1969 passed / 24 skipped | implementer |
+| `9755f64` (H3d) | 1521 passed | 2083 passed / 25 skipped | controller (the implementer's run was stopped for memory) |
+| `d35eb40` (H3c fix) | 1521 passed | 2093 passed / 25 skipped | controller (the same) |
+| `d2d592e` (H3d fix) | 1521 passed | 2104 passed / 25 skipped | controller (the same) |
+| `7d47a18` (H3e) | 1530 passed | 2112 passed / 25 skipped | controller, then this gate |
+
+From H3d on, the harness stopped every implementer's full Desktop run for low memory; the controller ran each one alone and committed only on green. One controller run (H3e) was itself stopped for memory; the owner chose to hold, then to continue, and the rerun was green.
+
+### Review
+
+Every task had an independent review of its diff, and a scoped re-review of each fix round. Only the last verdict counts.
+
+| Task | First verdict | What the fix rounds changed | Last verdict |
+| --- | --- | --- | --- |
+| H1a–H1e | Changes required (H1c, H1d) | Coverage counts without a list; a skipped occurrence clears its Overdue row; the occurrence controls join the Tab order; focus stays on a moved occurrence; six wrong writes on Today and Projects (below) fixed in H1e. | Approved |
+| H2a | Changes required | The service says whether a swap fits and what a push would move. | Approved |
+| H2b | Changes required | The drop flyout survives a failing read, a reload and its own slot; a key that closes it never reaches the block (a key-release wait). | Approved |
+| H3a | Changes required | A refusal that can clear (another draft open) keeps its entry (`UndoBlockedException`). | Approved |
+| H3a-O1 | Changes required | Undoing an approval is refused when a session it would delete has an outcome; every dead check runs before any clearable one. | Approved |
+| H3b | Changes required | A restore never puts open work back on a completed task; Done's undo there is stale; the clock moves between test steps; Needs more time survives the app's own project delete. | Approved |
+| H3c | Changes required | A drop back on its own place, or Change time saved unchanged, writes nothing; a length-only change reads as a resize. | Approved with minors |
+| H3d | Changes required | One press on a row's Undo undoes one change (a double click and a held Enter); focus stays in the list when a row leaves by any path. | Approved |
+| H3e | Approved | — | Approved |
+| H4 | Changes required (twice) | Crowded cards show their titles; no tooltip during a drag; a crowded card is its title at every width. | Approved |
+| H4c | Changes required | One tooltip control per block (the old two-control switch threw on the third hover). | Approved with minors |
+| H5 | Changes required (twice) | Tab moves between a picker's columns; Escape closes only the picker in every editor and the Today flyout; Enter puts focus in the picker. | Approved |
+| H6 | Approved with minors | Tests for an unparsed address and extension edges. | Approved |
+
+### Captures (`docs/implementation/screenshots/H/`)
+
+Made by the opt-in capture tests at `7d47a18`, headless, at 100%.
+
+| File | What it shows | Against the mockup |
+| --- | --- | --- |
+| `occurrence-exception-today-1440x960.png`, `-1280x800.png` | Today with a moved occurrence (`moved` chip) and a skipped one (muted row, `skipped` chip, the Restore control). | The H1 frame. The skipped row's chip and Restore are at full opacity, as the owner ruled. |
+| `occurrence-exception-week-1280x800.png` | The Week with the moved occurrence on Tuesday at its own time and `moved` on its card. | As above. |
+| `occurrence-exception-editor-1440x960.png`, `-1280x800.png`, `-1100x720.png` | The session editor on one occurrence: `THIS OCCURRENCE · TUE, AUG 11 MOVED`, Mark complete, Skip, and Move only this occurrence with its date and times. | The H1 frame. The time fields keep Avalonia's stock three-part face (`7 00 AM` with thin column dividers); H4 restyled the date fields only, as ruled. |
+| `swap-or-push-1440x960.png`, `-1280x800.png` | A drop onto `Lab app`: `Swap with Lab app`, `Push Lab app later`, `Keep the overlap`, `Cancel`, and the dashed ghost of where it would land. | The H2 frame; the owner's four strings. |
+| `ledger-1440x960.png`, `-1280x800.png`, `-1100x720.png` | `This session` on the right with four rows (`10:42 AM · Marked “Essay” done` and others), a long one wrapped, `Undo` aligned, and the footer `Ctrl+Shift+L toggles this list.` | The H3 frame, with the README's differences: the 12-hour time and `Ctrl+Shift+L`; a `·` after the time as the plan's row reads; the drawer as tall as its rows. |
+| `ledger-empty-1280x800.png` | `Nothing to undo yet.` | Matches the copy. |
+| `ledger-toast-inbox-hints-1100x720.png` | The Inbox and the ledger open, the hint row showing, a long undo toast above the drawers, clickable. | Ruling 10. The toast covers nearly all of the Inbox's Plan… and Priority Sort buttons for its 10 seconds; with the owner (below). |
+| `week-compact-1440x960.png`, `-1280x800.png` | Tuesday's squeezed `Stats HW` with its circle, full title and `…` (no `Needs outcome`: it would not fit whole); Thursday's three crowded cards and their tooltip; Friday's moved occurrence keeping `moved`. | The H4 frame for crowded cards; option A for the squeeze. |
+| `date-pickers-1100x720.png` | The whole-task editor: an empty deadline `—`, a session date `Aug 11, 2026` in mono. | The H4 README row. |
+
+### Not verified
+
+- **The real Windows popup windows.** On Windows the drop flyout and every date or time picker are separate popup windows; the headless tests draw them inside the main window. The owner's ten post-install checks (progress file) cover what that leaves out.
+- **200% scaling.** The captures are at 100%. The squeezed-block widths are exact at 100% and 200% and up to about 1px off at 125%, 150% and 175%; a chip is never clipped.
+- **Screen readers.** Accessible names are asserted through automation peers, not heard. Inside an open picker a screen reader hears nothing (Known limitations).
+- **macOS.** The `⌘⇧L` display and `/usr/bin/open` with its argument list are checked by reading and by the `ProcessStartInfo` they build.
+
+### Limitations
+
+The plan's Known limitations hold the full list. The ones Slice H adds:
+- Undoing a task's deletion does not bring back pending plan proposals for it, nor the undo of the approval that scheduled its sessions.
+- Undoing an older change out of order can be refused for good when a newer change removed what it needs. Undo the newer change first.
+- Inside an open date or time picker a screen reader hears nothing.
+- `Needs outcome` shows on a lone Week block only from a window about 1,744px wide (`moved` from about 1,191px); it stays in the `…`, the Review bar, the accessible name and the tooltip.
+- A Week drag of an ordinary repeating occurrence moves the series' time; Today's Change time on the same occurrence moves only that one.
+
+### Open with the owner at the close
+
+Neither blocks the slice; both stay as built until the owner rules (progress file, "Open with the owner"):
+1. The raised undo toast over the Inbox's Plan… and Priority Sort buttons at 1100×720 with the hint row showing. Recommended: make the toast dismissable with Escape or a click.
+2. The approval refusal's words, "A calendar block no longer matches its approval — it can't be reverted." Recommended: the owner's stale sentence.
