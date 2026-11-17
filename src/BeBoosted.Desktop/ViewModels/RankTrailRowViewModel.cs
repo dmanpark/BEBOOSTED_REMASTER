@@ -15,7 +15,7 @@ public sealed class RankTrailRowViewModel(TrailRelation relation, string title)
     /// <summary>A ranked task the sort never asked about (it came from the seed).</summary>
     public const string EmptyText = "Placed from an earlier sort; no comparisons this time.";
 
-    /// <summary>The trail could not be read; the flyout then shows the empty sentence.</summary>
+    /// <summary>The trail could not be read; the flyout then leaves out the empty sentence (B38).</summary>
     internal const string LoadFailedText = "Couldn't load the comparisons for this rank.";
 
     public TrailRelation Relation { get; } = relation;
@@ -71,5 +71,23 @@ public sealed class RankTrailRowViewModel(TrailRelation relation, string title)
             _ => $"Week of {period.Anchor.ToString("MMM d", CultureInfo.CurrentCulture)}",
         };
         return string.Create(CultureInfo.CurrentCulture, $"Why #{rank} · {label}");
+    }
+
+    /// <summary>
+    /// The chip's spoken name, the heading in words (S7, the owner's words; spoken names use words,
+    /// not '#' or '·'): "Why Lab app is rank 2 this week", or for another period "… on Tue, Nov 4"
+    /// or "… in the week of Nov 3", in the heading's date formats. Today's rank of today says "today",
+    /// as its heading says Today.
+    /// </summary>
+    internal static string SpokenName(string title, int rank, PlanningPeriod period, DateOnly today)
+    {
+        var when = period.Kind switch
+        {
+            PlanningPeriodKind.Today when period.Anchor == today => "today",
+            PlanningPeriodKind.Today => $"on {period.Anchor.ToString("ddd, MMM d", CultureInfo.CurrentCulture)}",
+            _ when period == PlanningPeriod.ForWeek(today) => "this week",
+            _ => $"in the week of {period.Anchor.ToString("MMM d", CultureInfo.CurrentCulture)}",
+        };
+        return string.Create(CultureInfo.CurrentCulture, $"Why {title} is rank {rank} {when}");
     }
 }

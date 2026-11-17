@@ -197,7 +197,7 @@ public sealed class OccurrenceExceptionScheduleEditTests : IDisposable
             TaskOf(series), series.Id, Weekly(new TimeOnly(13, 0), new TimeOnly(14, 0), DayOfWeek.Tuesday),
             occurrenceException: OccurrenceExceptionRequest.Move(Tuesday, Tuesday.AddDays(1), Ten, Nine)));
 
-        Assert.Equal("A block must end after it starts.", error.Message);
+        Assert.Equal("A session must end after it starts.", error.Message);
         Assert.Equal(Four, _world.Blocks.GetById(series.Id)?.StartTime);
         Assert.Equal(0L, _world.ExceptionRowCount());
     }

@@ -83,6 +83,10 @@ public abstract partial class SortSurfaceViewModel : GuardedViewModelBase
 
     protected abstract void OnClose();
 
+    /// <summary>A finished sort's count: <c>1 comparison</c>, <c>{n} comparisons</c> (S3, the owner's plural).</summary>
+    protected static string ComparisonCount(int count)
+        => count == 1 ? "1 comparison" : $"{count} comparisons";
+
     protected static string TierLabel(PlanningTier tier) => tier switch
     {
         PlanningTier.ProtectNow => "Protect now",

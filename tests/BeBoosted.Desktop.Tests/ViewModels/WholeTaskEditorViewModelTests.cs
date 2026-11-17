@@ -1102,7 +1102,7 @@ public sealed class WholeTaskEditorViewModelTests
         Assert.Equal(0, announcements);
         Assert.Null(editor.Error); // never replaced by a generic line
         Assert.Equal(
-            "A block must end after it starts.", editor.InlineSchedule.EndFieldError);
+            "A session must end after it starts.", editor.InlineSchedule.EndFieldError);
     }
 
     // ---- Parent errors never outlive a successful child mutation ----

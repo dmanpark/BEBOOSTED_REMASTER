@@ -98,7 +98,7 @@ public sealed class InMemoryCalendarBlockRepository : ICalendarBlockRepository
         var index = _blocks.FindIndex(b => b.Id == block.Id);
         if (index < 0)
         {
-            throw new DomainException($"Calendar block {block.Id} no longer exists.");
+            throw new DomainException($"Calendar session {block.Id} no longer exists.");
         }
 
         _blocks[index] = block;

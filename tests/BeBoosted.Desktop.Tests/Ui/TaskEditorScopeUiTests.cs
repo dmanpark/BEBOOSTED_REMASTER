@@ -483,7 +483,7 @@ public sealed class TaskEditorScopeUiTests
         Assert.Contains("invalid", endField.Classes);
         var message = Find<TextBlock>(scene.Window, "SessionEndFieldError");
         Assert.True(message.IsEffectivelyVisible);
-        Assert.Equal("A block must end after it starts.", message.Text);
+        Assert.Equal("A session must end after it starts.", message.Text);
         // Pinned beside/below the END field — inside the body, never the footer.
         var fieldTop = endField.TranslatePoint(default, scene.Window)!.Value.Y;
         var messageTop = message.TranslatePoint(default, scene.Window)!.Value.Y;

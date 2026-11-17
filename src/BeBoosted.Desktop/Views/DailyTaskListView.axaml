@@ -254,7 +254,7 @@
                       <TextBlock Classes="meta" Text="proposed — not yet on your calendar" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,4,12">
-                      <Button Classes="primary" Content="Approve this block" Height="30"
+                      <Button Classes="primary" Content="Approve this session" Height="30"
                               Command="{Binding ApproveProposalCommand}" Click="OnFlyoutActionClick" />
                       <Button Content="Remove" Height="30"
                               Command="{Binding RemoveProposalCommand}" Click="OnFlyoutActionClick" />
@@ -338,7 +338,7 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <TextBlock Classes="secondary" Text="{Binding TrailEmptyText}"
-                               IsVisible="{Binding !HasTrail}"
+                               IsVisible="{Binding ShowsTrailEmptyText}"
                                FontSize="{StaticResource TextSizeSmall}"
                                Margin="2,0,2,6" TextWrapping="Wrap" />
                     <Border BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0"
@@ -413,7 +413,7 @@
                       BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                       CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
                       IsVisible="{Binding NeedsOutcome}"
-                      ToolTip.Tip="This block has elapsed — record what happened">
+                      ToolTip.Tip="This session has elapsed — record what happened">
                 <TextBlock Classes="meta" Text="Needs outcome" />
               </Border>
               <!-- One occurrence moved or skipped: `moved` / `skipped`, in Needs outcome's treatment -->

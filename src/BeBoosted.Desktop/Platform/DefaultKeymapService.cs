@@ -12,6 +12,8 @@ public sealed class DefaultKeymapService : IKeymapService
 
     public KeyGesture LedgerGesture => new(Key.L, PrimaryModifier | KeyModifiers.Shift);
 
+    public KeyGesture UndoGesture => new(Key.Z, PrimaryModifier);
+
     public string DisplayString(KeyGesture gesture)
     {
         var key = gesture.Key.ToString();

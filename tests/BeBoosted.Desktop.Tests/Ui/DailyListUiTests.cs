@@ -389,6 +389,36 @@ public sealed class DailyListUiTests
         Assert.False(lunch.HasStatus);
     }
 
+    /// <summary>
+    /// H7, the owner's D5: the review bar's count, its Review button's spoken name and the Needs
+    /// outcome chip's tooltip say "session", never "block".
+    /// </summary>
+    [AvaloniaFact]
+    public void TheReviewBar_AndTheNeedsOutcomeChip_SaySession()
+    {
+        var (window, shell, tasks, blocks, clock) = CreateShellWindow();
+        var service = TestShell.CreateCalendarService(blocks, tasks, clock);
+        foreach (var (title, date) in new[]
+        {
+            ("Elapsed work", TestShell.DesignDate), ("Yesterday's work", TestShell.DesignDate.AddDays(-1)),
+        })
+        {
+            var task = TaskItem.Create(title, clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+            tasks.Add(task);
+            service.ScheduleTask(task.Id, date, new TimeOnly(9, 0));
+        }
+
+        shell.Calendar.Reload();
+        window.CaptureRenderedFrame();
+
+        Assert.NotNull(FindText(window, "2 previous sessions need an outcome."));
+        var review = window.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.IsEffectivelyVisible && button.Content as string == "Review");
+        Assert.Equal("Review sessions needing an outcome", AutomationProperties.GetName(review));
+        var chip = Assert.IsType<Border>(FindText(window, "Needs outcome")?.Parent);
+        Assert.Equal("This session has elapsed — record what happened", ToolTip.GetTip(chip));
+    }
+
     [AvaloniaFact]
     public void ReviewNotice_AndDraftSurfaces_FollowTheView()
     {
@@ -405,7 +435,7 @@ public sealed class DailyListUiTests
         window.CaptureRenderedFrame();
 
         Assert.True(shell.Calendar.HasReviewNotice);
-        Assert.NotNull(FindText(window, "1 previous block needs an outcome."));
+        Assert.NotNull(FindText(window, "1 previous session needs an outcome."));
 
         // Today: inline banner visible, floating card hidden.
         Assert.True(shell.Calendar.HasDraft);

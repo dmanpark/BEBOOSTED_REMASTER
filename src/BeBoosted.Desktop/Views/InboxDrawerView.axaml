@@ -124,7 +124,7 @@
                                 </ItemsControl.ItemTemplate>
                               </ItemsControl>
                               <TextBlock Classes="secondary" Text="{Binding TrailEmptyText}"
-                                         IsVisible="{Binding !HasTrail}"
+                                         IsVisible="{Binding ShowsTrailEmptyText}"
                                          FontSize="{StaticResource TextSizeSmall}"
                                          Margin="2,0,2,6" TextWrapping="Wrap" />
                               <Border BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0"

@@ -493,7 +493,7 @@ public sealed class SessionEditorViewModelTests
         Assert.Equal(new TimeOnly(10, 0), context.Blocks.GetById(session.Id)!.EndTime);
         Assert.Equal(0, announcements);
         Assert.Null(editor.Error); // never replaced by a generic line
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
     }
 
     /// <summary>
@@ -518,7 +518,7 @@ public sealed class SessionEditorViewModelTests
         Assert.NotNull(editor.Gate);                            // the gate holds
         Assert.Equal(new TimeOnly(10, 0), context.Blocks.GetById(session.Id)!.EndTime);
         Assert.Null(editor.Error);                              // no footer copy
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
     }
 
     [Fact]
@@ -540,7 +540,7 @@ public sealed class SessionEditorViewModelTests
         Assert.NotNull(editor.Gate);
         Assert.Equal(new TimeOnly(17, 0), context.Blocks.GetById(session.Id)!.EndTime);
         Assert.Null(editor.Error);
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
     }
 
     /// <summary>
@@ -651,7 +651,7 @@ public sealed class SessionEditorViewModelTests
 
         // Frame 4n: the message pins to the END field inside the editor; the
         // generic footer line stays empty and nothing persists or navigates.
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
         Assert.Null(editor.Error);
         Assert.Same(editor, context.Calendar.ActiveTaskEditor);
         Assert.Equal(new TimeOnly(10, 0), context.Blocks.GetById(only.Id)!.EndTime);
@@ -858,7 +858,7 @@ public sealed class SessionEditorViewModelTests
         // Frame 4n: the invalid END pins its own error and holds the gate; the
         // footer never repeats the field message, nothing announces, nothing
         // navigates.
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
         Assert.Null(editor.Error);
         Assert.NotNull(editor.Gate);
         Assert.Same(editor, context.Calendar.ActiveTaskEditor);

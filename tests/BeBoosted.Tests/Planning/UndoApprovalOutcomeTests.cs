@@ -25,7 +25,7 @@ namespace BeBoosted.Tests.Planning;
 /// </summary>
 public sealed class UndoApprovalOutcomeTests : IDisposable
 {
-    private const string NoLongerMatches = "The approved plan has changed since, so this can't be undone.";
+    private const string PlanChangedSince = "The approved plan has changed since, so this can't be undone.";
 
     private sealed class FixedClock : IClock
     {
@@ -103,7 +103,7 @@ public sealed class UndoApprovalOutcomeTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
 
-        Assert.Equal(NoLongerMatches, refusal.Message);
+        Assert.Equal(PlanChangedSince, refusal.Message);
         // Nothing was deleted: both sessions, the outcome, its ledger row and its note are there…
         var blocks = new SqliteCalendarBlockRepository(_database.Factory);
         Assert.Equal(outcome, Assert.IsType<CalendarBlock>(blocks.GetById(marked)).Outcome);
@@ -124,8 +124,9 @@ public sealed class UndoApprovalOutcomeTests : IDisposable
 
     /// <summary>
     /// Another draft in the way would clear once discarded, but a session given an outcome since
-    /// never will. So the undo says it can't be reverted, for good, rather than ask the user to
-    /// discard the draft and then refuse anyway (the review's Needs-more-time scenario).
+    /// never will. So the undo says the approved plan has changed since, so it can't be undone, for
+    /// good, rather than ask the user to discard the draft and then refuse anyway (the review's
+    /// Needs-more-time scenario).
     /// </summary>
     [Fact]
     public void AnApprovalWithAnOutcomeSince_IsRefusedForGood_EvenWhileANewerDraftIsActive()
@@ -139,7 +140,7 @@ public sealed class UndoApprovalOutcomeTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
 
-        Assert.Equal(NoLongerMatches, refusal.Message);
+        Assert.Equal(PlanChangedSince, refusal.Message);
         AssertNothingWasUndone(draft, approved);
         Assert.NotNull(new SqliteSessionNoteRepository(_database.Factory).Get(approved[0], Tuesday));
         Assert.Equal(newer.Id, Assert.IsType<PlanningProposal>(new SqlitePlanningProposalRepository(_database.Factory).GetActiveDraft()).Id);
@@ -162,7 +163,7 @@ public sealed class UndoApprovalOutcomeTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
 
-        Assert.Equal(NoLongerMatches, refusal.Message);
+        Assert.Equal(PlanChangedSince, refusal.Message);
         AssertNothingWasUndone(draft, approved);
         Assert.Single(new SqliteSessionOutcomeLedger(_database.Factory).GetForTask(essay.Id), row => row.BlockId == approved[0]);
     }
@@ -182,7 +183,7 @@ public sealed class UndoApprovalOutcomeTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => CreatePlanning().UndoApproval(draft.Id, approved));
 
-        Assert.Equal(NoLongerMatches, refusal.Message);
+        Assert.Equal(PlanChangedSince, refusal.Message);
         AssertNothingWasUndone(draft, approved);
         Assert.Equal(
             "Bring the annotated reading",

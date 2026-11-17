@@ -116,11 +116,13 @@ public sealed partial class InboxViewModel : GuardedViewModelBase
             {
                 row.RankText = $"#{rank.Rank}";
                 row.TrailHeading = RankTrailRowViewModel.Heading(rank.Rank, period, _clock.Today);
+                row.RankAccessibleName = RankTrailRowViewModel.SpokenName(row.Title, rank.Rank, period, _clock.Today);
             }
             else
             {
                 row.RankText = null;
                 row.TrailHeading = string.Empty;
+                row.RankAccessibleName = string.Empty;
             }
         }
     }

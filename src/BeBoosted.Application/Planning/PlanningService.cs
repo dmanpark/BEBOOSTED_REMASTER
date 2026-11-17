@@ -249,12 +249,12 @@ public sealed class PlanningService(
             {
                 if (block.Status != ProposedBlockStatus.Pending)
                 {
-                    throw new DomainException("Only pending draft blocks can be approved.");
+                    throw new DomainException("Only pending draft sessions can be approved.");
                 }
 
                 var task = taskRepo.GetById(block.TaskId)
                     ?? throw new DomainException(
-                        "A proposed block's task no longer exists — re-plan to refresh the draft.");
+                        "A proposed session's task no longer exists — re-plan to refresh the draft.");
                 if (task.IsCompleted)
                 {
                     throw new DomainException(
@@ -305,16 +305,26 @@ public sealed class PlanningService(
     /// removed and the draft blocks reverted, with one proposal save. A failure
     /// restores the approved proposal and every calendar block together.
     /// <para>
-    /// A refusal for good says the stale sentence in the form for how the approval was recorded
-    /// (the owner's rulings of 2026-11-16): one session's names that session's task, read in this
-    /// transaction; a whole plan's says the plan has changed since. <paramref name="recordedAs"/> is
-    /// that kind, which only the caller knows once pruning has narrowed the ids; when it is not
-    /// given, one id is one session's approval and several a plan's. A session that now repeats is
-    /// named in either kind, since a series is about that one session.
+    /// A session that has changed since is refused, for good, with the stale sentence in the form
+    /// for how the approval was recorded (the owner's rulings of 2026-11-16): one session's names
+    /// that session's task, a whole plan's says the plan has changed since. Four refusals for good
+    /// keep their own words: a draft that no longer exists, a plan replaced, a plan no longer the
+    /// active one, and a session no longer part of the draft (as do the guards on an empty or a
+    /// repeated request, before the transaction).
+    /// <paramref name="recordedAs"/> is the kind, which only the caller knows once pruning has
+    /// narrowed the ids; when it is not given, one id is one session's approval and several a plan's.
+    /// <paramref name="recordedTitle"/> is the title one session's approval recorded, the one its
+    /// toast and its row show (a row's words are frozen at the change, ruling 4); when it is not
+    /// given, the task's title is read in this transaction. A session that now repeats is named in
+    /// either kind, since a series is about that one session: by the recorded title in one
+    /// session's approval, by its task's title in a plan's, whose toast named no session.
     /// </para>
     /// </summary>
     public void UndoApproval(
-        PlanningProposalId proposalId, IReadOnlyList<CalendarBlockId> blockIds, ApprovalKind? recordedAs = null)
+        PlanningProposalId proposalId,
+        IReadOnlyList<CalendarBlockId> blockIds,
+        ApprovalKind? recordedAs = null,
+        string? recordedTitle = null)
     {
         if (blockIds.Count == 0)
         {
@@ -323,7 +333,7 @@ public sealed class PlanningService(
 
         if (blockIds.Distinct().Count() != blockIds.Count)
         {
-            throw new DomainException("An undo request can't name the same block twice.");
+            throw new DomainException("An undo request can't name the same session twice.");
         }
 
         var kind = recordedAs ?? (blockIds.Count == 1 ? ApprovalKind.OneSession : ApprovalKind.WholePlan);
@@ -334,10 +344,16 @@ public sealed class PlanningService(
             var activeDraft = proposalRepo.GetActiveDraft();
             RequireUndoable(proposal, activeDraft);
 
+            // One session's approval speaks of it by the title it recorded, when its caller gives it.
+            string NameOf(ProposedBlock block)
+                => kind == ApprovalKind.OneSession && recordedTitle is { } recorded
+                    ? recorded
+                    : TitleOf(block, taskRepo);
+
             // The stale sentence, in the form for how the approval was recorded.
             DomainException ChangedSince(ProposedBlock block)
                 => kind == ApprovalKind.OneSession
-                    ? CalendarService.Stale(TitleOf(block, taskRepo))
+                    ? CalendarService.Stale(NameOf(block))
                     : new DomainException(PlanChangedSince);
 
             var targets = blockIds.Select(proposal.GetBlock).ToList();
@@ -363,7 +379,7 @@ public sealed class PlanningService(
                 if (physical.Recurrence is not null)
                 {
                     throw new DomainException(
-                        $"“{TitleOf(block, taskRepo)}” now repeats, so undoing its approval would delete the whole series.");
+                        $"“{NameOf(block)}” now repeats, so undoing its approval would delete the whole series.");
                 }
 
                 // A session given an outcome since (Done, Needs more time, Didn't happen) has

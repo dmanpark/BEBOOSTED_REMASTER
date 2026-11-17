@@ -149,6 +149,37 @@ public sealed class HandoffRowTests
         Assert.False(Row(rig, first).HasHandoffWaiting);
     }
 
+    /// <summary>
+    /// S6, the owner's words: the spoken name is <c>Note from {Tue, Nov 4}: {note text}</c>, in
+    /// sentence case (some screen readers spell capitals letter by letter), on the tab and wherever a
+    /// block's or a row's name carries it. The visible FROM line does not change.
+    /// </summary>
+    [Fact]
+    public void TheNotesSpokenName_IsSentenceCase_OnTheBlockAndTheRow_AndTheVisibleLineStays()
+    {
+        using var culture = new EnglishCulture();
+        var rig = Create();
+        var task = AddTask(rig);
+        var monday = AddSession(rig, task, Monday, 9);
+        var next = AddSession(rig, task, Today, 15);
+        ShowWeek(rig);
+        var block = Block(rig, monday, Monday);
+        block.HandoffDraft = Stopped;
+        block.ToggleSessionDoneCommand.Execute(null);
+        const string Spoken = "Note from Mon, Aug 10: " + Stopped;
+
+        var waitingBlock = Block(rig, next, Today);
+        Assert.Equal(Spoken, waitingBlock.HandoffAccessibleName);
+        Assert.EndsWith(", " + Spoken, waitingBlock.AccessibleName, StringComparison.Ordinal);
+        Assert.Equal("FROM Mon, Aug 10", waitingBlock.HandoffFromText);
+
+        ShowToday(rig);
+        var waitingRow = Row(rig, next);
+        Assert.Equal(Spoken, waitingRow.HandoffAccessibleName);
+        Assert.EndsWith(", " + Spoken, waitingRow.AccessibleName, StringComparison.Ordinal);
+        Assert.Equal("FROM Mon, Aug 10", waitingRow.HandoffFromText);
+    }
+
     [Fact]
     public void TickingAWeekBlockWithANote_ShowsTheNoteOnTheNextBlock_AndTheTodayRowMirrorsIt()
     {

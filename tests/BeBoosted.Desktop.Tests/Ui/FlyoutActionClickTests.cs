@@ -131,7 +131,24 @@ public sealed class FlyoutActionClickTests
         Assert.True(scene.Shell.Calendar.HasDraft);
         Click(scene.Window, VisibleButton(scene.Window, b => AutomationProperties.GetName(b) == "Proposal actions for Draft essay outline"));
 
-        Click(scene.Window, VisibleButton(scene.Window, b => b.Content as string == "Approve this block"));
+        Click(scene.Window, VisibleButton(scene.Window, b => b.Content as string == "Approve this session"));
+
+        Assert.False(scene.Shell.Calendar.HasDraft);
+        Assert.Contains(scene.Blocks.GetAll(), b => b.TaskId == scene.Loose.Id && b.Kind == BlockKind.TaskSession);
+        scene.Window.Close();
+    }
+
+    /// <summary>H7, the owner's D5: the Week proposal's action says "session", as Today's does.</summary>
+    [AvaloniaFact]
+    public void TheWeekProposalsApproveThisSession_ApprovesIt_OnARealClick()
+    {
+        var scene = Show(CalendarViewKind.Week);
+        scene.Shell.Calendar.CreateDraft(PlanningPeriod.ForToday(Today));
+        Render(scene.Window);
+        Assert.True(scene.Shell.Calendar.HasDraft);
+        Click(scene.Window, VisibleButton(scene.Window, b => AutomationProperties.GetName(b) == "Proposal actions for Draft essay outline"));
+
+        Click(scene.Window, VisibleButton(scene.Window, b => b.Content as string == "Approve this session"));
 
         Assert.False(scene.Shell.Calendar.HasDraft);
         Assert.Contains(scene.Blocks.GetAll(), b => b.TaskId == scene.Loose.Id && b.Kind == BlockKind.TaskSession);

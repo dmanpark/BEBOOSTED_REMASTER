@@ -227,7 +227,7 @@ public sealed class CalendarService(
 
         if (schedule.EndTime <= schedule.StartTime)
         {
-            throw new DomainException("A block must end after it starts.");
+            throw new DomainException("A session must end after it starts.");
         }
 
         if (occurrenceCompletion is { Completed: true } && schedule.Recurrence is { } recurrence
@@ -381,7 +381,7 @@ public sealed class CalendarService(
 
         if (end <= start)
         {
-            throw new DomainException("A block must end after it starts.");
+            throw new DomainException("A session must end after it starts.");
         }
     }
 
@@ -446,7 +446,7 @@ public sealed class CalendarService(
 
         if (schedule.EndTime <= schedule.StartTime)
         {
-            throw new DomainException("A block must end after it starts.");
+            throw new DomainException("A session must end after it starts.");
         }
 
         var block = CalendarBlock.CreateTaskSession(
@@ -1283,7 +1283,7 @@ public sealed class CalendarService(
         RemovedSessions? removed = null;
         mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
         {
-            var session = blockRepo.GetById(id) ?? throw new DomainException($"Calendar block {id} no longer exists.");
+            var session = blockRepo.GetById(id) ?? throw new DomainException($"Calendar session {id} no longer exists.");
             var title = (session.TaskId is { } taskId ? taskRepo.GetById(taskId)?.Title : null)
                 ?? session.Title
                 ?? string.Empty;
@@ -1332,7 +1332,7 @@ public sealed class CalendarService(
 
         if (duration <= TimeSpan.Zero)
         {
-            throw new DomainException("A block needs a positive duration.");
+            throw new DomainException("A session needs a positive duration.");
         }
 
         var endTime = ClampEnd(startTime, duration);
@@ -1419,7 +1419,7 @@ public sealed class CalendarService(
         var block = Require(id);
         if (duration <= TimeSpan.Zero)
         {
-            throw new DomainException("A block needs a positive duration.");
+            throw new DomainException("A session needs a positive duration.");
         }
 
         var before = SessionSnapshot.Of(block);
@@ -1726,7 +1726,7 @@ public sealed class CalendarService(
         var duration = task.EstimatedDuration ?? DefaultTaskBlockDuration;
         if (duration <= TimeSpan.Zero)
         {
-            throw new DomainException("A block needs a positive duration.");
+            throw new DomainException("A session needs a positive duration.");
         }
 
         return PlanPushChain(new SessionPlace(date, start, ClampEnd(start, duration)), self: null);
@@ -2450,7 +2450,7 @@ public sealed class CalendarService(
     }
 
     private CalendarBlock Require(CalendarBlockId id)
-        => blocks.GetById(id) ?? throw new DomainException($"Calendar block {id} no longer exists.");
+        => blocks.GetById(id) ?? throw new DomainException($"Calendar session {id} no longer exists.");
 
     private TaskItem RequireTask(TaskId id)
         => tasks.GetById(id) ?? throw new DomainException($"Task {id} no longer exists.");

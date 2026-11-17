@@ -54,6 +54,23 @@ public sealed class ShellSmokeTests
         Assert.NotNull(FindDescendant<SettingsView>(window));
     }
 
+    /// <summary>
+    /// H7, the owner's D5: the Settings line for applying plans automatically says "session", as
+    /// the chat's line does.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheAutomaticPlanningSetting_SaysEverySessionStaysLabeledAndUndoable()
+    {
+        var shell = TestShell.Create();
+        var window = new MainWindow { DataContext = shell };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Settings);
+        window.CaptureRenderedFrame();
+
+        Assert.NotNull(FindText(
+            window, "Sessions are placed without review. Every session stays labeled and undoable."));
+    }
+
     [AvaloniaFact]
     public void InboxDrawer_AppearsAndCloses()
     {

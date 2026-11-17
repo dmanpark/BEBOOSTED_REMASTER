@@ -231,8 +231,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     public bool HasReviewNotice => ReviewNoticeCount > 0;
 
     public string ReviewNoticeText => ReviewNoticeCount == 1
-        ? "1 previous block needs an outcome."
-        : $"{ReviewNoticeCount} previous blocks need an outcome.";
+        ? "1 previous session needs an outcome."
+        : $"{ReviewNoticeCount} previous sessions need an outcome.";
 
     public bool IsTodayView
     {
@@ -1068,7 +1068,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             var pending = draft.PendingBlocks.ToList();
             var taskCount = pending.Select(b => b.TaskId).Distinct().Count();
             var unscheduled = _lastUnplaced?.Count ?? 0;
-            var text = $"{pending.Count} block{(pending.Count == 1 ? string.Empty : "s")} proposed · "
+            var text = $"{pending.Count} session{(pending.Count == 1 ? string.Empty : "s")} proposed · "
                 + $"{taskCount} task{(taskCount == 1 ? string.Empty : "s")} scheduled";
             return unscheduled > 0
                 ? $"{text} · {unscheduled} remain{(unscheduled == 1 ? "s" : string.Empty)} unscheduled"
@@ -1152,7 +1152,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        Offer(new ApprovalUndoEntry(_planning, ApprovalText(created, titles), draft.Id, created));
+        Offer(ApprovalUndoEntry.For(_planning, draft.Id, created, titles));
         _lastUnplaced = null;
         Reload();
         DataChanged?.Invoke();
@@ -1186,23 +1186,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        Offer(new ApprovalUndoEntry(_planning, ApprovalText([created], titles), draft.Id, [created]));
+        Offer(ApprovalUndoEntry.For(_planning, draft.Id, [created], titles));
         Reload();
         DataChanged?.Invoke();
     }
-
-    /// <summary>
-    /// The owner's words for an approval (2026-11-14), fixed when it is made: <c>Approved “Essay”</c>
-    /// for one session and <c>Approved plan · 4 sessions</c> for more. The title is the one read
-    /// before the approval wrote. A session the service approved always has one: the service
-    /// approves a session only while its task exists, and the title came from that same store just
-    /// before, so a session whose task is gone is refused rather than given other words.
-    /// </summary>
-    private static string ApprovalText(
-        IReadOnlyList<CalendarBlockId> created, IReadOnlyDictionary<CalendarBlockId, string> titles)
-        => created.Count == 1
-            ? $"Approved “{titles[created[0]]}”"
-            : $"Approved plan · {created.Count} sessions";
 
     /// <summary>The title of each session's task, read before an approval writes; a gone task gives none.</summary>
     private Dictionary<CalendarBlockId, string> SessionTitles(IEnumerable<ProposedBlock> sessions)

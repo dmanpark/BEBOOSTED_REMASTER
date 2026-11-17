@@ -186,7 +186,7 @@ public sealed class ProjectSortViewModel : SortSurfaceViewModel
         }
 
         Progress = 1;
-        StatusLabel = $"Project Sort · This week · {_session.AnsweredCount} comparisons";
+        StatusLabel = $"Project Sort · This week · {ComparisonCount(_session.AnsweredCount)}";
         IsFinished = true;
         CanUndo = false;
         _onSaved(ranking);

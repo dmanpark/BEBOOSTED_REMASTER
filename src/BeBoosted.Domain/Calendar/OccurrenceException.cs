@@ -65,7 +65,7 @@ public sealed record OccurrenceException
         EnsureOccurrence(block, occurrenceDate);
         if (end <= start)
         {
-            throw new DomainException("A block must end after it starts.");
+            throw new DomainException("A session must end after it starts.");
         }
 
         return new(block.Id, occurrenceDate, OccurrenceExceptionKind.Moved, newDate, start, end);

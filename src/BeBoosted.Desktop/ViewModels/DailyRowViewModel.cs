@@ -542,10 +542,12 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
         : string.Empty;
 
     /// <summary>
-    /// The marker's name: the heading, then the task ("Why #2 · Today, Lab app"). A marker
-    /// with nothing to explain keeps saying why.
+    /// The marker's name: the heading in words ("Why Lab app is rank 2 today"). A marker with
+    /// nothing to explain keeps saying why.
     /// </summary>
-    public string? RankAccessibleName => CanRerank ? $"{TrailHeading}, {Title}" : PriorityAccessibleText;
+    public string? RankAccessibleName => CanRerank && Rank is { } rank
+        ? RankTrailRowViewModel.SpokenName(Title, rank.Rank, PlanningPeriod.ForToday(Date), _owner.Today)
+        : PriorityAccessibleText;
 
     /// <summary>Filled by the list when the flyout opens; empty until then.</summary>
     public ObservableCollection<RankTrailRowViewModel> Trail { get; } = [];
@@ -554,12 +556,22 @@ public sealed partial class DailyRowViewModel : ViewModelBase, ICoverageRow
 
     public string TrailEmptyText => RankTrailRowViewModel.EmptyText;
 
+    private bool _trailReadFailed;
+
+    /// <summary>
+    /// Whether the flyout says the empty sentence: only after a read that worked and found no
+    /// comparisons. After a failed read the failure notice says why, and "Placed from an earlier
+    /// sort" would not be true (B38).
+    /// </summary>
+    public bool ShowsTrailEmptyText => !HasTrail && !_trailReadFailed;
+
     /// <summary>Re-reads the trail on every open (a read; see the list's LoadTrail).</summary>
     [RelayCommand]
     private void LoadTrail()
     {
-        _owner.LoadTrail(this);
+        _trailReadFailed = !_owner.LoadTrail(this);
         OnPropertyChanged(nameof(HasTrail));
+        OnPropertyChanged(nameof(ShowsTrailEmptyText));
     }
 
     [ObservableProperty]

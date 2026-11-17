@@ -11,7 +11,9 @@ namespace BeBoosted.Desktop.ViewModels;
 /// occurrence sits now, so a run moved off its series names the day it happened on. The
 /// note itself stays keyed by the occurrence's original date.
 /// </summary>
-internal sealed record WaitingHandoff(string Text, string FromText)
+/// <param name="Text">The note.</param>
+/// <param name="DateText">The day it came from, as "Tue, Nov 4".</param>
+internal sealed record WaitingHandoff(string Text, string DateText)
 {
     /// <param name="noteSession">
     /// The session the note was written on, when the caller already holds it. A one-off session
@@ -21,10 +23,16 @@ internal sealed record WaitingHandoff(string Text, string FromText)
     public static WaitingHandoff For(SessionNote note, CalendarService calendar, CalendarBlock? noteSession = null)
         => new(
             note.Note,
-            "FROM " + ShownDateOf(note, calendar, noteSession).ToString("ddd, MMM d", CultureInfo.CurrentCulture));
+            ShownDateOf(note, calendar, noteSession).ToString("ddd, MMM d", CultureInfo.CurrentCulture));
 
-    /// <summary>The NOTE tab's accessible name: the label, the FROM line, then the note.</summary>
-    public string AccessibleName => $"NOTE {FromText} {Text}";
+    /// <summary>The tab's visible line, "FROM Tue, Nov 4".</summary>
+    public string FromText => "FROM " + DateText;
+
+    /// <summary>
+    /// The NOTE tab's spoken name, in sentence case (S6, the owner's words: some screen readers
+    /// spell capitals out letter by letter): "Note from Tue, Nov 4: {note}".
+    /// </summary>
+    public string AccessibleName => $"Note from {DateText}: {Text}";
 
     private static DateOnly ShownDateOf(SessionNote note, CalendarService calendar, CalendarBlock? noteSession)
         => noteSession is { Recurrence: null } oneOff && oneOff.Id == note.BlockId

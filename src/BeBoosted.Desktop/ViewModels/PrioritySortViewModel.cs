@@ -201,8 +201,8 @@ public sealed class PrioritySortViewModel : SortSurfaceViewModel
         BuildResultGroups(ranking);
         Progress = 1;
         StatusLabel = IsRerank
-            ? $"Re-rank · {PeriodLabel} · {_session.AnsweredCount} comparisons"
-            : $"Priority Sort · {PeriodLabel} · {_session.AnsweredCount} comparisons";
+            ? $"Re-rank · {PeriodLabel} · {ComparisonCount(_session.AnsweredCount)}"
+            : $"Priority Sort · {PeriodLabel} · {ComparisonCount(_session.AnsweredCount)}";
         IsFinished = true;
         CanUndo = false;
         OnPropertyChanged(nameof(ResultsNote));

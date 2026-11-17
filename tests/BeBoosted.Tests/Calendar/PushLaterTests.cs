@@ -353,7 +353,7 @@ public sealed class PushLaterTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => _world.Service.PushLater(task.Id, Tuesday, At(9)));
 
-        Assert.Equal("A block needs a positive duration.", refusal.Message);
+        Assert.Equal("A session needs a positive duration.", refusal.Message);
         Assert.Equal(
             refusal.Message,
             Assert.Throws<DomainException>(() => _world.Service.ScheduleTask(task.Id, Tuesday, At(9))).Message);

@@ -121,7 +121,7 @@ public sealed class CalendarViewModelCalendarTests
         context.Calendar.Reload();
 
         Assert.True(context.Calendar.HasReviewNotice);
-        Assert.Equal("1 previous block needs an outcome.", context.Calendar.ReviewNoticeText);
+        Assert.Equal("1 previous session needs an outcome.", context.Calendar.ReviewNoticeText);
 
         context.Calendar.RecordOutcome(block.Id, BlockOutcome.Done, null);
         Assert.False(context.Calendar.HasReviewNotice);

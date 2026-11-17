@@ -232,7 +232,7 @@ public sealed class CalendarBlock
     {
         if (endTime <= startTime)
         {
-            throw new DomainException("A block must end after it starts.");
+            throw new DomainException("A session must end after it starts.");
         }
     }
 

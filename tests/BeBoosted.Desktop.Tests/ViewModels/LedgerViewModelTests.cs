@@ -54,10 +54,17 @@ public sealed class LedgerViewModelTests
 
         public KeyGesture LedgerGesture => new(Key.L, KeyModifiers.Meta | KeyModifiers.Shift);
 
+        public KeyGesture UndoGesture => new(Key.Z, KeyModifiers.Meta);
+
         public string DisplayString(KeyGesture gesture)
         {
             Shown.Add(gesture);
-            return gesture.Key == Key.L ? "⇧⌘L" : "⌘J";
+            return gesture.Key switch
+            {
+                Key.L => "⇧⌘L",
+                Key.Z => "⌘Z",
+                _ => "⌘J",
+            };
         }
     }
 
@@ -215,6 +222,17 @@ public sealed class LedgerViewModelTests
 
         using var rig = new Rig();
         Assert.Equal("Ctrl+Shift+L toggles this list.", rig.Ledger.FooterText);
+    }
+
+    /// <summary>H7: the undo gesture the chat's line names, as the ledger's was added in H3d.</summary>
+    [Fact]
+    public void TheDefaultKeymap_GivesUndoCtrlZ_OffMacOS()
+    {
+        var keymap = new DefaultKeymapService();
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "the macOS form is ⌘Z");
+
+        Assert.Equal(new KeyGesture(Key.Z, KeyModifiers.Control), keymap.UndoGesture);
+        Assert.Equal("Ctrl+Z", keymap.DisplayString(keymap.UndoGesture));
     }
 
     // ---- A row's Undo ----

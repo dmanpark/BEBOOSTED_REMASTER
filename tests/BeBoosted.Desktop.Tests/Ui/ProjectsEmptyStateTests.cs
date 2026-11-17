@@ -60,6 +60,18 @@ public sealed class ProjectsEmptyStateTests
         window.Close();
     }
 
+    /// <summary>H7, the owner's D5: the empty state's line says "sessions", never "blocks".</summary>
+    [AvaloniaFact]
+    public void TheEmptyStatesLine_SaysScheduledSessions()
+    {
+        var (window, _) = ShowEmptyProjects(1280, 800);
+
+        Assert.Contains(
+            window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.Text == "Projects gather related tasks, scheduled sessions, and Files." && t.IsEffectivelyVisible);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void WithProjects_TheListReplacesTheEmptyState()
     {

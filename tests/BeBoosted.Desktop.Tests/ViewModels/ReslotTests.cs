@@ -309,7 +309,7 @@ public sealed class ReslotTests
         RecordNeedsMoreTime(rig, session);
 
         Assert.True(rig.Calendar.HasDraft);
-        Assert.Equal("1 block proposed · 1 task scheduled", rig.Calendar.DraftSummaryText);
+        Assert.Equal("1 session proposed · 1 task scheduled", rig.Calendar.DraftSummaryText);
         Assert.False(rig.Calendar.HasDraftLeftoverNote);
     }
 

@@ -317,7 +317,7 @@
                        VerticalAlignment="Center" />
             <Button DockPanel.Dock="Right" Classes="icon" Name="LedgerCloseButton" HorizontalAlignment="Right"
                     Command="{Binding CloseLedgerCommand}"
-                    AutomationProperties.Name="Close">
+                    AutomationProperties.Name="Close the undo list">
               <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
                     Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
             </Button>

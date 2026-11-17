@@ -30,7 +30,7 @@ public sealed class HandoffRenderTests
     private static readonly DateOnly Wednesday = Today.AddDays(1);
 
     private const string Stopped = "stopped at §2.3, the proof needs the lemma";
-    private const string TabName = "NOTE FROM Mon, Aug 10 " + Stopped;
+    private const string TabName = "Note from Mon, Aug 10: " + Stopped;
     private const string Placeholder = "Where I stopped (optional)";
 
     private sealed record Scenario(
@@ -224,7 +224,7 @@ public sealed class HandoffRenderTests
         Assert.True(block.HasHandoffWaiting);
         Assert.Null(VisibleTab(view));
         Assert.EndsWith(
-            ", NOTE FROM Mon, Aug 10 asked about the deadline",
+            ", Note from Mon, Aug 10: asked about the deadline",
             AutomationProperties.GetName(view),
             StringComparison.Ordinal);
         Assert.True(view.FindControl<TextBlock>("TitleText")!.IsEffectivelyVisible);

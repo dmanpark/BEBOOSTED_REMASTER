@@ -215,7 +215,7 @@
                      FontSize="{StaticResource TextSizeHeading}" FontWeight="SemiBold"
                      HorizontalAlignment="Center" />
           <TextBlock Classes="secondary"
-                     Text="Projects gather related tasks, scheduled blocks, and Files."
+                     Text="Projects gather related tasks, scheduled sessions, and Files."
                      HorizontalAlignment="Center" />
         </StackPanel>
 

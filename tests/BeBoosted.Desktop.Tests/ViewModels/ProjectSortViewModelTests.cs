@@ -303,6 +303,39 @@ public sealed class ShellProjectSortTests
         Assert.False(sort.CanUndo);
     }
 
+    /// <summary>S3 (the owner's plural fix on both sorts, which closes B29): one comparison, then comparisons.</summary>
+    [Fact]
+    public void TheFinishedStatus_CountsOneComparison_InTheSingular()
+    {
+        var scene = Create();
+        var sort = Open(scene);
+
+        sort.ChooseLeftCommand.Execute(null);
+
+        Assert.True(sort.IsFinished);
+        Assert.Equal("Project Sort · This week · 1 comparison", sort.StatusLabel);
+    }
+
+    [Fact]
+    public void TheFinishedStatus_CountsSeveralComparisons_InThePlural()
+    {
+        var scene = Create();
+        var lab = Project.Create("Lab", "#5B8DEF", scene.Clock.Now);
+        scene.Projects.Add(lab);
+        scene.Tasks.Add(TaskItem.Create("Lab report", scene.Clock.Now, projectId: lab.Id));
+        scene.Shell.Calendar.NotifyTasksMutated();
+        var sort = Open(scene);
+        var answered = 0;
+        while (!sort.IsFinished && answered < 12)
+        {
+            sort.ChooseLeftCommand.Execute(null);
+            answered++;
+        }
+
+        Assert.True(answered >= 2, $"three projects took {answered} comparison(s)");
+        Assert.Equal($"Project Sort · This week · {answered} comparisons", sort.StatusLabel);
+    }
+
     [Fact]
     public void Escape_AbandonsTheProjectSort_AndWritesNothing()
     {

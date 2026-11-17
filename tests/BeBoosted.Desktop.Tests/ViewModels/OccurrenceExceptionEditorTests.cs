@@ -308,7 +308,7 @@ public sealed class OccurrenceExceptionEditorTests
 
         editor.SaveCommand.Execute(null);
 
-        Assert.Equal("A block must end after it starts.", editor.Error);
+        Assert.Equal("A session must end after it starts.", editor.Error);
         Assert.Same(editor, rig.Calendar.ActiveTaskEditor);
         Assert.Equal(0, rig.Announcements);
         Assert.Null(rig.Stored.Title);

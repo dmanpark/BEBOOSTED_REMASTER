@@ -113,7 +113,7 @@ public sealed class SessionScheduleEditingTests : IDisposable
             task.Id, session.Id,
             OneOff(new DateOnly(2026, 8, 12), new TimeOnly(16, 0), new TimeOnly(15, 30))));
 
-        Assert.Equal("A block must end after it starts.", exception.Message);
+        Assert.Equal("A session must end after it starts.", exception.Message);
         Assert.Equal(new TimeOnly(9, 0), _blocks.GetById(session.Id)!.StartTime);
     }
 

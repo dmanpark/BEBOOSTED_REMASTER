@@ -20,6 +20,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     private readonly IClock _clock;
     private readonly DeskSources _desk;
 
+    /// <summary>The undo key as this platform names it ("Ctrl+Z", "⌘Z"), for the chat's line.</summary>
+    private readonly string _undoKeyText;
+
     public ShellViewModel(
         CalendarViewModel calendar,
         InboxViewModel inbox,
@@ -39,6 +42,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     {
         _desk = desk;
         ComposerShortcutText = keymap.DisplayString(keymap.ComposerGesture);
+        _undoKeyText = keymap.DisplayString(keymap.UndoGesture);
         Calendar = calendar;
         // The session ledger's drawer: the Calendar's one ledger as rows, its footer naming the
         // keymap's gesture, and each row's Undo gated as Ctrl+Z is.
@@ -801,11 +805,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         if (_aiPermissions.CalendarPlanning == CalendarPlanningPermission.ApplyAutomatically)
         {
             Calendar.ApproveDraftCommand.Execute(null);
-            return "Planned and applied to your calendar — every block stays labeled and undoable (Ctrl+Z).";
+            return $"Planned and applied to your calendar — every session stays labeled and undoable ({_undoKeyText}).";
         }
 
         return $"I've drafted a plan on your calendar ({Calendar.DraftSummaryText}). "
-            + "Review the lime blocks and approve what fits.";
+            + "Review the lime sessions and approve what fits.";
     }
 
     private void OpenResourceInFiles(ResourceId resourceId)

@@ -77,4 +77,60 @@ public sealed class PlanningProposalTests
         Assert.Equal(ProposalState.Discarded, proposal.State);
         Assert.Equal(ProposedBlockStatus.Approved, proposal.GetBlock(block.Id).Status);
     }
+
+    // ---- H7: the domain's refusals say "session", never "block" (the owner's D5) ----
+
+    [Fact]
+    public void AProposedSessionThatEndsBeforeItStarts_IsRefusedInSessionsWords()
+    {
+        var refusal = Assert.Throws<DomainException>(() => new ProposedBlock(
+            CalendarBlockId.New(), TaskId.New(), Tuesday, new TimeOnly(16, 0), new TimeOnly(15, 0),
+            new WhyEvidence(null, "1 h", null, "free", null)));
+
+        Assert.Equal("A proposed session must end after it starts.", refusal.Message);
+    }
+
+    [Fact]
+    public void ResizingAProposedSessionToEndBeforeItStarts_IsRefusedInSessionsWords()
+    {
+        var block = Propose(15);
+        var proposal = Draft(block);
+
+        var refusal = Assert.Throws<DomainException>(() => proposal.ResizeBlock(block.Id, new TimeOnly(14, 0), Now));
+
+        Assert.Equal("A proposed session must end after it starts.", refusal.Message);
+    }
+
+    [Fact]
+    public void ASessionNoLongerInTheDraft_IsRefusedInSessionsWords()
+    {
+        var proposal = Draft(Propose(15));
+
+        var refusal = Assert.Throws<DomainException>(() => proposal.GetBlock(CalendarBlockId.New()));
+
+        Assert.Equal("That proposed session is no longer part of the draft.", refusal.Message);
+    }
+
+    [Fact]
+    public void RevertingASessionThatIsNotApproved_IsRefusedInSessionsWords()
+    {
+        var block = Propose(15);
+        var proposal = Draft(block, Propose(16));
+
+        var refusal = Assert.Throws<DomainException>(() => proposal.RevertBlock(block.Id, Now));
+
+        Assert.Equal("Only an approved session can be reverted.", refusal.Message);
+    }
+
+    [Fact]
+    public void ChangingASessionNoLongerPending_IsRefusedInSessionsWords()
+    {
+        var block = Propose(15);
+        var proposal = Draft(block, Propose(16));
+        proposal.ApproveBlock(block.Id, Now);
+
+        var refusal = Assert.Throws<DomainException>(() => proposal.MoveBlock(block.Id, Tuesday, new TimeOnly(9, 0), Now));
+
+        Assert.Equal("Only pending draft sessions can be changed.", refusal.Message);
+    }
 }

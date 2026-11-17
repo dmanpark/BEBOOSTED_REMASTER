@@ -275,4 +275,88 @@ public sealed class UndoApprovalRefusalWordsTests : IDisposable
 
         Assert.Equal(ChangedSince("Essay outline"), refusal.Message);
     }
+
+    // ---- H7 commit 3, the review's M1: the title recorded at the approval, when the caller gives it ----
+
+    private void Rename(TaskItem task, string title)
+    {
+        task.Rename(title, _clock.Now);
+        _tasks.Update(task);
+    }
+
+    /// <summary>
+    /// A row's words are frozen at the change (ruling 4): the entry passes the title it recorded,
+    /// and the title form names it, as the toast and the drawer row do, after a rename.
+    /// </summary>
+    [Fact]
+    public void OneSession_RenamedSince_IsRefusedInTheTitleItsCallerRecorded()
+    {
+        var essay = AddTask("Essay outline");
+        var (draft, approved) = ApproveOneSession(essay);
+        Rename(essay, "Essay draft");
+        CreateCalendar().RecordOutcome(approved, BlockOutcome.Done);
+
+        var refusal = Assert.Throws<DomainException>(
+            () => CreatePlanning().UndoApproval(draft.Id, [approved], ApprovalKind.OneSession, "Essay outline"));
+
+        Assert.Equal(ChangedSince("Essay outline"), refusal.Message);
+    }
+
+    /// <summary>The one session that now repeats is the one the toast named, in the words it named it.</summary>
+    [Fact]
+    public void OneSession_RenamedSince_ThatNowRepeats_IsNamedByTheTitleItsCallerRecorded()
+    {
+        var essay = AddTask("Essay outline");
+        var (draft, approved) = ApproveOneSession(essay);
+        Rename(essay, "Essay draft");
+        MakeItRepeat(essay, approved);
+
+        var refusal = Assert.Throws<DomainException>(
+            () => CreatePlanning().UndoApproval(draft.Id, [approved], ApprovalKind.OneSession, "Essay outline"));
+
+        Assert.Equal(NowRepeats("Essay outline"), refusal.Message);
+    }
+
+    /// <summary>Without a recorded title (a direct call), the title is read in the transaction, as before.</summary>
+    [Fact]
+    public void OneSession_RenamedSince_WithNoTitleGiven_IsRefusedInTheTasksTitleNow()
+    {
+        var essay = AddTask("Essay outline");
+        var (draft, approved) = ApproveOneSession(essay);
+        Rename(essay, "Essay draft");
+        CreateCalendar().RecordOutcome(approved, BlockOutcome.Done);
+
+        Assert.Equal(ChangedSince("Essay draft"), RefusalOf(draft, [approved]));
+    }
+
+    // ---- H7 commit 3: the last refusals here that said "block" say "session" (the owner's D5) ----
+
+    [Fact]
+    public void AnUndoNamingOneSessionTwice_IsRefusedInSessionsWords()
+    {
+        var (draft, approved) = ApproveOneSession(AddTask("Essay outline"));
+
+        Assert.Equal("An undo request can't name the same session twice.", RefusalOf(draft, [approved, approved]));
+    }
+
+    [Fact]
+    public void AnUndoNamingASessionNoLongerInThePlan_IsRefusedInSessionsWords()
+    {
+        var (draft, _) = ApproveOneSession(AddTask("Essay outline"));
+
+        Assert.Equal(
+            "That proposed session is no longer part of the draft.", RefusalOf(draft, [CalendarBlockId.New()]));
+    }
+
+    [Fact]
+    public void ApprovingASessionAlreadyApproved_IsRefusedInSessionsWords()
+    {
+        var draft = SaveADraftOf(AddTask("Essay outline"), AddTask("Vocab review"));
+        CreatePlanning().ApproveBlock(draft.Id, draft.Blocks[0].Id);
+
+        var refusal = Assert.Throws<DomainException>(
+            () => CreatePlanning().ApproveBlock(draft.Id, draft.Blocks[0].Id));
+
+        Assert.Equal("Only pending draft sessions can be approved.", refusal.Message);
+    }
 }

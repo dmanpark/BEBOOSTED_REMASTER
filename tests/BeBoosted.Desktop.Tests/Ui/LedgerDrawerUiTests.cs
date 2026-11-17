@@ -369,7 +369,7 @@ public sealed class LedgerDrawerUiTests
         CtrlShiftL(scene);
 
         Assert.Same(CloseButton(window), Focused(window));
-        Assert.Equal("Close", PeerName(CloseButton(window)));
+        Assert.Equal("Close the undo list", PeerName(CloseButton(window)));
         Click(scene, CloseButton(window));
         Assert.False(DrawerShows(window));
     }

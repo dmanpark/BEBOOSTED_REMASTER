@@ -110,7 +110,7 @@ public sealed class SessionAdditionAndUnscheduleAllTests : IDisposable
             task.Id, new TaskScheduleRequest(
                 new DateOnly(2026, 8, 14), new TimeOnly(16, 0), new TimeOnly(15, 0), null)));
 
-        Assert.Equal("A block must end after it starts.", exception.Message);
+        Assert.Equal("A session must end after it starts.", exception.Message);
         Assert.Empty(_blocks.GetForTask(task.Id));
     }
 

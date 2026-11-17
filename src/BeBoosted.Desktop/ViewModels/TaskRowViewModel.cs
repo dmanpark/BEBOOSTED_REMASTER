@@ -103,11 +103,14 @@ public sealed partial class TaskRowViewModel(
 
     /// <summary>"Why #2 · This week"; set by the host with the rank, empty when unranked.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RankAccessibleName))]
     public partial string TrailHeading { get; set; } = string.Empty;
 
-    /// <summary>The chip's name: the heading, then the task ("Why #2 · This week, Lab app").</summary>
-    public string RankAccessibleName => $"{TrailHeading}, {Title}";
+    /// <summary>
+    /// The chip's name, the heading in words ("Why Lab app is rank 2 this week"); set by the host
+    /// with the heading, empty when unranked.
+    /// </summary>
+    [ObservableProperty]
+    public partial string RankAccessibleName { get; set; } = string.Empty;
 
     /// <summary>Filled when the flyout opens; empty until then.</summary>
     public ObservableCollection<RankTrailRowViewModel> Trail { get; } = [];
@@ -116,22 +119,33 @@ public sealed partial class TaskRowViewModel(
 
     public string TrailEmptyText => RankTrailRowViewModel.EmptyText;
 
+    private bool _trailReadFailed;
+
+    /// <summary>
+    /// Whether the flyout says the empty sentence: only after a read that worked and found no
+    /// comparisons. After a failed read the failure notice says why, and "Placed from an earlier
+    /// sort" would not be true (B38).
+    /// </summary>
+    public bool ShowsTrailEmptyText => !HasTrail && !_trailReadFailed;
+
     /// <summary>
     /// Re-reads the trail on every open. A read, so a failure reports the read's own sentence
-    /// and leaves the trail empty: the flyout then shows the empty sentence and Re-rank.
+    /// and leaves the trail empty: the flyout then shows its heading and Re-rank.
     /// </summary>
     [RelayCommand]
     private void LoadTrail()
     {
         Trail.Clear();
         IReadOnlyList<RankTrailRowViewModel> rows = [];
-        TryRead(() => rows = trailSource?.Invoke(this) ?? [], RankTrailRowViewModel.LoadFailedText);
+        _trailReadFailed = !TryRead(
+            () => rows = trailSource?.Invoke(this) ?? [], RankTrailRowViewModel.LoadFailedText);
         foreach (var row in rows)
         {
             Trail.Add(row);
         }
 
         OnPropertyChanged(nameof(HasTrail));
+        OnPropertyChanged(nameof(ShowsTrailEmptyText));
     }
 
     // Both commands below keep the write, and only the write, in the mutation lambda.

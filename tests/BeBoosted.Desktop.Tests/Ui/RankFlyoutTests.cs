@@ -376,7 +376,7 @@ public sealed class RankFlyoutTests
 
         shell.Calendar.ViewKind = CalendarViewKind.Week;
         Assert.Equal("Why #2 · This week", Lab().TrailHeading);
-        Assert.Equal("Why #2 · This week, Lab app", Lab().RankAccessibleName);
+        Assert.Equal("Why Lab app is rank 2 this week", Lab().RankAccessibleName);
 
         shell.Calendar.VisibleDate = Today.AddDays(7);
         Assert.Equal("Why #2 · Week of Aug 17", Lab().TrailHeading);
@@ -401,10 +401,55 @@ public sealed class RankFlyoutTests
         DailyRowViewModel Lab() => shell.Calendar.Daily.UnscheduledRows.Single(r => r.Title == "Lab app");
 
         Assert.Equal("Why #2 · Today", Lab().TrailHeading);
-        Assert.Equal("Why #2 · Today, Lab app", Lab().RankAccessibleName);
+        Assert.Equal("Why Lab app is rank 2 today", Lab().RankAccessibleName);
 
         shell.Calendar.VisibleDate = Today.AddDays(1);
         Assert.Equal("Why #2 · Wed, Aug 12", Lab().TrailHeading);
+    }
+
+    /// <summary>
+    /// S7, the owner's words: the chip's spoken name is <c>Why {title} is rank {2} this week</c>, and
+    /// for a navigated period <c>… on {Tue, Nov 4}</c> or <c>… in the week of {Nov 3}</c>, in words,
+    /// with no '#' or '·', in the trail heading's date formats. The visible heading does not change.
+    /// </summary>
+    [Fact]
+    public void TheInboxChipsSpokenName_SaysTheRankAndThePeriodInWords()
+    {
+        using var english = new EnglishCulture();
+        var trail = SeedTasks();
+        Rank(trail, PlanningPeriod.ForWeek(Today));
+        Rank(trail, PlanningPeriod.ForWeek(Today.AddDays(7)));
+        Rank(trail, PlanningPeriod.ForToday(Today.AddDays(1)));
+        var shell = TestShell.Create(tasks: trail.Tasks, ranks: trail.Ranks);
+        TaskRowViewModel Lab() => shell.Inbox.Tasks.Single(r => r.Title == "Lab app");
+
+        shell.Calendar.ViewKind = CalendarViewKind.Week;
+        Assert.Equal("Why Lab app is rank 2 this week", Lab().RankAccessibleName);
+
+        shell.Calendar.VisibleDate = Today.AddDays(7);
+        Assert.Equal("Why Lab app is rank 2 in the week of Aug 17", Lab().RankAccessibleName);
+        Assert.Equal("Why #2 · Week of Aug 17", Lab().TrailHeading);
+
+        shell.Calendar.ViewKind = CalendarViewKind.Today;
+        shell.Calendar.VisibleDate = Today.AddDays(1);
+        Assert.Equal("Why Lab app is rank 2 on Wed, Aug 12", Lab().RankAccessibleName);
+        Assert.Equal("Why #2 · Wed, Aug 12", Lab().TrailHeading);
+    }
+
+    [Fact]
+    public void TheTodayMarkersSpokenName_SaysTheRankAndTheDayInWords()
+    {
+        using var english = new EnglishCulture();
+        var trail = SeedTasks();
+        Rank(trail, PlanningPeriod.ForToday(Today.AddDays(1)));
+        var shell = TestShell.Create(tasks: trail.Tasks, ranks: trail.Ranks);
+        shell.Calendar.ViewKind = CalendarViewKind.Today;
+        shell.Calendar.VisibleDate = Today.AddDays(1);
+
+        var lab = shell.Calendar.Daily.UnscheduledRows.Single(r => r.Title == "Lab app");
+
+        Assert.Equal("Why Lab app is rank 2 on Wed, Aug 12", lab.RankAccessibleName);
+        Assert.Equal("Why #2 · Wed, Aug 12", lab.TrailHeading);
     }
 
     [Fact]
@@ -502,7 +547,7 @@ public sealed class RankFlyoutTests
     {
         var scene = ShowInbox(SeedTrail(PlanningPeriod.ForWeek(Today)));
         var chip = InboxChip(scene.Window, "Lab app");
-        Assert.Equal("Why #2 · This week, Lab app", AutomationProperties.GetName(chip));
+        Assert.Equal("Why Lab app is rank 2 this week", AutomationProperties.GetName(chip));
 
         Click(scene.Window, chip);
 
@@ -576,7 +621,7 @@ public sealed class RankFlyoutTests
         scene.Shell.Calendar.VisibleDate = Today.AddDays(7);
         Render(scene.Window);
         var chip = InboxChip(scene.Window, "Lab app");
-        Assert.Equal("Why #2 · Week of Aug 17, Lab app", AutomationProperties.GetName(chip));
+        Assert.Equal("Why Lab app is rank 2 in the week of Aug 17", AutomationProperties.GetName(chip));
 
         Click(scene.Window, chip);
 
@@ -601,12 +646,57 @@ public sealed class RankFlyoutTests
         scene.Window.Close();
     }
 
+    /// <summary>
+    /// B38, the owner's words: after a failed trail read the flyout said "Placed from an earlier
+    /// sort", which is false; the failure notice is enough there, so that line is not shown. The
+    /// heading and Re-rank stay, and a read that works again brings the line back for a seeded rank.
+    /// </summary>
+    [AvaloniaTheory]
+    [InlineData("inbox")]
+    [InlineData("today")]
+    public void AfterAFailedTrailRead_TheFlyoutLeavesOutTheEarlierSortLine_AndTheNoticeSaysWhy(string surface)
+    {
+        var trail = SeedTasks();
+        var inbox = surface == "inbox";
+        Rank(trail, inbox ? PlanningPeriod.ForWeek(Today) : PlanningPeriod.ForToday(Today)); // seeded, never compared
+        var ranks = new ReadFailingRanks(trail.Ranks);
+        var shell = TestShell.Create(tasks: trail.Tasks, ranks: ranks);
+        shell.Calendar.ViewKind = inbox ? CalendarViewKind.Week : CalendarViewKind.Today;
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        if (inbox)
+        {
+            shell.ToggleInboxCommand.Execute(null);
+        }
+
+        Render(window);
+        var opener = inbox ? InboxChip(window, "Lab app") : TodayMarker(window, "Lab app");
+        ranks.FailReadsWith = new SqliteException("database is locked", 5);
+
+        Click(window, opener);
+
+        Assert.True(opener.Flyout?.IsOpen);
+        Assert.Equal(ReadFailedSentence, shell.Failures.Message);
+        Assert.Null(VisibleText(window, EmptySentence));
+        Assert.NotNull(VisibleText(window, inbox ? "Why #2 · This week" : "Why #2 · Today"));
+        Assert.NotNull(RerankButton(window));
+
+        opener.Flyout?.Hide();
+        Render(window);
+        ranks.FailReadsWith = null;
+        Click(window, opener);
+
+        Assert.True(opener.Flyout?.IsOpen);
+        Assert.NotNull(VisibleText(window, EmptySentence));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void TheTodayMarker_OpensTheTrail_OnARealClick()
     {
         var scene = ShowToday(SeedTrail(PlanningPeriod.ForToday(Today)));
         var marker = TodayMarker(scene.Window, "Lab app");
-        Assert.Equal("Why #2 · Today, Lab app", AutomationProperties.GetName(marker));
+        Assert.Equal("Why Lab app is rank 2 today", AutomationProperties.GetName(marker));
 
         Click(scene.Window, marker);
 

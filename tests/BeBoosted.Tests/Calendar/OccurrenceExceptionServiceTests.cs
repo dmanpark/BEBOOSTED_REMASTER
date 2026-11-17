@@ -264,7 +264,7 @@ public sealed class OccurrenceExceptionServiceTests : IDisposable
             series.Id, Tuesday, Thursday,
             new TimeOnly(startHour, startMinute), new TimeOnly(endHour, endMinute)));
 
-        Assert.Equal("A block must end after it starts.", error.Message);
+        Assert.Equal("A session must end after it starts.", error.Message);
         Assert.Equal(0L, _world.ExceptionRowCount());
     }
 
@@ -279,7 +279,7 @@ public sealed class OccurrenceExceptionServiceTests : IDisposable
         var error = Assert.Throws<DomainException>(
             () => Run(_world.Service, operation, missing, Tuesday));
 
-        Assert.Equal($"Calendar block {missing} no longer exists.", error.Message);
+        Assert.Equal($"Calendar session {missing} no longer exists.", error.Message);
         Assert.Equal(0L, _world.ExceptionRowCount());
     }
 

@@ -63,7 +63,7 @@ public sealed class PlanDraftViewModelTests
             .ToList();
         Assert.Equal(4, proposals.Count); // four seeded inbox tasks, all placeable
         Assert.All(proposals, p => Assert.True(p.CanMove && p.CanResize && p.CanDelete));
-        Assert.Contains("4 blocks proposed", shell.Calendar.DraftSummaryText);
+        Assert.Contains("4 sessions proposed", shell.Calendar.DraftSummaryText);
         Assert.Contains("4 tasks scheduled", shell.Calendar.DraftSummaryText);
         Assert.NotNull(proposals[0].Why);
     }
@@ -481,5 +481,84 @@ public sealed class PlanDraftViewModelTests
 
         planning.UndoApproval(draft.Id, [blockId]); // a valid retry still works
         Assert.Null(blocks.GetById(blockId));
+    }
+
+    /// <summary>
+    /// H7 commit 2's review, M1: a row's words are frozen at the change (ruling 4), so one session's
+    /// approval refused for good names the title its toast and its drawer row show, the one read
+    /// when it was approved, even after its task is renamed.
+    /// </summary>
+    [Fact]
+    public void ARenamedTasksApproval_IsRefusedInTheTitleItsToastAndRowShow()
+    {
+        var notices = new RecordingSink();
+        var (calendar, tasks, _, _, service, planning, clock) = CreateBareCalendar(notices);
+        var task = TaskItem.Create("Essay outline", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        tasks.Add(TaskItem.Create("Vocab review", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+        var draft = Assert.IsType<PlanningProposal>(planning.GetActiveDraft());
+        var essay = Assert.Single(draft.PendingBlocks, block => block.TaskId == task.Id);
+        calendar.ApproveProposalBlock(essay.Id);
+        var approval = Assert.IsType<Desktop.ViewModels.ApprovalUndoEntry>(Assert.Single(calendar.UndoEntries));
+        Assert.Equal("Approved “Essay outline”", approval.Description);
+        Assert.Equal("Approved “Essay outline”", calendar.UndoToastText);
+        // Renamed, then given an outcome: the approval has changed since.
+        task.Rename("Essay draft", clock.Now);
+        tasks.Update(task);
+        service.RecordOutcome(essay.Id, BlockOutcome.Done);
+
+        calendar.UndoEntry(approval);
+
+        Assert.Equal(["“Essay outline” has changed since, so this can't be undone."], notices.Messages);
+    }
+
+    /// <summary>
+    /// H7 commit 2's review, N3: whether an approval is one session's or a plan's is decided once,
+    /// so the toast's words and its undo's refusal always speak of the same thing.
+    /// </summary>
+    [Theory]
+    [InlineData(1, "Approved “Essay outline”", "“Essay outline” has changed since, so this can't be undone.")]
+    [InlineData(2, "Approved plan · 2 sessions", "The approved plan has changed since, so this can't be undone.")]
+    [InlineData(3, "Approved plan · 3 sessions", "The approved plan has changed since, so this can't be undone.")]
+    public void TheToastsWords_AndItsRefusalsForm_AgreeForOneSessionAndForAPlan(
+        int sessions, string toast, string refusal)
+    {
+        var notices = new RecordingSink();
+        var (calendar, tasks, blocks, _, service, _, clock) = CreateBareCalendar(notices);
+        foreach (var title in new[] { "Essay outline", "Vocab review", "Lab report" }.Take(sessions))
+        {
+            tasks.Add(TaskItem.Create(title, clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        }
+
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+        calendar.ApproveDraftCommand.Execute(null);
+        Assert.Equal(toast, calendar.UndoToastText);
+        Assert.Equal(sessions, blocks.GetAll().Count);
+        service.RecordOutcome(blocks.GetAll()[0].Id, BlockOutcome.Done);
+
+        calendar.UndoNewestEntryCommand.Execute(null);
+
+        Assert.Equal([refusal], notices.Messages);
+    }
+
+    /// <summary>
+    /// H7: a draft whose session's task is gone (the doubles do not cascade as the store does) is
+    /// refused in the plain copy's word, "session".
+    /// </summary>
+    [Fact]
+    public void ApprovingADraftWhoseTaskIsGone_SaysSoInSessionsWords()
+    {
+        var (calendar, tasks, blocks, _, _, _, clock) = CreateBareCalendar(new RecordingSink());
+        var task = TaskItem.Create("Essay outline", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+        Assert.True(calendar.HasDraft);
+        tasks.Delete(task.Id);
+
+        calendar.ApproveDraftCommand.Execute(null);
+
+        Assert.Equal("A proposed session's task no longer exists — re-plan to refresh the draft.", calendar.UndoToastText);
+        Assert.Empty(blocks.GetAll());
     }
 }

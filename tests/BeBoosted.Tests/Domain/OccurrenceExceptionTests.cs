@@ -14,7 +14,7 @@ public sealed class OccurrenceExceptionTests
 {
     private const string ExternalRefusal = "External events are never edited by BeBoosted.";
     private const string NoOccurrenceRefusal = "That repeating task has no occurrence on that date.";
-    private const string TimesRefusal = "A block must end after it starts.";
+    private const string TimesRefusal = "A session must end after it starts.";
 
     private static readonly DateTimeOffset Now = new(2026, 11, 10, 14, 0, 0, TimeSpan.FromHours(-8));
 

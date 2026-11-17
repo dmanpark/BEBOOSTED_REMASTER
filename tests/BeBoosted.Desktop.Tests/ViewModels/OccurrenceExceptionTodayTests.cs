@@ -328,7 +328,7 @@ public sealed class OccurrenceExceptionTodayTests
         editor.Start = new TimeSpan(23, 59, 0);   // no room left before midnight
         Assert.False(editor.Confirm());
 
-        Assert.Equal("A block must end after it starts.", editor.Error);
+        Assert.Equal("A session must end after it starts.", editor.Error);
         Assert.Empty(rig.Notices.Messages);
         Assert.Equal(0, rig.Announcements);
         Assert.Null(rig.Exceptions.Get(rig.Series.Id, Tuesday));

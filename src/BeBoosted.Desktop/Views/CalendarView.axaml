@@ -184,7 +184,7 @@
         <TextBlock Text="{Binding ReviewNoticeText}" VerticalAlignment="Center"
                    FontSize="{StaticResource TextSizeSmall}" />
         <Button Height="26" Padding="10,0" Content="Review" FontWeight="SemiBold"
-                AutomationProperties.Name="Review blocks needing an outcome">
+                AutomationProperties.Name="Review sessions needing an outcome">
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
               <ItemsControl ItemsSource="{Binding ReviewBlocks}" Width="316" Margin="2">
