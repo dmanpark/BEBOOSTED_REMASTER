@@ -333,7 +333,8 @@
            room (beside the open Horizon or ledger) wraps inside the toast, and Undo keeps its
            place at the right; text that fits stays on one line. The message comes first among
            the children, so it is read before Undo; the columns keep Undo at the right. Its
-           10-second timer lives in CalendarView.axaml.cs. -->
+           10-second timer lives in CalendarView.axaml.cs. After Undo, its × (named Dismiss) hides
+           it at once, as the timer does (H7); Escape and a click on its words leave it alone. -->
       <Border Grid.Row="0" Name="UndoToast"
               Classes="undoToast" Classes.besideDrawer="{Binding Calendar.IsRightDrawerOpen}"
               HorizontalAlignment="Center" VerticalAlignment="Bottom"
@@ -347,7 +348,7 @@
             <Binding Path="Calendar.IsUndoToastVisible" />
           </MultiBinding>
         </Border.IsVisible>
-        <Grid ColumnDefinitions="*,Auto">
+        <Grid ColumnDefinitions="*,Auto,Auto">
           <TextBlock Grid.Column="0" Text="{Binding Calendar.UndoToastText}" TextWrapping="Wrap"
                      Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
           <Button Grid.Column="1" Margin="14,0,0,0"
@@ -357,6 +358,16 @@
                   IsVisible="{Binding Calendar.IsUndoAvailable}"
                   Command="{Binding Calendar.UndoNewestEntryCommand}"
                   AutomationProperties.Name="Undo" />
+          <!-- The ×: the drawers' close control, its hit area 32×32. The negative margins let the
+               hit area reach into the toast's padding, so a one-line toast keeps Undo's height
+               (26), and the toast its size and place. -->
+          <Button Grid.Column="2" Name="UndoToastDismiss" Classes="icon"
+                  Width="32" Height="32" Margin="4,-3,-8,-3" VerticalAlignment="Center"
+                  Command="{Binding Calendar.DismissUndoToastCommand}"
+                  AutomationProperties.Name="Dismiss">
+            <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                  Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
+          </Button>
         </Grid>
       </Border>
 

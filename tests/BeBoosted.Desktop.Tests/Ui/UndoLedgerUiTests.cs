@@ -170,8 +170,8 @@ public sealed class UndoLedgerUiTests
 
     /// <summary>
     /// Ruling 11: the message comes before Undo in the automation tree and in the visual tree that
-    /// Tab walks, and nothing moved on screen: Undo still sits at the toast's right, 14px after the
-    /// message, on the same line.
+    /// Tab walks, and on screen Undo sits 14px after the message, on the same line. Since H7 the
+    /// toast's × follows Undo and holds the toast's right.
     /// </summary>
     [AvaloniaFact]
     public void TheToastsMessage_ComesBeforeItsUndo_AndUndoStillSitsAtItsRight()
@@ -194,7 +194,9 @@ public sealed class UndoLedgerUiTests
         Assert.True(visuals.IndexOf(message) < visuals.IndexOf(undo), "Undo comes before the message in the visual tree");
 
         Assert.Equal(messageBounds.Right + 14, undoBounds.Left, 1);
-        Assert.Equal(toastBounds.Right - 16, undoBounds.Right, 1);
+        var dismissBounds = BoundsIn(Visible<Button>(toast).Single(button => PeerName(button) == "Dismiss"), window);
+        Assert.Equal(undoBounds.Right + 4, dismissBounds.Left, 1);
+        Assert.Equal(toastBounds.Right - 8, dismissBounds.Right, 1);
         Assert.Equal(toastBounds.Left + 16, messageBounds.Left, 1);
         Assert.Equal(messageBounds.Center.Y, undoBounds.Center.Y, 1);
     }

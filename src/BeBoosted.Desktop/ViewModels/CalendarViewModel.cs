@@ -1484,6 +1484,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>Hides the toast after its 10-second window; Ctrl+Z keeps working afterwards.</summary>
     public void ExpireUndoToast() => IsUndoToastVisible = false;
 
+    /// <summary>
+    /// The toast's × (the owner's ruling, H7): hides the toast at once, as its 10 seconds running
+    /// out do. Its entry stays on the ledger, so Ctrl+Z and the drawer's row still undo it; nothing
+    /// is written or announced.
+    /// </summary>
+    [RelayCommand]
+    private void DismissUndoToast() => ExpireUndoToast();
+
     private void ShowUndoToast(string text)
     {
         IsUndoAvailable = true;

@@ -14,7 +14,11 @@ public partial class CalendarView : UserControl
         InitializeComponent();
         _nowTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         _nowTimer.Tick += (_, _) => (DataContext as CalendarViewModel)?.RefreshNow();
-        AttachedToVisualTree += (_, _) => _nowTimer.Start();
+        AttachedToVisualTree += (_, _) =>
+        {
+            _nowTimer.Start();
+            StartTheUndoToastsTimeIfItShows();
+        };
         DetachedFromVisualTree += (_, _) =>
         {
             _nowTimer.Stop();
@@ -41,7 +45,23 @@ public partial class CalendarView : UserControl
                         _undoToastTimer.Start();
                     }
                 };
+                StartTheUndoToastsTimeIfItShows();
             }
         };
+    }
+
+    /// <summary>
+    /// A toast already up when this view comes (the Calendar left mid-timer, or a change made on
+    /// Projects): its full 10 seconds run from now, as they do for a new toast. The section host
+    /// builds a new view each time the Calendar is shown, and only a view on screen runs the timer,
+    /// so a toast with no view showing it waits for one (final review, item 74).
+    /// </summary>
+    private void StartTheUndoToastsTimeIfItShows()
+    {
+        if (VisualRoot is not null && DataContext is CalendarViewModel { IsUndoToastVisible: true })
+        {
+            _undoToastTimer.Stop();
+            _undoToastTimer.Start();
+        }
     }
 }

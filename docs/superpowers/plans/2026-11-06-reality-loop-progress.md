@@ -16,7 +16,7 @@ Read this file first when resuming.
 - **Slice F is closed** (2026-11-12). F1 (`954fd9c`), F2 (`0b64f99`), F3 (`2cc0e47`, `d98ab90`, `fe3472a`, `1146b36`) and F4 (`3e15c45`, `525a2bb`, `f3ac320`, `7d71503`, `bb425c8`, `84104a8`, `fe4fd21`, `2b54197`) are committed, reviewed, and ticked; the gate passed at `0334fa3`; the verification record has the counts and the capture review.
 - **Slice E is closed** (2026-11-11). E1 (`f3f27c2`, `5172b89`), E2 (`e1805c5`, `e1711f6`), E3 (`49e83c7`; `4eceb0b`, `0d21ccc`) and E4 (`9a2eced`, `1a4ca5d`) are committed, reviewed, and ticked; `24ab00c` adds the overlay capture size; the gate passed at `1a4ca5d`; the verification record has the counts and the capture review.
 - **Slice G is closed** (2026-11-12). G1 (`7b7ee1a`, `420eb59`), G2 (`f9e7e00`, `da03438`, `f12ef81`) and G3 (`5022ac3`, `23288fd`) are committed, reviewed, and ticked; the gate passed at `23288fd`; the verification record has the counts and the capture review.
-- **Current slice and task:** **Slice H is closed** (gate green at `7d47a18`, 2026-11-16; verification record "## Slice H"). Every slice A–H is closed. **Program close is under way:** H7 (the owner's two rulings of 2026-11-16: the toast dismisses on Escape or a click on its words; the approval refusal says the stale sentence) is being built; the final whole-branch review is running. Then the implementation report, version 1.2.0, the migration check on a copy of the real profile, `.b install`, and the merges. Nothing is waiting on the owner.
+- **Current slice and task:** **Slice H is closed** (gate green at `7d47a18`). **Program close is under way.** The owner answered the final review on 2026-11-16 ("Owner answers to the final review"). In progress: H7 (the toast's × and timer; the approval refusals in the stale sentence's two forms and without "block"; the owner's copy for spoken names, the sorts' count, the chat's undo line; B38), then H8 (re-ticking Repeats keeps a stored completion). Then, in this order: both reviewed and green, the migration check on a copy of the real profile (stop and report if it fails), version 1.2.0, `.\bb install`, the implementation report, and the local merges (nothing goes to GitHub without asking the owner). Nothing is waiting on the owner.
 - **Counts at `7437a6c` (Slice F baseline):** `BeBoosted.Tests` 1009 passed; `BeBoosted.Desktop.Tests` 1052 passed / 13 skipped. At `954fd9c` (F1): 1023; 1052 / 13. At `0b64f99` (F2): 1048; 1052 / 13. At `d98ab90` (F3a + fix): 1050; 1101 / 13. At `1146b36` (F3b + fix): 1050; 1124 / 14 (one more opt-in capture). At `525a2bb` (F4a + fix): 1113; 1124 / 14. At `7d71503` (F4b + fix): 1113; 1187 / 14. At `84104a8` (F4c + fix): 1154; 1187 / 14 (Desktop measured at `bb425c8`; the fix touches no Desktop code). At `2b54197` (F4d + fix): 1167; 1215 / 15. At `d6e0559` (owner rulings before G1): 1184; 1302 / 15. At `f12ef81` (G1 and G2 with fixes): 1184; 1376 / 16. At `5022ac3` (G3): 1184; 1401 / 17. At `23288fd` (G3 fix, the Slice G gate, the Slice H baseline): 1184; 1422 / 18. At `b8bf6a5` (H1a): 1214; 1422 / 18. At `e0b7db8` (the open allowlist): 1214; 1505 / 18. At `2cb0342` (H1b): 1275; 1508 / 18. At `0dc49c7` (29 types; Show in folder on the Desk): 1275; 1528 / 18. At `4476c3a` (H1c): 1299; 1532 / 18. At `cdf4662` (Explorer by full path): 1299; 1550 / 18. At `f7bd5fc` (H1d): 1299; 1596 / 19. At `43a9110` (H1c fix): 1313; 1597 / 19. At `7279e43` (H1d fix): 1313; 1620 / 19. At `def09fb` (the refused-reveal sentence): 1313; 1625 / 19. At `defe898` (H1e): 1316; 1678 / 21. At `97c6408` (no platform text in a launch notice): 1316; 1686 / 21. At `71ad215` (H2a): 1377; 1686 / 21. At `f652670` (the launch log leaves out paths and addresses): 1377; 1687 / 21. At `95c6904` (H4): 1377; 1713 / 23. At `65d0a73` (H2a fix): 1420; 1713 / 23. At `7632751` (H4 fix): 1420; 1730 / 23. At `2383edd` (H2b): 1422; 1776 / 24. At `dc09b7c` (H4 second fix): 1422; 1780 / 24. At `7352f8b` (H2b fix): 1422; 1798 / 24. At `106648c` (H5): 1422; 1829 / 24. At `8ea63b4` (H2b second fix): 1422; 1832 / 24. At `654294a` (H5 fix): 1422; 1860 / 24. At `01f46a5` (H5 second fix): 1422; 1891 / 24. At `773c632` (H4c): 1422; 1919 / 24. At `6d47116` (H6, the launch log's source and extension): 1422; 1934 / 24. At `dd8cc89` (H6, the unplaced reason's duration): 1427; 1934 / 24. At `98d590a` (H4c fix): 1427; 1936 / 24. At `8278568` (H6 follow-up tests): 1427; 1942 / 24. At `a5af745` (H3a): 1427; 1960 / 24. At `9548f18` (H3b, restores): 1444; 1965 / 24. At `4863738` (H3b, reverses): 1502; 1965 / 24. At `4349830` (H3a fix): 1502; 1969 / 24. At `c3f0448` (H3b fix): 1515; 1969 / 24. At `6dc7b14` (H3b, Done is stale): 1515; 1969 / 24. At `cd6279d` (H3a-O1): 1518; 1969 / 24. At `5950735` (H3c): 1518; 2041 / 24. At `f7bd989` (H3a-O1 fix): 1521; 2041 / 24. At `9755f64` (H3d; the full Desktop run made by the controller): 1521; 2083 / 25. At `d35eb40` (H3c fix): 1521; 2093 / 25. At `d2d592e` (H3d fix; controller's run): 1521; 2104 / 25. At `7d47a18` (H3e; controller's run, then the Slice H gate): 1530; 2112 / 25. Migration 0020 (`occurrence_exceptions`) is the last; next free migration: 0021. Migration 0020 (`occurrence_exceptions`, H1a) is taken; next free migration: 0021. Migration 0019 (`linked_source_kind`) is taken. Migration 0018 (`answer_anchors`) is taken.
 - **Machine note:** this machine runs short on memory. Run the gate as separate commands, one test project at a time, in the foreground. Background runs were stopped by the harness twice (2026-11-10). Implementers are told to run every dotnet command in the foreground and to stop if one is killed.
 - **Spec reviews:** Slice E's spec is approved (2026-11-10); Slice F's is approved with amendments (2026-11-12). Slice G's is approved with four conditions and one clarification (2026-11-12). On 2026-11-13 the owner ruled that superseding rulings are recorded as a dated **Amended** block at the top of a spec, the body left as approved; the Slice E, F and G specs carry one.
@@ -262,12 +262,14 @@ Corrections to paths and assumptions in the plan (code wins):
 
 ## Open with the owner
 
-**Owner rulings, 2026-11-16** (the two questions asked 2026-11-15; answered with the recommended options):
+**Owner rulings on the two questions of 2026-11-15** (ruled 2026-11-15; the owner's words, from their message of 2026-11-16). `b2e2c5e` recorded these wrongly, from a question dialog whose answers did not match what the owner ruled; this entry replaces it.
 
-1. **The undo toast:** "Dismiss on Esc/click. Keep it above the drawers, but Escape or a click on its words closes it at once. The buttons are never blocked for long."
-2. **The approval refusal's words:** "Your stale sentence: `“{title}” has changed since, so this can't be undone.` It's the same rule as every other undo that's refused for good."
+1. **The toast: a × button, and Escape stays out of it.** "A × button on the toast, with a 32×32 hit area and the accessible name Dismiss. Escape does not touch the toast. Escape already steps through editor, sort, Desk, chat, Horizon and drawer. Someone pressing it to close the Inbox shouldn't need two presses because a toast happens to be showing. No click-to-dismiss on the words. The toast's text sits next to Undo, so a click aimed at one can easily land on the other, and nothing marks the text as clickable. Keyboard users lose nothing: Tab still reaches Plan… and Priority Sort beneath the toast, and Ctrl+Z still undoes." A test pins that Escape with the toast up and the Inbox open closes the Inbox and leaves the toast where it is.
+2. **The approval refusal: two forms, not one.** "Single approval: “{title}” has changed since, so this can't be undone. Whole-plan approval: The approved plan has changed since, so this can't be undone. A plan approval covers several sessions and has no one title to name. Test both." Controller's reading of which form applies: it follows how the approval was recorded, matching the toast the user saw (one session: the title form; several: the plan form, even if pruning later narrowed the entry).
 
-Both are built as task H7 (two commits). Nothing else is waiting on the owner.
+**On the close steps** (the owner, 2026-11-16): the migration check on the profile copy has to pass before `.\bb install`; if it fails, stop and report, and don't install. Merges stay local: `origin/main` is behind, and pushing is a separate decision; ask the owner before anything goes to GitHub. The final review's list goes to the owner in one message, answered in a single reply.
+
+Both rulings are built as task H7 (two commits). Nothing else is waiting on the owner.
 
 The owner settled this list on 2026-11-12, every question asked between then and 2026-11-14, and the two asked 2026-11-15 (above) ("Owner rulings, 2026-11-14" below). Told the owner, for the record:
 
@@ -437,6 +439,48 @@ What undo must reverse:
 - Crowded card hides its checkbox; a crowded proposal keeps its button with no room for a title; `…` hidden on crowded cards at 2,800px and up: accepted.
 - `, done` in the accessible name; a push past midnight offered and then refused with the midnight sentence: fine.
 
+### Owner answers to the final review, 2026-11-16
+
+The final review (`docs/superpowers/plans/2026-11-06-reality-loop-final-review.md`) went to the owner as one numbered list (D, S, R, B). The owner's reply, verbatim:
+
+> D1 yes · D2 yes · D3 yes · D4 yes · D5 reword now · S all except S2, S3, S6, S7 · R all, with notes on R72 and R81 · B all to backlog except B29 and B38
+
+**Decisions**
+- **D1:** keep the series drag for 1.2.0. Making a Week drag move one occurrence opens the next program.
+- **D2:** build H8 and ship it in this install. "An editor Save that silently drops a completion, its ledger row and its note, on a path with no undo, is data loss."
+- **D3:** keep the toast timer fix in H7.
+- **D4:** move the main checkout's untracked files to `C:\Users\daria\BeBoosted_Remaster\untracked-backup-2026-11-16\`, keeping their paths; before moving, diff each untracked doc against the branch copy and note any difference here, "so nothing I wrote exists only in the backup". **Done 2026-11-16** (below).
+- **D5:** reword in H7. "'Block' is internal vocabulary, and these are the last places it reaches a user":
+  - "That block now repeats…" becomes `“{title}” now repeats, so undoing its approval would delete the whole series.`
+  - "An approved block is no longer on the calendar…" and "Only an approved block can be reverted." both use the stale sentence, in its title or plan form.
+  - The chat line becomes `…every session stays labeled and undoable ({Ctrl+Z}).`, with the key text from `IKeymapService` so macOS shows ⌘Z.
+  - "Any further 'block' that H7 finds follows the same pattern: 'session' in plain copy, the stale sentence for a 'changed since' refusal. Send only the ones that fit neither."
+
+**Strings**
+- **S2:** `Close the undo list`. "'Close' alone tells a screen reader nothing, and 'Close This session' reads badly."
+- **S3:** approved, but fix the plural on both sorts (`1 comparison`). That closes B29 too.
+- **S6:** `Note from {Tue, Nov 4}: {note text}` as the spoken name. "Some screen readers spell capitals out letter by letter, and spoken names should be sentence case."
+- **S7:** `Why {title} is rank {2} this week`. For a navigated period, `…rank {2} on {Tue, Nov 4}` or `…rank {2} in the week of {Nov 3}`. "The editor-scope rule applies: spoken names use words, not '#' or '·'."
+- **S1, S4, S5, S8, S9, S10:** approved.
+
+**The controller's rulings (R1–R159):** all approved. Two notes:
+- **R72** (an unknown `link_kind` fails the whole project's load): fine for 1.2.0, since no third kind exists yet. A backlog item that **blocks project 3 (GitHub)**: before a third kind is added, an unknown kind must load as a read-only File with its own status line, so an older build opening a newer profile doesn't lose the whole project.
+- **R81** (an 8.3 short name or a symlinked spelling passes the data-directory check): accepted; listed under Known limitations in the implementation report. The picker returns long names, so this takes deliberate effort to hit.
+
+**Backlog:** everything else goes to backlog as sorted. B29 is fixed through S3. **B38 goes into H7:** after a failed trail read, the flyout says "Placed from an earlier sort", which is false; the failure notice is enough there, so drop that line. Two backlog items to keep visible when the next program is planned:
+- **B39:** the current week is marked by color alone, which breaks the app's own rule. At minimum, the accessible name should say "this week".
+- **B65:** focus is lost when the toast hides.
+
+**For the close:** the order is H7 and H8 both reviewed and green, then the migration check on the profile copy, then `.\bb install`. If the migration check fails, stop and report. **B36:** the OneDrive check joins the post-install list (check 11).
+
+**D4, done 2026-11-16.** The main checkout held 22 untracked files. Each was compared with the branch before it moved:
+- 15 identical to the branch: `docs/design/2026-11-06-mockup-prompts.md` and the 14 mockup PNGs.
+- 3 are older versions the branch already has in its history (each matched a committed version byte for byte, line endings aside): `docs/design/mockups/reality-loop/README.md` and `docs/superpowers/plans/2026-11-06-reality-loop-program.md` (both as at `4983884`), `docs/superpowers/specs/2026-11-10-project-level-sort-design.md` (as at `098447e`).
+- 2 stray copies with nothing of their own: `src/BeBoosted.Desktop/ViewModels/ProjectSortViewModel.cs` (empty) and `tests/BeBoosted.Desktop.Tests/ViewModels/ProjectSortViewModelTests.cs` (an exact copy of `PrioritySortView.axaml` as it was in 1.1.0, `13a3475`).
+- 2 were not on the branch: `docs/superpowers/plans/2026-11-14-owner-rulings.md` (every ruling line in it is already copied verbatim into this file under "Owner rulings, 2026-11-14"; only its own header line is not) and `docs/superpowers/plans/2026-11-06-reality-loop-master-prompt.md` (the owner's master prompt, which existed nowhere else, so a verbatim copy is now committed on the branch at the same path).
+All 22 were copied to the backup folder with their paths, each copy checked byte for byte, and only then removed from the main checkout, which now has no untracked files.
+
+
 ### Post-install checks for the owner (headless tests cannot show these; gathered 2026-11-14)
 
 On Windows the drop flyout and every date or time picker are separate popup windows; the headless tests draw them inside the main window.
@@ -450,6 +494,7 @@ On Windows the drop flyout and every date or time picker are separate popup wind
 8. `Ctrl+Z` while the drop flyout has focus.
 9. In the session editor, open a date and a time with Enter, change every column with the arrows and Tab, press Escape: only the picker closes and focus is on the field.
 10. In the whole-task editor, type a title, open the Deadline picker with Enter, press Escape: the editor stays open and the title is kept.
+11. With the OneDrive client running, link a folder that holds an online-only `.txt`, sync it, and confirm the file isn't downloaded (B36, added 2026-11-16).
 
 
 ### At Program close
@@ -532,6 +577,9 @@ For the final whole-branch review:
 - H3e review nits for the final review: the R-N1 UI test calls the flyout's Confirm directly rather than clicking the real flyout's Save, so where focus lands after a real popup closes is pinned by reading only; an unchanged Change time on a repeating row asks for no row focus (older than H3c, from `defe898`).
 - Slice H gate observation: the editors' time fields keep Avalonia's stock three-part face (`7 00 AM` with thin dividers); H4 restyled the date fields only, as ruled.
 - H3a-O1 re-review nit: the order test sets up Done and the newer draft directly rather than through Needs more time and its re-slot draft (equivalent at the service level).
+- **Blocks project 3 (GitHub), from the owner's note on R72 (2026-11-16):** before a third `link_kind` is added, an unknown kind must load as a read-only File with its own status line, so an older build opening a newer profile doesn't lose the whole project.
+- **Keep visible when the next program is planned (owner, 2026-11-16):** B39, the Horizon's current week marked by color alone (at minimum its accessible name should say "this week"); B65, focus is lost when the undo toast hides.
+- **Opens the next program (owner, D1, 2026-11-16):** a Week drag of an ordinary repeating occurrence should move only that occurrence, as Today's Change time does.
 
 ## Carry-forward notes for later slices
 

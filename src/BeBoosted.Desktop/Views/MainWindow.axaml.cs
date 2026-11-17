@@ -21,6 +21,8 @@ public partial class MainWindow : Window
     private LedgerRowViewModel? _focusedLedgerRow;
     private Key? _keyOnLedgerRow;
     private (CalendarBlockId Id, DateOnly Date)? _deskInvoker;
+    private IInputElement? _toastReturnFocus;
+    private bool _toastButtonClicked;
     private readonly DispatcherTimer _failureBarTimer;
 
     /// <summary>Whether the failure bar's fade timer is currently running.</summary>
@@ -205,6 +207,42 @@ public partial class MainWindow : Window
         ComposerHints.AddHandler(Button.ClickEvent, (_, _) => ReturnFocusAfterDismiss(ComposerInput));
         ChatHints.AddHandler(Button.ClickEvent, (_, _) => ReturnFocusAfterDismiss(ChatInput));
 
+        // Where focus was before it entered the undo toast (its Undo or its ×), so that the × can
+        // give it back once the toast has gone.
+        AddHandler(
+            GotFocusEvent,
+            (_, e) =>
+            {
+                if (IsInTheToast(e.NewFocusedElement) && !IsInTheToast(e.OldFocusedElement))
+                {
+                    _toastReturnFocus = e.OldFocusedElement;
+                }
+            },
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        UndoToastDismiss.Click += (_, _) => ReturnFocusFromTheToast();
+
+        // One press does one thing, as on a ledger row's Undo: once a click on the toast's × or Undo
+        // has taken effect, the rest of that click sequence (the second press of a double click)
+        // reaches nothing, wherever it lands. By then the toast has gone, and what it covered is
+        // under the pointer. The ledger stops its second press on the drawer, at its own Undo; this
+        // one is at the window, since it can land anywhere. Handled in the tunnel, before anything
+        // under the pointer sees it. A later single press resets it and works as normal.
+        UndoToast.AddHandler(Button.ClickEvent, (_, _) => _toastButtonClicked = true);
+        AddHandler(
+            PointerPressedEvent,
+            (_, e) =>
+            {
+                if (e.ClickCount > 1 && _toastButtonClicked)
+                {
+                    e.Handled = true;
+                    return;
+                }
+
+                _toastButtonClicked = false;
+            },
+            RoutingStrategies.Tunnel);
+
         DataContextChanged += (_, _) =>
         {
             if (DataContext is not ShellViewModel shell)
@@ -306,6 +344,32 @@ public partial class MainWindow : Window
     /// </summary>
     private static void ReturnFocusAfterDismiss(TextBox input)
         => Dispatcher.UIThread.Post(() => input.Focus());
+
+    // ---- The undo toast ----
+
+    private bool IsInTheToast(IInputElement? element)
+        => element is Visual visual && (ReferenceEquals(visual, UndoToast) || UndoToast.IsVisualAncestorOf(visual));
+
+    /// <summary>
+    /// The toast's × is hiding the toast (H7), which clears focus inside it. Button raises Click
+    /// before it runs its Command, so focus is still where it was: when it is inside the toast (on
+    /// the ×, by a key or by the press that clicked it), it goes back to where it was before it
+    /// entered the toast, when that is still there and showing, else to the first control of the
+    /// section showing (the right-hand drawers' fallback). The move is posted, to run once the toast
+    /// has gone. Focus anywhere else stays where it is.
+    /// </summary>
+    private void ReturnFocusFromTheToast()
+    {
+        var returnTo = _toastReturnFocus as Control;
+        _toastReturnFocus = null;
+        if (!IsInTheToast(FocusManager?.GetFocusedElement()))
+        {
+            return;
+        }
+
+        PostFocus(() => (returnTo is { IsLoaded: true, IsEffectivelyVisible: true } && returnTo.Focus())
+            || FirstFocusable(SectionHost)?.Focus() == true);
+    }
 
     // ---- The Desk ----
 
