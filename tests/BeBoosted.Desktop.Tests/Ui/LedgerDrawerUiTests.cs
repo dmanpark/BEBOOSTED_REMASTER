@@ -547,6 +547,7 @@ public sealed class LedgerDrawerUiTests
     [AvaloniaFact]
     public void ADoubleClickOnTheTopRowsUndo_UndoesExactlyOneEntry()
     {
+        using var longDoubleClickWindow = HeadlessClicks.LongDoubleClickWindow();
         using var scene = new Scene();
         var window = scene.Window;
         ThreeChanges(scene);

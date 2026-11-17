@@ -245,6 +245,25 @@ public sealed class UndoToastDismissalUiTests
         scene.Render();
     }
 
+    /// <summary>
+    /// Enter held down: its first key-down and then <paramref name="repeats"/> auto-repeats, each a
+    /// key-down with no key-up between them, the window drawn after each.
+    /// </summary>
+    private static void HoldEnter(Scene scene, int repeats)
+    {
+        for (var press = 0; press <= repeats; press++)
+        {
+            scene.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: "\r");
+            scene.Render();
+        }
+    }
+
+    private static void ReleaseEnter(Scene scene)
+    {
+        scene.Window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: "\r");
+        scene.Render();
+    }
+
     // ---- the × --------------------------------------------------------------------------------
 
     [AvaloniaFact]
@@ -258,6 +277,26 @@ public sealed class UndoToastDismissalUiTests
         Assert.Equal(32, dismiss.Bounds.Width, 0.5);
         Assert.Equal(32, dismiss.Bounds.Height, 0.5);
         Assert.Equal("Dismiss", PeerName(dismiss));
+    }
+
+    /// <summary>
+    /// The whole 32×32 takes a press, not only the 12×12 glyph (review N3), its corners included
+    /// (× is square): a real click in its lower right corner, 15 px right of and below its centre
+    /// (in its reach into the toast's padding), hides the toast.
+    /// </summary>
+    [AvaloniaFact]
+    public void AClickInsideDismisssHitArea_OutsideItsGlyph_HidesTheToast()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: true);
+        var dismiss = ToastDismiss(scene.Window);
+        var corner = CentreOf(dismiss, scene.Window) + new Point(15, 15);
+        var bounds = new Rect(dismiss.TranslatePoint(default, scene.Window) ?? default, dismiss.Bounds.Size);
+        Assert.True(bounds.Contains(corner), $"the point {corner} is not inside Dismiss's bounds {bounds}");
+
+        ClickAt(scene, corner);
+
+        Assert.False(ToastShows(scene.Window), "a click inside the 32×32, outside the glyph, left the toast showing");
     }
 
     [AvaloniaFact]
@@ -352,9 +391,11 @@ public sealed class UndoToastDismissalUiTests
 
     // ---- one press does one thing: a double click on the toast's buttons ----------------------
 
-    // At every size the toast is centred to the right of the Inbox's footer, so its buttons never
-    // lie over Plan… or Priority Sort. What lies under them, once the toast hides, is the week's
-    // days area, where a click on an empty slot opens a new session's editor.
+    // At 1100×720 with the Horizon or the ledger open, the toast centres over the Inbox; still, its
+    // × and Undo never lie over Plan… or Priority Sort, always to their right. What lies under them
+    // once the toast hides can be the week grid or the Inbox's empty footer; with this long toast it
+    // is the week's days area, where a click on an empty slot opens a new session's editor. The
+    // stop does not depend on what is under them.
 
     private static Control DaysArea(Window window) => In<Control>(window, "DaysArea");
 
@@ -385,6 +426,7 @@ public sealed class UndoToastDismissalUiTests
     [AvaloniaFact]
     public void ADoubleClickOnUndo_UndoesExactlyOnce_AndItsSecondPressReachesNothingBeneath()
     {
+        using var longDoubleClickWindow = HeadlessClicks.LongDoubleClickWindow();
         using var scene = new Scene();
         scene.Calendar.UnscheduleBlock(scene.Essay.Id);
         scene.RaiseTheToast(withTheLedger: true);
@@ -407,6 +449,7 @@ public sealed class UndoToastDismissalUiTests
     [AvaloniaFact]
     public void AfterADoubleClickOnDismiss_ASingleClickOnPlanWorks()
     {
+        using var longDoubleClickWindow = HeadlessClicks.LongDoubleClickWindow();
         using var scene = new Scene();
         scene.RaiseTheToast(withTheLedger: true);
         var window = scene.Window;
@@ -416,6 +459,32 @@ public sealed class UndoToastDismissalUiTests
         Click(scene, PlanButton(window));
 
         Assert.True(scene.Calendar.HasDraft, "the click did not reach Plan…");
+    }
+
+    /// <summary>
+    /// The stop lets go (review M1): after a double click on ×, a later double click elsewhere keeps
+    /// its second press. A real double click on the first word of the composer's text selects that
+    /// word, which takes the second press.
+    /// </summary>
+    [AvaloniaFact]
+    public void AfterADoubleClickOnDismiss_ADoubleClickOnAWordInTheComposer_SelectsIt()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: true);
+        var window = scene.Window;
+        DoubleClickAt(scene, CentreOf(ToastDismiss(window), window));
+        Assert.False(ToastShows(window), "a double click on Dismiss left the toast showing");
+        var composer = In<TextBox>(window, "ComposerInput");
+        Assert.StartsWith("Finish ", composer.Text, StringComparison.Ordinal);
+        var onFinish = composer.TranslatePoint(new Point(14, composer.Bounds.Height / 2), window)
+            ?? throw new InvalidOperationException("The composer is not in the window.");
+
+        DoubleClickAt(scene, onFinish);
+
+        // The selection as its range: the box's SelectedText reads empty here though the range is set.
+        var start = Math.Min(composer.SelectionStart, composer.SelectionEnd);
+        var end = Math.Max(composer.SelectionStart, composer.SelectionEnd);
+        Assert.Equal("Finish", composer.Text?[start..end]);
     }
 
     // ---- focus --------------------------------------------------------------------------------
@@ -487,6 +556,107 @@ public sealed class UndoToastDismissalUiTests
         var first = sectionHost.GetVisualDescendants().OfType<Control>()
             .First(control => control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled);
         Assert.Same(first, Focused(scene.Window));
+    }
+
+    // ---- Enter held on × (review I1) -------------------------------------------------------------
+
+    /// <summary>
+    /// Two changes on the open ledger, focus on the older row's Undo, then real Tabs to the toast's
+    /// Undo and its ×. Enter held there: its first key-down hides the toast, and its repeats reach
+    /// nothing, so the older change is not undone; once Enter comes up, focus is on that row's Undo.
+    /// </summary>
+    [AvaloniaFact]
+    public void EnterHeldOnDismiss_ReachedFromALedgerRowsUndo_UndoesNothing_AndFocusGoesBackAtTheKeyUp()
+    {
+        using var scene = new Scene();
+        scene.Calendar.UnscheduleBlock(scene.Essay.Id);
+        scene.RaiseTheToast(withTheLedger: true);
+        var window = scene.Window;
+        var olderUndo = Assert.IsType<Button>(Focused(window));
+        Assert.True(
+            olderUndo is { Name: "LedgerRowUndo", DataContext: LedgerRowViewModel row } && row.Description.Contains("Essay", StringComparison.Ordinal),
+            $"focus starts on {olderUndo}");
+        Press(scene, Key.Tab);
+        Assert.Same(ToastUndo(window), Focused(window));
+        Press(scene, Key.Tab);
+        Assert.Same(ToastDismiss(window), Focused(window));
+
+        HoldEnter(scene, repeats: 4);
+
+        Assert.False(ToastShows(window), "Enter on Dismiss left the toast showing");
+        Assert.Equal(2, scene.Shell.Ledger.Rows.Count);
+        Assert.Null(scene.Blocks.GetById(scene.Essay.Id));
+        Assert.False(scene.LongIsScheduled);
+
+        ReleaseEnter(scene);
+
+        Assert.Same(olderUndo, Focused(window));
+        Assert.Equal(2, scene.Shell.Ledger.Rows.Count);
+    }
+
+    /// <summary>
+    /// Text in the composer, focus on its Send, then a real Shift+Tab back to the toast's × (the
+    /// toast comes before the composer). Enter held there: nothing is sent; once Enter comes up,
+    /// focus is on Send, and the text is still there.
+    /// </summary>
+    [AvaloniaFact]
+    public void EnterHeldOnDismiss_ReachedFromTheComposersSend_SendsNothing_AndFocusGoesBackAtTheKeyUp()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: false);
+        var window = scene.Window;
+        var typed = scene.Shell.Chat.InputText;
+        var send = Visible<Button>(In<Border>(window, "ComposerStrip")).Single(button => PeerName(button) == "Send message");
+        Assert.True(send.Focus(NavigationMethod.Tab), "Send did not take focus");
+        scene.Render();
+        Press(scene, Key.Tab, RawInputModifiers.Shift);
+        Assert.Same(ToastDismiss(window), Focused(window));
+
+        HoldEnter(scene, repeats: 4);
+
+        Assert.False(ToastShows(window), "Enter on Dismiss left the toast showing");
+        Assert.Equal(typed, scene.Shell.Chat.InputText);
+        Assert.Empty(scene.Shell.Chat.Items);
+
+        ReleaseEnter(scene);
+
+        Assert.Same(send, Focused(window));
+        Assert.Equal(typed, scene.Shell.Chat.InputText);
+        Assert.Empty(scene.Shell.Chat.Items);
+    }
+
+    // ---- the toast forgets where focus came from once it hides (review N5) -----------------------
+
+    [AvaloniaFact]
+    public void WhenTheToastHidesByItsUndo_ItNoLongerHoldsWhereFocusCameFrom()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: false);
+        Assert.True(ToastUndo(scene.Window).Focus(NavigationMethod.Tab), "the toast's Undo did not take focus");
+        scene.Render();
+        Assert.True(scene.Window.HoldsWhereFocusCameFromIntoTheToast, "focus entering the toast was not recorded");
+
+        Press(scene, Key.Enter);
+
+        Assert.False(ToastShows(scene.Window), "the toast still shows after its entry was undone");
+        Assert.False(scene.Window.HoldsWhereFocusCameFromIntoTheToast);
+    }
+
+    [AvaloniaFact]
+    public void WhenTheToastHidesByItsTime_ItNoLongerHoldsWhereFocusCameFrom()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: false);
+        Assert.True(ToastUndo(scene.Window).Focus(NavigationMethod.Tab), "the toast's Undo did not take focus");
+        scene.Render();
+        Assert.True(scene.Window.HoldsWhereFocusCameFromIntoTheToast, "focus entering the toast was not recorded");
+
+        // What the toast's timer calls at the end of its 10 seconds.
+        scene.Calendar.ExpireUndoToast();
+        scene.Render();
+
+        Assert.False(ToastShows(scene.Window));
+        Assert.False(scene.Window.HoldsWhereFocusCameFromIntoTheToast);
     }
 
     // ---- its 10 seconds, wherever it was raised (final review, item 74) -------------------------

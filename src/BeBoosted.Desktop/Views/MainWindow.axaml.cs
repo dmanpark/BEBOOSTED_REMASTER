@@ -22,11 +22,15 @@ public partial class MainWindow : Window
     private Key? _keyOnLedgerRow;
     private (CalendarBlockId Id, DateOnly Date)? _deskInvoker;
     private IInputElement? _toastReturnFocus;
+    private Key? _keyOnToastDismiss;
     private bool _toastButtonClicked;
     private readonly DispatcherTimer _failureBarTimer;
 
     /// <summary>Whether the failure bar's fade timer is currently running.</summary>
     internal bool IsFailureBarTimerRunning => _failureBarTimer.IsEnabled;
+
+    /// <summary>Whether the window still holds where focus was before it entered the undo toast.</summary>
+    internal bool HoldsWhereFocusCameFromIntoTheToast => _toastReturnFocus is not null;
 
     public MainWindow()
     {
@@ -222,6 +226,36 @@ public partial class MainWindow : Window
             handledEventsToo: true);
         UndoToastDismiss.Click += (_, _) => ReturnFocusFromTheToast();
 
+        // Once the toast hides, by any path (its timer, its Undo, a new toast, its ×), where focus
+        // came from is let go. The × reads it in its Click, before its command hides the toast.
+        UndoToast.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && e.NewValue is false)
+            {
+                _toastReturnFocus = null;
+            }
+        };
+
+        // The key down on the toast's ×, until it comes up, as on a ledger row's Undo: Enter
+        // presses × on its key-down, so when that hides the toast the key is still down, and its
+        // repeats are coming.
+        AddHandler(
+            KeyDownEvent,
+            (_, e) => _keyOnToastDismiss = ReferenceEquals(e.Source, UndoToastDismiss) ? e.Key : null,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        AddHandler(
+            KeyUpEvent,
+            (_, e) =>
+            {
+                if (e.Key == _keyOnToastDismiss)
+                {
+                    _keyOnToastDismiss = null;
+                }
+            },
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+
         // One press does one thing, as on a ledger row's Undo: once a click on the toast's × or Undo
         // has taken effect, the rest of that click sequence (the second press of a double click)
         // reaches nothing, wherever it lands. By then the toast has gone, and what it covered is
@@ -356,19 +390,34 @@ public partial class MainWindow : Window
     /// the ×, by a key or by the press that clicked it), it goes back to where it was before it
     /// entered the toast, when that is still there and showing, else to the first control of the
     /// section showing (the right-hand drawers' fallback). The move is posted, to run once the toast
-    /// has gone. Focus anywhere else stays where it is.
+    /// has gone. Focus anywhere else stays where it is. When a key on × pressed it (Enter presses on
+    /// its key-down), focus moves only once that key comes up, and until then its repeats reach
+    /// nothing, as on a ledger row's Undo: H2b's wait, <see cref="KeyReleaseWait"/>. If focus has gone
+    /// somewhere by then, it is left there.
     /// </summary>
     private void ReturnFocusFromTheToast()
     {
         var returnTo = _toastReturnFocus as Control;
         _toastReturnFocus = null;
+        var key = _keyOnToastDismiss;
+        _keyOnToastDismiss = null;
         if (!IsInTheToast(FocusManager?.GetFocusedElement()))
         {
             return;
         }
 
-        PostFocus(() => (returnTo is { IsLoaded: true, IsEffectivelyVisible: true } && returnTo.Focus())
-            || FirstFocusable(SectionHost)?.Focus() == true);
+        bool GiveItBack()
+            => (returnTo is { IsLoaded: true, IsEffectivelyVisible: true } && returnTo.Focus())
+                || FirstFocusable(SectionHost)?.Focus() == true;
+
+        if (key is { } held)
+        {
+            KeyReleaseWait.Start(this, held, () => PostFocus(() => !KeyReleaseWait.FocusIsNowhere(this) || GiveItBack()));
+        }
+        else
+        {
+            PostFocus(GiveItBack);
+        }
     }
 
     // ---- The Desk ----
