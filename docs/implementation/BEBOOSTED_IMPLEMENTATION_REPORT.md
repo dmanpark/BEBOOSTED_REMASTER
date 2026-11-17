@@ -1,12 +1,14 @@
 # BeBoosted Implementation Report
 
 Maintained incrementally: each phase's record was appended immediately after its
-verification gate passed. Phases 1–8 are complete.
+verification gate passed. Phases 1–8 and the Reality Loop program (Slices A–H) are
+complete.
 
 ## Executive summary
 
-- **What is implemented:** the full approved scope across eight phases — the Academic
-  Workbench shell with bundled OFL fonts and design tokens; a universal Inbox with
+- **What is implemented:** the full approved scope across eight phases, plus the Reality
+  Loop program (Slices A–H, in its own section) — the Academic Workbench shell with
+  bundled OFL fonts and design tokens; a universal Inbox with
   capture, editing, project assignment, and completion; a computed timeline calendar
   (Today + Week) with local fixed/recurring commitments, drag/resize/keyboard movement,
   15/5-minute snapping, conflict hatching, current-time indicator, and outcome recording
@@ -18,13 +20,13 @@ verification gate passed. Phases 1–8 are complete.
   previews, and local indexing; and a vendor-neutral AI layer with a deterministic local
   provider driving review-first task capture, project-scoped answers with exact
   citations, plan intents, separate task/calendar permissions, and provenance with
-  Needs-review invalidation. All state is local SQLite behind seven migrations.
+  Needs-review invalidation. All state is local SQLite behind twenty migrations.
 - **Current usability:** a first-time user can capture tasks, rank them, draft and
   approve a realistic day or week, record outcomes, keep project materials in Files, and
   ask project-scoped questions — entirely offline, no account.
-- **Windows status:** verified — clean builds with warnings-as-errors, 235 tests
-  (131 + 104) passing, dev and packaged (self-contained win-x64, ~208 MB) launches on
-  clean profiles applying migrations 1–7.
+- **Windows status:** verified — clean builds with warnings-as-errors, [[TBD: final BeBoosted.Tests count]] +
+  [[TBD: final BeBoosted.Desktop.Tests passed / skipped]] tests passing, dev and packaged (self-contained
+  win-x64) launches on clean profiles applying migrations 1–20.
 - **macOS status:** code-ready, not runtime-verified. The solution publishes for
   osx-arm64 from Windows; platform behavior sits behind `IAppDataPaths`,
   `IKeymapService`, and `IFileRevealService`. See "macOS readiness".
@@ -752,6 +754,454 @@ dotnet publish src/BeBoosted.Desktop -c Release -r osx-arm64 --self-contained -o
 
 ---
 
+## Reality Loop (Slices A–H)
+
+### Intended scope
+Close the loop between what the user planned and what actually happened, and give a
+session one focused surface, using data the app already records: eight slices, A to H,
+each shippable alone (`docs/superpowers/plans/2026-11-06-reality-loop-program.md`).
+Slices A–D carried no design risk against the approved exclusions. Slices E, F and G
+touched that boundary (project ranks, model answers, a term horizon), so each began with
+a one-page spec the owner approved before any code:
+`docs/superpowers/specs/2026-11-10-project-level-sort-design.md`,
+`2026-11-11-margin-questions-design.md` and `2026-11-12-horizon-drawer-design.md`. Each
+spec carries a dated **Amended** block for the rulings that came after its approval; the
+bodies stand as approved.
+
+The program ran on `feature/reality-loop`, cut from `13a3475` on
+`feature/drive-linked-files`, the commit the installed 1.1.0 build comes from. The work
+between Phase 8 and `13a3475` (migrations 0008–0014, Google Drive linked Files among it)
+has no section in this report. The program's own records are in `docs/superpowers/plans/`:
+the progress file (`2026-11-06-reality-loop-progress.md`: decisions, owner rulings, plan
+corrections, deferred items), the verification record
+(`2026-11-06-reality-loop-program-verification.md`: each gate, review and capture) and
+the final whole-branch review (`2026-11-06-reality-loop-final-review.md`).
+
+### Work completed
+- **Slice A — outcome ledger and calibrated estimates (migration 0015).** Every `Done`,
+  `Needs more time` and `Didn't happen` now writes a `session_outcomes` row in the same
+  transaction as the outcome, and a task keeps the estimate the user first gave when
+  `Needs more time` replaces the working one. From that ledger `CalibrationService`
+  derives three descriptive facts, none of them a score: how far a project's sessions
+  overrun their plan, a task's planned-versus-needed history, and the minutes realized by
+  weekday and by week over the last eight weeks. The user sees them in three places: the
+  planner lengthens a session only when a project's sessions overrun by more than 1.15×
+  (capped at 3×, never shorter than the estimate), and its Why line says so; a pencil-gray
+  margin note beside ESTIMATE in the whole-task editor (`Past sessions of this task: 2 h 10
+  of 1 h 30 planned`); and one line under a plan draft's total (`Your Thursdays have
+  realized about 4 h of planned work (last 8 weeks).`). Migration 0015 backfills a ledger
+  row for every elapsed one-off Done session, so calibration does not start from zero, and
+  a duration never wraps mid-value (its parts are joined with U+00A0).
+- **Slice B — coverage and re-slot (no migration).** An open task with a deadline and an
+  estimate draws a 2px coverage rule under its Inbox row and its Today rows: graphite for
+  the share of the remaining work that is scheduled before the deadline, hatched for the
+  shortfall, and, when the task is short of time and due within 14 days, a mono label such
+  as `2 h of 5 h before Fri`. Coverage never reorders the user's ranks; among unranked
+  tasks the scheduler plans by deadline, then larger shortfall, then capture order.
+  Recording `Needs more time` now proposes the remainder at once, as a one-task draft
+  (`Re-slot · 40 min left`) in the nearest open slot through the end of the week, unless
+  a draft is already open, nothing fits, or the task still has another pending session;
+  the first two cases leave a plain notice and keep the task in the Inbox.
+- **Slice C — handoff notes and the Desk (migration 0016).** Resolving a session takes an
+  optional one-line note, `Where I stopped (optional)`, written in the outcome's
+  transaction and kept per session and occurrence date. The task's next session shows it
+  first, and that row or block carries a small `NOTE` index tab, the only folio tab outside
+  Projects. `D` on a session, or `Open desk` in its menu, opens the Desk: an overlay for
+  one session with its scope line (`DESK · Thu, Nov 6 · 9:00 – 10:30 AM`), title, project,
+  the previous note under `FROM Tue, Nov 4`, a MATERIALS shelf of the project's Files
+  (resources the task cites listed first, with a `cited` chip), a reading-only view of a
+  chosen File, a ruled strip of the session's hours with the lime now-dot and no timer, and
+  the same outcome controls and note field the rows use. Escape returns focus to the
+  session that opened it.
+- **Slice D — composer hints and a visible Send (no migration).** While the user types,
+  the built-in parser's reading of the text shows under the field as lime-wash chips
+  (`Fri`, `2 h`, `DECA`); each has an `×` that drops that attribute from the drafts the
+  capture produces, before anything is saved. When the capture model is Ollama or Claude
+  the row ends in `preview`, because the model's result may differ and the review list
+  stays the authority. A lime `Send` button with a return glyph sits beside the input in
+  both the collapsed strip and the expanded panel, and a first-run placeholder shows the
+  input's shape until the first capture is sent.
+- **Slice E — rank provenance, the project sort and the Week bar (migration 0017).** The
+  `#2` chip on Inbox and Today rows opens a flyout of the comparisons that placed the task
+  (`Above …`, `Tied with …`, `Below …`, ties on a lime-wash bar), with `Re-rank` at the
+  bottom. Once a week, `Sort projects` under the Week header asks `If only one project
+  moves forward this week, which should it be?` through the task sort's own comparison
+  surface; the answer is a project tier that the scheduler uses only after rank (rank →
+  tier → deadline → shortfall → capture order), and the Why line names the project when
+  the tier decided a placement. The Week view gains a thin bar of the week's scheduled
+  hours per project, in the project accents, with mono labels and no total, percentage or
+  target.
+- **Slice F — margin questions and folder-linked Files (migrations 0018, 0019).** In a
+  note's reading pane the user selects a passage and chooses `Ask about this`. The answer
+  is kept beside the passage in a 280px annotation column, level with it, and the passage
+  keeps a lime wash; the annotation survives reopening and restarts, is marked Needs review
+  when the note changes, and can be removed. Answers still come from the local heuristic
+  (model answers are project 2); the surface and the stored anchors are built for them. A
+  File can now also mirror a folder on this computer (`Link a folder on this computer`):
+  subfolders become groups, `.txt` and `.md` files are indexed, nothing is ever written to
+  the folder, and the File syncs when opened and with Sync now. Drive and folder Files
+  share one sync core, with Drive as an adapter over it; every existing Drive test passed
+  unedited. A folder that holds BeBoosted's own data, or sits inside it, is refused with a
+  sentence that says so.
+- **Slice G — the Horizon (no migration).** A drawer of the next eight Monday-start weeks
+  of deadlines, opened from a chip in the calendar header (`Wk 45 · 4 deadlines`) or with
+  `Ctrl+Shift+H`. Each deadline is its own line: title, project chip, a tick at its
+  weekday, and Slice B's coverage rule; clicking the title opens the whole-task editor.
+  Dragging a line to another week moves the deadline to the same weekday there, while the
+  Calendar section shows, with `Undo` on the toast and `Ctrl+Z`. Approvals and deadline
+  moves became entries on one undo list (`IUndoEntry`), which Slice H's ledger grew from.
+  The Horizon shows no progress, counts or percentages beyond how many deadlines fall in
+  the eight weeks.
+- **Slice H — the four small holes, and what they uncovered (migration 0020).**
+  - *One occurrence of a repeating session* (H1, built in five parts) can be skipped,
+    moved or restored from the session editor, from Today (`Change time` on a repeating
+    row; a skipped occurrence stays as a muted row with a `skipped` chip and Restore) and
+    by dragging an occurrence that is already moved, without touching the rest of the
+    series. Coverage, calibration and the Projects rows follow; completion, notes and
+    ledger rows stay keyed by the occurrence's original date. Dragging an ordinary
+    repeating occurrence on the Week grid still moves the whole series, as in 1.1.0.
+  - *Swap or push on drop* (H2). Dropping a session onto another offers `Swap with …`,
+    `Push … later` (`Push {n} sessions later` for a chain), `Keep the overlap` and
+    `Cancel`, with a dashed ghost of the displaced session; an Inbox task dropped on a
+    session gets Push, Keep the overlap and Cancel. Each choice is one transaction and one
+    undo entry; a push that would run past midnight is refused and changes nothing.
+    External events, pending proposals and sessions with an outcome are never moved.
+  - *The session ledger* (H3). One list of the session's last 50 undoable changes, in the
+    owner's words (`Marked “Essay” done`, `Moved “Lab app” to Thu 4:00 PM`), read by the
+    toast, by `Ctrl+Z` and by the `This session` drawer on `Ctrl+Shift+L`, each row with
+    its own `Undo`. Every change in the owner's list is recorded on every surface, and its
+    undo puts back exactly what it changed; a deleted task comes back with the same ids,
+    with its sessions, completions, exceptions, ledger rows, notes and ranks. A change that
+    can no longer be undone says so (`“{title}” has changed since, so this can't be
+    undone.`) and leaves the list; one whose refusal can clear keeps its entry. A Save, drop
+    or `Change time` that changes nothing writes nothing.
+  - *Compact Week cards and date fields* (H4). A short card (under 44px) is one line that
+    keeps its status; a crowded card (three or more sharing a time) is its title alone,
+    with a mono tooltip. On a squeezed block the checkbox and `…` never give way and chips
+    drop out whole (the owner's option A). Every date field reads `Nov 16, 2026` in mono,
+    and `—` when empty.
+  - *The keyboard path through pickers* (H5). Enter or Space opens every date and time
+    picker and puts focus in it, Tab and Shift+Tab move between its columns, and Escape
+    closes only the picker.
+  - *Two owner rulings* (H6). A failed launch's log entry names its source (`mirrored
+    folder`, `Drive`, `stored file`, `web link`) and a local file's extension; the reason
+    a draft could not place a task formats its duration as the Why line does.
+  - *The launch path*, ruled during the slice (`e0b7db8`, `0dc49c7`, `cdf4662`, `def09fb`,
+    `97c6408`, `f652670`). A file in a mirrored folder offers Open only for an allowlist of
+    29 types (documents, images, audio and video); everything else, on the File view and
+    on the Desk, offers `Show in folder`. Explorer is started by its full path, macOS's
+    opener as `/usr/bin/open` with an argument list, and one helper refuses any program
+    named without its full path. A failed or refused launch reads `Couldn't open
+    '{name}'.` or `Couldn't show '{name}' in its folder.`; the platform's own text goes only
+    to the log, and the log leaves out file paths and keeps only a web address's scheme and
+    host.
+- **Program close — H7 and H8**, built after the owner answered the final review on
+  2026-11-16.
+  - *H7* ([[TBD: H7 commits]]). The undo toast has a × button (32×32 hit area, accessible
+    name `Dismiss`); Escape does not touch the toast, and its words are not a click target.
+    The toast's 10-second timer restarts when the Calendar comes back with the toast still
+    showing, so it no longer stays up after a trip to Projects or Settings. A refused
+    approval undo uses the stale sentence in two forms: `“{title}” has changed since, so
+    this can't be undone.` for one session, `The approved plan has changed since, so this
+    can't be undone.` for a plan; a session that now repeats reads `“{title}” now repeats,
+    so undoing its approval would delete the whole series.`, and no refusal says "block".
+    The owner's copy replaced strings the final review found unapproved or wrong: the
+    spoken names `Close the undo list`, `Note from {Tue, Nov 4}: {note text}` and
+    `Why {title} is rank {2} this week` (`… on {Tue, Nov 4}` or `… in the week of
+    {Nov 3}` for another period); both sorts' finished count reads `1 comparison` in the
+    singular; the chat's line reads `…every session stays labeled and undoable
+    ({Ctrl+Z}).` with the key text from `IKeymapService`. After a failed trail read the
+    rank flyout no longer adds `Placed from an earlier sort; no comparisons this time.`;
+    the failure notice stands alone.
+  - *H8* ([[TBD: H8 commit]]). Turning Repeats off and on again in the session editor keeps
+    an occurrence's stored completion, with its ledger row and note. Before, the re-tick
+    cleared the completion and Save then reopened the occurrence. The owner: "An editor
+    Save that silently drops a completion, its ledger row and its note, on a path with no
+    undo, is data loss."
+
+### Architecture and behavior decisions
+- **The house shape held across the branch** (final review, section 2). New read models
+  (`CalibrationService`, `CoverageService`, `PrioritySortService.GetDecisionTrail`) live
+  in Application over the existing repositories; persistence is six additive migrations,
+  0015–0020, with 0001–0014 untouched; no NuGet package was added; the only new design
+  token is `BrushHatchGraphite`, a hatch drawn in the existing graphite.
+- **One funnel per kind of write.** Outcomes from Today rows, Week blocks and the Desk all
+  go through `CalendarViewModel.RecordOutcome`, and the ledger row and handoff note are
+  written in the outcome's own transaction (`ICalendarMutations.Execute` grew from four
+  repositories to seven: the ledger, the notes and the occurrence exceptions).
+  `ResourceOpener` is the only code that turns a resource into a launch, and
+  `DefaultFileRevealService.Launch` the only place a process starts.
+- **One undo list.** Approvals, deadline moves and every change H3 records are
+  `IUndoEntry` entries on one list; every undo re-reads what it is about to restore and
+  refuses when anything changed since.
+- **A view model never constructs an `AvaloniaObject`**, because plain tests run view
+  models on pool threads beside the headless session (the Slice E flake, below).
+
+**The owner's rulings that shaped the program**, one line each; the progress file
+(`docs/superpowers/plans/2026-11-06-reality-loop-progress.md`) has each in full under
+"Decisions" (2026-11-10, 2026-11-11), "Owner rulings, 2026-11-12/13/14", "Open with the
+owner" (2026-11-15) and "Owner answers to the final review, 2026-11-16":
+- 2026-11-10: calibration is a one-sided overrun factor, floored at 1.0, lengthening only
+  above 1.15, with no "actual minutes" question at completion (ruling 3).
+- 2026-11-10: a resolved session's ledger row follows its block's date on a move, and
+  `planned_minutes` freezes when the outcome is recorded (ruling 1).
+- 2026-11-10: the weekday figure covers the 56 days ending yesterday, the weekly figure
+  the last eight complete Monday–Sunday weeks; today is in neither (ruling 2).
+- 2026-11-10: whole-task completion writes ledger rows only for sessions that have ended
+  (ruling 4).
+- 2026-11-10: sessions resolved before 0015 are backfilled by amending 0015 (Task A7), and
+  durations are joined with no-break spaces (rulings 9, 10).
+- 2026-11-10: coverage measures remaining work against pending time and reads block
+  outcomes, never the ledger (ruling 8).
+- 2026-11-10: the Slice E spec is approved with E3 and E4 in scope (ruling 7); the gate
+  runs as separate commands with a self-contained Release publish (ruling 11).
+- 2026-11-11: the Desk's File column is reading-only, with `Open in Projects` for anything
+  more (C4).
+- 2026-11-12: the Slice F spec is approved with five amendments; the Slice G spec with
+  four conditions (one line per deadline, an undo that re-reads the task, the `IUndoEntry`
+  list, a capture with the Inbox open) and one clarification.
+- 2026-11-12: among unranked tasks, deadline comes before shortfall (confirmed).
+- 2026-11-12: with nothing new, `Re-sort projects` starts a full sort from scratch.
+- 2026-11-12: re-slot notices move to the neutral toast; a failed trail read has its own
+  sentence; coverage labels say `today` and `tomorrow` in lower case, and an overdue task
+  shows no rule.
+- 2026-11-12: a OneDrive online-only file is listed by title and path and never read.
+- 2026-11-12: a folder that holds or sits inside BeBoosted's data gets a sentence of its
+  own; the migration backfill is checked at Program close on a copy of the real profile,
+  never on the live one.
+- 2026-11-13: Swap and Push semantics for H2: both gestures, what can and cannot move, one
+  transaction and one undo entry per choice.
+- 2026-11-13: the mirror's executable list becomes an allowlist, narrowed to 29 types, with
+  `Show in folder` on the Desk; imports keep their own, wider list on purpose.
+- 2026-11-13: a ruling that supersedes a spec goes in a dated Amended block at its top.
+- 2026-11-13: `Ctrl+Z` is off under the editor and the sorts; deadlines move only on the
+  Calendar; a dead undo entry is removed with its sentence and never falls through to the
+  next (built in H3).
+- 2026-11-13: the gate's launch step waits up to 60 s for the main window.
+- 2026-11-13: the weekday figures follow a moved occurrence to the date it happened on.
+- 2026-11-13: Explorer by its full path, `ProcessStartInfo.ArgumentList` on macOS, one
+  launch helper that refuses a bare program name; no platform or developer words in a
+  launch notice; failed-launch log entries leave out paths and addresses.
+- 2026-11-13: the muted skipped row keeps its chip and Restore at full opacity; Week cards
+  have two kinds of compact; H1 is accepted.
+- 2026-11-14: the pickers' keyboard gap is fixed in this program (H5); the squeezed Week
+  block follows option A; the H3 copy table, `Ctrl+Shift+L` (`⌘⇧L` on macOS) with its
+  footer text from `IKeymapService`, approvals in the mockup's words, and what each undo
+  must reverse; both failed-launch log fields (H6).
+- 2026-11-15 (recorded 2026-11-16): the toast gets a × button and Escape stays out of it;
+  the approval refusal takes two forms (both built in H7).
+- 2026-11-16: the migration check on the profile copy must pass before `.\bb install`;
+  merges stay local, and nothing goes to GitHub without asking the owner.
+- 2026-11-16, final review D1–D5: keep the Week's series drag for 1.2.0 (a one-occurrence
+  drag opens the next program); build H8 into this install; keep the toast timer fix in
+  H7; move the main checkout's untracked files to a backup after diffing each; reword
+  "block" out of user copy in H7.
+- 2026-11-16, strings: S2, S6 and S7 replaced with the owner's words, and S3 approved with
+  its plural fixed (`1 comparison`), all built in H7; the other six approved as built.
+- 2026-11-16, backlog: every other item goes to the backlog except B29 (closed by S3) and
+  B38 (fixed in H7); B39 and B65 stay visible when the next program is planned.
+
+**The controller's rulings.** Section 4 of the final review
+(`docs/superpowers/plans/2026-11-06-reality-loop-final-review.md`) lists, one line each,
+every ruling the controller made while executing that the owner had not explicitly
+approved: R1–R159, 51 of them told to the owner at the time and 108 not recorded as told.
+The owner approved them as a whole on 2026-11-16, with notes on R72 (see "Known issues
+and technical debt") and R81 (see "Known remaining limitations" below).
+
+### Tests added (totals [[TBD: final BeBoosted.Tests count]] + [[TBD: final BeBoosted.Desktop.Tests passed / skipped]])
+**Baseline, checked.** The plan's baseline, 756 + 808 passed / 4 skipped, is the count the
+Drive verification record took with version 1.1.0 (`11c9e91`). The commits after it, up
+to `13a3475`, added 24 test cases (15 facts and 9 inline-data rows, read from the diff).
+This program's first run measured 1,588 passed / 4 skipped across both projects at
+`13a3475`, which is 1,564 + 24; by the same reading of the diff that is 773 + 815 / 4
+skipped (17 of the 24 in `BeBoosted.Tests`, 7 in `BeBoosted.Desktop.Tests`). The split by
+project at `13a3475` was never measured.
+
+At the Slice H gate (`7d47a18`) the counts were 1,530 + 2,112 passed / 25 skipped: 2,054
+more passing test cases than at `13a3475` (757 + 1,297) and 21 more opt-in screenshot
+captures, which skip unless `BEBOOSTED_SCREENSHOT_DIR` is set. After H7 and H8:
+[[TBD: final BeBoosted.Tests count]] + [[TBD: final BeBoosted.Desktop.Tests passed / skipped]].
+
+What they cover, by slice: migration 0015 and its backfill (a task pointing at a deleted
+project included), ledger round trips and cascades, ledger writes inside every outcome,
+completion and move path (a failing ledger write rolls the outcome back), the calibration
+windows and thresholds, and the calibrated Why line (A); the coverage definition, the rule
+on each row kind, the unranked order, and the re-slot with its two notices (B); notes in
+the outcome's transaction and on every clear, reopen and move, the `NOTE` tab, the Desk's
+Escape order, focus return and outcome funnels, and real pointer clicks on flyout actions
+(C); the phrase-parser tables, dismissals applied before auto-add, the `preview` tag, Send
+and the placeholder (D); the decision trail, the flyout headings, the project sort's
+session, save failure and retry, the scheduler order with tiers, and the Week bar's sums
+and spoken name (E); anchors and their cascade trigger, the question-led passage answers,
+card placement, the folder reader (shared reads, junctions, permissions, unreadable
+children, online-only files), the open path's refusals, with every existing Drive test
+unedited (F); the eight-week read model, the chip text, the drawer's Escape layering, and
+deadline drag, drop rules and undo (G); occurrence exceptions on SQLite and on every
+surface, Swap and Push with their undo, each ledger entry's undo (for a deleted task, a
+dump of every table before the delete and after the undo, compared whole), compact cards
+and the squeezed-block layout at three window sizes, real key events in every picker, and
+launch notices and log fields (H). Tests are sentence-named xunit.v3 facts; SQLite tests
+run on `TempDatabase`; every error-path test was shown able to fail before it was trusted
+(for B2, whose tests were written after the code, by 13 targeted mutations afterwards).
+
+### Verification
+Each slice gate ran as separate commands, one at a time: `dotnet format BeBoosted.slnx
+--verify-no-changes`, `dotnet build BeBoosted.slnx -warnaserror` (0 warnings every time),
+each test project alone, a self-contained Release publish for win-x64, a launch of the
+published app on a fresh disposable profile (`BEBOOSTED_DATA_DIR`) checking the log for
+the slice's migration and for warnings, and the captures. Counts are `BeBoosted.Tests`
+passed + `BeBoosted.Desktop.Tests` passed / skipped.
+```
+Slice A  2026-11-10  8187e9c   849 +  825 /  5   migration 15 applied; exit 0
+Slice B  2026-11-10  44e1e0b   882 +  870 /  7   no migration of its own; exit 0
+Slice C  2026-11-11  4403eff   938 +  940 /  9   migration 16 applied; exit 0 (three launches)
+Slice D  2026-11-11  206dabc   961 +  982 / 10   no migration of its own; exit 0
+Slice E  2026-11-11  1a4ca5d  1009 + 1051 / 13   migration 17 applied; exit 0; Desktop failed
+                                                 one test on its first run, passed on rerun
+                                                 (cause found and fixed in 7437a6c)
+Slice F  2026-11-12  0334fa3  1167 + 1215 / 15   migrations 18 and 19 applied; exit 0
+Slice G  2026-11-12  23288fd  1184 + 1422 / 18   no migration of its own; exit 0 on the second
+                                                 launch (the first start had no window at 5 s)
+Slice H  2026-11-16  7d47a18  1530 + 2112 / 25   migration 20 applied; window at 5.6 s; exit 0
+Program close  [[TBD: Program-close gate head and date]]
+               [[TBD: final BeBoosted.Tests count]] + [[TBD: final BeBoosted.Desktop.Tests passed / skipped]]
+```
+- **Migration check on a copy of the real profile**, before `.\bb install` (owner,
+  2026-11-12 and 2026-11-16): [[TBD: migration check on the profile copy: schema version before, backfill rows]].
+- **Version 1.2.0 and `.\bb install`:** [[TBD: version 1.2.0 install result]].
+- **Reviews.** Every task's diff had an independent review and every fix round a scoped
+  re-review before the task counted as done; the verification record has each verdict.
+  The final whole-branch review (`13a3475..f8e2442`, read-only) triaged 85 deferred items:
+  none to fix before 1.2.0, 67 for the backlog, 18 needing no action. The owner then
+  pulled three into this release: the toast timer and the trail-read line (H7) and the
+  Repeats re-tick (H8).
+- **Not verified here**, and listed in the verification record: the real Windows popup
+  windows (the drop flyout and every picker), the operating system's drag loop on the
+  Horizon, a live `Didn't happen` click, OneDrive with its client running, 200% scaling, a
+  screen reader, and macOS. The owner's eleven post-install checks (progress file) cover
+  what the headless tests cannot show.
+
+### Screenshots
+Headless captures at 100% scaling, reviewed against the reference frames in
+`docs/design/mockups/reality-loop/` at each gate; the verification record lists each
+difference from the frames.
+- `docs/implementation/screenshots/A/` — the editor's margin note; the plan draft's
+  reality line on Today and on Week (1440×960, 1280×800).
+- `docs/implementation/screenshots/B/` — coverage rules on Today and in the Inbox; the
+  re-slot row (1440×960, 1280×800).
+- `docs/implementation/screenshots/C/` — the `NOTE` tab on Week (outcome flyout open) and
+  on Today; the Desk (1440×960, 1280×800, 1100×720).
+- `docs/implementation/screenshots/D/` — the composer's hint chips and Send, expanded and
+  collapsed; the first-run placeholder.
+- `docs/implementation/screenshots/E/` — the rank flyout from the Inbox and from Today;
+  the project sort, its result, and the Week header with the sort action; the Week bar
+  (twelve captures, overlays also at 1100×720).
+- `docs/implementation/screenshots/F/` — margin questions, with a pinned passage; a
+  folder-linked File, and its missing-folder state.
+- `docs/implementation/screenshots/G/` — the Horizon at three sizes, empty, mid-drag, with
+  the Inbox open, and with the undo toast clear of both drawers.
+- `docs/implementation/screenshots/H/` — one occurrence moved and one skipped on Today,
+  the moved one on Week, and the session editor's occurrence section; the swap-or-push
+  flyout; the `This session` ledger, empty, and with the toast above the drawers; compact
+  Week cards; date fields (sixteen captures).
+
+### Problems discovered during self-review
+- **Five defects in the installed 1.1.0 build**, found by this program's reviews and fixed
+  on this branch, each with tests (verification record, Slices C and H; final review,
+  section 3, item 7):
+  - Flyout action buttons on Today rows and Week blocks (`Didn't happen`, the Save of
+    `Needs more time`, Approve) closed their popup before their command ran, so they most
+    likely did nothing when clicked (since `8562aff` / `9bbf2d9`). The close is now posted
+    to run after the command (`4403eff`). Reasoned from Avalonia's code and the headless
+    tests; post-install check 3 is the live click.
+  - Saving the whole-task editor on an open task re-ran the aggregate reopen and cleared
+    the Done outcome of every one of its sessions (since `9bbf2d9`); on this branch it
+    would also have cleared their ledger rows and notes. Fixed in `40875d5`.
+  - Escape inside a date or time picker in the whole-task editor closed the editor and
+    discarded every unsaved edit (fixed in `654294a`).
+  - Undoing an approval deleted a session that had since been marked Done, Needs more time
+    or Didn't happen, outcome and all; in 1.1.0 only while the approval's toast showed. The
+    undo is now refused (`cd6279d`).
+  - On the Week grid, Enter on a repeating occurrence moved focus to the series' first
+    block in the week, so a second Enter completed another occurrence (since `4f16144`;
+    fixed in `7279e43`).
+- **Caught before any build carried them:**
+  - Slice A's review: a resolved session moved to another day left an orphan or duplicate
+    ledger row. The row now follows the block's date in the move's own transaction.
+  - Slice E's intermittent Desktop failure, about one run in three:
+    `ProjectsViewModel.BrushFor` made a `SolidColorBrush` on pool threads in plain tests,
+    which could make a pool thread Avalonia's UI thread between headless tests. Fixed in
+    `7437a6c` with an immutable brush; a test that failed before the change pins it.
+  - H1: between `f7bd5fc` and `defe898`, six paths on Today and Projects wrote to the
+    wrong occurrence when one had been moved onto a day its series also occurs on. All six
+    lived only in unreleased code; `defe898` fixed them, each with a test that fails
+    without its fix.
+  - H4c: a block whose tooltip switched between two controls threw on the third hover, and
+    a fourth throw within 30 seconds would have closed the app (fixed in `98d590a`).
+- **The harness's memory stops.** This machine runs short of memory, and the harness
+  stopped full test runs: background runs twice on 2026-11-10, implementers' full Desktop
+  runs during G2, H1d and the H4 fix round, and, from H3d on, every implementer's full
+  Desktop run. From H3d on the controller ran every full Desktop suite itself, alone, and
+  committed only on green. One of those runs (H3e) was stopped too; the owner chose to
+  hold, then to continue, and the rerun was green. The gates ran one command at a time for
+  the same reason.
+
+### Known remaining limitations
+- Calibration is descriptive and per project; it does not learn per weekday or per task
+  kind.
+- Calibration is an overrun factor; the app never learns that a task was over-estimated.
+- The re-slot proposes within the current week only, and never when a draft is already
+  open.
+- The Desk's File column is a reading-only view of one File (the owner's ruling of
+  2026-11-11, C4): its title, its resources listed flat, note text in the reading serif,
+  `Open` for links and stored files (`Show in folder` for a mirrored item whose type is off
+  the allowlist), and `Open in Projects` for anything more. Nothing can be edited or
+  synced from the Desk; that happens in Projects.
+- Live hints are the heuristic's preview even when a model performs the capture.
+- Project tiers only break ties; a user who wants projects to drive ordering still ranks
+  tasks.
+- With nothing new since the week's saved order, `Re-sort projects` starts a full sort from
+  scratch, and completing it replaces that week's project comparisons and ranks; Escape
+  writes nothing (the owner's ruling of 2026-11-12). The Slice E verification record's
+  line that the action is disabled predates that ruling.
+- Margin answers are heuristic until project 2 lands; the surface and anchors are built for
+  it.
+- The Horizon moves deadlines only to the same weekday of another week.
+- The ledger is session-only and does not survive restart.
+- A file first listed while online-only is not content-indexed after it is downloaded,
+  until it is edited or renamed (owner, 2026-11-14).
+- On a date field reached by Tab, a screen reader may say the field's name twice (the field
+  and its inner button both carry it); this cannot be checked without a screen reader
+  (owner, 2026-11-14).
+- Undoing a deleted task does not bring back pending plan proposals for it; drafts are
+  transient (owner, 2026-11-14).
+- Inside an open date or time picker a screen reader hears nothing: the picker's columns
+  have no accessible name or role, and the arrows change the value silently. This is
+  Avalonia's picker as it is; the keyboard path through a picker is a sighted one
+  (recorded 2026-11-14).
+- Undoing a task's deletion does not restore the undo of the approval that scheduled its
+  sessions: the delete already removes that approval's undo (recorded 2026-11-14).
+- Undoing an older change out of order can be refused for good when a newer change removed
+  what it needs. Undoing a session's removal after its task was deleted removes that
+  entry, and the task's later restore lacks that session. Undo the newer change first
+  (recorded 2026-11-14).
+- An 8.3 short name or a symlinked spelling of the data directory gets past the check that
+  refuses linking BeBoosted's own data folder. The folder picker returns long names, so
+  this takes deliberate effort (owner, R81, 2026-11-16).
+
+Each slice's further limitations and unverified points are in the verification record;
+the backlog the owner accepted on 2026-11-16 is section 1 of the final review.
+
+### Local commit
+Branch `feature/reality-loop`, cut from `13a3475`; final head
+[[TBD: final head of feature/reality-loop]]. The slice gates passed at `8187e9c` (A),
+`44e1e0b` (B), `4403eff` (C), `206dabc` (D), `1a4ca5d` (E), `0334fa3` (F), `23288fd` (G)
+and `7d47a18` (H); the verification record lists every task's commits. Merged locally,
+`feature/drive-linked-files` into `main` first and then `feature/reality-loop`:
+[[TBD: merge commits]]. Nothing goes to GitHub without the owner's say (2026-11-16).
+
+---
+
 ## Functional inventory
 
 | Workflow | Status | Notes |
@@ -761,7 +1211,7 @@ dotnet publish src/BeBoosted.Desktop -c Release -r osx-arm64 --self-contained -o
 | Week view | Complete | 7 lanes, Monday start, lime today chip |
 | Inbox (drawer, badge, empty state) | Complete | |
 | Task capture / edit / completion | Complete | edit flyout incl. project assignment |
-| Fixed commitments (local, weekly recurrence) | Complete | series-level edits; per-occurrence exceptions deferred |
+| Fixed commitments (local, weekly recurrence) | Complete | series-level edits; one occurrence can be skipped, moved or restored (Reality Loop H1) |
 | Dragging and resizing | Complete | 15-min snap, Alt = 5-min; drop-from-Inbox with preview slot |
 | Keyboard block movement | Complete | ↑/↓ move, Shift resize, ←/→ day, Enter outcome, Delete remove |
 | Priority Sort (adaptive, ties, undo, early exit) | Complete | deterministic engine, estimated progress strip |
@@ -791,6 +1241,26 @@ reserved provider/external_id/sync_state, outcome); `comparisons` + `priority_ra
 evidence columns); `projects` + `project_files` + `resources` (0006 — cascades,
 index_text); `ai_provenance` + `ai_provenance_sources` + `ai_answers` (0007 — cascades).
 
+**Reality Loop tables (0015–0020)**, all additive (see "Reality Loop (Slices A–H)").
+Migrations 0008–0014 come from the work between Phase 8 and `13a3475` and are not
+described in this report.
+- `0015_outcome_ledger` — `session_outcomes` (one row per resolved session and occurrence
+  date; cascades with its block and task, project set null) and
+  `tasks.original_estimate_minutes`; backfills the estimate, and a Done row for every
+  elapsed one-off local Done session.
+- `0016_session_notes` — `session_notes`, one handoff note per block and occurrence date;
+  cascades with its block.
+- `0017_project_ranks` — `project_comparisons` + `project_ranks`, the weekly project sort
+  keyed by planning period; cascades with the project.
+- `0018_answer_anchors` — `ai_answers.anchor_resource_id`, `anchor_text`, `anchor_offset`
+  and a trigger, so deleting an anchored note removes its annotations and their
+  provenance.
+- `0019_linked_source_kind` — `project_files.link_kind` (`drive` or `folder`; existing Drive
+  Files set to `drive`) and `folder_root`, plus folder item paths on resources and groups
+  and a modified time on resources.
+- `0020_occurrence_exceptions` — `occurrence_exceptions`, one skipped or moved occurrence
+  per block and original date; cascades with its block.
+
 **Migrations:** forward-only embedded SQL, applied in order inside per-migration
 transactions, recorded in `schema_migrations`; re-runs are no-ops; a failing migration
 rolls back and surfaces a startup error window. Covered by fresh-database, reopen,
@@ -811,10 +1281,14 @@ remodeling.
 
 - **Build:** `dotnet build -warnaserror` clean across all 6 projects (Debug and the
   Release publishes).
-- **Tests:** 235 total — BeBoosted.Tests 131 passed; BeBoosted.Desktop.Tests 104
-  (103 passed + 1 intentional env-gated screenshot skip). Two parallel-execution flakes
-  were found and fixed during gates (pool-scoped SQLite cleanup; lazy brush creation);
-  suites re-run 3–5× to confirm stability.
+- **Tests:** at the Reality Loop's close, BeBoosted.Tests
+  [[TBD: final BeBoosted.Tests count]] passed; BeBoosted.Desktop.Tests
+  [[TBD: final BeBoosted.Desktop.Tests passed / skipped]] (the skips are the opt-in
+  screenshot captures, which run only with `BEBOOSTED_SCREENSHOT_DIR` set). At Phase 8 the
+  totals were 131 + 104 (103 passed, 1 skip); at `13a3475`, 1,588 passed / 4 skipped. Two
+  parallel-execution flakes were found and fixed during the Phase gates (pool-scoped
+  SQLite cleanup; lazy brush creation; suites re-run 3–5× to confirm stability), and a
+  third in Slice E (a brush made on a pool thread; see "Reality Loop (Slices A–H)").
 - **Analyzers/format:** `dotnet format --verify-no-changes` clean; xUnit analyzers
   enforced (warnings-as-errors).
 - **Accessibility/keyboard:** automation names on all icon-only and templated controls;
@@ -870,8 +1344,8 @@ remodeling.
 | Boundary | Implementation | State |
 |---|---|---|
 | App data location | `DefaultAppDataPaths` → `~/Library/Application Support/BeBoosted` | code-ready |
-| Keyboard conventions | `DefaultKeymapService` → ⌘-gestures + ⌘J/⌘Z bindings | code-ready |
-| Open/reveal files & URLs | `DefaultFileRevealService` → `open` / `open -R` | code-ready |
+| Keyboard conventions | `DefaultKeymapService` → ⌘-gestures + ⌘J/⌘Z bindings; the ledger on ⌘⇧L | code-ready |
+| Open/reveal files & URLs | `DefaultFileRevealService` → `/usr/bin/open` / `/usr/bin/open -R` by full path, arguments in `ArgumentList` | code-ready |
 | Fonts/rendering | bundled TTFs + Skia (no GDI dependence) | code-ready |
 | Window restore | Avalonia `Screens` APIs (no Win32 calls) | code-ready |
 | Packaging | none yet (`.app` bundle required) | requires macOS |
@@ -898,6 +1372,15 @@ dotnet publish src/BeBoosted.Desktop -c Release -r osx-arm64 --self-contained -o
 **Cannot be truthfully verified from Windows:** runtime behavior, native menu/keyboard
 feel, Retina rendering, signing/notarization, and `.app` packaging.
 
+**Reality Loop note (the owner, 2026-11-13).** The macOS branch can only be checked by
+inspecting the `ProcessStartInfo` it builds. The launch path starts `/usr/bin/open` by its
+full path (`/usr/bin/open -R` to show a file in its folder), with each argument added to
+`ProcessStartInfo.ArgumentList` rather than written into one string, and the tests read
+the command the service builds without running it. The ledger's shortcut and the chat's
+undo key are displayed through `IKeymapService`, so macOS shows `⌘⇧L` and `⌘Z`
+(`DefaultKeymapService` writes the first in the macOS menu order, `⇧⌘L`). Nothing in the
+Reality Loop program ran on macOS.
+
 ## External calendar integration path
 
 - **Adapter surface already present:** `ICalendarBlockRepository` +
@@ -917,10 +1400,18 @@ feel, Retina rendering, signing/notarization, and `.app` packaging.
 |---|---|---|---|
 | Low | Runtime settings-write failure (disk full) would surface as an unhandled exception | theoretical; settings writes are tiny | global exception handler + toast |
 | Low | Blocks < ~20 min render at 18px min height and can visually brush the next block | cosmetic (phase 5 screenshot) | cap min height to actual duration at small scales |
-| Low | Recurring commitments edit as a series (no per-occurrence exceptions) | documented Phase 3 decision | add exception dates table |
+| Low | A Week drag of an ordinary repeating occurrence moves the whole series, while Today's `Change time` moves only that occurrence (per-occurrence skip and move came with Reality Loop H1) | kept for 1.2.0 (owner, D1, 2026-11-16) | opens the next program: the Week drag moves one occurrence |
+| Blocks project 3 | An unknown `link_kind` fails the whole project's load (R72) | fine for 1.2.0, since no third kind exists; an older build opening a newer profile would lose the whole project (owner, 2026-11-16) | before a third kind (GitHub) is added, load an unknown kind as a read-only File with its own status line |
+| Low | The Horizon marks the current week by color alone (B39) | breaks the app's own rule; keep visible when the next program is planned (owner, 2026-11-16) | at minimum, the accessible name says "this week" |
+| Low | Focus is lost when the undo toast hides (B65) | keep visible when the next program is planned (owner, 2026-11-16) | return focus when the toast hides |
 | Low | Project rename/delete lack UI affordances (service + tests exist) | management via UI not possible yet | context menu on project cards |
 | Low | Extracted tasks are not linked to mentioned resources (no sources on extraction provenance) | Needs-review on tasks only via richer providers | let providers return source refs |
-| Info | `CalendarViewModel` is the largest ViewModel (~600 lines incl. draft logic) | readability | extract a PlanDraft sub-ViewModel |
+| Info | `CalendarViewModel` is the largest ViewModel (2,259 lines at `37fb951`, before H7; 1,511 at `13a3475`) | readability | extract a PlanDraft sub-ViewModel |
+
+The Reality Loop's own limitations are listed in its section ("Reality Loop (Slices A–H)",
+"Known remaining limitations"). Its backlog, which the owner accepted on 2026-11-16, is
+section 1 of `docs/superpowers/plans/2026-11-06-reality-loop-final-review.md` and the
+"Deferred" list of the progress file.
 
 ## Deferred scope (intentional exclusions)
 
@@ -958,6 +1449,13 @@ BEBOOSTED_DATA_DIR=<temp-dir> ./publish/win-x64/BeBoosted.exe
 8. `4e18e61` phase 7: implement AI architecture
 9. `46a4a06` phase 8: package Windows build and document macOS readiness
 10. docs: finalize implementation report *(the commit carrying this hash update)*
+
+**Reality Loop.** Branch `feature/reality-loop`, cut from `13a3475` on
+`feature/drive-linked-files` (the installed 1.1.0 build), final head
+[[TBD: final head of feature/reality-loop]]. Merged locally in the plan's order,
+`feature/drive-linked-files` into `main` first (it was unmerged), then
+`feature/reality-loop`: [[TBD: merge commits]]. `origin/main` is behind; pushing is a
+separate decision for the owner.
 
 ## Final acceptance checklist
 
