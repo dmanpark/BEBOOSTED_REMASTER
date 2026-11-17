@@ -40,9 +40,11 @@ public sealed class PlanningService(
     CoverageService? coverage = null,
     ProjectSortService? projectSort = null)
 {
-    /// <summary>An approval's undo refused because a session it would delete is not the one it created.</summary>
-    private const string NoLongerMatchesItsApproval =
-        "A calendar block no longer matches its approval — it can't be reverted.";
+    /// <summary>
+    /// A whole plan's approval refused for good: it covers several sessions and has no one title to
+    /// name (the owner's ruling of 2026-11-16). One session's approval names its task instead.
+    /// </summary>
+    private const string PlanChangedSince = "The approved plan has changed since, so this can't be undone.";
 
     /// <summary>
     /// Creates a fresh draft for the period, replacing any existing draft. The
@@ -302,8 +304,17 @@ public sealed class PlanningService(
     /// it alone can clear, no newer draft in the way. Only then are the calendar blocks
     /// removed and the draft blocks reverted, with one proposal save. A failure
     /// restores the approved proposal and every calendar block together.
+    /// <para>
+    /// A refusal for good says the stale sentence in the form for how the approval was recorded
+    /// (the owner's rulings of 2026-11-16): one session's names that session's task, read in this
+    /// transaction; a whole plan's says the plan has changed since. <paramref name="recordedAs"/> is
+    /// that kind, which only the caller knows once pruning has narrowed the ids; when it is not
+    /// given, one id is one session's approval and several a plan's. A session that now repeats is
+    /// named in either kind, since a series is about that one session.
+    /// </para>
     /// </summary>
-    public void UndoApproval(PlanningProposalId proposalId, IReadOnlyList<CalendarBlockId> blockIds)
+    public void UndoApproval(
+        PlanningProposalId proposalId, IReadOnlyList<CalendarBlockId> blockIds, ApprovalKind? recordedAs = null)
     {
         if (blockIds.Count == 0)
         {
@@ -315,29 +326,35 @@ public sealed class PlanningService(
             throw new DomainException("An undo request can't name the same block twice.");
         }
 
-        mutations.Execute((blockRepo, _, _, proposalRepo, ledger, noteRepo) =>
+        var kind = recordedAs ?? (blockIds.Count == 1 ? ApprovalKind.OneSession : ApprovalKind.WholePlan);
+        mutations.Execute((blockRepo, _, taskRepo, proposalRepo, ledger, noteRepo) =>
         {
             var proposal = proposalRepo.GetById(proposalId)
                 ?? throw new DomainException("That plan draft no longer exists.");
             var activeDraft = proposalRepo.GetActiveDraft();
             RequireUndoable(proposal, activeDraft);
 
+            // The stale sentence, in the form for how the approval was recorded.
+            DomainException ChangedSince(ProposedBlock block)
+                => kind == ApprovalKind.OneSession
+                    ? CalendarService.Stale(TitleOf(block, taskRepo))
+                    : new DomainException(PlanChangedSince);
+
             var targets = blockIds.Select(proposal.GetBlock).ToList();
             foreach (var block in targets)
             {
+                // Undone already, or no longer part of the approval: it has changed since.
                 if (block.Status != ProposedBlockStatus.Approved)
                 {
-                    throw new DomainException("Only an approved block can be reverted.");
+                    throw ChangedSince(block);
                 }
 
-                var physical = blockRepo.GetById(block.Id)
-                    ?? throw new DomainException(
-                        "An approved block is no longer on the calendar — it can't be reverted.");
+                var physical = blockRepo.GetById(block.Id) ?? throw ChangedSince(block);
                 if (physical.Kind != BlockKind.TaskSession
                     || physical.Provider != CalendarBlock.LocalProvider
                     || physical.TaskId != block.TaskId)
                 {
-                    throw new DomainException(NoLongerMatchesItsApproval);
+                    throw ChangedSince(block);
                 }
 
                 // The approval created a one-off session. Once that session stands
@@ -346,7 +363,7 @@ public sealed class PlanningService(
                 if (physical.Recurrence is not null)
                 {
                     throw new DomainException(
-                        "That block now repeats — undoing its approval would delete the whole series.");
+                        $"“{TitleOf(block, taskRepo)}” now repeats, so undoing its approval would delete the whole series.");
                 }
 
                 // A session given an outcome since (Done, Needs more time, Didn't happen) has
@@ -357,7 +374,7 @@ public sealed class PlanningService(
                     || ledger.GetForTask(block.TaskId).Any(row => row.BlockId == block.Id)
                     || noteRepo.GetForBlock(block.Id).Count > 0)
                 {
-                    throw new DomainException(NoLongerMatchesItsApproval);
+                    throw ChangedSince(block);
                 }
             }
 
@@ -375,6 +392,16 @@ public sealed class PlanningService(
             proposalRepo.Save(proposal);
         });
     }
+
+    /// <summary>
+    /// The title of the task an approved session belongs to, read in the undo's transaction. A
+    /// proposal's session never outlives its task (deleting a task withdraws its proposal rows in
+    /// the same transaction, and the store's foreign key cascades them), so one is always there.
+    /// </summary>
+    private static string TitleOf(ProposedBlock block, ITaskRepository tasks)
+        => tasks.GetById(block.TaskId)?.Title
+            ?? throw new InvalidOperationException(
+                "An approved session's task is gone, though deleting a task withdraws its sessions from every plan.");
 
     /// <summary>
     /// Undo never resurrects a plan the user has already replaced. Checked against the live

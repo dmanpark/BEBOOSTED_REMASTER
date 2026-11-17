@@ -25,7 +25,7 @@ namespace BeBoosted.Tests.Planning;
 /// </summary>
 public sealed class UndoApprovalOutcomeTests : IDisposable
 {
-    private const string NoLongerMatches = "A calendar block no longer matches its approval — it can't be reverted.";
+    private const string NoLongerMatches = "The approved plan has changed since, so this can't be undone.";
 
     private sealed class FixedClock : IClock
     {

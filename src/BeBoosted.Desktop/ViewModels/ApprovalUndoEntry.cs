@@ -19,8 +19,14 @@ internal sealed class ApprovalUndoEntry(
 
     public PlanningProposalId ProposalId { get; } = proposalId;
 
+    /// <summary>
+    /// How the approval was recorded, fixed with its words: one session or a plan. Its undo's
+    /// refusals take their form from it (H7), so a plan narrowed by pruning still speaks as a plan.
+    /// </summary>
+    private readonly ApprovalKind _kind = blockIds.Count == 1 ? ApprovalKind.OneSession : ApprovalKind.WholePlan;
+
     /// <summary>The approved sessions still undoable; the Calendar's pruning narrows them.</summary>
     public IReadOnlyList<CalendarBlockId> BlockIds { get; set; } = blockIds;
 
-    public void Undo() => planning.UndoApproval(ProposalId, BlockIds);
+    public void Undo() => planning.UndoApproval(ProposalId, BlockIds, _kind);
 }

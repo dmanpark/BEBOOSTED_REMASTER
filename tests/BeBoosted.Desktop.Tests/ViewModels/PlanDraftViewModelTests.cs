@@ -411,7 +411,7 @@ public sealed class PlanDraftViewModelTests
         calendar.UndoNewestEntryCommand.Execute(null);
 
         // Rejected before any write: the block survives, nothing announced as undone.
-        Assert.Equal(["A calendar block no longer matches its approval — it can't be reverted."], notices.Messages);
+        Assert.Equal(["“Essay outline” has changed since, so this can't be undone."], notices.Messages);
         Assert.False(calendar.IsUndoToastVisible && calendar.IsUndoAvailable, "the toast still offers Undo");
         Assert.Equal(0, changes);
         Assert.NotNull(blocks.GetById(block.Id));
@@ -426,6 +426,37 @@ public sealed class PlanDraftViewModelTests
         Assert.Empty(calendar.UndoEntries);
         Assert.NotNull(blocks.GetById(block.Id));
         Assert.Equal(0, changes);
+    }
+
+    /// <summary>
+    /// H7: an approval's undo refused for good says the sentence for how the approval was
+    /// recorded, the words its toast showed. A plan's approval (<c>Approved plan · 2 sessions</c>)
+    /// keeps the plan's sentence even once pruning has narrowed it to one session.
+    /// </summary>
+    [Fact]
+    public void APlanApprovalNarrowedToOneSessionByPruning_IsStillRefusedInThePlansWords()
+    {
+        var notices = new RecordingSink();
+        var (calendar, tasks, blocks, _, service, _, clock) = CreateBareCalendar(notices);
+        tasks.Add(TaskItem.Create("Essay outline", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        tasks.Add(TaskItem.Create("Vocab review", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+        calendar.ApproveDraftCommand.Execute(null);
+        var approval = Assert.IsType<Desktop.ViewModels.ApprovalUndoEntry>(Assert.Single(calendar.UndoEntries));
+        Assert.Equal("Approved plan · 2 sessions", approval.Description);
+        var sessions = blocks.GetAll().ToList();
+        Assert.Equal(2, sessions.Count);
+        // One session is deleted elsewhere; the reload prunes it from the approval.
+        blocks.Delete(sessions[0].Id);
+        calendar.Reload();
+        Assert.Equal([sessions[1].Id], approval.BlockIds);
+        // The other is given an outcome since.
+        service.RecordOutcome(sessions[1].Id, Domain.Calendar.BlockOutcome.Done);
+
+        calendar.UndoEntry(approval);
+
+        Assert.Equal(["The approved plan has changed since, so this can't be undone."], notices.Messages);
+        Assert.NotNull(blocks.GetById(sessions[1].Id));
     }
 
     /// <summary>

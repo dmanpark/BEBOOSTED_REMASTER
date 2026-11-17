@@ -569,8 +569,11 @@ public sealed class CalendarService(
     /// <summary>The refusal of new work on a completed task, as scheduling words it.</summary>
     private const string TaskAlreadyComplete = "That task is already complete — reopen it before scheduling more work.";
 
-    /// <summary>The refusal every restore and reverse makes when what it would put back has changed since.</summary>
-    private static DomainException Stale(string title)
+    /// <summary>
+    /// The refusal every restore and reverse makes when what it would put back has changed since;
+    /// one session's approval refused for good says it too (<see cref="Planning.PlanningService.UndoApproval"/>).
+    /// </summary>
+    internal static DomainException Stale(string title)
         => new($"“{title}” has changed since, so this can't be undone.");
 
     private static bool AnyIdTaken(IEnumerable<RemovedSession> sessions, ICalendarBlockRepository blockRepo)
