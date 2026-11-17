@@ -1,6 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 
 namespace BeBoosted.Desktop.Tests.Support;
@@ -35,5 +38,49 @@ public sealed class HeadlessClicksTests
         {
             window.Close();
         }
+    }
+
+    /// <summary>
+    /// The re-review's M1, end to end: the click count reads the time the scope widens. Two real
+    /// presses at one spot, 600 ms apart on a real clock (headless stamps each press from a
+    /// stopwatch when it is sent), are two single clicks outside the scope and a double click inside
+    /// it. Each pair is at its own spot, so the two pairs never join.
+    /// </summary>
+    [AvaloniaFact]
+    public void TwoPressesAtOneSpot600MillisecondsApart_AreADoubleClickInsideTheScope_AndTwoClicksOutsideIt()
+    {
+        var counts = new List<int>();
+        var target = new Border { Background = Brushes.Transparent };
+        target.PointerPressed += (_, e) => counts.Add(e.ClickCount);
+        var window = new Window { Width = 200, Height = 200, Content = target };
+        window.Show();
+        try
+        {
+            window.CaptureRenderedFrame();
+
+            PressTwice600MillisecondsApart(window, new Point(50, 100));
+            Assert.Equal([1, 1], counts);
+
+            counts.Clear();
+            using (HeadlessClicks.LongDoubleClickWindow())
+            {
+                PressTwice600MillisecondsApart(window, new Point(150, 100));
+            }
+
+            Assert.Equal([1, 2], counts);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static void PressTwice600MillisecondsApart(Window window, Point point)
+    {
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Thread.Sleep(TimeSpan.FromMilliseconds(600));
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
     }
 }

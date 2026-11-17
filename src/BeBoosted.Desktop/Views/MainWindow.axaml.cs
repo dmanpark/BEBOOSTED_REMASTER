@@ -236,24 +236,21 @@ public partial class MainWindow : Window
             }
         };
 
-        // The key down on the toast's ×, until it comes up, as on a ledger row's Undo: Enter
-        // presses × on its key-down, so when that hides the toast the key is still down, and its
-        // repeats are coming.
+        // The key going down on the toast's ×, while that key-down routes: Enter presses × on its
+        // key-down, so when that hides the toast the key is still down, and its repeats are coming.
+        // It is recorded in the tunnel and let go at the end of the same key-down's bubble, so it
+        // never outlives the press that can click (re-review N3): a key-up the window never sees
+        // (Alt held on ×, then Alt+Tab away) leaves nothing behind for a later click to wait on.
+        // Space presses on its key-up, after this, so × takes the plain path for it, as for a click.
         AddHandler(
             KeyDownEvent,
             (_, e) => _keyOnToastDismiss = ReferenceEquals(e.Source, UndoToastDismiss) ? e.Key : null,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
         AddHandler(
-            KeyUpEvent,
-            (_, e) =>
-            {
-                if (e.Key == _keyOnToastDismiss)
-                {
-                    _keyOnToastDismiss = null;
-                }
-            },
-            RoutingStrategies.Tunnel,
+            KeyDownEvent,
+            (_, _) => _keyOnToastDismiss = null,
+            RoutingStrategies.Bubble,
             handledEventsToo: true);
 
         // One press does one thing, as on a ledger row's Undo: once a click on the toast's × or Undo

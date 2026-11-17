@@ -25,13 +25,10 @@ public partial class CalendarView : UserControl
             _undoToastTimer!.Stop();
         };
 
-        // The undo toast stays for 10 seconds; Ctrl+Z keeps working afterwards.
+        // The undo toast stays for its time (the Calendar's UndoToastTime, 10 seconds); Ctrl+Z
+        // keeps working afterwards.
         _undoToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-        _undoToastTimer.Tick += (_, _) =>
-        {
-            _undoToastTimer.Stop();
-            (DataContext as CalendarViewModel)?.ExpireUndoToast();
-        };
+        _undoToastTimer.Tick += (_, _) => EndTheUndoToastsTime();
         DataContextChanged += (_, _) =>
         {
             if (DataContext is CalendarViewModel viewModel)
@@ -41,13 +38,28 @@ public partial class CalendarView : UserControl
                     if (e.PropertyName == nameof(CalendarViewModel.IsUndoToastVisible)
                         && viewModel.IsUndoToastVisible)
                     {
-                        _undoToastTimer.Stop();
-                        _undoToastTimer.Start();
+                        StartTheUndoToastsTime(viewModel);
                     }
                 };
                 StartTheUndoToastsTimeIfItShows();
             }
         };
+    }
+
+    /// <summary>Whether the toast's time is running on this view (tests read it, as the failure bar's).</summary>
+    internal bool IsUndoToastTimerRunning => _undoToastTimer.IsEnabled;
+
+    /// <summary>The time this view's timer gives the toast.</summary>
+    internal TimeSpan UndoToastTimerInterval => _undoToastTimer.Interval;
+
+    /// <summary>
+    /// The end of the toast's time: what the timer's tick does. A headless test calls it to end the
+    /// time, rather than wait on real time (H7 commit 4).
+    /// </summary>
+    internal void EndTheUndoToastsTime()
+    {
+        _undoToastTimer.Stop();
+        (DataContext as CalendarViewModel)?.ExpireUndoToast();
     }
 
     /// <summary>
@@ -58,10 +70,17 @@ public partial class CalendarView : UserControl
     /// </summary>
     private void StartTheUndoToastsTimeIfItShows()
     {
-        if (VisualRoot is not null && DataContext is CalendarViewModel { IsUndoToastVisible: true })
+        if (VisualRoot is not null && DataContext is CalendarViewModel { IsUndoToastVisible: true } viewModel)
         {
-            _undoToastTimer.Stop();
-            _undoToastTimer.Start();
+            StartTheUndoToastsTime(viewModel);
         }
+    }
+
+    /// <summary>The toast's whole time, from now: the Calendar's <see cref="CalendarViewModel.UndoToastTime"/>.</summary>
+    private void StartTheUndoToastsTime(CalendarViewModel viewModel)
+    {
+        _undoToastTimer.Stop();
+        _undoToastTimer.Interval = viewModel.UndoToastTime;
+        _undoToastTimer.Start();
     }
 }

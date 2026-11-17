@@ -430,6 +430,8 @@ public sealed class SwapOrPushOnDropUiTests
         var paper = scene.Session("Read 1 paper", Tuesday, At(14), At(15));
         var lab = scene.Session("Lab app", Wednesday, At(16), At(17, 30));
         scene.Show();
+        // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
+        scene.Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
 
         scene.Drag(scene.View(paper, Tuesday), scene.Surface.ColumnWidth, 2 * HourHeight);
         scene.Click(scene.Choice("Swap with Lab app"));

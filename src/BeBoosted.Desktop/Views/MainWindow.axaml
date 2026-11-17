@@ -360,15 +360,19 @@
                   AutomationProperties.Name="Undo" />
           <!-- The ×: the drawers' close control, its hit area 32×32. The negative margins let the
                hit area reach into the toast's padding, so a one-line toast keeps Undo's height
-               (26), and the toast its size and place. Square, so its corners take a press too:
-               the icon style's rounding would cut them off, and its hover wash does not show on
-               graphite, so nothing changes to the eye. -->
-          <Button Grid.Column="2" Name="UndoToastDismiss" Classes="icon" CornerRadius="0"
+               (26), and the toast its size and place. It keeps the icon style's rounding, so its
+               focus ring is rounded as every other button's is; its content is a transparent
+               32×32 panel, which the rounded border does not clip, so the hit area is square and
+               its corners take a press too (re-review N1). -->
+          <Button Grid.Column="2" Name="UndoToastDismiss" Classes="icon"
                   Width="32" Height="32" Margin="4,-3,-8,-3" VerticalAlignment="Center"
                   Command="{Binding Calendar.DismissUndoToastCommand}"
                   AutomationProperties.Name="Dismiss">
-            <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
-                  Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
+            <Panel Width="32" Height="32" Background="Transparent">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Panel>
           </Button>
         </Grid>
       </Border>

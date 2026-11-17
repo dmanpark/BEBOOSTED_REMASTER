@@ -312,7 +312,7 @@ public sealed class RankFlyoutTests
     [InlineData("storage")]
     [InlineData("other")]
     [InlineData("domain")]
-    public void AnInboxReadFailure_ShowsTheEmptySentence_AndReportsTheReadsOwnSentenceOnce(string kind)
+    public void AnInboxReadFailure_LeavesTheTrailEmpty_AndReportsTheReadsOwnSentenceOnce(string kind)
     {
         var week = PlanningPeriod.ForWeek(Today);
         var trail = SeedTrail(week);
@@ -330,6 +330,7 @@ public sealed class RankFlyoutTests
         Assert.Null(exception);
         Assert.Empty(row.Trail);
         Assert.False(row.HasTrail);
+        Assert.False(row.ShowsTrailEmptyText);
         Assert.Equal([sentence], sink.Messages);
     }
 
@@ -337,7 +338,7 @@ public sealed class RankFlyoutTests
     [InlineData("storage")]
     [InlineData("other")]
     [InlineData("domain")]
-    public void ATodayReadFailure_ShowsTheEmptySentence_AndReportsTheReadsOwnSentenceOnce(string kind)
+    public void ATodayReadFailure_LeavesTheTrailEmpty_AndReportsTheReadsOwnSentenceOnce(string kind)
     {
         var day = PlanningPeriod.ForToday(Today);
         var trail = SeedTrail(day);
@@ -355,6 +356,7 @@ public sealed class RankFlyoutTests
         Assert.Null(exception);
         Assert.Empty(row.Trail);
         Assert.False(row.HasTrail);
+        Assert.False(row.ShowsTrailEmptyText);
         Assert.Equal([sentence], sink.Messages);
     }
 

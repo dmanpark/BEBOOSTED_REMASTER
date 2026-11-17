@@ -71,6 +71,8 @@ public sealed class UndoToastDismissalUiTests
                 Essay = Session(Task("Essay"), Tuesday, At(9), At(10));
                 Long = Session(Task(LongTitle), Thursday, At(9), At(10));
                 Shell = TestShell.Create(tasks: Tasks, blocks: Blocks, clock: Clock);
+                // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
+                Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
                 Shell.Calendar.ViewKind = CalendarViewKind.Week;
                 Shell.Calendar.Reload();
                 _window = new MainWindow { DataContext = Shell, Width = 1100, Height = 720 };
@@ -280,9 +282,28 @@ public sealed class UndoToastDismissalUiTests
     }
 
     /// <summary>
+    /// The re-review's N1: × keeps the icon style's rounded look, so its keyboard focus ring is
+    /// rounded as every other button's is; only its hit area is square. Its radius is the drawers'
+    /// close control's, on the button and on the border that draws its ring.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheToastsDismiss_IsRoundedAsTheDrawersCloseControlIs()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: true);
+        var dismiss = ToastDismiss(scene.Window);
+        var close = In<Button>(scene.Window, "LedgerCloseButton");
+
+        Assert.NotEqual(default, close.CornerRadius);
+        Assert.Equal(close.CornerRadius, dismiss.CornerRadius);
+        var ring = dismiss.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "PART_ButtonBorder");
+        Assert.Equal(close.CornerRadius, ring.CornerRadius);
+    }
+
+    /// <summary>
     /// The whole 32×32 takes a press, not only the 12×12 glyph (review N3), its corners included
-    /// (× is square): a real click in its lower right corner, 15 px right of and below its centre
-    /// (in its reach into the toast's padding), hides the toast.
+    /// (its hit area is square, though × is drawn rounded): a real click in its lower right corner,
+    /// 15 px right of and below its centre (in its reach into the toast's padding), hides the toast.
     /// </summary>
     [AvaloniaFact]
     public void AClickInsideDismisssHitArea_OutsideItsGlyph_HidesTheToast()
@@ -402,6 +423,7 @@ public sealed class UndoToastDismissalUiTests
     [AvaloniaFact]
     public void ADoubleClickOnDismiss_HidesTheToast_AndItsSecondPressReachesNothingBeneath()
     {
+        using var longDoubleClickWindow = HeadlessClicks.LongDoubleClickWindow();
         using var scene = new Scene();
         scene.RaiseTheToast(withTheLedger: true);
         var window = scene.Window;
@@ -469,6 +491,7 @@ public sealed class UndoToastDismissalUiTests
     [AvaloniaFact]
     public void AfterADoubleClickOnDismiss_ADoubleClickOnAWordInTheComposer_SelectsIt()
     {
+        using var longDoubleClickWindow = HeadlessClicks.LongDoubleClickWindow();
         using var scene = new Scene();
         scene.RaiseTheToast(withTheLedger: true);
         var window = scene.Window;
@@ -556,6 +579,29 @@ public sealed class UndoToastDismissalUiTests
         var first = sectionHost.GetVisualDescendants().OfType<Control>()
             .First(control => control.Focusable && control.IsEffectivelyVisible && control.IsEffectivelyEnabled);
         Assert.Same(first, Focused(scene.Window));
+    }
+
+    /// <summary>
+    /// The re-review's N3: a key that went down on × and never came up (Alt held there, then Alt+Tab
+    /// away, so the window never sees its key-up) is not waited on. A later real click on × gives
+    /// focus back to where it was at once, as any click does.
+    /// </summary>
+    [AvaloniaFact]
+    public void AKeyDownOnDismissWhoseKeyUpNeverCame_DoesNotHoldBackALaterClick()
+    {
+        using var scene = new Scene();
+        scene.RaiseTheToast(withTheLedger: false);
+        var before = Focused(scene.Window);
+        Assert.True(IsTheInboxsCaptureBox(scene, before), $"focus starts on {before}");
+        TabToDismiss(scene);
+        scene.Window.KeyPress(Key.LeftAlt, RawInputModifiers.Alt, PhysicalKey.AltLeft, keySymbol: null);
+        scene.Render();
+        Assert.Same(ToastDismiss(scene.Window), Focused(scene.Window));
+
+        Click(scene, ToastDismiss(scene.Window));
+
+        Assert.False(ToastShows(scene.Window), "Dismiss left the toast showing");
+        Assert.Same(before, Focused(scene.Window));
     }
 
     // ---- Enter held on × (review I1) -------------------------------------------------------------
@@ -659,48 +705,98 @@ public sealed class UndoToastDismissalUiTests
         Assert.False(scene.Window.HoldsWhereFocusCameFromIntoTheToast);
     }
 
-    // ---- its 10 seconds, wherever it was raised (final review, item 74) -------------------------
+    // ---- its time, wherever it was raised (final review, item 74) ------------------------------
+
+    /// <summary>The view showing the Calendar; while the toast shows on it, it runs the toast's time.</summary>
+    private static CalendarView CalendarSection(Window window) => Visible<CalendarView>(window).Single();
 
     /// <summary>
-    /// Waits, with the dispatcher running, until the toast has gone or 15 seconds have passed, and
-    /// returns how long it stayed. A bounded poll, as the failure bar's tests wait for their timer.
+    /// The toast's whole time runs from now, on the Calendar view now showing (a new one, not
+    /// <paramref name="before"/>, the one the Calendar had before it was left), and the toast stays
+    /// until that time ends; then it goes. Driven through the view's timer, never by waiting on real
+    /// time (H7 commit 4): the scene holds the time at <see cref="UndoToastTimes.Held"/>, and the
+    /// test ends it as the timer's tick does.
     /// </summary>
-    private static async Task<TimeSpan> WaitForTheToastToGo(Scene scene)
+    private static void AssertItsWholeTimeRunsFromNow_ThenItGoes(Scene scene, CalendarView before)
     {
-        var started = DateTime.UtcNow;
-        var deadline = started.AddSeconds(15);
-        while (ToastShows(scene.Window) && DateTime.UtcNow < deadline)
+        var view = CalendarSection(scene.Window);
+        Assert.NotSame(before, view);
+        Assert.True(view.IsUndoToastTimerRunning, "the toast's time did not start when the Calendar showed it");
+        Assert.Equal(scene.Calendar.UndoToastTime, view.UndoToastTimerInterval);
+        Assert.True(ToastShows(scene.Window), "the toast went before its time ended");
+
+        view.EndTheUndoToastsTime();
+        scene.Render();
+
+        Assert.False(ToastShows(scene.Window), "the toast stayed up past its time");
+    }
+
+    /// <summary>
+    /// The usual path: a toast raised while the Calendar shows runs the Calendar's time on the
+    /// view's timer (here the scene's held time), so no test in this class reads the toast under
+    /// the app's live 10 seconds (H7 commit 4's review, N1).
+    /// </summary>
+    [AvaloniaFact]
+    public void AToastRaisedOnTheCalendar_RunsTheCalendarsTime()
+    {
+        using var scene = new Scene();
+        scene.Calendar.UnscheduleBlock(scene.Long.Id);
+        scene.Render();
+
+        var view = CalendarSection(scene.Window);
+        Assert.True(view.IsUndoToastTimerRunning, "the toast's time did not start");
+        Assert.Equal(UndoToastTimes.Held, view.UndoToastTimerInterval);
+    }
+
+    /// <summary>
+    /// The timer's own tick hides the toast when its time runs out: nothing in the test ends the
+    /// time. The time is set to a millisecond and the test waits, rendering, up to 5 seconds of real
+    /// time, which can only make a slow machine pass later, never fail (H7 commit 4's review, M1;
+    /// the failure bar's <c>ABackdatedReport_ExpiresOnItsNextTick</c> does the same).
+    /// </summary>
+    [AvaloniaFact]
+    public async Task TheToastsTimer_HidesItOnItsOwn_WhenItsTimeRunsOut()
+    {
+        using var scene = new Scene();
+        scene.Calendar.UndoToastTime = TimeSpan.FromMilliseconds(1);
+        scene.Calendar.UnscheduleBlock(scene.Long.Id);
+        scene.Render();
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (scene.Calendar.IsUndoToastVisible && DateTime.UtcNow < deadline)
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken);
             scene.Render();
         }
 
-        return DateTime.UtcNow - started;
+        Assert.False(scene.Calendar.IsUndoToastVisible, "the toast's timer never hid it");
+        Assert.False(ToastShows(scene.Window));
+        Assert.Single(scene.Shell.Ledger.Rows);
     }
 
     [AvaloniaFact]
-    public async Task AToastLeftUpWhenTheCalendarIsLeft_ShowsOnTheReturn_AndExpiresAfterItsTime()
+    public void AToastLeftUpWhenTheCalendarIsLeft_ShowsOnTheReturn_AndExpiresAfterItsTime()
     {
         using var scene = new Scene();
         scene.Calendar.UnscheduleBlock(scene.Long.Id);
         scene.Render();
         Assert.True(ToastShows(scene.Window), "the toast is not showing");
+        var left = CalendarSection(scene.Window);
         scene.Show(AppSection.Projects);
         Assert.False(ToastShows(scene.Window), "the Calendar's toast shows over Projects");
 
         scene.Show(AppSection.Calendar);
         Assert.True(ToastShows(scene.Window), "the toast did not come back with the Calendar");
-        var stayed = await WaitForTheToastToGo(scene);
+        AssertItsWholeTimeRunsFromNow_ThenItGoes(scene, left);
 
-        Assert.False(ToastShows(scene.Window), "the toast stayed up past its 10 seconds");
-        Assert.True(stayed >= TimeSpan.FromSeconds(9), $"the toast went after {stayed}, before its 10 seconds");
         Assert.Single(scene.Shell.Ledger.Rows);
     }
 
     [AvaloniaFact]
-    public async Task AToastRaisedFromProjects_ShowsOnTheCalendar_AndExpiresAfterItsTime()
+    public void AToastRaisedFromProjects_ShowsOnTheCalendar_AndExpiresAfterItsTime()
     {
         using var scene = new Scene();
+        var left = CalendarSection(scene.Window);
         scene.Show(AppSection.Projects);
         scene.Shell.Projects.NewProjectName = "Schoolwork";
         Assert.True(scene.Shell.Projects.TryCreateProject());
@@ -718,10 +814,8 @@ public sealed class UndoToastDismissalUiTests
 
         scene.Show(AppSection.Calendar);
         Assert.True(ToastShows(scene.Window), "the toast raised from Projects does not show on the Calendar");
-        var stayed = await WaitForTheToastToGo(scene);
+        AssertItsWholeTimeRunsFromNow_ThenItGoes(scene, left);
 
-        Assert.False(ToastShows(scene.Window), "the toast stayed up past its 10 seconds");
-        Assert.True(stayed >= TimeSpan.FromSeconds(9), $"the toast went after {stayed}, before its 10 seconds");
         Assert.Single(scene.Shell.Ledger.Rows);
     }
 }

@@ -65,6 +65,8 @@ public sealed class LedgerDrawerUiTests
                 Reading = Task("Read chapter");
                 seed?.Invoke(this);
                 Shell = TestShell.Create(tasks: Tasks, blocks: Blocks, clock: Clock);
+                // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
+                Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
                 Shell.Calendar.ViewKind = view;
                 Shell.Calendar.Reload();
                 _window = new MainWindow { DataContext = Shell, Width = width, Height = height };

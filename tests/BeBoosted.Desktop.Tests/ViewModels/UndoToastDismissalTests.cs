@@ -90,6 +90,18 @@ public sealed class UndoToastDismissalTests
         Assert.Empty(rig.Shell.Ledger.Rows);
     }
 
+    /// <summary>
+    /// The toast's time is the app's 10 seconds; the Calendar view's timer takes it from here, so a
+    /// UI test can hold it (H7 commit 4).
+    /// </summary>
+    [Fact]
+    public void TheToastsTime_IsTenSeconds()
+    {
+        using var rig = new Rig();
+
+        Assert.Equal(TimeSpan.FromSeconds(10), rig.Calendar.UndoToastTime);
+    }
+
     [Fact]
     public void Escape_WithTheToastShowingAndTheInboxOpen_ClosesTheInbox_AndLeavesTheToast()
     {

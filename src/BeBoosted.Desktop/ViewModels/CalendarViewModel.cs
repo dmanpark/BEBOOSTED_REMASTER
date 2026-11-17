@@ -1468,6 +1468,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     [ObservableProperty]
     public partial string UndoToastText { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// How long the toast shows: 10 seconds. The Calendar view's timer takes it from here each time
+    /// it starts. Only a headless UI test sets it, to hold the toast up while it runs, since a test
+    /// on a loaded machine can take longer than 10 seconds of real time (H7 commit 4).
+    /// </summary>
+    internal TimeSpan UndoToastTime { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Hides the toast after its 10-second window; Ctrl+Z keeps working afterwards.</summary>
     public void ExpireUndoToast() => IsUndoToastVisible = false;
 

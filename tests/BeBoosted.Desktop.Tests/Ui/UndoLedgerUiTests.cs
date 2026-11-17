@@ -47,6 +47,8 @@ public sealed class UndoLedgerUiTests
                 }
 
                 Shell = TestShell.Create(tasks: Tasks, clock: clock);
+                // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
+                Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
                 _window = new MainWindow { DataContext = Shell, Width = 1440, Height = 960 };
                 _window.Show();
                 Render(_window);
