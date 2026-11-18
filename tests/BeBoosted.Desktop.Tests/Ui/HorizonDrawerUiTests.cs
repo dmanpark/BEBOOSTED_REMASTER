@@ -109,6 +109,8 @@ public sealed class HorizonDrawerUiTests
                 Shell = TestShell.Create(
                     tasks: Data.Tasks, blocks: Data.Blocks, projects: Data.Projects, clock: Data.Clock,
                     notes: notes?.Invoke(Data));
+                // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
+                Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
                 Shell.Calendar.ViewKind = view;
                 _window = new MainWindow { DataContext = Shell, Width = width, Height = height };
                 _window.Show();
@@ -1641,8 +1643,6 @@ public sealed class HorizonDrawerUiTests
     {
         using var scene = new Scene(
             MockupData, CalendarViewKind.Week, 1100, 720, notes: seed => new LockedNotes(new InMemorySessionNoteRepository(seed.Blocks)));
-        // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
-        scene.Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
         var window = scene.Window;
         Open(scene);
         var session = scene.Data.Blocks.GetAll().First(block => block.Date == Today);
@@ -1671,8 +1671,6 @@ public sealed class HorizonDrawerUiTests
     public void AtTheSmallestWindow_WithBothDrawersOpen_TheToastsUndoIsCoveredByNeither()
     {
         using var scene = new Scene(MockupData, CalendarViewKind.Week, 1100, 720);
-        // The toast's time held, so it never goes on real time mid-test (H7 commit 4).
-        scene.Shell.Calendar.UndoToastTime = UndoToastTimes.Held;
         var window = scene.Window;
         ShowToastBesideBothDrawers(scene);
 

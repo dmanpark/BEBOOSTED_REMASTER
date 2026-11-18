@@ -751,7 +751,7 @@ public sealed class UndoToastDismissalUiTests
     /// <summary>
     /// The timer's own tick hides the toast when its time runs out: nothing in the test ends the
     /// time. The time is set to a millisecond and the test waits, rendering, up to 5 seconds of real
-    /// time, which can only make a slow machine pass later, never fail (H7 commit 4's review, M1;
+    /// time: a slow machine passes later, and only a stall longer than 5 seconds could fail it (H7 commit 4's review, M1;
     /// the failure bar's <c>ABackdatedReport_ExpiresOnItsNextTick</c> does the same).
     /// </summary>
     [AvaloniaFact]
