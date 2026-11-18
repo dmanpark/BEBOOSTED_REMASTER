@@ -927,3 +927,42 @@ The plan's Known limitations hold the full list. The ones Slice H adds:
 Neither blocks the slice; both stay as built until the owner rules (progress file, "Open with the owner"):
 1. The raised undo toast over the Inbox's Plan… and Priority Sort buttons at 1100×720 with the hint row showing. Recommended: make the toast dismissable with Escape or a click.
 2. The approval refusal's words, "A calendar block no longer matches its approval — it can't be reverted." Recommended: the owner's stale sentence.
+
+
+## Program close
+
+### Tasks after the Slice H gate
+
+All reviewed independently before they counted as done.
+- **H7** (the owner's rulings of 2026-11-15 and 2026-11-16): `7a2e087` + `c7afd7c` (a × on the undo toast, 32×32, named `Dismiss`; Escape and a click on the toast's words leave it alone; its timer runs again when the Calendar returns; a held Enter or a double click on × or Undo reaches nothing after it), `21fc87b` (an approval's undo refused for good says the stale sentence, in its title or plan form), `6f101da` (the owner's copy for spoken names, the sorts' count and the chat's undo line; "block" leaves user-facing copy), `d74448b` (the × keeps its rounded look across a square hit area; the toast's tests no longer depend on wall-clock time).
+- **H8** `cb0610f`: turning Repeats off and on in the session editor keeps a stored completion (final review item 58, the owner's D2: data loss on a path with no undo).
+- `44e4395`: the Horizon's toast scenes hold the toast's time (test only).
+- Version 1.2.0: `ada8c16`.
+
+### Gate at `8066edc`
+
+Each check ran as a separate command, one at a time. The Desktop suite ran in two halves at `MaxParallelThreads=2` (the owner's rule of 2026-11-17 while another project held several GB).
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **1561 passed**, 0 failed. TRX kept. |
+| `dotnet test tests/BeBoosted.Desktop.Tests`, ViewModels half | PASS: **1099 passed**, 0 failed. TRX kept. |
+| `dotnet test tests/BeBoosted.Desktop.Tests`, the rest | PASS: **1072 passed**, 0 failed, **25 skipped** (the opt-in captures). 12 m 26 s. TRX kept. |
+| `dotnet publish … -c Release -r win-x64 --self-contained -warnaserror` | PASS, no warnings; `BeBoosted.exe` reports `1.2.0+8066edc`. |
+| Disposable-profile launch of the published build | PASS: window at 4.9 s, exit code 0 (11.3 s in all); migrations 1–20 applied; no warning, error or fatal line; the scratch profile deleted. |
+
+### The migration check on a copy of the real profile (before `.b install`)
+
+As the owner ruled (2026-11-12 and 2026-11-16): `beboosted.db` copied from `%LOCALAPPDATA%\BeBoosted` (540,672 bytes; no `-wal` or `-shm`; BeBoosted not running; the copy's hash matched) to a scratch folder; the new build run against the copy only; the copy deleted afterwards. The live profile was only read, to make the copy.
+
+| | Before (the copy) | After the 1.2.0 build ran on it |
+| --- | --- | --- |
+| Schema version | **14** (`drive_linked_files`), as required | **20** (`outcome_ledger` … `occurrence_exceptions` applied in order) |
+| `integrity_check` / `foreign_key_check` | ok / 0 rows | ok / 0 rows |
+| tasks, calendar_blocks, comparisons, priority_ranks, planning_proposals, proposed_blocks, resources, project_files, projects, settings, occurrence_completions | 116, 21, 642, 221, 4, 21, 19, 6, 6, 6, 3 | unchanged |
+| `session_outcomes` (the A7 backfill) | (table absent) | **17**: one per one-off local session marked Done and ended (the 17 Done sessions; repeating sessions carry no outcome, so the 3 occurrence completions are not backfilled, as the owner's A7 SQL specifies) |
+| New tables | — | `session_notes`, `project_ranks`, `project_comparisons`, `occurrence_exceptions`: empty |
+
+The run: window at 7 s, exit code 0; the log shows migrations 15–20 applied and no warning, error or fatal line. **The check passed.**
