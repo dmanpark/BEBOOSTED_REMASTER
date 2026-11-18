@@ -953,7 +953,7 @@ Each check ran as a separate command, one at a time. The Desktop suite ran in tw
 | `dotnet publish … -c Release -r win-x64 --self-contained -warnaserror` | PASS, no warnings; `BeBoosted.exe` reports `1.2.0+8066edc`. |
 | Disposable-profile launch of the published build | PASS: window at 4.9 s, exit code 0 (11.3 s in all); migrations 1–20 applied; no warning, error or fatal line; the scratch profile deleted. |
 
-### The migration check on a copy of the real profile (before `.b install`)
+### The migration check on a copy of the real profile (before `.\bb install`)
 
 As the owner ruled (2026-11-12 and 2026-11-16): `beboosted.db` copied from `%LOCALAPPDATA%\BeBoosted` (540,672 bytes; no `-wal` or `-shm`; BeBoosted not running; the copy's hash matched) to a scratch folder; the new build run against the copy only; the copy deleted afterwards. The live profile was only read, to make the copy.
 
