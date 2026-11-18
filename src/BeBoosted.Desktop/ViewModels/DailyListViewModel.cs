@@ -879,7 +879,7 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
         {
             var title = overlap.Block.Title
                 ?? (overlap.Block.TaskId is { } id ? _tasks.GetById(id)?.Title : null)
-                ?? "another block";
+                ?? "an untitled event";
             warnings.Add($"Overlaps {title} ({DailyRowViewModel.FormatRange(overlap.StartTime, overlap.EndTime)}).");
         }
 

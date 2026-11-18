@@ -972,6 +972,27 @@ public sealed class DailyListViewModelTests
         Assert.Null(editor.WarningText);
     }
 
+    /// <summary>
+    /// A synced event with no title has no name to give, so the warning calls it an untitled
+    /// event (the owner's copy ruling, 2026-11-18).
+    /// </summary>
+    [Fact]
+    public void ScheduleEditor_CallsAnUntitledSyncedEvent_AnUntitledEvent()
+    {
+        var context = Create();
+        context.Blocks.Add(CalendarBlock.Rehydrate(
+            CalendarBlockId.New(), null, null, Date,
+            new TimeOnly(15, 0), new TimeOnly(16, 0), BlockKind.ExternalEvent, null,
+            "google", "evt-untitled", 0, BlockOutcome.None, null, context.Clock.Now, context.Clock.Now));
+        AddTask(context, "Essay", TimeSpan.FromMinutes(30));
+        context.Calendar.Reload();
+        var editor = context.Daily.UnscheduledRows.Single().ScheduleEditor!;
+
+        editor.Start = new TimeSpan(15, 30, 0);
+
+        Assert.Equal("Overlaps an untitled event (3:00 – 4:00 PM).", editor.WarningText);
+    }
+
     [Fact]
     public void ConfirmSchedule_MovesTaskIntoScheduled_AndRequestsFocus()
     {

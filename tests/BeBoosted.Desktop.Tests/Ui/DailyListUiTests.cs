@@ -419,6 +419,29 @@ public sealed class DailyListUiTests
         Assert.Equal("This session has elapsed — record what happened", ToolTip.GetTip(chip));
     }
 
+    /// <summary>
+    /// Today's conflict mark: the other item can be a synced event and not a session, so the
+    /// tip says "something else" (the owner's copy ruling, 2026-11-18).
+    /// </summary>
+    [AvaloniaFact]
+    public void TheConflictMark_SaysItOverlapsSomethingElse()
+    {
+        var (window, shell, tasks, blocks, clock) = CreateShellWindow();
+        var service = TestShell.CreateCalendarService(blocks, tasks, clock);
+        foreach (var (title, start) in new[] { ("Essay", new TimeOnly(15, 0)), ("Reading", new TimeOnly(15, 30)) })
+        {
+            var task = TaskItem.Create(title, clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+            tasks.Add(task);
+            service.ScheduleTask(task.Id, TestShell.DesignDate, start);
+        }
+
+        shell.Calendar.Reload();
+        window.CaptureRenderedFrame();
+
+        var mark = Assert.IsType<Border>(FindText(window, "conflict")?.Parent);
+        Assert.Equal("Overlaps something else on this day", ToolTip.GetTip(mark));
+    }
+
     [AvaloniaFact]
     public void ReviewNotice_AndDraftSurfaces_FollowTheView()
     {

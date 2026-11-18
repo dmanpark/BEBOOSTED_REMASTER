@@ -344,7 +344,7 @@ public static class DeterministicScheduler
             task.Deadline?.ToString("dddd, MMM d", CultureInfo.CurrentCulture),
             durationText,
             priorityText,
-            "First uninterrupted open block",
+            "First uninterrupted open stretch",
             Source: null);
     }
 

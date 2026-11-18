@@ -279,7 +279,7 @@ public sealed class OccurrenceExceptionServiceTests : IDisposable
         var error = Assert.Throws<DomainException>(
             () => Run(_world.Service, operation, missing, Tuesday));
 
-        Assert.Equal($"Calendar session {missing} no longer exists.", error.Message);
+        Assert.Equal("That session no longer exists.", error.Message);
         Assert.Equal(0L, _world.ExceptionRowCount());
     }
 

@@ -151,7 +151,7 @@ public sealed class PlanningServiceTests : IDisposable
         var block = reloaded.Blocks[0];
         Assert.Equal("1\u00A0h\u00A030", block.Why.Duration);
         Assert.NotNull(block.Why.Deadline);
-        Assert.Equal("First uninterrupted open block", block.Why.Availability);
+        Assert.Equal("First uninterrupted open stretch", block.Why.Availability);
         Assert.Equal(ProposedBlockStatus.Pending, block.Status);
     }
 

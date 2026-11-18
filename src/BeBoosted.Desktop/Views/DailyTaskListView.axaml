@@ -428,7 +428,7 @@
                       BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                       CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
                       IsVisible="{Binding IsConflicted}"
-                      ToolTip.Tip="Overlaps another block on this day">
+                      ToolTip.Tip="Overlaps something else on this day">
                 <TextBlock Classes="meta" Text="conflict" />
               </Border>
             </StackPanel>

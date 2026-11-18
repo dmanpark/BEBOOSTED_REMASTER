@@ -113,7 +113,7 @@ public sealed class SessionWordsTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => _service.UnscheduleSession(session.Id));
 
-        Assert.Equal($"Calendar session {session.Id} no longer exists.", refusal.Message);
+        Assert.Equal("That session no longer exists.", refusal.Message);
     }
 
     [Fact]
@@ -124,6 +124,6 @@ public sealed class SessionWordsTests : IDisposable
 
         var refusal = Assert.Throws<DomainException>(() => _blocks.Update(gone));
 
-        Assert.Equal($"Calendar session {gone.Id} no longer exists.", refusal.Message);
+        Assert.Equal("That session no longer exists.", refusal.Message);
     }
 }

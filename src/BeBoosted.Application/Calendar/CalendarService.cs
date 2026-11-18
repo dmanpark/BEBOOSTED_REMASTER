@@ -1283,7 +1283,7 @@ public sealed class CalendarService(
         RemovedSessions? removed = null;
         mutations.Execute((blockRepo, completionRepo, taskRepo, _, ledger, noteRepo, exceptionRepo) =>
         {
-            var session = blockRepo.GetById(id) ?? throw new DomainException($"Calendar session {id} no longer exists.");
+            var session = blockRepo.GetById(id) ?? throw new DomainException("That session no longer exists.");
             var title = (session.TaskId is { } taskId ? taskRepo.GetById(taskId)?.Title : null)
                 ?? session.Title
                 ?? string.Empty;
@@ -2450,7 +2450,7 @@ public sealed class CalendarService(
     }
 
     private CalendarBlock Require(CalendarBlockId id)
-        => blocks.GetById(id) ?? throw new DomainException($"Calendar session {id} no longer exists.");
+        => blocks.GetById(id) ?? throw new DomainException("That session no longer exists.");
 
     private TaskItem RequireTask(TaskId id)
         => tasks.GetById(id) ?? throw new DomainException($"Task {id} no longer exists.");
