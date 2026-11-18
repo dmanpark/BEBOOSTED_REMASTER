@@ -12,6 +12,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -48,15 +49,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private readonly ITaskRepository _tasks;
     private readonly PlanningService _planning;
     private readonly IProjectRepository _projects;
+    private readonly InboxQueryService _inboxQuery;
+    private readonly CalibrationService? _calibration;
     private readonly bool _initialized;
 
     private PlanningProposal? _activeDraft;
     private IReadOnlyList<UnplacedTask>? _lastUnplaced;
-    private readonly List<(long Sequence, PlanningProposalId ProposalId, IReadOnlyList<CalendarBlockId> BlockIds)> _approvalUndoStack = [];
-    private long _approvalSequence;
 
-    /// <summary>The approval the visible undo toast refers to (-1 = none).</summary>
-    private long _visibleToastSequence = -1;
+    /// <summary>
+    /// The session's one ledger of undoable changes, newest first: plan approvals, deadline moves,
+    /// swaps and pushes. The toast offers the newest entry, Ctrl+Z undoes the newest, and
+    /// <see cref="UndoEntry"/> undoes any entry still on it, all by the same path.
+    /// </summary>
+    private readonly MutationLedger _ledger;
+
+    /// <summary>The entry the visible undo toast offers (null = none).</summary>
+    private IUndoEntry? _visibleToastEntry;
 
     public CalendarViewModel(
         AppSettings settings,
@@ -68,17 +76,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         InboxQueryService inboxQuery,
         PrioritySortService prioritySort,
         AiService ai,
-        INoticeSink notices)
+        CoverageService coverage,
+        INoticeSink notices,
+        CalibrationService? calibration = null)
         : base(notices)
     {
         _settings = settings;
         _clock = clock;
+        _ledger = new MutationLedger(clock);
         _calendar = calendar;
         _tasks = tasks;
         _planning = planning;
         _projects = projects;
+        _inboxQuery = inboxQuery;
+        _calibration = calibration;
         Daily = new DailyListViewModel(
-            this, inboxQuery, prioritySort, ai, calendar, tasks, projects, clock, notices);
+            this, inboxQuery, prioritySort, ai, calendar, coverage, tasks, projects, clock, notices);
         VisibleDate = clock.Today;
         ViewKind = settings.GetLastCalendarView();
         _initialized = true;
@@ -98,6 +111,103 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     public event Action<TaskId>? RerankRequested;
 
     internal void RequestRerank(TaskId taskId) => RerankRequested?.Invoke(taskId);
+
+    /// <summary>A session row or block asks for its Desk: the session and the occurrence date.</summary>
+    public event Action<CalendarBlockId, DateOnly>? DeskRequested;
+
+    internal void RequestDesk(CalendarBlockId id, DateOnly occurrenceDate) => DeskRequested?.Invoke(id, occurrenceDate);
+
+    /// <summary>
+    /// The Week's quiet "Sort projects" action, shown under the Week header. The shell owns
+    /// the project sort and its gate; the Week only hosts the entry point.
+    /// </summary>
+    public IRelayCommand? ProjectSortCommand { get; private set; }
+
+    /// <summary><c>Sort projects</c>, or <c>Re-sort projects</c> once the visible week has a project order.</summary>
+    [ObservableProperty]
+    public partial string ProjectSortActionText { get; internal set; } = "Sort projects";
+
+    internal void AttachProjectSort(IRelayCommand command)
+    {
+        ProjectSortCommand = command;
+        OnPropertyChanged(nameof(ProjectSortCommand));
+    }
+
+    /// <summary>
+    /// The Horizon chip in the header's right-hand group, on Today and Week. The shell owns the
+    /// drawer, its state and its count; the header only hosts the entry point, as the Week does
+    /// the project sort's. The shell keeps the three values below in step.
+    /// </summary>
+    public IRelayCommand? HorizonCommand { get; private set; }
+
+    /// <summary><c>Wk 45 · 4 deadlines</c>: the shell's chip text.</summary>
+    [ObservableProperty]
+    public partial string HorizonChipText { get; internal set; } = string.Empty;
+
+    /// <summary><c>Open the Horizon, 4 deadlines</c>: the shell's accessible name for the chip.</summary>
+    [ObservableProperty]
+    public partial string HorizonChipAccessibleName { get; internal set; } = string.Empty;
+
+    /// <summary>The Horizon is open: the chip shows checked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRightDrawerOpen))]
+    public partial bool IsHorizonOpen { get; internal set; }
+
+    /// <summary>The session ledger's drawer is open, in the Horizon's place (H3d); the shell keeps it in step.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRightDrawerOpen))]
+    public partial bool IsLedgerOpen { get; internal set; }
+
+    /// <summary>A drawer stands on the right, the Horizon or the ledger: the undo toast centres in the room beside it.</summary>
+    public bool IsRightDrawerOpen => IsHorizonOpen || IsLedgerOpen;
+
+    internal void AttachHorizon(IRelayCommand toggle)
+    {
+        HorizonCommand = toggle;
+        OnPropertyChanged(nameof(HorizonCommand));
+    }
+
+    /// <summary>
+    /// The Week allocation bar (Task E4): the visible week's scheduled minutes per project,
+    /// largest first, with tasks that have no project as one last segment. Empty on Today
+    /// and on a week with nothing scheduled.
+    /// </summary>
+    public IReadOnlyList<WeekAllocationSegmentViewModel> WeekAllocation { get; private set; } = [];
+
+    public bool HasWeekAllocation => WeekAllocation.Count > 0;
+
+    /// <summary><c>Scheduled hours by project: DECA 6 hours, …, no project 2 hours</c>; empty when there is no bar.</summary>
+    public string WeekAllocationAccessibleName { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Raised after every <see cref="RefreshNow"/> — the view's 60-second tick — so a surface
+    /// that draws "now" outside the timeline (the Desk's ruled strip) moves with it.
+    /// </summary>
+    public event Action? NowRefreshed;
+
+    internal string? EstimateMarginNoteFor(TaskItem task)
+    {
+        if (_calibration?.ForTask(task.Id) is { } history)
+        {
+            return $"Past sessions of this task: {DurationText.Format(history.DemandedMinutes)} "
+                + $"of {DurationText.Format(history.PlannedMinutes)} planned";
+        }
+
+        if (_calibration?.ForProject(task.ProjectId) is not { } projectCalibration)
+        {
+            return null;
+        }
+
+        var projectName = task.ProjectId is { } projectId
+            ? _projects.GetById(projectId)?.Name
+            : null;
+        var owner = projectName is { Length: > 0 }
+            ? string.Create(CultureInfo.InvariantCulture, $"Your {projectName} sessions")
+            : "Your sessions";
+        var ratio = projectCalibration.Ratio.ToString("0.0", CultureInfo.InvariantCulture);
+        return $"{owner} run about {ratio}× estimate "
+            + $"({projectCalibration.SampleSize} sessions)";
+    }
 
     public ObservableCollection<DayColumnViewModel> Days { get; } = [];
 
@@ -121,8 +231,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     public bool HasReviewNotice => ReviewNoticeCount > 0;
 
     public string ReviewNoticeText => ReviewNoticeCount == 1
-        ? "1 previous block needs an outcome."
-        : $"{ReviewNoticeCount} previous blocks need an outcome.";
+        ? "1 previous session needs an outcome."
+        : $"{ReviewNoticeCount} previous sessions need an outcome.";
 
     public bool IsTodayView
     {
@@ -235,7 +345,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// The occurrence a task-level edit means: today's when the series occurs today,
     /// otherwise the most recent elapsed occurrence, otherwise the anchor (a series
     /// that only starts in the future). A one-off session is its own occurrence —
-    /// completing it from the anchor date was never wrong for those.
+    /// completing it from the anchor date was never wrong for those. The rule walks
+    /// original dates, the series' own: today's occurrence is the one the series puts on
+    /// today, wherever a move took it and whether or not it was skipped, so the editor
+    /// opens on it with its move or its skip showing. No occurrence read is needed for that.
     /// </summary>
     internal DateOnly EditorOccurrenceFor(Domain.Calendar.CalendarBlock session)
     {
@@ -267,13 +380,24 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// committed — come out as "that didn't save". It belongs in <c>refresh</c>, where
     /// the guard reports it as the refresh failure it is. One rebuild either way:
     /// <see cref="RebuildAndAnnounceIf"/> reloads once and announces once.
+    /// <paramref name="handoffNote"/> ("Where I stopped") is written with a completion in the
+    /// same write; a blank one writes nothing, and reopening ignores it. A completion is recorded
+    /// on the ledger (<c>Marked “Gym” done</c>); a reopening is not an entry (ruling 6).
     /// </summary>
-    public void SetOccurrenceDone(CalendarBlockId id, DateOnly occurrenceDate, bool done)
+    public void SetOccurrenceDone(
+        CalendarBlockId id, DateOnly occurrenceDate, bool done, string? handoffNote = null)
     {
         var changed = false;
+        RecordedOutcome? recorded = null;
         TryMutate(
-            () => changed = _calendar.SetOccurrenceCompletion(id, occurrenceDate, done),
+            () => changed = done
+                ? _calendar.CompleteOccurrence(id, occurrenceDate, handoffNote, out recorded)
+                : _calendar.SetOccurrenceCompletion(id, occurrenceDate, completed: false),
             refresh: RebuildAndAnnounceIf(() => changed));
+        if (recorded is not null)
+        {
+            Offer(OutcomeEntry(recorded));
+        }
     }
 
     // ---- Scope-led editors (F-03): the ActiveTaskEditor slot ----
@@ -417,6 +541,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// Persists only. Reloads and announces exactly once on success and advances
     /// the editor's dirty snapshot. NEVER navigates — callers decide what follows.
+    /// A save with nothing changed writes nothing (H3e): it succeeds and reloads as any
+    /// save does, and announces nothing.
     /// </summary>
     internal bool TrySaveWholeTask(WholeTaskEditorViewModel editor)
     {
@@ -429,13 +555,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         try
         {
+            var changed = true;
             if (editor.TaskId is { } taskId)
             {
                 _calendar.UpdateTaskDetails(
                     taskId, editor.BuildDetails(),
                     editor.ShowCompletion
                         ? new TaskCompletionRequest(_clock.Today, editor.IsCompleted)
-                        : null);
+                        : null,
+                    out changed);
             }
             else
             {
@@ -454,7 +582,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             }
 
             editor.MarkSaved();
-            NotifyTasksMutated();
+            RebuildAfterSave(changed);
             return true;
         }
         catch (DomainException exception)
@@ -466,6 +594,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         {
             editor.Error = "Couldn't save — nothing was changed. Try again.";
             return false;
+        }
+    }
+
+    /// <summary>
+    /// After an editor's save: the view is rebuilt either way, and the other surfaces are told
+    /// only when the save wrote something.
+    /// </summary>
+    private void RebuildAfterSave(bool changed)
+    {
+        if (changed)
+        {
+            NotifyTasksMutated();
+        }
+        else
+        {
+            Reload();
         }
     }
 
@@ -498,7 +642,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         var editor = new SessionEditorViewModel(
             this, SessionEditorMode.New, task, TaskContextFor(task), session: null,
-            occurrenceDate: null, isOccurrenceCompleted: false,
+            occurrenceDate: null, isOccurrenceCompleted: false, occurrenceException: null,
             _calendar.GetSessionsForTask(taskId));
         editor.Schedule.LoadDefaults(VisibleDate, new TimeOnly(9, 0), new TimeOnly(10, 0));
         editor.MarkSaved();
@@ -507,12 +651,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         return editor;
     }
 
-    /// <summary>One confirmed row removal; the whole-task editor stays open and refreshes.</summary>
+    /// <summary>
+    /// One confirmed row removal, recorded on the ledger; the whole-task editor stays open and
+    /// refreshes.
+    /// </summary>
     internal void RemoveSessionFromEditor(WholeTaskEditorViewModel editor, CalendarBlockId sessionId)
     {
         try
         {
-            _calendar.UnscheduleSession(sessionId);
+            Offer(RemovalEntry(_calendar.UnscheduleSession(sessionId)));
             editor.ScheduleNotice = null;
             editor.Error = null; // an earlier failure never outlives this success
             NotifyTasksMutated();
@@ -534,12 +681,20 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
     }
 
-    /// <summary>Every block of the task in one transaction; the task and the editor survive.</summary>
+    /// <summary>
+    /// Every block of the task in one transaction, recorded on the ledger when there was one to
+    /// remove; the task and the editor survive.
+    /// </summary>
     internal void UnscheduleAllFromEditor(WholeTaskEditorViewModel editor)
     {
         try
         {
-            _calendar.UnscheduleAllSessions(editor.TaskId!.Value);
+            var removed = _calendar.UnscheduleAllSessions(editor.TaskId!.Value);
+            if (removed.Sessions.Count > 0)
+            {
+                Offer(RemovalEntry(removed));
+            }
+
             editor.ScheduleNotice = null;
             editor.Error = null; // an earlier failure never outlives this success
             NotifyTasksMutated();
@@ -555,12 +710,17 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
     }
 
-    /// <summary>Deletes the task with every schedule; only the whole-task editor offers this.</summary>
+    /// <summary>
+    /// Deletes the task with every schedule, recorded on the ledger (a repeating schedule counts as
+    /// one session); only the whole-task editor offers this.
+    /// </summary>
     internal void DeleteTaskFromWholeTaskEditor(WholeTaskEditorViewModel editor)
     {
         try
         {
-            _calendar.DeleteTask(editor.TaskId!.Value);
+            var deleted = _calendar.DeleteTask(editor.TaskId!.Value);
+            Offer(new DeleteTaskUndoEntry(
+                _calendar, deleted, UndoEntryText.Deleted(deleted.Title, deleted.Sessions.Count)));
             NotifyTasksMutated();
             CloseActiveEditor();
         }
@@ -577,6 +737,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// Opens the session editor for a calendar block, scoped to the clicked
     /// occurrence. External and orphaned blocks quietly no-op, like the legacy path.
+    /// <paramref name="occurrenceDate"/> is the occurrence's original date: a moved
+    /// occurrence opens on the date the series puts it, with its move showing.
     /// </summary>
     internal SessionEditorViewModel? OpenSessionEditorForBlock(CalendarBlockId id, DateOnly occurrenceDate)
     {
@@ -590,8 +752,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         var mode = session.Recurrence is null ? SessionEditorMode.OneOff : SessionEditorMode.Repeating;
         var completed = mode == SessionEditorMode.Repeating
             && _calendar.IsOccurrenceCompleted(id, occurrenceDate);
+        var exception = mode == SessionEditorMode.Repeating
+            ? _calendar.GetOccurrenceException(id, occurrenceDate)
+            : null;
         var editor = new SessionEditorViewModel(
-            this, mode, task, TaskContextFor(task), session, occurrenceDate, completed,
+            this, mode, task, TaskContextFor(task), session, occurrenceDate, completed, exception,
             _calendar.GetSessionsForTask(taskId));
         // A top-level open has no push to return to; a pushed open (the whole-task
         // Schedule row) re-establishes Navigation right after this call.
@@ -638,7 +803,9 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Persists only. Reloads and announces exactly once on success and advances
     /// the editor's dirty snapshot. NEVER navigates — callers decide what follows.
     /// savedSessionId: the edited block's id, or the id AddSession returned in New
-    /// mode, so the caller can focus the exact new row.
+    /// mode, so the caller can focus the exact new row. A save with nothing changed
+    /// writes nothing (H3e): it succeeds and reloads as any save does, and announces
+    /// nothing.
     /// </summary>
     internal bool TrySaveSession(SessionEditorViewModel editor, out CalendarBlockId? savedSessionId)
     {
@@ -662,8 +829,16 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         // it's attached here rather than built into TryBuildSchedule.
         schedule = schedule with { Title = editor.SessionTitle };
 
+        // The opened occurrence's staged move (or restore) rides the same save.
+        if (!editor.TryBuildOccurrenceExceptionRequest(out var occurrenceException, out var moveError))
+        {
+            editor.Error = moveError;
+            return false;
+        }
+
         try
         {
+            var changed = true;
             if (editor.Mode == SessionEditorMode.New)
             {
                 savedSessionId = _calendar.AddSession(editor.TaskId, schedule).Id;
@@ -676,12 +851,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                             editor.OccurrenceDate!.Value, editor.IsOccurrenceCompleted)
                         : null;
                 _calendar.UpdateSessionSchedule(
-                    editor.TaskId, editor.SessionId!.Value, schedule, occurrenceCompletion);
+                    editor.TaskId, editor.SessionId!.Value, schedule, occurrenceCompletion, occurrenceException,
+                    out changed);
                 savedSessionId = editor.SessionId;
             }
 
             editor.MarkSaved();
-            NotifyTasksMutated();
+            RebuildAfterSave(changed);
             return true;
         }
         catch (DomainException) when (SessionIsGone(editor))
@@ -721,12 +897,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
     }
 
-    /// <summary>Remove this session / Remove schedule: one confirmed block removal.</summary>
+    /// <summary>Remove this session / Remove schedule: one confirmed block removal, recorded on the ledger.</summary>
     internal void RemoveSessionFromSessionEditor(SessionEditorViewModel editor)
     {
         try
         {
-            _calendar.UnscheduleSession(editor.SessionId!.Value);
+            Offer(RemovalEntry(_calendar.UnscheduleSession(editor.SessionId!.Value)));
             NotifyTasksMutated();
             if (Navigation is { Parent: not null } navigation)
             {
@@ -752,6 +928,69 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         catch (SqliteException)
         {
             editor.Error = "Couldn't save — nothing was changed. Try again.";
+        }
+    }
+
+    /// <summary>
+    /// Skip this occurrence, from the session editor, after its gate: one write, recorded on the
+    /// ledger, then one reload and one announcement, and the editor closes (or returns to the
+    /// whole-task editor it was pushed from, as a save does). A refusal stays inline in the open
+    /// editor.
+    /// </summary>
+    internal void SkipOccurrenceFromSessionEditor(SessionEditorViewModel editor)
+        => ApplyOccurrenceChangeFromSessionEditor(editor, _calendar.SkipOccurrence);
+
+    /// <summary>Restore to the schedule, from a skipped occurrence's editor: as Skip.</summary>
+    internal void RestoreOccurrenceFromSessionEditor(SessionEditorViewModel editor)
+        => ApplyOccurrenceChangeFromSessionEditor(editor, _calendar.RestoreOccurrence);
+
+    /// <summary>One occurrence's skip or restore, handing back what it changed (null when nothing).</summary>
+    private delegate bool OccurrenceWrite(CalendarBlockId id, DateOnly occurrenceDate, out OccurrenceChange? change);
+
+    private void ApplyOccurrenceChangeFromSessionEditor(SessionEditorViewModel editor, OccurrenceWrite write)
+    {
+        if (editor.SessionId is not { } sessionId || editor.OccurrenceDate is not { } original)
+        {
+            return;
+        }
+
+        try
+        {
+            // False: nothing changed, so nothing is recorded, reloads or announces.
+            if (write(sessionId, original, out var change))
+            {
+                if (change is not null)
+                {
+                    Offer(OccurrenceEntry(change, PlaceChange.Move));
+                }
+
+                NotifyTasksMutated();
+            }
+        }
+        catch (DomainException) when (SessionIsGone(editor))
+        {
+            editor.IsStale = true;
+            return;
+        }
+        catch (DomainException exception)
+        {
+            editor.Error = exception.Message;
+            return;
+        }
+        catch (SqliteException)
+        {
+            editor.Error = "Couldn't save — nothing was changed. Try again.";
+            return;
+        }
+
+        if (Navigation is { Parent: not null } navigation)
+        {
+            navigation.Parent.Error = null;
+            ReturnToWholeTask(refreshed: true, sessionId);
+        }
+        else
+        {
+            CloseActiveEditor();
         }
     }
 
@@ -829,7 +1068,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             var pending = draft.PendingBlocks.ToList();
             var taskCount = pending.Select(b => b.TaskId).Distinct().Count();
             var unscheduled = _lastUnplaced?.Count ?? 0;
-            var text = $"{pending.Count} block{(pending.Count == 1 ? string.Empty : "s")} proposed · "
+            var text = $"{pending.Count} session{(pending.Count == 1 ? string.Empty : "s")} proposed · "
                 + $"{taskCount} task{(taskCount == 1 ? string.Empty : "s")} scheduled";
             return unscheduled > 0
                 ? $"{text} · {unscheduled} remain{(unscheduled == 1 ? "s" : string.Empty)} unscheduled"
@@ -842,6 +1081,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         : null;
 
     public bool HasDraftLeftoverNote => DraftLeftoverNote is not null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDraftRealityNote))]
+    public partial string? DraftRealityNote { get; private set; }
+
+    public bool HasDraftRealityNote => DraftRealityNote is not null;
 
     /// <summary>
     /// Creates a fresh draft for the period and shows it on the matching view. Its only
@@ -859,7 +1104,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 // their approvals would resurrect a replaced plan beside this one, so the
                 // service rejects it. Withdraw those offers instead of letting Ctrl+Z
                 // retry an obsolete plan over and over.
-                _approvalUndoStack.RemoveAll(entry => entry.ProposalId != result.Proposal.Id);
+                _ledger.RemoveAll(
+                    entry => entry is ApprovalUndoEntry approval && approval.ProposalId != result.Proposal.Id);
+                // Withdrawn here, not by the reload below: a reload that fails prunes nothing, and
+                // the toast would go on offering an entry that is gone over one it does not name.
+                WithdrawAnOrphanedOffer();
                 ViewKind = period.Kind == PlanningPeriodKind.Week ? CalendarViewKind.Week : CalendarViewKind.Today;
                 VisibleDate = _clock.Today;
             },
@@ -874,8 +1123,14 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         IReadOnlyList<CalendarBlockId> created;
+        IReadOnlyDictionary<CalendarBlockId, string> titles;
         try
         {
+            // The words are read before the write, from the draft as stored, whose pending sessions
+            // are the ones the approval takes: a read that fails is a failed approval, and nothing
+            // is written.
+            titles = SessionTitles(
+                _planning.GetActiveDraft() is { } stored && stored.Id == draft.Id ? stored.PendingBlocks : []);
             created = _planning.ApproveAll(draft.Id);
         }
         catch (DomainException exception)
@@ -897,9 +1152,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _approvalUndoStack.Add((++_approvalSequence, draft.Id, created));
-        _visibleToastSequence = _approvalSequence;
-        ShowUndoToast(created.Count == 1 ? "Block approved" : $"Plan approved · {created.Count} blocks");
+        Offer(ApprovalUndoEntry.For(_planning, draft.Id, created, titles));
         _lastUnplaced = null;
         Reload();
         DataChanged?.Invoke();
@@ -913,8 +1166,12 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         CalendarBlockId created;
+        IReadOnlyDictionary<CalendarBlockId, string> titles;
         try
         {
+            // The words are read before the write: a read that fails is a failed approval, and
+            // nothing is written.
+            titles = SessionTitles([draft.GetBlock(blockId)]);
             created = _planning.ApproveBlock(draft.Id, blockId);
         }
         catch (DomainException exception)
@@ -929,11 +1186,24 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        _approvalUndoStack.Add((++_approvalSequence, draft.Id, [created]));
-        _visibleToastSequence = _approvalSequence;
-        ShowUndoToast("Block approved");
+        Offer(ApprovalUndoEntry.For(_planning, draft.Id, [created], titles));
         Reload();
         DataChanged?.Invoke();
+    }
+
+    /// <summary>The title of each session's task, read before an approval writes; a gone task gives none.</summary>
+    private Dictionary<CalendarBlockId, string> SessionTitles(IEnumerable<ProposedBlock> sessions)
+    {
+        var titles = new Dictionary<CalendarBlockId, string>();
+        foreach (var session in sessions)
+        {
+            if (_tasks.GetById(session.TaskId) is { } task)
+            {
+                titles[session.Id] = task.Title;
+            }
+        }
+
+        return titles;
     }
 
     public void RemoveProposalBlock(CalendarBlockId blockId)
@@ -958,7 +1228,10 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <see cref="DomainException"/> in silence, so there was no compliant silent
     /// precedent to match. Both now route through <see cref="TryMutate"/> and report,
     /// closing the same <c>SqliteException</c> hole on <c>proposals.Save</c>. Neither
-    /// announces <see cref="DataChanged"/> — plan drafts never did.
+    /// announces <see cref="DataChanged"/> — plan drafts never did. A drop on the place the
+    /// block already has (a move keeps its length) writes nothing (H3e): a write would stamp the
+    /// draft, and a Needs-more-time re-slot draft that is touched can no longer be taken back by
+    /// that outcome's undo. The view is rebuilt either way, so the block snaps back.
     /// </summary>
     public void MoveProposalBlock(CalendarBlockId blockId, DateOnly date, TimeOnly start)
     {
@@ -968,11 +1241,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         TryMutate(
-            () => _planning.MoveBlock(draft.Id, blockId, date, start),
+            () =>
+            {
+                if (StoredPendingBlock(draft.Id, blockId) is { } stored && stored.Date == date && stored.StartTime == start)
+                {
+                    return;
+                }
+
+                _planning.MoveBlock(draft.Id, blockId, date, start);
+            },
             refresh: Reload);
     }
 
-    /// <summary>See the remark on <see cref="MoveProposalBlock"/> — same fix, same reason.</summary>
+    /// <summary>
+    /// See the remark on <see cref="MoveProposalBlock"/> — same fix, same reason; to the end the
+    /// block already has, it writes nothing.
+    /// </summary>
     public void ResizeProposalBlockTo(CalendarBlockId blockId, TimeOnly end)
     {
         if (_activeDraft is not { } draft)
@@ -981,9 +1265,26 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         TryMutate(
-            () => _planning.ResizeBlock(draft.Id, blockId, end),
+            () =>
+            {
+                if (StoredPendingBlock(draft.Id, blockId) is { } stored && stored.EndTime == end)
+                {
+                    return;
+                }
+
+                _planning.ResizeBlock(draft.Id, blockId, end);
+            },
             refresh: Reload);
     }
+
+    /// <summary>
+    /// The draft's pending block as stored now; null when that draft is no longer the active one,
+    /// or the block is gone or no longer pending, and then the write goes on and refuses as before.
+    /// </summary>
+    private ProposedBlock? StoredPendingBlock(PlanningProposalId draftId, CalendarBlockId blockId)
+        => _planning.GetActiveDraft() is { } stored && stored.Id == draftId
+            ? stored.PendingBlocks.FirstOrDefault(block => block.Id == blockId)
+            : null;
 
     [RelayCommand]
     private void DiscardDraft()
@@ -1015,41 +1316,149 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         Reload();
     }
 
-    /// <summary>Session-level undo (Ctrl+Z / ⌘Z) for approvals; also driven by the 10s toast.</summary>
-    [RelayCommand]
-    public void UndoLastApproval()
+    // ---- Moving a deadline (the Horizon's drop) ----
+
+    /// <summary>
+    /// Where a deadline dropped on a Horizon week lands: the same weekday in the week that holds
+    /// <paramref name="targetWeek"/>. Every Monday-start week has all seven weekdays, so there is
+    /// no fallback day. Null where the drop is refused: the deadline's own week, or a date before
+    /// today. The Horizon asks this before it shows a drop ghost; the move asks it again.
+    /// </summary>
+    internal static DateOnly? DeadlineMoveTarget(DateOnly deadline, DateOnly targetWeek, DateOnly today)
     {
-        if (_approvalUndoStack.Count == 0)
+        var (monday, _) = WeekRange(targetWeek);
+        if (monday == WeekRange(deadline).Monday)
         {
-            return;
+            return null;
         }
 
-        // Peek only: the recovery entry leaves the stack after the undo commits,
-        // so a failed undo keeps it available for a retry and announces nothing.
-        var (_, proposalId, blockIds) = _approvalUndoStack[^1];
-        try
-        {
-            _planning.UndoApproval(proposalId, blockIds);
-        }
-        catch (DomainException exception)
-        {
-            ShowNotice(exception.Message);
-            return;
-        }
-        catch (SqliteException error)
-        {
-            Log.Error(error, "A guarded approval undo failed");
-            ShowNotice(StorageFailureNotice);
-            return;
-        }
-
-        _approvalUndoStack.RemoveAt(_approvalUndoStack.Count - 1);
-        IsUndoToastVisible = false;
-        Reload();
-        DataChanged?.Invoke();
+        var target = monday.AddDays(((int)deadline.DayOfWeek + 6) % 7);
+        return target < today ? null : target;
     }
 
-    /// <summary>The toast's Undo action: shown for approvals, hidden for plain notices.</summary>
+    /// <summary>
+    /// The Horizon's drop: moves a task's deadline to the same weekday in the week that holds
+    /// <paramref name="targetWeek"/>. <paramref name="deadline"/> is the date the Horizon showed.
+    /// A drop onto the deadline's own week, or onto a date before today, is refused silently:
+    /// nothing is written or said, and it returns false. Otherwise it reads the task fresh and
+    /// writes back its current title, project and estimate with the new date, reloads and
+    /// announces once, and offers the move on the undo toast. A failure reports through the
+    /// guard and offers nothing.
+    /// </summary>
+    public bool MoveDeadline(TaskId taskId, DateOnly deadline, DateOnly targetWeek)
+    {
+        if (DeadlineMoveTarget(deadline, targetWeek, _clock.Today) is not { } newDate)
+        {
+            return false;
+        }
+
+        var moved = false;
+        var title = string.Empty;
+        TryMutate(
+            () =>
+            {
+                // The Horizon reloads on every announcement, so this holds unless something wrote
+                // without announcing. Then the drop names a deadline the task no longer has, and
+                // there is nothing of what the user saw left to move.
+                if (_calendar.GetTask(taskId) is not { IsCompleted: false } task || task.Deadline != deadline)
+                {
+                    return;
+                }
+
+                _calendar.UpdateTaskDetails(
+                    taskId, new TaskDetailsRequest(task.Title, task.ProjectId, newDate, task.EstimatedDuration));
+                title = task.Title;
+                moved = true;
+            },
+            refresh: RebuildAndAnnounceIf(() => moved));
+
+        if (!moved)
+        {
+            return false;
+        }
+
+        Offer(new DeadlineMoveUndoEntry(_calendar, taskId, title, deadline, newDate));
+        return true;
+    }
+
+    // ---- Undo ----
+
+    /// <summary>The ledger: every entry still undoable, newest first, with when it was recorded.</summary>
+    internal MutationLedger Ledger => _ledger;
+
+    /// <summary>The ledger's entries oldest first, the order the tests of the earlier undo stack read.</summary>
+    internal IReadOnlyList<IUndoEntry> UndoEntries => [.. _ledger.Entries.Select(recorded => recorded.Entry).Reverse()];
+
+    /// <summary>
+    /// Records an entry on the ledger and offers it on the toast, in its own words. Every surface
+    /// records here (Today and Projects through their owners). Any entry ends a run of key presses.
+    /// </summary>
+    internal void Offer(IUndoEntry entry)
+    {
+        _keyRun = null;
+        _ledger.Record(entry);
+        _visibleToastEntry = entry;
+        ShowUndoToast(entry.Description);
+    }
+
+    /// <summary>
+    /// Ctrl+Z / ⌘Z and the toast's Undo: undoes the newest entry on the ledger, whichever kind it
+    /// is, and only that one.
+    /// </summary>
+    [RelayCommand]
+    public void UndoNewestEntry()
+    {
+        if (_ledger.Newest is { } newest)
+        {
+            UndoEntry(newest);
+        }
+    }
+
+    /// <summary>
+    /// Undoes one entry on the ledger, the newest or an older one, by the one path every kind takes:
+    /// through the guard, so a refusal's sentence reaches the notice sink as written. The entry
+    /// leaves the ledger once its undo succeeded or was refused (the owner's stale rule: a refused
+    /// undo can never succeed later, because the thing changed since); after a storage failure it
+    /// stays, because that failure says nothing about the entry and a retry decides afresh. A
+    /// refusal that can clear (<see cref="UndoBlockedException"/>: something else is in the way,
+    /// and its sentence says what to do) keeps the entry too, so a press after that has cleared
+    /// runs it. Only this entry is tried: a refusal never goes on to the next one. A success
+    /// reloads once and announces once; a refusal only rebuilds this view. The toast is withdrawn
+    /// only when the entry it offers is gone, so undoing an older entry leaves the newest on
+    /// offer. An entry no longer on the ledger is left alone.
+    /// </summary>
+    public void UndoEntry(IUndoEntry entry)
+    {
+        if (!_ledger.Contains(entry))
+        {
+            return;
+        }
+
+        var undone = false;
+        TryMutate(
+            () =>
+            {
+                try
+                {
+                    entry.Undo();
+                }
+                catch (DomainException refusal) when (refusal is not UndoBlockedException)
+                {
+                    _ledger.Remove(entry);
+                    throw;
+                }
+
+                _ledger.Remove(entry);
+                undone = true;
+            },
+            refresh: RebuildAndAnnounceIf(() => undone));
+
+        // The reload withdraws an orphaned offer too, but none runs after a storage failure or a
+        // failed refresh; a click on an offer whose entry is gone would reach an older one.
+        WithdrawAnOrphanedOffer();
+    }
+
+    /// <summary>The toast's Undo action: shown while the toast offers a ledger entry, hidden for plain notices.</summary>
     [ObservableProperty]
     public partial bool IsUndoAvailable { get; private set; } = true;
 
@@ -1059,8 +1468,23 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     [ObservableProperty]
     public partial string UndoToastText { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// How long the toast shows: 10 seconds. The Calendar view's timer takes it from here each time
+    /// it starts. Only a headless UI test sets it, to hold the toast up while it runs, since a test
+    /// on a loaded machine can take longer than 10 seconds of real time (H7 commit 4).
+    /// </summary>
+    internal TimeSpan UndoToastTime { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Hides the toast after its 10-second window; Ctrl+Z keeps working afterwards.</summary>
     public void ExpireUndoToast() => IsUndoToastVisible = false;
+
+    /// <summary>
+    /// The toast's × (the owner's ruling, H7): hides the toast at once, as its 10 seconds running
+    /// out do. Its entry stays on the ledger, so Ctrl+Z and the drawer's row still undo it; nothing
+    /// is written or announced.
+    /// </summary>
+    [RelayCommand]
+    private void DismissUndoToast() => ExpireUndoToast();
 
     private void ShowUndoToast(string text)
     {
@@ -1086,36 +1510,43 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Undo can never resurrect a deleted Task, nor delete a repeating series: an
     /// approval entry's created blocks vanish with the Task's deletion, and one
     /// edited into a weekly series is no longer the one-off session the approval
-    /// added. Entries are pruned to the block ids still undoable — per id, not
-    /// wholesale — and an undo offer with nothing left to undo is withdrawn.
-    /// Ordinary moves and resizes of the original session change nothing here.
+    /// added. Approval entries are pruned to the block ids still undoable — per id,
+    /// not wholesale — and an undo offer with nothing left to undo is withdrawn.
+    /// Ordinary moves and resizes of the original session change nothing here. A
+    /// deadline entry is never pruned: it reads its task afresh when it is undone.
     /// </summary>
-    private void PruneApprovalUndoStack()
+    private void PruneApprovalEntries()
     {
-        for (var i = _approvalUndoStack.Count - 1; i >= 0; i--)
+        foreach (var approval in _ledger.Entries.Select(recorded => recorded.Entry).OfType<ApprovalUndoEntry>().ToList())
         {
-            var (sequence, proposalId, blockIds) = _approvalUndoStack[i];
-            var alive = blockIds.Where(id => _calendar.GetBlock(id) is { Recurrence: null }).ToList();
-            if (alive.Count == blockIds.Count)
+            var alive = approval.BlockIds.Where(id => _calendar.GetBlock(id) is { Recurrence: null }).ToList();
+            if (alive.Count == approval.BlockIds.Count)
             {
                 continue;
             }
 
             if (alive.Count == 0)
             {
-                _approvalUndoStack.RemoveAt(i);
+                _ledger.Remove(approval);
             }
             else
             {
-                _approvalUndoStack[i] = (sequence, proposalId, alive);
+                approval.BlockIds = alive;
             }
         }
 
-        // The visible toast is bound to the approval that raised it: when that
-        // entry is fully gone, hide the toast rather than let a click silently
-        // undo an older approval (Ctrl+Z still reaches the older entries).
+        WithdrawAnOrphanedOffer();
+    }
+
+    /// <summary>
+    /// The visible toast is bound to the entry that raised it: when that entry is fully gone,
+    /// hide the toast rather than let a click silently undo an older entry (Ctrl+Z still
+    /// reaches the older entries). A plain notice is left alone.
+    /// </summary>
+    private void WithdrawAnOrphanedOffer()
+    {
         if (IsUndoToastVisible && IsUndoAvailable
-            && _approvalUndoStack.All(entry => entry.Sequence != _visibleToastSequence))
+            && (_visibleToastEntry is null || !_ledger.Contains(_visibleToastEntry)))
         {
             IsUndoToastVisible = false;
         }
@@ -1131,12 +1562,20 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <see cref="Reload"/> the other block operations use, because <c>ShellViewModel</c>
     /// wires <see cref="DataChanged"/> to <c>Inbox.Reload</c> and a rejected schedule
     /// never reaches <see cref="DataChanged"/> any other way. One rebuild either way:
-    /// nothing in the mutation itself reloads or announces.
+    /// nothing in the mutation itself reloads or announces. A schedule that committed is recorded
+    /// on the ledger with the session it created (an Inbox drop, and Keep the overlap on one).
     /// </summary>
     public void ScheduleTask(TaskId taskId, DateOnly date, TimeOnly start)
-        => TryMutate(
-            () => _calendar.ScheduleTask(taskId, date, start),
+    {
+        ScheduledSession? scheduled = null;
+        TryMutate(
+            () => _calendar.ScheduleTask(taskId, date, start, out scheduled),
             refresh: NotifyTasksMutated);
+        if (scheduled is not null)
+        {
+            Offer(ScheduledEntry(scheduled));
+        }
+    }
 
     /// <summary>
     /// Fix round 1, blocking 1: this and <see cref="ResizeBlockTo"/> were matched to each
@@ -1157,38 +1596,46 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <c>ResizingALinkedTask_RefreshesTheDetail_ButFailuresStayQuiet</c> pin that.
     /// <see cref="RebuildAndAnnounceIf"/> keeps the rebuild unconditional and the
     /// announce conditional, which is what the old shape did — only now the announce is
-    /// on the refresh side of the guard, where its failures belong.
+    /// on the refresh side of the guard, where its failures belong. A move that committed is
+    /// recorded on the ledger (H3c), unless it left the session where it was.
     /// </remarks>
     public void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly start)
-    {
-        var moved = false;
-        TryMutate(
-            () =>
-            {
-                _calendar.MoveBlock(id, date, start);
-                moved = true;
-            },
-            refresh: RebuildAndAnnounceIf(() => moved));
-    }
+        => MoveBlock(id, date, start, PlaceChange.Move, shownOn: null);
 
     /// <summary>See the remark on <see cref="MoveBlock"/> — same fix, same reason.</summary>
-    public void ResizeBlockTo(CalendarBlockId id, TimeOnly end)
-    {
-        var resized = false;
-        TryMutate(
-            () =>
-            {
-                _calendar.ResizeBlock(id, end);
-                resized = true;
-            },
-            refresh: RebuildAndAnnounceIf(() => resized));
-    }
+    public void ResizeBlockTo(CalendarBlockId id, TimeOnly end) => ResizeBlockTo(id, end, PlaceChange.Resize);
 
-    public void RecordOutcome(CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining)
+    /// <summary>
+    /// Moves or resizes one occurrence that was already moved off its series (the Week's drag,
+    /// grip and nudges on a moved block), named by its original date; the series is untouched.
+    /// The caller clamps the end before midnight, as the one-off path does. A move that
+    /// changes nothing writes nothing and announces nothing; the view is rebuilt either way,
+    /// so a drag's preview never outlives the gesture. A move that changed it is recorded on the
+    /// ledger (H3c).
+    /// </summary>
+    public void MoveOccurrence(
+        CalendarBlockId id, DateOnly originalDate, DateOnly date, TimeOnly start, TimeOnly end)
+        => MoveOccurrence(id, originalDate, date, start, end, PlaceChange.Move);
+
+    /// <summary>
+    /// Records a one-off session's outcome. Both surfaces that offer one — the Today row
+    /// and the Week block — come through here, so "Needs more time" re-slots the same way
+    /// from either: once the outcome has committed, the remainder is proposed as a draft
+    /// (<see cref="ProposeRemainder"/>). However that goes, the gesture ends in one rebuild
+    /// and one announcement. <paramref name="handoffNote"/> ("Where I stopped") rides the
+    /// outcome's own write: a blank one writes nothing, and one the service refuses refuses
+    /// the outcome with it, through the same failure path — no rebuild, so the row keeps
+    /// its draft. An outcome that committed is recorded on the ledger (H3c) with the re-slot
+    /// draft it made, if any; the re-slot's own sentence, when it has one, then takes the toast,
+    /// and the entry stays on the ledger.
+    /// </summary>
+    public void RecordOutcome(
+        CalendarBlockId id, BlockOutcome outcome, TimeSpan? remaining, string? handoffNote = null)
     {
+        RecordedOutcome recorded;
         try
         {
-            _calendar.RecordOutcome(id, outcome, remaining);
+            recorded = _calendar.RecordOutcome(id, outcome, remaining, handoffNote);
         }
         catch (DomainException exception)
         {
@@ -1204,9 +1651,79 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
+        RemainderDraftResult? reslot = null;
+        if (outcome == BlockOutcome.NeedsMoreTime)
+        {
+            // The outcome already committed in its own transaction; the proposal is a
+            // second write that can only add a draft. Guarded without a refresh, so a
+            // failure here is reported (a DomainException as written, anything else as
+            // the guard's own sentence, never a SqliteException's text) and the rebuild
+            // below still runs — the recorded outcome is never hidden or taken back.
+            TryMutate(() => reslot = ProposeRemainder(id, remaining));
+        }
+
+        Offer(OutcomeEntry(
+            recorded, reslot is { Status: RemainderDraftStatus.Created, Proposal: { } draft } ? draft.Id : null));
+        if (reslot is not null && RemainderNotice(reslot) is { } notice)
+        {
+            ShowNotice(notice);
+        }
+
         Reload();
         DataChanged?.Invoke();
     }
+
+    /// <summary>
+    /// Re-slot on drift: the remainder of the session's task becomes a one-task draft in
+    /// the nearest open slot this week, against the session's own date. A created draft
+    /// reports nothing — the proposal row is the answer; the two ways it can come to
+    /// nothing are said plainly (<see cref="RemainderNotice"/>), since the user may have expected a
+    /// proposal. They are information, not failures, so they go to the neutral toast, never the
+    /// failure notice. Null when nothing was proposed.
+    /// </summary>
+    private RemainderDraftResult? ProposeRemainder(CalendarBlockId sessionId, TimeSpan? remaining)
+    {
+        if (_calendar.GetBlock(sessionId) is not { TaskId: { } taskId } session)
+        {
+            return null;
+        }
+
+        // The re-slot stands in for the task's return to the Inbox, so it only runs when
+        // the task really is back there — by the Inbox's own rule, not a second one. A
+        // task with a session still ahead stays out of the Inbox: that session is the
+        // answer (coverage shows whether it is enough), so propose nothing, say nothing.
+        if (!_inboxQuery.GetInboxTasks().Any(task => task.Id == taskId))
+        {
+            return null;
+        }
+
+        // The view models always pass what the user gave; without it the outcome fell
+        // back to the task's estimate, which is what the task now holds.
+        if ((remaining ?? _tasks.GetById(taskId)?.EstimatedDuration) is not { } left)
+        {
+            return null;
+        }
+
+        var result = _planning.CreateRemainderDraft(taskId, left, session.Date);
+        if (result.Status == RemainderDraftStatus.Created)
+        {
+            // Unplaced work belongs to the plan it came from, not this one.
+            _lastUnplaced = null;
+        }
+
+        return result;
+    }
+
+    /// <summary>What a re-slot that came to nothing says; null for a created draft, whose row is the answer.</summary>
+    private static string? RemainderNotice(RemainderDraftResult result)
+        => result.Status switch
+        {
+            RemainderDraftStatus.DraftAlreadyOpen =>
+                $"A plan draft is open, so the remaining {DurationText.Format(result.Remaining)} stays in your Inbox.",
+            RemainderDraftStatus.NoOpenTime =>
+                $"No open time this week for the remaining {DurationText.Format(result.Remaining)}; it stays in your Inbox.",
+            _ => null,
+        };
 
     /// <summary>
     /// Undo for a finished session, reached from a calendar block — which knows the
@@ -1273,19 +1790,28 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The write only — <c>refresh</c> owns the one rebuild, announce included (see
-    /// <see cref="ScheduleTask"/> and the remark on <see cref="MoveBlock"/>).
+    /// <see cref="ScheduleTask"/> and the remark on <see cref="MoveBlock"/>). A removal that
+    /// committed is recorded on the ledger with the time the session had.
     /// </summary>
     public void UnscheduleBlock(CalendarBlockId id)
     {
-        var unscheduled = false;
+        RemovedSessions? removed = null;
         TryMutate(
-            () =>
-            {
-                _calendar.UnscheduleSession(id);
-                unscheduled = true;
-            },
-            refresh: RebuildAndAnnounceIf(() => unscheduled));
+            () => removed = _calendar.UnscheduleSession(id),
+            refresh: RebuildAndAnnounceIf(() => removed is not null));
+        if (removed is { Sessions: [{ Session: var session }] })
+        {
+            Offer(new RemovalUndoEntry(
+                _calendar, removed, UndoEntryText.Unscheduled(removed.Title, session.Date, session.StartTime)));
+        }
     }
+
+    // ---- Keyboard steps. A step never restores a moved occurrence (H1e, controller's ruling R1):
+    // one that would land it exactly on its series' own place for it (its original date, the
+    // series' start and end) takes one more step in the same direction instead, so a held key
+    // never turns the occurrence ordinary and then goes on to edit the whole series. A drag onto
+    // that place, or the editor, still restores. Presses of one key in a row on one session make
+    // one ledger entry (H3c, ruling 5): arrows move, Shift+Up and Shift+Down resize. ----
 
     public void NudgeBlock(CalendarBlockViewModel block, int minutes)
     {
@@ -1296,11 +1822,32 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        block.MoveTo(block.Date, start);
+        if (LandsOnItsSeriesPlace(block, block.Date, start, DailyListViewModel.ClampedEnd(start, duration)))
+        {
+            var from = start;
+            start = from.AddMinutes(minutes);
+            if (start.ToTimeSpan() + duration > TimeSpan.FromHours(24) || (minutes < 0 && from.ToTimeSpan().TotalMinutes + minutes < 0))
+            {
+                return;
+            }
+        }
+
+        block.MoveTo(block.Date, start, PlaceChange.MoveKey);
     }
 
     public void NudgeBlockDays(CalendarBlockViewModel block, int days)
-        => block.MoveTo(block.Date.AddDays(days), block.StartTime);
+    {
+        // The end the move will send: a length under five minutes is stretched to five, as
+        // NudgeBlock measures it, so a short occurrence is never restored by a day step.
+        var date = block.Date.AddDays(days);
+        var end = DailyListViewModel.ClampedEnd(block.StartTime, block.EndTime - block.StartTime);
+        if (LandsOnItsSeriesPlace(block, date, block.StartTime, end))
+        {
+            date = date.AddDays(days);
+        }
+
+        block.MoveTo(date, block.StartTime, PlaceChange.MoveKey);
+    }
 
     public void ResizeBlockBy(CalendarBlockViewModel block, int minutes)
     {
@@ -1310,19 +1857,39 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             return;
         }
 
-        block.ResizeTo(end);
+        if (LandsOnItsSeriesPlace(block, block.Date, block.StartTime, end))
+        {
+            end = end.AddMinutes(minutes);
+            if (end <= block.StartTime || end.ToTimeSpan() >= TimeSpan.FromHours(24))
+            {
+                return;
+            }
+        }
+
+        block.ResizeTo(end, PlaceChange.ResizeKey);
     }
+
+    /// <summary>Whether a step would put a moved occurrence exactly where its series puts it.</summary>
+    private static bool LandsOnItsSeriesPlace(
+        CalendarBlockViewModel block, DateOnly date, TimeOnly start, TimeOnly end)
+        => block.IsMoved
+            && date == block.OriginalDate
+            && start == block.Block.StartTime
+            && end == block.Block.EndTime;
 
     // ---- Loading ----
 
     public void Reload()
     {
+        // A read below that fails leaves the bar empty, never the previous range's.
+        ApplyWeekAllocation([]);
         var (from, to) = ViewKind == CalendarViewKind.Week
             ? WeekRange(VisibleDate)
             : (VisibleDate, VisibleDate);
 
         var occurrences = _calendar.GetOccurrences(from, to);
         _activeDraft = _planning.GetActiveDraft();
+        RefreshDraftRealityNote();
         var pendingProposals = _activeDraft?.PendingBlocks.ToList() ?? [];
 
         // Conflicts consider both approved occurrences and pending proposals.
@@ -1333,14 +1900,22 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         var conflicts = ConflictDetector.FindConflicts(timed);
 
         var titles = new Dictionary<TaskId, (string Title, bool IsDone)>();
+        var projectOf = new Dictionary<TaskId, ProjectId>();
         foreach (var task in _tasks.GetAll())
         {
             titles[task.Id] = (task.Title, task.IsCompleted);
+            if (task.ProjectId is { } projectId)
+            {
+                projectOf[task.Id] = projectId;
+            }
         }
 
         var now = _clock.Now;
         var today = _clock.Today;
         var nowMinutes = TimeOnly.FromDateTime(now.LocalDateTime).ToTimeSpan().TotalMinutes;
+
+        // One lookup for both surfaces: Today's range is the one day its list shows.
+        var handoffs = FindWaitingHandoffs(occurrences, from, to, titles);
 
         Days.Clear();
         for (var date = from; date <= to; date = date.AddDays(1))
@@ -1348,7 +1923,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             var day = new DayColumnViewModel(date, date == today, date == today ? nowMinutes : -1);
             foreach (var occurrence in occurrences.Where(o => o.Date == date))
             {
-                day.Blocks.Add(CreateBlockViewModel(occurrence, titles, conflicts, today, nowMinutes));
+                var block = CreateBlockViewModel(occurrence, titles, conflicts, today, nowMinutes);
+                if (handoffs.TryGetValue((occurrence.Block.Id, occurrence.OriginalDate), out var handoff))
+                {
+                    block.AttachHandoff(handoff);
+                }
+
+                day.Blocks.Add(block);
             }
 
             foreach (var proposal in pendingProposals.Where(p => p.Date == date))
@@ -1364,10 +1945,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         Daily.IsActive = ViewKind == CalendarViewKind.Today;
         if (Daily.IsActive)
         {
-            Daily.Rebuild(VisibleDate, occurrences, pendingProposals, conflicts);
+            Daily.Rebuild(VisibleDate, occurrences, pendingProposals, conflicts, handoffs);
         }
 
-        PruneApprovalUndoStack();
+        RefreshWeekAllocation(occurrences, projectOf);
+        PruneApprovalEntries();
         RefreshReviewNotice(titles);
         OnPropertyChanged(nameof(HeaderMeta));
         OnPropertyChanged(nameof(HasDraft));
@@ -1376,6 +1958,104 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(DraftSummaryText));
         OnPropertyChanged(nameof(DraftLeftoverNote));
         OnPropertyChanged(nameof(HasDraftLeftoverNote));
+    }
+
+    /// <summary>
+    /// One pass over the occurrences this reload already holds: the visible week's local task
+    /// sessions, one-off and repeating, whatever their outcome (a Done session was scheduled).
+    /// External events have no project and are not the user's work; pending proposals are not
+    /// in <paramref name="occurrences"/> at all, so they never count. Projects are read once.
+    /// </summary>
+    private void RefreshWeekAllocation(
+        IReadOnlyList<BlockOccurrence> occurrences, Dictionary<TaskId, ProjectId> projectOf)
+    {
+        var segments = new List<WeekAllocationSegmentViewModel>();
+        if (ViewKind == CalendarViewKind.Week)
+        {
+            var minutesByProject = new Dictionary<ProjectId, int>();
+            var noProjectMinutes = 0;
+            foreach (var occurrence in occurrences)
+            {
+                if (occurrence.Block is not { Kind: BlockKind.TaskSession, IsExternal: false, TaskId: { } taskId } block)
+                {
+                    continue;
+                }
+
+                // The occurrence's own length: a moved one's, else the series'.
+                var minutes = (int)(occurrence.EndTime - occurrence.StartTime).TotalMinutes;
+                if (projectOf.TryGetValue(taskId, out var projectId))
+                {
+                    minutesByProject[projectId] = minutesByProject.GetValueOrDefault(projectId) + minutes;
+                }
+                else
+                {
+                    noProjectMinutes += minutes;
+                }
+            }
+
+            var named = new List<(Project Project, int Minutes)>();
+            if (minutesByProject.Count > 0)
+            {
+                named.AddRange(_projects.GetAll()
+                    .Where(p => minutesByProject.ContainsKey(p.Id))
+                    .Select(p => (Project: p, Minutes: minutesByProject[p.Id]))
+                    .OrderByDescending(entry => entry.Minutes)
+                    .ThenBy(entry => entry.Project.Name, StringComparer.CurrentCultureIgnoreCase));
+            }
+
+            // A project id no project row answers to still names scheduled work: it counts as No project.
+            noProjectMinutes += minutesByProject.Values.Sum() - named.Sum(entry => entry.Minutes);
+            var total = named.Sum(entry => entry.Minutes) + noProjectMinutes;
+            var before = 0;
+            foreach (var (project, minutes) in named)
+            {
+                segments.Add(WeekAllocationSegmentViewModel.ForProject(
+                    project.Name, project.AccentColor, minutes, before, total));
+                before += minutes;
+            }
+
+            if (noProjectMinutes > 0)
+            {
+                segments.Add(WeekAllocationSegmentViewModel.ForNoProject(noProjectMinutes, before, total));
+            }
+        }
+
+        ApplyWeekAllocation(segments);
+    }
+
+    private void ApplyWeekAllocation(IReadOnlyList<WeekAllocationSegmentViewModel> segments)
+    {
+        WeekAllocation = segments;
+        WeekAllocationAccessibleName = segments.Count == 0
+            ? string.Empty
+            : "Scheduled hours by project: " + string.Join(", ", segments.Select(s => s.SpokenText));
+        OnPropertyChanged(nameof(WeekAllocation));
+        OnPropertyChanged(nameof(HasWeekAllocation));
+        OnPropertyChanged(nameof(WeekAllocationAccessibleName));
+    }
+
+    private void RefreshDraftRealityNote()
+    {
+        if (!HasDraft || _calibration is null)
+        {
+            DraftRealityNote = null;
+            return;
+        }
+
+        if (ViewKind == CalendarViewKind.Today)
+        {
+            DraftRealityNote = _calibration.ForWeekday(VisibleDate.DayOfWeek) is { } weekday
+                ? $"Your {weekday.Day}s have realized about "
+                    + $"{DurationText.Format(weekday.AverageRealizedMinutes)} "
+                    + "of planned work (last 8 weeks)."
+                : null;
+            return;
+        }
+
+        DraftRealityNote = _calibration.ForWeeks() is { } weeks
+            ? $"Your weeks have realized about {DurationText.Format(weeks.RealizedMinutes)} "
+                + $"of {DurationText.Format(weeks.PlannedMinutes)} planned (last 8 weeks)."
+            : null;
     }
 
     /// <summary>
@@ -1433,6 +2113,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         {
             day.NowMinutes = day.Date == today ? nowMinutes : -1;
         }
+
+        NowRefreshed?.Invoke();
     }
 
     private CalendarBlockViewModel CreateBlockViewModel(
@@ -1453,11 +2135,79 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             ? occurrence.IsCompleted
             : block.Outcome == BlockOutcome.Done || taskInfo?.IsDone == true;
         var elapsed = occurrence.Date < today
-            || (occurrence.Date == today && block.EndTime.ToTimeSpan().TotalMinutes <= nowMinutes);
+            || (occurrence.Date == today && occurrence.EndTime.ToTimeSpan().TotalMinutes <= nowMinutes);
         var needsOutcome = block is { Kind: BlockKind.TaskSession, IsExternal: false, Recurrence: null }
             && block.Outcome == BlockOutcome.None && taskInfo?.IsDone != true && elapsed;
         return CalendarBlockViewModel.ForBlock(
             this, occurrence, title, conflicts.Contains(block.Id), isDone, needsOutcome);
+    }
+
+    /// <summary>
+    /// Which session wears the NOTE tab. For each task the service reports a note waiting
+    /// for in [<paramref name="from"/>, <paramref name="to"/>], it is the earliest session
+    /// or occurrence of that task (by date, then start time) that is still pending and for
+    /// which <see cref="CalendarService.GetHandoffFor"/> finds a note — one per task, so
+    /// the tab marks where the work picks up rather than every session after the note.
+    /// Resolved sessions never wear it: a session with an outcome, a ticked occurrence,
+    /// and a session whose task was completed as a whole (the same "done" the blocks and
+    /// rows show). Proposals and bare task rows are never in the map. The set is read once
+    /// per reload, never once per row. Keyed by (block, original date): two occurrences of one
+    /// session can share a shown date, never an original one.
+    /// </summary>
+    internal IReadOnlyDictionary<(CalendarBlockId, DateOnly), WaitingHandoff> FindWaitingHandoffs(
+        IReadOnlyList<BlockOccurrence> occurrences,
+        DateOnly from,
+        DateOnly to,
+        Dictionary<TaskId, (string Title, bool IsDone)> titles)
+    {
+        var waiting = new Dictionary<(CalendarBlockId, DateOnly), WaitingHandoff>();
+        var tasksWithHandoff = _calendar.GetTaskIdsWithHandoff(from, to);
+        if (tasksWithHandoff.Count == 0)
+        {
+            return waiting;
+        }
+
+        // The sessions this reload already holds: a note written on one that does not repeat
+        // names its day without a read of the exception store.
+        var held = new Dictionary<CalendarBlockId, CalendarBlock>();
+        foreach (var occurrence in occurrences)
+        {
+            held.TryAdd(occurrence.Block.Id, occurrence.Block);
+        }
+
+        var placed = new HashSet<TaskId>();
+        foreach (var occurrence in occurrences.OrderBy(o => o.Date).ThenBy(o => o.StartTime))
+        {
+            if (occurrence.Block is not
+                {
+                    Kind: BlockKind.TaskSession,
+                    IsExternal: false,
+                    TaskId: { } taskId,
+                } block
+                || !tasksWithHandoff.Contains(taskId)
+                || placed.Contains(taskId))
+            {
+                continue;
+            }
+
+            var resolved = block.Recurrence is not null
+                ? occurrence.IsCompleted
+                : block.Outcome != BlockOutcome.None
+                    || (titles.TryGetValue(taskId, out var info) && info.IsDone);
+            if (resolved)
+            {
+                continue;
+            }
+
+            if (_calendar.GetHandoffFor(block.Id, occurrence.OriginalDate) is { } note)
+            {
+                waiting[(block.Id, occurrence.OriginalDate)] =
+                    WaitingHandoff.For(note, _calendar, held.GetValueOrDefault(note.BlockId));
+                placed.Add(taskId);
+            }
+        }
+
+        return waiting;
     }
 
     private void RefreshReviewNotice(Dictionary<TaskId, (string Title, bool IsDone)> titles)

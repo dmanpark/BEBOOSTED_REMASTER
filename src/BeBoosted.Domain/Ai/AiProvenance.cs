@@ -56,11 +56,15 @@ public sealed class AiProvenance
     public void ClearNeedsReview() => NeedsReview = false;
 }
 
-/// <summary>A persisted project-scoped answer, citing the exact resources it used.</summary>
+/// <summary>
+/// A persisted project-scoped answer, citing the exact resources it used. An answer with an
+/// <see cref="Anchor"/> is a margin annotation on a note's passage; one without is a chat answer.
+/// </summary>
 public sealed record AiAnswer(
     Guid Id,
     AiProvenanceId ProvenanceId,
     ProjectId ProjectId,
     string Question,
     string AnswerText,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    PassageAnchor? Anchor = null);

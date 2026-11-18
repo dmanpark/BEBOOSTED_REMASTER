@@ -147,9 +147,83 @@ public sealed class ChatViewModelTests
         var message = Assert.IsType<ChatAssistantMessageViewModel>(shell.Chat.Items[^1]);
         Assert.Contains("undoable", message.Text);
 
-        shell.UndoApprovalCommand.Execute(null);
+        shell.UndoNewestEntryCommand.Execute(null);
         Assert.Empty(blocks.GetAll());
         Assert.True(shell.Calendar.HasDraft);
+    }
+
+    /// <summary>A keymap as macOS has it: ⌘ for the primary modifier, shown as symbols.</summary>
+    private sealed class MacKeymap : BeBoosted.Desktop.Platform.IKeymapService
+    {
+        public Avalonia.Input.KeyModifiers PrimaryModifier => Avalonia.Input.KeyModifiers.Meta;
+
+        public Avalonia.Input.KeyGesture ComposerGesture => new(Avalonia.Input.Key.J, PrimaryModifier);
+
+        public Avalonia.Input.KeyGesture LedgerGesture
+            => new(Avalonia.Input.Key.L, PrimaryModifier | Avalonia.Input.KeyModifiers.Shift);
+
+        public Avalonia.Input.KeyGesture UndoGesture => new(Avalonia.Input.Key.Z, PrimaryModifier);
+
+        public string DisplayString(Avalonia.Input.KeyGesture gesture)
+            => (gesture.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift) ? "⇧" : string.Empty)
+                + (gesture.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Meta) ? "⌘" : string.Empty)
+                + gesture.Key;
+    }
+
+    private static ChatAssistantMessageViewModel PlanMyWeekWithAutoApply(
+        BeBoosted.Desktop.Platform.IKeymapService? keymap = null)
+    {
+        var store = new InMemorySettingsStore();
+        new AiPermissionSettings(store).CalendarPlanning = CalendarPlanningPermission.ApplyAutomatically;
+        var clock = new FakeClock(TestShell.DesignDate);
+        var shell = TestShell.Create(store: store, tasks: TestShell.SeededTasks(clock), keymap: keymap);
+
+        shell.Chat.InputText = "plan my week";
+        shell.Chat.SubmitCommand.Execute(null);
+
+        Assert.False(shell.Calendar.HasDraft);
+        return Assert.IsType<ChatAssistantMessageViewModel>(shell.Chat.Items[^1]);
+    }
+
+    /// <summary>The owner's D5: "session", not "block", and the undo key as this platform names it.</summary>
+    [Fact]
+    public void AnAppliedPlan_SaysEverySessionStaysUndoable_WithCtrlZ_OffMacOS()
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "the macOS form is ⌘Z");
+
+        var message = PlanMyWeekWithAutoApply();
+
+        Assert.Equal(
+            "Planned and applied to your calendar — every session stays labeled and undoable (Ctrl+Z).",
+            message.Text);
+    }
+
+    [Fact]
+    public void AnAppliedPlan_NamesTheKeymapsUndoKey_SoMacOSShowsCommandZ()
+    {
+        var message = PlanMyWeekWithAutoApply(new MacKeymap());
+
+        Assert.Equal(
+            "Planned and applied to your calendar — every session stays labeled and undoable (⌘Z).",
+            message.Text);
+    }
+
+    /// <summary>The review-first reply says "session" too (the owner's D5).</summary>
+    [Fact]
+    public void ADraftedPlan_AsksToReviewTheLimeSessions()
+    {
+        var clock = new FakeClock(TestShell.DesignDate);
+        var shell = TestShell.Create(tasks: TestShell.SeededTasks(clock));
+
+        shell.Chat.InputText = "plan my week";
+        shell.Chat.SubmitCommand.Execute(null);
+
+        var message = Assert.IsType<ChatAssistantMessageViewModel>(shell.Chat.Items[^1]);
+        Assert.Equal(
+            $"I've drafted a plan on your calendar ({shell.Calendar.DraftSummaryText}). "
+                + "Review the lime sessions and approve what fits.",
+            message.Text);
+        Assert.Contains("sessions proposed", message.Text, StringComparison.Ordinal);
     }
 
     [Fact]

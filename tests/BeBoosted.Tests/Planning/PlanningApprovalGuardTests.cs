@@ -53,7 +53,9 @@ public sealed class PlanningApprovalGuardTests : IDisposable
 
     private CalendarService CreateCalendar() => new(
         _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
-        new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+        new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+        new SqliteSessionNoteRepository(_database.Factory),
+        new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     private PlanningService CreatePlanning() => new(
         _proposals, new InboxQueryService(_tasks, _blocks),

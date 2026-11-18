@@ -77,6 +77,26 @@
   <SolidColorBrush x:Key="BrushIconStroke" Color="{StaticResource ColorIconStroke}" />
   <SolidColorBrush x:Key="BrushHoverWash" Color="{StaticResource ColorHoverWash}" />
 
+  <!-- A pattern, not a colour: thin diagonal ticks in graphite 40 on transparent. The
+       coverage rule's shortfall segment is the one place it is used. -->
+  <DrawingBrush x:Key="BrushHatchGraphite" TileMode="Tile" Stretch="None"
+                SourceRect="0,0,4,2" DestinationRect="0,0,4,2">
+    <DrawingBrush.Drawing>
+      <DrawingGroup>
+        <GeometryDrawing Brush="Transparent">
+          <GeometryDrawing.Geometry>
+            <RectangleGeometry Rect="0,0,4,2" />
+          </GeometryDrawing.Geometry>
+        </GeometryDrawing>
+        <GeometryDrawing Geometry="M0,2 L2,0">
+          <GeometryDrawing.Pen>
+            <Pen Brush="{StaticResource BrushGraphite40}" Thickness="1" />
+          </GeometryDrawing.Pen>
+        </GeometryDrawing>
+      </DrawingGroup>
+    </DrawingBrush.Drawing>
+  </DrawingBrush>
+
   <!-- Geometry: modest radii, never pills for containers -->
   <CornerRadius x:Key="RadiusSmall">4</CornerRadius>
   <CornerRadius x:Key="RadiusControl">6</CornerRadius>

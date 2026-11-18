@@ -5,6 +5,45 @@
              x:Class="BeBoosted.Desktop.Views.CalendarView"
              x:DataType="vm:CalendarViewModel">
 
+  <UserControl.Styles>
+    <!-- The Horizon chip: a mono toggle shaped like the header's buttons, lime while its
+         drawer is open, as the rail's Inbox toggle is. -->
+    <Style Selector="ToggleButton.horizonChip">
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderEmphasis}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusButton}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_ChipBorder"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              Padding="{TemplateBinding Padding}"
+                              HorizontalContentAlignment="Center"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ToggleButton.horizonChip:pointerover /template/ Border#PART_ChipBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="ToggleButton.horizonChip:checked /template/ Border#PART_ChipBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="ToggleButton.horizonChip:focus-visible /template/ Border#PART_ChipBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+      <Setter Property="BoxShadow" Value="0 0 0 3 #8CC8F24A" />
+    </Style>
+  </UserControl.Styles>
+
   <DockPanel>
 
     <!-- Compact top bar: date navigation and the Today/Week switch -->
@@ -38,6 +77,16 @@
 
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10"
                     HorizontalAlignment="Right" VerticalAlignment="Center">
+          <!-- Opens the Horizon. The shell owns the drawer and its count; the calendar
+               hosts the entry point and the shell keeps it in step, as with Sort projects. -->
+          <ToggleButton Name="HorizonChip" Classes="horizonChip"
+                        IsChecked="{Binding IsHorizonOpen, Mode=OneWay}"
+                        Command="{Binding HorizonCommand}"
+                        AutomationProperties.Name="{Binding HorizonChipAccessibleName}">
+            <TextBlock Classes="mono" Text="{Binding HorizonChipText}"
+                       FontSize="{StaticResource TextSizeSmall}" />
+          </ToggleButton>
+
           <Button Name="NewTaskButton" Height="28" Padding="12,0"
                   Content="New task"
                   Command="{Binding OpenNewTaskEditorCommand}"
@@ -58,6 +107,73 @@
       </DockPanel>
     </Border>
 
+    <!-- The Week's one quiet row under the header: the allocation bar (when the week has
+         scheduled sessions) filling the width, and the weekly project sort at its right. -->
+    <Border DockPanel.Dock="Top" IsVisible="{Binding IsWeekView}" Padding="18,3">
+      <DockPanel>
+        <Button Name="SortProjectsButton" Classes="link" DockPanel.Dock="Right"
+                VerticalAlignment="Top"
+                Command="{Binding ProjectSortCommand}"
+                AutomationProperties.Name="{Binding ProjectSortActionText}">
+          <TextBlock Classes="mono" Text="{Binding ProjectSortActionText}"
+                     FontSize="{StaticResource TextSizeSmall}"
+                     Foreground="{Binding $parent[Button].Foreground}"
+                     TextDecorations="Underline" />
+        </Button>
+
+        <!-- Scheduled minutes per project, end to end in the project accents (No project in
+             graphite), mono labels beneath. Bar, gap and label line (4 + 1 + one 11px mono
+             line) come to the action's own height, so the row, and the Week canvas below it,
+             stay put whether or not the week has scheduled work. Announced once: the bar
+             carries the full list as its name; the segments and the labels, some of which a
+             narrow segment hides, are raw-view only. -->
+        <StackPanel Name="WeekAllocationBar" Margin="0,0,24,0"
+                    IsVisible="{Binding HasWeekAllocation}"
+                    AutomationProperties.AccessibilityView="Content"
+                    AutomationProperties.Name="{Binding WeekAllocationAccessibleName}">
+          <ItemsControl Name="WeekAllocationSegments" ItemsSource="{Binding WeekAllocation}"
+                        AutomationProperties.AccessibilityView="Raw">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:WeekAllocationSegmentViewModel">
+                <StackPanel Name="Segment" Spacing="1">
+                  <StackPanel.Width>
+                    <MultiBinding Converter="{x:Static views:ShareWidthConverter.Instance}">
+                      <Binding Path="$parent[ItemsControl].Bounds.Width" />
+                      <Binding Path="Start" />
+                      <Binding Path="End" />
+                    </MultiBinding>
+                  </StackPanel.Width>
+                  <Border Name="AllocationSegment" Height="4"
+                          AutomationProperties.AccessibilityView="Raw"
+                          Background="{Binding Brush, TargetNullValue={StaticResource BrushGraphite}}" />
+                  <!-- The canvas lets the label take its natural width, so it can be hidden
+                       when that is wider than its segment. -->
+                  <Canvas Height="{Binding #SegmentLabel.Bounds.Height}">
+                    <TextBlock Name="SegmentLabel" Classes="meta"
+                               AutomationProperties.AccessibilityView="Raw"
+                               IsHitTestVisible="False"
+                               Text="{Binding Label}">
+                      <TextBlock.Opacity>
+                        <MultiBinding Converter="{x:Static views:LabelFitConverter.Instance}">
+                          <Binding Path="#SegmentLabel.Bounds.Width" />
+                          <Binding Path="#Segment.Bounds.Width" />
+                        </MultiBinding>
+                      </TextBlock.Opacity>
+                    </TextBlock>
+                  </Canvas>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
     <!-- Quiet review notice -->
     <Border DockPanel.Dock="Top"
             IsVisible="{Binding HasReviewNotice}"
@@ -68,7 +184,7 @@
         <TextBlock Text="{Binding ReviewNoticeText}" VerticalAlignment="Center"
                    FontSize="{StaticResource TextSizeSmall}" />
         <Button Height="26" Padding="10,0" Content="Review" FontWeight="SemiBold"
-                AutomationProperties.Name="Review blocks needing an outcome">
+                AutomationProperties.Name="Review sessions needing an outcome">
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
               <ItemsControl ItemsSource="{Binding ReviewBlocks}" Width="316" Margin="2">
@@ -121,6 +237,18 @@
                      FontWeight="SemiBold" />
           <TextBlock Text="{Binding DraftSummaryText}" FontSize="{StaticResource TextSizeSmall}"
                      TextWrapping="Wrap" LineHeight="19" />
+          <StackPanel Spacing="6" IsVisible="{Binding HasDraftRealityNote}">
+            <Line Name="DraftRealityRule" Height="1"
+                  StartPoint="0,0" EndPoint="1,0"
+                  Stroke="{StaticResource BrushRuleMedium}" StrokeThickness="1"
+                  StrokeDashArray="3,3" Stretch="Fill" IsHitTestVisible="False" />
+            <TextBlock Name="DraftRealityNoteText"
+                       Classes="meta mono"
+                       Foreground="{StaticResource BrushPencilGray}"
+                       Text="{Binding DraftRealityNote}"
+                       TextWrapping="Wrap"
+                       AutomationProperties.Name="Planning reality note" />
+          </StackPanel>
           <TextBlock Classes="meta" Text="{Binding DraftLeftoverNote}"
                      IsVisible="{Binding HasDraftLeftoverNote}" TextWrapping="Wrap" />
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
@@ -132,24 +260,9 @@
         </StackPanel>
       </Border>
 
-      <!-- 10-second undo toast after approval -->
-      <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
-              IsVisible="{Binding IsUndoToastVisible}"
-              Background="{StaticResource BrushGraphite}"
-              CornerRadius="{StaticResource RadiusPanel}"
-              BoxShadow="{StaticResource ShadowPanel}"
-              Padding="16,9">
-        <StackPanel Orientation="Horizontal" Spacing="14">
-          <TextBlock Text="{Binding UndoToastText}"
-                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
-          <Button Content="Undo" Height="26" Padding="12,0" FontWeight="SemiBold"
-                  Background="{StaticResource BrushHighlighterLime}"
-                  BorderBrush="{StaticResource BrushHighlighterLime}"
-                  IsVisible="{Binding IsUndoAvailable}"
-                  Command="{Binding UndoLastApprovalCommand}"
-                  AutomationProperties.Name="Undo approval" />
-        </StackPanel>
-      </Border>
+      <!-- The 10-second undo toast is the Calendar's, but the window draws it (MainWindow.axaml,
+           "UndoToast"), above the drawers, which would otherwise cover it (ruling 10). Its
+           10-second timer is still this view's (CalendarView.axaml.cs). -->
     </Panel>
 
   </DockPanel>

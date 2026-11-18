@@ -21,7 +21,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     private CalendarBlockViewModel(
         CalendarViewModel owner,
         string title,
-        DateOnly date,
+        (DateOnly Date, DateOnly OriginalDate, TimeOnly Start, TimeOnly End, bool IsMoved) place,
         CalendarBlock? block,
         ProposedBlock? proposal,
         bool isConflicted,
@@ -32,12 +32,20 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         _block = block;
         _proposal = proposal;
         Title = title;
-        Date = date;
+        Date = place.Date;
+        OriginalDate = place.OriginalDate;
+        StartTime = place.Start;
+        EndTime = place.End;
+        IsMoved = place.IsMoved;
         IsConflicted = isConflicted;
         IsDone = isDone;
         NeedsOutcome = needsOutcome;
     }
 
+    /// <summary>
+    /// One occurrence: drawn at its shown date and its own times, and named by its original
+    /// date for everything stored about it.
+    /// </summary>
     public static CalendarBlockViewModel ForBlock(
         CalendarViewModel owner,
         BlockOccurrence occurrence,
@@ -46,19 +54,40 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         bool isDone,
         bool needsOutcome)
         => new(
-            owner, title, occurrence.Date, occurrence.Block, null, isConflicted, isDone,
-            needsOutcome);
+            owner, title,
+            (occurrence.Date, occurrence.OriginalDate, occurrence.StartTime, occurrence.EndTime, occurrence.IsMoved),
+            occurrence.Block, null, isConflicted, isDone, needsOutcome);
 
     public static CalendarBlockViewModel ForProposal(
         CalendarViewModel owner,
         ProposedBlock proposal,
         string title,
         bool isConflicted)
-        => new(owner, title, proposal.Date, null, proposal, isConflicted, isDone: false, needsOutcome: false);
+        => new(
+            owner, title, (proposal.Date, proposal.Date, proposal.StartTime, proposal.EndTime, false),
+            null, proposal, isConflicted, isDone: false, needsOutcome: false);
 
     public string Title { get; }
 
+    /// <summary>Where the block is drawn: the occurrence's shown date.</summary>
     public DateOnly Date { get; }
+
+    /// <summary>
+    /// The date the series puts this occurrence on — the key for everything per-occurrence
+    /// (the editor, the circle, the Desk, Delete, the NOTE tab). The shown date unless moved.
+    /// </summary>
+    public DateOnly OriginalDate { get; }
+
+    /// <summary>This one occurrence was moved off its series: it wears the `moved` chip.</summary>
+    public bool IsMoved { get; }
+
+    public string MovedChipText => "moved";
+
+    /// <summary>
+    /// A drag, a resize or a nudge changes the whole series: an ordinary repeating
+    /// occurrence. A moved one changes only itself, and moves across days as a one-off does.
+    /// </summary>
+    public bool MovesAsSeries => IsRecurring && !IsMoved;
 
     public bool IsConflicted { get; }
 
@@ -79,9 +108,10 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
 
     public bool HasSessionLabel => _proposal?.SessionLabel is not null;
 
-    public TimeOnly StartTime => _block?.StartTime ?? _proposal!.StartTime;
+    /// <summary>The occurrence's own start (a moved one's, else the series'), or the proposal's.</summary>
+    public TimeOnly StartTime { get; }
 
-    public TimeOnly EndTime => _block?.EndTime ?? _proposal!.EndTime;
+    public TimeOnly EndTime { get; }
 
     public bool IsExternal => _block?.IsExternal == true;
 
@@ -195,25 +225,75 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
                 : IsLocked ? ", synced event — locked, BeBoosted never edits it"
                 : IsRecurring ? ", repeating task"
                 : string.Empty;
-            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}";
+
+            // Conflict outranks the states below it, and every block on a crowded Week card is
+            // in conflict. A crowded card hides its Needs outcome chip and its checkbox (which
+            // said Reopen once done), so the name says what they said as well, after the
+            // conflict, the way moved is said below: `, conflict, needs an outcome`,
+            // `, conflict, done`. The two never meet: a done session needs no outcome.
+            var afterConflict = !IsConflicted ? string.Empty
+                : IsDone ? ", done"
+                : NeedsOutcome ? ", needs an outcome"
+                : string.Empty;
+
+            // A moved occurrence's keys act on it alone, so its name always says it is moved,
+            // after whatever state it is in (R2): `, conflict, moved`, `, done, moved`.
+            var moved = IsMoved ? $", {MovedChipText}" : string.Empty;
+
+            // The tab is not focusable, and a block too short for it hides it: the block
+            // a keyboard reaches carries the note's words either way.
+            var handoff = HandoffAccessibleName is { } note ? $", {note}" : string.Empty;
+            return $"{Title}, {Date:MMMM d}, {StartTime:h\\:mm} to {EndTime:h\\:mm}{state}{afterConflict}{moved}{handoff}";
         }
     }
 
     [ObservableProperty]
     public partial decimal RemainingMinutes { get; set; } = 30;
 
+    // ---- Where I stopped (DailyRowViewModel's twin: the same draft, the same tab) ----
+
+    [ObservableProperty]
+    public partial string HandoffDraft { get; set; } = string.Empty;
+
+    /// <summary>The note waiting for this occurrence; set on reload, on one block per task.</summary>
+    public string? HandoffText { get; private set; }
+
+    /// <summary>"FROM Tue, Nov 4" — the date of the session the note was written on.</summary>
+    public string? HandoffFromText { get; private set; }
+
+    public bool HasHandoffWaiting => HandoffText is not null;
+
+    /// <summary>The NOTE tab's accessible name, so the note is heard without the Desk.</summary>
+    public string? HandoffAccessibleName { get; private set; }
+
+    internal void AttachHandoff(WaitingHandoff handoff)
+    {
+        HandoffText = handoff.Text;
+        HandoffFromText = handoff.FromText;
+        HandoffAccessibleName = handoff.AccessibleName;
+        OnPropertyChanged(nameof(HandoffText));
+        OnPropertyChanged(nameof(HandoffFromText));
+        OnPropertyChanged(nameof(HasHandoffWaiting));
+        OnPropertyChanged(nameof(HandoffAccessibleName));
+        OnPropertyChanged(nameof(AccessibleName));
+    }
+
     // ---- Outcomes (approved task blocks) ----
 
     [RelayCommand]
-    private void RecordDone() => _owner.RecordOutcome(Id, BlockOutcome.Done, null);
+    private void RecordDone() => _owner.RecordOutcome(Id, BlockOutcome.Done, null, HandoffDraft);
 
     [RelayCommand]
     private void RecordNeedsMoreTime()
         => _owner.RecordOutcome(
-            Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes((double)Math.Max(5, RemainingMinutes)));
+            Id,
+            BlockOutcome.NeedsMoreTime,
+            TimeSpan.FromMinutes((double)Math.Max(5, RemainingMinutes)),
+            HandoffDraft);
 
     [RelayCommand]
-    private void RecordDidntHappen() => _owner.RecordOutcome(Id, BlockOutcome.DidntHappen, null);
+    private void RecordDidntHappen()
+        => _owner.RecordOutcome(Id, BlockOutcome.DidntHappen, null, HandoffDraft);
 
     /// <summary>
     /// One click finishes, another reopens. Reopening is routed through the owner
@@ -231,7 +311,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         }
         else
         {
-            _owner.RecordOutcome(Id, BlockOutcome.Done, null);
+            _owner.RecordOutcome(Id, BlockOutcome.Done, null, HandoffDraft);
         }
     }
 
@@ -253,7 +333,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
         }
         else if (CanDelete)
         {
-            _owner.RequestDeleteBlock(Id, Date);
+            _owner.RequestDeleteBlock(Id, OriginalDate);
         }
     }
 
@@ -266,7 +346,7 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     {
         if (CanEdit)
         {
-            _owner.OpenTaskEditorForBlock(Id, Date);
+            _owner.OpenTaskEditorForBlock(Id, OriginalDate);
         }
     }
 
@@ -276,7 +356,24 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     {
         if (ShowOccurrenceCompletionControl)
         {
-            _owner.SetOccurrenceDone(Id, Date, !IsDone);
+            // Ticking carries the draft; unticking takes back the note with the tick.
+            _owner.SetOccurrenceDone(Id, OriginalDate, !IsDone, IsDone ? null : HandoffDraft);
+        }
+    }
+
+    // ---- The Desk ----
+
+    /// <summary>A local task session — one-off or one occurrence of a series, pending or resolved.</summary>
+    public bool CanOpenDesk => IsLocalSession && _block?.TaskId is not null;
+
+    public string OpenDeskActionName => $"Open desk for {Title}";
+
+    [RelayCommand]
+    private void OpenDesk()
+    {
+        if (CanOpenDesk)
+        {
+            _owner.RequestDesk(Id, OriginalDate);
         }
     }
 
@@ -290,7 +387,11 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
 
     // ---- Movement (pointer + keyboard) ----
 
-    public void MoveTo(DateOnly date, TimeOnly start)
+    /// <summary>A drag's move (or a drop's Keep the overlap): one ledger entry.</summary>
+    public void MoveTo(DateOnly date, TimeOnly start) => MoveTo(date, start, PlaceChange.Move);
+
+    /// <summary>A move by a drag or by an arrow key, whose presses in a row make one ledger entry.</summary>
+    internal void MoveTo(DateOnly date, TimeOnly start, PlaceChange change)
     {
         if (IsProposal)
         {
@@ -298,20 +399,38 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
             return;
         }
 
+        // An occurrence already moved off its series moves on its own, keeping its length,
+        // across days as a one-off does; the series is untouched.
+        if (IsMoved)
+        {
+            _owner.MoveOccurrence(
+                Id, OriginalDate, date, start, DailyListViewModel.ClampedEnd(start, EndTime - StartTime), change);
+            return;
+        }
+
         // A repeating task moves as a whole series: the time change applies to
         // every occurrence and the anchor date never silently follows one occurrence.
-        _owner.MoveBlock(Id, IsRecurring ? Block.Date : date, start);
+        // Its entry names the day of the occurrence it was moved from.
+        _owner.MoveBlock(Id, IsRecurring ? Block.Date : date, start, change, IsRecurring ? Date : null);
     }
 
-    public void ResizeTo(TimeOnly end)
+    /// <summary>A drag's resize: one ledger entry.</summary>
+    public void ResizeTo(TimeOnly end) => ResizeTo(end, PlaceChange.Resize);
+
+    /// <summary>A resize by a drag or by Shift and an arrow key, whose presses in a row make one ledger entry.</summary>
+    internal void ResizeTo(TimeOnly end, PlaceChange change)
     {
         if (IsProposal)
         {
             _owner.ResizeProposalBlockTo(Id, end);
         }
+        else if (IsMoved)
+        {
+            _owner.MoveOccurrence(Id, OriginalDate, Date, StartTime, end, change);
+        }
         else
         {
-            _owner.ResizeBlockTo(Id, end);
+            _owner.ResizeBlockTo(Id, end, change);
         }
     }
 
@@ -320,8 +439,9 @@ public sealed partial class CalendarBlockViewModel : ViewModelBase
     public void NudgeDays(int days)
     {
         // Changing the day of one occurrence would rebase a recurring series — never
-        // do that silently. Day changes for a series go through the editor's Date.
-        if (!IsRecurring)
+        // do that silently. Day changes for a series go through the editor's Date. An
+        // occurrence already moved off its series changes only itself.
+        if (!MovesAsSeries)
         {
             _owner.NudgeBlockDays(this, days);
         }

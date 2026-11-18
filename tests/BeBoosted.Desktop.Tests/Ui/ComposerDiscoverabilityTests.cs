@@ -38,7 +38,7 @@ public sealed class ComposerDiscoverabilityTests
 
         var sendButtons = window.GetVisualDescendants()
             .OfType<Button>()
-            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Send")
+            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Send message")
             .ToList();
 
         var send = Assert.Single(sendButtons);
@@ -57,6 +57,13 @@ public sealed class ComposerDiscoverabilityTests
         // Through SetScope, not just the field initializer: the shell resets the scope
         // on startup and on every project change, so a default that only lives in the
         // initializer is overwritten before anyone sees it.
+        shell.Chat.SetScope(null);
+
+        // Slice D: until the first capture the placeholder is a worked example of the
+        // input shape; the standing sentence below takes over once one has been sent.
+        Assert.Equal(ChatViewModel.FirstRunPlaceholder, shell.Chat.Placeholder);
+        shell.Chat.InputText = "Review the economics chapter";
+        shell.Chat.SubmitCommand.Execute(null);
         shell.Chat.SetScope(null);
 
         var placeholder = shell.Chat.Placeholder;

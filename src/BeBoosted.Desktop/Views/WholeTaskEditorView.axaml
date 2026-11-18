@@ -225,6 +225,12 @@
                                  HorizontalAlignment="Stretch"
                                  AutomationProperties.Name="Estimated minutes" />
                 </Border>
+                <TextBlock Name="EstimateMarginNoteText"
+                           Classes="meta mono"
+                           Foreground="{StaticResource BrushPencilGray}"
+                           Text="{Binding EstimateMarginNote}"
+                           IsVisible="{Binding HasEstimateMarginNote}"
+                           TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
 

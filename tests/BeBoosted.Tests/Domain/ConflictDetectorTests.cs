@@ -65,4 +65,39 @@ public sealed class ConflictDetectorTests
         Assert.Equal(3, conflicts.Count);
         Assert.DoesNotContain(d.Block.Id, conflicts);
     }
+
+    [Fact]
+    public void AnOccurrence_DefaultsToItsBlocksTimes_AndToItsOwnDateAsTheOriginal()
+    {
+        var plain = At(9, 0, 10, 30);
+        var completed = new BlockOccurrence(plain.Block, Date, IsCompleted: true);
+
+        Assert.Equal(Date, plain.OriginalDate);
+        Assert.Equal(new TimeOnly(9, 0), plain.StartTime);
+        Assert.Equal(new TimeOnly(10, 30), plain.EndTime);
+        Assert.False(plain.IsMoved);
+        Assert.False(plain.IsCompleted);
+        Assert.True(completed.IsCompleted);
+        Assert.Equal(Date, completed.OriginalDate);
+    }
+
+    [Fact]
+    public void TwoOccurrencesOfOneSession_OnOneDay_DoNotThrow_AndAreFlaggedOnlyWhenTheyOverlap()
+    {
+        var series = CalendarBlock.CreateTaskSession(
+            TaskId.New(), Date.AddDays(-7), new TimeOnly(16, 0), new TimeOnly(17, 0), Now,
+            BeBoosted.Domain.Scheduling.RecurrenceRule.Weekly(1, Date.DayOfWeek));
+        var ordinary = new BlockOccurrence(series, Date);
+        var movedApart = new BlockOccurrence(series, Date)
+        {
+            OriginalDate = Date.AddDays(7),
+            StartTime = new TimeOnly(9, 0),
+            EndTime = new TimeOnly(10, 0),
+            IsMoved = true,
+        };
+        var movedOnto = movedApart with { StartTime = new TimeOnly(16, 30), EndTime = new TimeOnly(17, 30) };
+
+        Assert.Empty(ConflictDetector.FindConflicts([ordinary, movedApart]));
+        Assert.Equal(series.Id, Assert.Single(ConflictDetector.FindConflicts([ordinary, movedOnto])));
+    }
 }

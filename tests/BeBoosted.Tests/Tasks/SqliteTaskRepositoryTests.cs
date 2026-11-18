@@ -47,6 +47,7 @@ public sealed class SqliteTaskRepositoryTests : IDisposable
         Assert.NotNull(loaded);
         Assert.Equal(task.Title, loaded.Title);
         Assert.Equal(TimeSpan.FromMinutes(90), loaded.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(90), loaded.OriginalEstimate);
         Assert.Equal(new DateOnly(2026, 8, 14), loaded.Deadline);
         Assert.Equal(projectId, loaded.ProjectId);
         Assert.Equal(new DateOnly(2026, 8, 12), loaded.Constraints!.NotBefore);
@@ -77,6 +78,71 @@ public sealed class SqliteTaskRepositoryTests : IDisposable
         Assert.Equal("Draft college essay outline", loaded!.Title);
         Assert.True(loaded.IsCompleted);
         Assert.Equal(Now.AddMinutes(2), loaded.CompletedAt);
+    }
+
+    [Fact]
+    public void Update_PreservesTheOriginalEstimateWhenTheWorkingEstimateChanges()
+    {
+        var task = TaskItem.Create("Draft essay outline", Now, estimatedDuration: TimeSpan.FromMinutes(90));
+        _repository.Add(task);
+        task.RecordNeedsMoreTime(TimeSpan.FromMinutes(30), Now.AddMinutes(1));
+
+        _repository.Update(task);
+
+        var loaded = _repository.GetById(task.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(TimeSpan.FromMinutes(30), loaded.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(90), loaded.OriginalEstimate);
+    }
+
+    [Fact]
+    public void GetById_ReadsALegacyTasksOriginalEstimateFromTheMigrationBackfill()
+    {
+        using var legacy = new TempDatabase();
+        var runner = new MigrationRunner(legacy.Factory, NullLogger<MigrationRunner>.Instance);
+        runner.Apply(EmbeddedMigrations.Load().Where(migration => migration.Version <= 14).ToList());
+        var id = TaskId.New();
+        using (var connection = legacy.Factory.Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                """
+                INSERT INTO tasks (id, title, estimated_minutes, created_at, modified_at)
+                VALUES ($id, 'Legacy task', 90, $now, $now);
+                """;
+            command.Parameters.AddWithValue("$id", id.ToString());
+            command.Parameters.AddWithValue("$now", Now.ToString("O"));
+            command.ExecuteNonQuery();
+        }
+
+        runner.Apply(EmbeddedMigrations.Load());
+        var loaded = new SqliteTaskRepository(legacy.Factory).GetById(id);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(TimeSpan.FromMinutes(90), loaded.EstimatedDuration);
+        Assert.Equal(TimeSpan.FromMinutes(90), loaded.OriginalEstimate);
+    }
+
+    [Fact]
+    public void ATaskThatNeverHadAnEstimate_KeepsNoOriginalAcrossAReload_UntilItsFirstEstimate()
+    {
+        var task = TaskItem.Create("Unestimated errand", Now);
+        _repository.Add(task);
+        task.RecordNeedsMoreTime(TimeSpan.FromMinutes(30), Now.AddMinutes(1));
+        _repository.Update(task);
+
+        var reloaded = _repository.GetById(task.Id);
+
+        Assert.NotNull(reloaded);
+        Assert.Equal(TimeSpan.FromMinutes(30), reloaded.EstimatedDuration);
+        Assert.Null(reloaded.OriginalEstimate);
+
+        reloaded.SetEstimatedDuration(TimeSpan.FromMinutes(45), Now.AddMinutes(2));
+        _repository.Update(reloaded);
+
+        var estimated = _repository.GetById(task.Id);
+        Assert.NotNull(estimated);
+        Assert.Equal(TimeSpan.FromMinutes(45), estimated.OriginalEstimate);
     }
 
     [Fact]

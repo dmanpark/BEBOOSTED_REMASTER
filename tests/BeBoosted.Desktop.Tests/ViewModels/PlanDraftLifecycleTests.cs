@@ -41,7 +41,7 @@ public sealed class PlanDraftLifecycleTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
-        var service = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blocks),
             new InMemoryPrioritizationRepository(), service, mutations, clock);
@@ -81,7 +81,7 @@ public sealed class PlanDraftLifecycleTests
         var changes = 0;
         calendar.DataChanged += () => changes++;
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         // …and Ctrl+Z has nothing to target: no attempt, no rejection notice, and
         // certainly no damage to the approved block or the newer plan.
@@ -107,7 +107,7 @@ public sealed class PlanDraftLifecycleTests
         AddTask(harness, "Vocab review");
         var replacement = planning.CreateDraft(Today).Proposal;
 
-        Assert.Throws<DomainException>(() => planning.UndoApproval(first.Id, [approved]));
+        Assert.Throws<UndoBlockedException>(() => planning.UndoApproval(first.Id, [approved]));
 
         Assert.NotNull(blocks.GetById(approved));
         Assert.Equal(ProposalState.Approved, proposals.GetById(first.Id)!.State);
@@ -141,7 +141,7 @@ public sealed class PlanDraftLifecycleTests
         var changes = 0;
         calendar.DataChanged += () => changes++;
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         // Undo can never take the series with it.
         Assert.False(calendar.IsUndoToastVisible);
@@ -164,7 +164,11 @@ public sealed class PlanDraftLifecycleTests
         calendar.MoveBlock(approvedId, TestShell.DesignDate, new TimeOnly(9, 0));
         calendar.ResizeBlockTo(approvedId, new TimeOnly(11, 0));
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        // The resize and the move are entries of their own (H3c), above the approval: the
+        // third press reaches it.
+        calendar.UndoNewestEntryCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(blocks.GetAll());
         Assert.True(calendar.HasDraft);

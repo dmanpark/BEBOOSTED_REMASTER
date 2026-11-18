@@ -238,7 +238,7 @@
             <StackPanel Spacing="2">
               <TextBlock Text="Apply plans automatically" FontWeight="Medium" />
               <TextBlock Classes="secondary" FontSize="{StaticResource TextSizeSmall}"
-                         Text="Blocks are placed without review. Every block stays labeled and undoable."
+                         Text="Sessions are placed without review. Every session stays labeled and undoable."
                          TextWrapping="Wrap" />
             </StackPanel>
           </RadioButton>

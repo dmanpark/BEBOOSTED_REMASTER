@@ -13,8 +13,14 @@ public sealed class ProjectFile
         string folderSegment,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt,
-        DriveLink? drive)
+        DriveLink? drive,
+        FolderLink? folder)
     {
+        if (drive is not null && folder is not null)
+        {
+            throw new DomainException("A File mirrors one source, not two.");
+        }
+
         Id = id;
         ProjectId = projectId;
         Title = title;
@@ -23,6 +29,7 @@ public sealed class ProjectFile
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
         Drive = drive;
+        Folder = folder;
     }
 
     public ProjectFileId Id { get; }
@@ -49,10 +56,27 @@ public sealed class ProjectFile
     /// <summary>The Google Drive folder this File mirrors, or null for an ordinary File.</summary>
     public DriveLink? Drive { get; private set; }
 
-    public bool IsLinked => Drive is not null;
+    /// <summary>The local folder this File mirrors, or null. A File never has both a Drive and a folder link.</summary>
+    public FolderLink? Folder { get; private set; }
+
+    public bool IsLinked => Drive is not null || Folder is not null;
+
+    /// <summary>What this File mirrors, or null for an ordinary File.</summary>
+    public LinkedSourceKind? LinkKind
+        => Drive is not null ? LinkedSourceKind.Drive
+            : Folder is not null ? LinkedSourceKind.Folder
+            : null;
+
+    /// <summary>The source-neutral view of this File's link, or null for an ordinary File.</summary>
+    public LinkedSource? Link
+        => Drive is { } drive
+            ? new LinkedSource(LinkedSourceKind.Drive, drive.FolderId, drive.LastSyncedAt, drive.Problem, drive.ProblemAt)
+            : Folder is { } folder
+                ? new LinkedSource(LinkedSourceKind.Folder, folder.Root, folder.LastSyncedAt, folder.Problem, folder.ProblemAt)
+                : null;
 
     public static ProjectFile Create(ProjectId projectId, string title, string? description, DateTimeOffset now)
-        => new(ProjectFileId.New(), projectId, ValidateTitle(title), Normalize(description), string.Empty, now, now, null);
+        => new(ProjectFileId.New(), projectId, ValidateTitle(title), Normalize(description), string.Empty, now, now, null, null);
 
     public static ProjectFile CreateLinked(ProjectId projectId, string title, string driveFolderId, DateTimeOffset now)
     {
@@ -64,7 +88,21 @@ public sealed class ProjectFile
 
         return new ProjectFile(
             ProjectFileId.New(), projectId, ValidateTitle(title), null, string.Empty, now, now,
-            new DriveLink(folderId, null, DriveSyncProblem.None, null));
+            new DriveLink(folderId, null, DriveSyncProblem.None, null), null);
+    }
+
+    /// <summary>A File that mirrors a folder on this computer. The root must be a full local path.</summary>
+    public static ProjectFile CreateFolderLinked(ProjectId projectId, string title, string root, DateTimeOffset now)
+    {
+        var path = root?.Trim() ?? string.Empty;
+        if (!Path.IsPathFullyQualified(path))
+        {
+            throw new DomainException("That folder can't be read.");
+        }
+
+        return new ProjectFile(
+            ProjectFileId.New(), projectId, ValidateTitle(title), null, string.Empty, now, now, null,
+            new FolderLink(path, null, DriveSyncProblem.None, null));
     }
 
     public static ProjectFile Rehydrate(
@@ -76,7 +114,21 @@ public sealed class ProjectFile
         DateTimeOffset modifiedAt,
         string folderSegment,
         DriveLink? drive)
-        => new(id, projectId, title, description, folderSegment, createdAt, modifiedAt, drive);
+        => Rehydrate(id, projectId, title, description, createdAt, modifiedAt, folderSegment, drive, folder: null);
+
+    public static ProjectFile Rehydrate(
+        ProjectFileId id,
+        ProjectId projectId,
+        string title,
+        string? description,
+        DateTimeOffset createdAt,
+        DateTimeOffset modifiedAt,
+        string folderSegment,
+        // Neither link is defaulted: a mapper that forgot one would compile and silently
+        // turn a linked File into an ordinary one.
+        DriveLink? drive,
+        FolderLink? folder)
+        => new(id, projectId, title, description, folderSegment, createdAt, modifiedAt, drive, folder);
 
     public void Rename(string title, DateTimeOffset now)
     {
@@ -108,7 +160,11 @@ public sealed class ProjectFile
 
     /// <summary>Records a completed sync. Sync bookkeeping is not a user edit, so ModifiedAt is untouched.</summary>
     public void RecordSyncSucceeded(DateTimeOffset now)
-        => Drive = RequireDrive() with { LastSyncedAt = now, Problem = DriveSyncProblem.None, ProblemAt = null };
+    {
+        RequireLinked();
+        Drive = Drive is { } drive ? drive with { LastSyncedAt = now, Problem = DriveSyncProblem.None, ProblemAt = null } : null;
+        Folder = Folder is { } folder ? folder with { LastSyncedAt = now, Problem = DriveSyncProblem.None, ProblemAt = null } : null;
+    }
 
     /// <summary>Records a failed sync, keeping the last success time. ModifiedAt is untouched.</summary>
     public void RecordSyncFailed(DriveSyncProblem problem, DateTimeOffset now)
@@ -118,11 +174,18 @@ public sealed class ProjectFile
             throw new DomainException("A failed sync needs a problem.");
         }
 
-        Drive = RequireDrive() with { Problem = problem, ProblemAt = now };
+        RequireLinked();
+        Drive = Drive is { } drive ? drive with { Problem = problem, ProblemAt = now } : null;
+        Folder = Folder is { } folder ? folder with { Problem = problem, ProblemAt = now } : null;
     }
 
-    private DriveLink RequireDrive()
-        => Drive ?? throw new DomainException("Only a linked File has a sync state.");
+    private void RequireLinked()
+    {
+        if (!IsLinked)
+        {
+            throw new DomainException("Only a linked File has a sync state.");
+        }
+    }
 
     private static string ValidateTitle(string title)
     {

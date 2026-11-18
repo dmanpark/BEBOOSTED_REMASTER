@@ -207,12 +207,32 @@
               </Border>
             </StackPanel>
 
-            <!-- THIS OCCURRENCE — completion only, one day only (frame 4g) -->
-            <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,1,0,0"
+            <!-- THIS OCCURRENCE — one day only (frame 4g; H1 mockup): completion, then
+                 Skip (or Restore on a skipped occurrence), then a staged move. The label and
+                 its sentence name the original date; the chip names a stored move or skip. -->
+            <Border Name="OccurrenceSection"
+                    BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,1,0,0"
                     Padding="0,12,0,0" IsVisible="{Binding ShowOccurrenceSection}">
               <StackPanel Spacing="6">
-                <TextBlock Classes="metaLabel" Text="{Binding OccurrenceSectionLabel}" />
-                <Border Classes="focusRing" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="metaLabel" Text="{Binding OccurrenceSectionLabel}"
+                             VerticalAlignment="Center" />
+                  <!-- The Week block's Needs outcome / moved chip treatment, drawn upper-case
+                       beside the label; its accessible name stays lower-case. The chip is the
+                       content element and carries that name; the upper-case text is raw-view only,
+                       so a screen reader reads the lower-case word. -->
+                  <Border Name="OccurrenceChip" Background="{StaticResource BrushWorkbenchCream}"
+                          BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                          CornerRadius="3" Padding="4,0" VerticalAlignment="Center"
+                          IsVisible="{Binding HasOccurrenceChip}"
+                          AutomationProperties.AccessibilityView="Content"
+                          AutomationProperties.Name="{Binding OccurrenceChip}">
+                    <TextBlock Classes="meta" Text="{Binding OccurrenceChipLabel}"
+                               AutomationProperties.AccessibilityView="Raw" />
+                  </Border>
+                </StackPanel>
+                <Border Classes="focusRing" HorizontalAlignment="Left"
+                        IsVisible="{Binding ShowCompletionOption}">
                   <CheckBox Name="SessionOccurrenceBox"
                             IsChecked="{Binding IsOccurrenceCompleted}"
                             Content="{Binding OccurrenceCheckboxText}"
@@ -220,6 +240,62 @@
                 </Border>
                 <TextBlock Classes="meta" Margin="28,0,0,0" TextWrapping="Wrap"
                            Text="{Binding OccurrenceNote}" />
+                <!-- Acts at once, through the unsaved-changes gate. -->
+                <Border Classes="focusRing" HorizontalAlignment="Left" Margin="24,0,0,0"
+                        IsVisible="{Binding ShowSkipAction}">
+                  <Button Name="SessionSkipLink" Classes="link"
+                          Content="{Binding SkipActionText}"
+                          Command="{Binding SkipOccurrenceCommand}"
+                          AutomationProperties.Name="{Binding SkipActionText}" />
+                </Border>
+                <Border Classes="focusRing" HorizontalAlignment="Left" Margin="24,0,0,0"
+                        IsVisible="{Binding ShowRestoreAction}">
+                  <Button Name="SessionRestoreLink" Classes="link"
+                          Content="{Binding RestoreActionText}"
+                          Command="{Binding RestoreOccurrenceCommand}"
+                          AutomationProperties.Name="{Binding RestoreActionText}" />
+                </Border>
+                <!-- Staged: saved with Save schedule. The fields are the one-off session's
+                     own controls, labelled by the existing DATE, START and END. -->
+                <Border Classes="focusRing" HorizontalAlignment="Left" Margin="0,6,0,0"
+                        IsVisible="{Binding ShowMoveOption}">
+                  <CheckBox Name="SessionMoveBox"
+                            IsChecked="{Binding IsMovingOccurrence}"
+                            Content="{Binding MoveCheckboxText}"
+                            AutomationProperties.Name="{Binding MoveCheckboxText}" />
+                </Border>
+                <StackPanel Name="MoveFields" Spacing="10" Margin="28,2,0,0"
+                            IsVisible="{Binding ShowMoveFields}">
+                  <StackPanel Spacing="6">
+                    <TextBlock Name="MoveDateLabel" Classes="metaLabel" Text="DATE" />
+                    <Border Classes="focusRing">
+                      <DatePicker Name="MoveDatePicker" Focusable="True"
+                                  SelectedDate="{Binding MoveDate}"
+                                  HorizontalAlignment="Stretch"
+                                  AutomationProperties.LabeledBy="{Binding #MoveDateLabel}" />
+                    </Border>
+                  </StackPanel>
+                  <Grid ColumnDefinitions="*,14,*">
+                    <StackPanel Grid.Column="0" Spacing="6">
+                      <TextBlock Name="MoveStartLabel" Classes="metaLabel" Text="START" />
+                      <Border Classes="focusRing">
+                        <TimePicker Name="MoveStartPicker" Focusable="True"
+                                    SelectedTime="{Binding MoveStart}" ClockIdentifier="12HourClock"
+                                    HorizontalAlignment="Stretch" MinWidth="0"
+                                    AutomationProperties.LabeledBy="{Binding #MoveStartLabel}" />
+                      </Border>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="6">
+                      <TextBlock Name="MoveEndLabel" Classes="metaLabel" Text="END" />
+                      <Border Classes="focusRing">
+                        <TimePicker Name="MoveEndPicker" Focusable="True"
+                                    SelectedTime="{Binding MoveEnd}" ClockIdentifier="12HourClock"
+                                    HorizontalAlignment="Stretch" MinWidth="0"
+                                    AutomationProperties.LabeledBy="{Binding #MoveEndLabel}" />
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+                </StackPanel>
               </StackPanel>
             </Border>
 

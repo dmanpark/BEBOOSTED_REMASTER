@@ -341,7 +341,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -424,7 +425,8 @@ public sealed class GuardedCallSiteTests
         var proposals = new InMemoryPlanningProposalRepository();
         var failingProposals = new FailingProposalRepository(proposals) { FailNextSave = failNextSave };
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, failingProposals);
-        var calendarService = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var inboxQuery = new InboxQueryService(tasks, blocks);
         var planning = new PlanningService(failingProposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -801,7 +803,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, innerTasks, proposals);
-        var calendarService = new CalendarService(blocks, completions, mutations, innerTasks, clock);
+        var calendarService = new CalendarService(
+            blocks, completions, mutations, innerTasks, clock, mutations.Notes, mutations.Exceptions);
         var inboxQuery = new InboxQueryService(innerTasks, blocks);
         var projects = new InMemoryProjectRepository();
         var aiPermissions = new AiPermissionSettings(new InMemorySettingsStore());
@@ -810,7 +813,9 @@ public sealed class GuardedCallSiteTests
             new InMemoryAiProvenanceRepository(), innerTasks, aiPermissions, clock);
         var notices = new FailureNotice();
         var taskService = new TaskService(failingTasks, clock);
-        var inbox = new InboxViewModel(taskService, calendarService, inboxQuery, projects, aiService, clock, notices);
+        var inbox = new InboxViewModel(
+            taskService, calendarService, inboxQuery, projects, aiService, new CoverageService(blocks, completions, mutations.Exceptions, clock),
+            new PrioritySortService(new InMemoryPrioritizationRepository(), clock), innerTasks, clock, notices);
 
         inbox.CaptureText = "Buy milk";
         var exception = Record.Exception(() => inbox.CaptureCommand.Execute(null));
@@ -956,12 +961,14 @@ public sealed class GuardedCallSiteTests
         var clock = new FakeClock(TestShell.DesignDate);
         var tasks = new InMemoryTaskRepository();
         var projects = new InMemoryProjectRepository();
-        var permissions = new AiPermissionSettings(new InMemorySettingsStore());
+        var store = new InMemorySettingsStore();
+        var permissions = new AiPermissionSettings(store);
         var aiService = new AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projects),
             new InMemoryAiProvenanceRepository(), tasks, permissions, clock);
         var notices = new FailureNotice();
-        var chat = new ChatViewModel(aiService, permissions, clock, notices);
+        var chat = new ChatViewModel(
+            aiService, permissions, new CaptureModelSettings(store), projects, store, clock, notices);
         chat.Attach(
             contextProvider: () => new AiContext(null, clock.Today),
             projectNameLookup: _ => null,
@@ -1163,9 +1170,10 @@ public sealed class GuardedCallSiteTests
     /// A harness like <see cref="CreatePlanningHarness"/> but exposing the
     /// <see cref="FailingProposalRepository"/> itself, so a test can let an earlier save
     /// (creating the fixture) succeed and arm the failure only for the call under test.
+    /// Without <paramref name="notices"/> it reports into the strict default sink.
     /// </summary>
     private static (CalendarViewModel Calendar, InMemoryTaskRepository Tasks, FailingProposalRepository Proposals)
-        CreateArmablePlanningHarness()
+        CreateArmablePlanningHarness(INoticeSink? notices = null)
     {
         var clock = new FakeClock(TestShell.DesignDate);
         var tasks = new InMemoryTaskRepository();
@@ -1174,13 +1182,14 @@ public sealed class GuardedCallSiteTests
         var proposals = new InMemoryPlanningProposalRepository();
         var failingProposals = new FailingProposalRepository(proposals);
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, failingProposals);
-        var calendarService = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var inboxQuery = new InboxQueryService(tasks, blocks);
         var planning = new PlanningService(failingProposals, inboxQuery, ranks, calendarService, mutations, clock);
         var projects = new InMemoryProjectRepository();
         var calendar = TestShell.CreateCalendarViewModel(
-            new InMemorySettingsStore(), clock, tasks, blocks, projects, calendarService, planning, ranks);
+            new InMemorySettingsStore(), clock, tasks, blocks, projects, calendarService, planning, ranks, notices);
         return (calendar, tasks, failingProposals);
     }
 
@@ -1252,27 +1261,41 @@ public sealed class GuardedCallSiteTests
     }
 
     /// <summary>
-    /// <c>CalendarViewModel.UndoLastApproval</c> (<c>CalendarViewModel.cs:999</c>,
+    /// <c>CalendarViewModel.UndoNewestEntry</c> (<c>CalendarViewModel.cs:1322</c>,
     /// bucket B). The first approval succeeds (pushing the undo entry); only the undo's
-    /// own save is failed.
+    /// own save is failed. Unlike the rest of this bucket it passes its own sink: since
+    /// H3 (ruling 3) an approval's undo takes the guard like every other entry's, so the
+    /// storage failure is reported there, and the entry stays for a retry.
     /// </summary>
     [Fact]
-    public void UndoingAnApprovalWhoseStoreWriteFails_ShowsTheStorageNoticeToast()
+    public void UndoingAnApprovalWhoseStoreWriteFails_ReportsThroughTheGuard_AndKeepsTheEntry()
     {
-        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness();
+        var notices = new FailureNotice();
+        var reports = 0;
+        notices.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FailureNotice.Message))
+            {
+                reports++;
+            }
+        };
+        var (calendar, tasks, failingProposals) = CreateArmablePlanningHarness(notices);
         var task = TaskItem.Create(
             "Draft essay outline", DateTimeOffset.Now, estimatedDuration: TimeSpan.FromMinutes(60));
         tasks.Add(task);
         calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
         calendar.ApproveDraftCommand.Execute(null); // succeeds; pushes the undo entry
+        var entry = Assert.IsType<ApprovalUndoEntry>(Assert.Single(calendar.UndoEntries));
 
         failingProposals.FailNextSaveWith = new SqliteException("database is locked", 5);
-        var exception = Record.Exception(() => calendar.UndoLastApprovalCommand.Execute(null));
+        var exception = Record.Exception(() => calendar.UndoNewestEntryCommand.Execute(null));
 
         Assert.Null(exception);
-        Assert.True(calendar.IsUndoToastVisible);
-        Assert.False(calendar.IsUndoAvailable);
-        Assert.Contains("didn't save", calendar.UndoToastText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, reports);
+        var message = Assert.IsType<string>(notices.Message);
+        Assert.Contains("didn't save", message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("database is locked", message, StringComparison.Ordinal);
+        Assert.Same(entry, Assert.Single(calendar.UndoEntries));
     }
 
     /// <summary>
@@ -1294,7 +1317,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -1335,7 +1359,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -1378,7 +1403,8 @@ public sealed class GuardedCallSiteTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(failingBlocks, completions, tasks, proposals);
-        var calendarService = new CalendarService(failingBlocks, completions, mutations, tasks, clock);
+        var calendarService = new CalendarService(
+            failingBlocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var inboxQuery = new InboxQueryService(tasks, failingBlocks);
         var planning = new PlanningService(proposals, inboxQuery, ranks, calendarService, mutations, clock);
@@ -1393,6 +1419,7 @@ public sealed class GuardedCallSiteTests
         calendar.Reload();
 
         var editor = calendar.Daily.ScheduledRows.Single().ScheduleEditor!;
+        editor.Start = new TimeSpan(11, 0, 0);
 
         var confirmed = editor.Confirm();
 

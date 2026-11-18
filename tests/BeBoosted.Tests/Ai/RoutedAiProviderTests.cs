@@ -325,6 +325,80 @@ public sealed class RoutedAiProviderTests : IDisposable
     }
 
     /// <summary>
+    /// The question matches only the anchor note, so the plain question answer cites it and
+    /// the heuristic's passage answer does not. Production resolves the router through the
+    /// port, so that is how it is called here: a router left on the port's default body
+    /// would give the plain answer.
+    /// </summary>
+    [Fact]
+    public async Task PassageQuestions_GetTheHeuristicsPassageAnswer()
+    {
+        var claude = new StubCaptureModel(_ => throw new InvalidOperationException("must not be called"));
+        var (provider, settings, projects) = Create(claude: claude);
+        settings.Source = CaptureModelSource.Claude;
+        var project = Project.Create("Gala", "#5B8DEF", DateTimeOffset.UtcNow);
+        projects.Add(project);
+        var file = ProjectFile.Create(project.Id, "Planning", null, DateTimeOffset.UtcNow);
+        new SqliteProjectFileRepository(_database.Factory).Add(file);
+        var note = Resource.CreateNote(file.Id, "Budget", "The budget covers the venue.", DateTimeOffset.UtcNow);
+        var resources = new SqliteResourceRepository(_database.Factory);
+        resources.Add(note);
+        resources.SetIndexText(note.Id, "Budget\nThe budget covers the venue.");
+        IAiProvider port = provider;
+
+        var plain = await port.AnswerQuestionAsync(
+            project.Id, "budget?", TestContext.Current.CancellationToken);
+        var passage = await port.AnswerPassageAsync(
+            note, "the venue", "budget?", Context(project.Id), TestContext.Current.CancellationToken);
+
+        Assert.Equal([note.Id], plain.Citations.Select(c => c.Id));
+        Assert.Empty(passage.Citations);
+        Assert.NotEqual(plain.AnswerText, passage.AnswerText);
+        Assert.Equal(0, claude.Calls);
+    }
+
+    private sealed class QuestionOnlyProvider : IAiProvider
+    {
+        public static readonly ProjectAnswerResult Answer = new("From the question.", []);
+
+        public (ProjectId ProjectId, string Question)? Asked { get; private set; }
+
+        public Task<CaptureExtractionResult> ExtractTasksAsync(
+            string message, AiContext context, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<TaskMetadataSuggestion> SuggestMetadataAsync(
+            string title, AiContext context, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<ProjectAnswerResult> AnswerQuestionAsync(
+            ProjectId projectId, string question, CancellationToken cancellationToken = default)
+        {
+            Asked = (projectId, question);
+            return Task.FromResult(Answer);
+        }
+    }
+
+    /// <summary>
+    /// A provider that knows nothing about passages still answers one: the port's default
+    /// body asks its question in the context's project.
+    /// </summary>
+    [Fact]
+    public async Task APassageQuestion_ToAProviderWithoutPassageSupport_AsksTheQuestionInTheActiveProject()
+    {
+        var questionOnly = new QuestionOnlyProvider();
+        IAiProvider port = questionOnly;
+        var projectId = ProjectId.New();
+        var note = Resource.CreateNote(ProjectFileId.New(), "Budget", "The budget covers the venue.", DateTimeOffset.UtcNow);
+
+        var result = await port.AnswerPassageAsync(
+            note, "the venue", "What is the budget?", Context(projectId), TestContext.Current.CancellationToken);
+
+        Assert.Same(QuestionOnlyProvider.Answer, result);
+        Assert.Equal((projectId, "What is the budget?"), questionOnly.Asked);
+    }
+
+    /// <summary>
     /// A timeout and an unreachable server are different problems with different next
     /// steps, and the app knows which one happened. Telling a user "couldn't be
     /// reached" when the server is running and merely slow sends them to check the one

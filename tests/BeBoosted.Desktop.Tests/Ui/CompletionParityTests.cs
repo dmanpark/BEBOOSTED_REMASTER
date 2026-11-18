@@ -29,10 +29,10 @@ public sealed class CompletionParityTests
 
     /// <summary>Shows the Week timeline over whatever the caller has already seeded.</summary>
     private static (MainWindow Window, ShellViewModel Shell) ShowWeek(
-        InMemoryTaskRepository tasks, InMemoryCalendarBlockRepository blocks)
+        InMemoryTaskRepository tasks, InMemoryCalendarBlockRepository blocks, double width = 1440, double height = 960)
     {
         var shell = TestShell.Create(tasks: tasks, blocks: blocks);
-        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();
         shell.Calendar.ViewKind = CalendarViewKind.Week;
         shell.Calendar.Reload();
@@ -181,7 +181,19 @@ public sealed class CompletionParityTests
             var rendered = view.GetVisualDescendants().OfType<Button>()
                 .Where(b => b.IsEffectivelyVisible)
                 .ToList();
-            Assert.NotEmpty(rendered);
+
+            // A crowded card (three overlapping, laid out in three columns) is its title alone,
+            // as drawn: the owner's ruling. It shows no control at all.
+            var crowded = overlapping >= CalendarBlockView.CrowdedColumnCount;
+            if (crowded)
+            {
+                Assert.Empty(rendered);
+            }
+            else
+            {
+                Assert.NotEmpty(rendered);
+            }
+
             foreach (var control in rendered)
             {
                 var left = control.TranslatePoint(new Point(0, 0), view)!.Value.X;
@@ -195,9 +207,24 @@ public sealed class CompletionParityTests
 
             // The checkbox is the one that always stays: finishing is the common case,
             // and even a 43px block has room for it.
-            Assert.True(
-                view.FindControl<Button>("CompleteButton")!.IsEffectivelyVisible,
-                "every block keeps the control that finishes a session");
+            if (crowded)
+            {
+                // Except on a crowded card, which hides it so that its title has the room.
+                Assert.False(
+                    view.FindControl<Button>("CompleteButton")!.IsEffectivelyVisible,
+                    "a crowded session card shows no completion control");
+                var crowdedTitle = view.FindControl<TextBlock>("TitleText")!;
+                Assert.True(
+                    crowdedTitle.Bounds.Width > 0,
+                    $"a crowded card's title is {crowdedTitle.Bounds.Width}px wide in a "
+                    + $"{view.Bounds.Width}-wide block at {windowWidth}x{windowHeight}, so it has no room");
+            }
+            else
+            {
+                Assert.True(
+                    view.FindControl<Button>("CompleteButton")!.IsEffectivelyVisible,
+                    "every block keeps the control that finishes a session");
+            }
             Assert.Equal(
                 expectOverflow, view.FindControl<Button>("OutcomeButton")!.IsEffectivelyVisible);
 
@@ -622,7 +649,8 @@ public sealed class CompletionParityTests
         var elapsed = CalendarBlock.CreateTaskSession(
             task.Id, Date, new TimeOnly(9, 0), new TimeOnly(10, 0), DateTimeOffset.Now);
         blocks.Add(elapsed);
-        var (window, _) = ShowWeek(tasks, blocks);
+        // 1920x1080: owner ruling 2026-11-14, option A: the title keeps 48px before a chip shows.
+        var (window, _) = ShowWeek(tasks, blocks, 1920, 1080);
 
         Assert.True(SessionViewModel(window, elapsed).NeedsOutcome);
 

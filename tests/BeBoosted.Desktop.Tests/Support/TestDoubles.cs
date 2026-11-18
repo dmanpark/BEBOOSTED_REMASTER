@@ -14,6 +14,7 @@ using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Tasks;
+using Microsoft.Data.Sqlite;
 
 namespace BeBoosted.Desktop.Tests.Support;
 
@@ -63,7 +64,14 @@ public sealed class InMemoryTaskRepository : ITaskRepository
         _tasks[index] = task;
     }
 
-    public void Delete(TaskId id) => _tasks.RemoveAll(t => t.Id == id);
+    /// <summary>Raised after a task is deleted, so a store can cascade as ON DELETE CASCADE does.</summary>
+    public event Action<TaskId>? Deleted;
+
+    public void Delete(TaskId id)
+    {
+        _tasks.RemoveAll(t => t.Id == id);
+        Deleted?.Invoke(id);
+    }
 
     public TaskItem? GetById(TaskId id) => _tasks.FirstOrDefault(t => t.Id == id);
 
@@ -80,6 +88,9 @@ public sealed class InMemoryCalendarBlockRepository : ICalendarBlockRepository
     /// <summary>Mirrors the SQL join that hides sessions of completed tasks.</summary>
     public ITaskRepository? Tasks { get; set; }
 
+    /// <summary>Raised after a block is deleted, so a store can cascade as ON DELETE CASCADE does.</summary>
+    public event Action<CalendarBlockId>? Deleted;
+
     public void Add(CalendarBlock block) => _blocks.Add(block);
 
     public void Update(CalendarBlock block)
@@ -87,13 +98,17 @@ public sealed class InMemoryCalendarBlockRepository : ICalendarBlockRepository
         var index = _blocks.FindIndex(b => b.Id == block.Id);
         if (index < 0)
         {
-            throw new DomainException($"Calendar block {block.Id} no longer exists.");
+            throw new DomainException("That session no longer exists.");
         }
 
         _blocks[index] = block;
     }
 
-    public void Delete(CalendarBlockId id) => _blocks.RemoveAll(b => b.Id == id);
+    public void Delete(CalendarBlockId id)
+    {
+        _blocks.RemoveAll(b => b.Id == id);
+        Deleted?.Invoke(id);
+    }
 
     public CalendarBlock? GetById(CalendarBlockId id) => _blocks.FirstOrDefault(b => b.Id == id);
 
@@ -153,22 +168,277 @@ public sealed class InMemoryOccurrenceCompletionRepository : IOccurrenceCompleti
 }
 
 /// <summary>
+/// One ledger row per (block, occurrence date). It cascades as SQLite's foreign keys do: a
+/// session's rows go when an in-memory block repository it follows deletes the session, and a
+/// task's rows when an in-memory task repository it follows deletes the task, for good, so a
+/// session or task put back with the same id comes back without them. It follows the
+/// repositories it is built with and those of every <see cref="InMemoryCalendarMutations"/> it
+/// is handed to. A row is never refused or dropped because its session or task is not held:
+/// calibration tests seed rows on their own.
+/// </summary>
+public sealed class InMemorySessionOutcomeLedger : ISessionOutcomeLedger
+{
+    private readonly Dictionary<(CalendarBlockId, DateOnly), SessionOutcomeRecord> _records = [];
+    private readonly HashSet<object> _followed = new(ReferenceEqualityComparer.Instance);
+
+    public InMemorySessionOutcomeLedger(ICalendarBlockRepository? blocks = null, ITaskRepository? tasks = null)
+        => Follow(blocks, tasks);
+
+    /// <summary>Cascades from these repositories' deletions too, when they are the in-memory ones.</summary>
+    public void Follow(ICalendarBlockRepository? blocks, ITaskRepository? tasks)
+    {
+        if (blocks is InMemoryCalendarBlockRepository memoryBlocks && _followed.Add(memoryBlocks))
+        {
+            memoryBlocks.Deleted += blockId => RemoveWhere(record => record.BlockId == blockId);
+        }
+
+        if (tasks is InMemoryTaskRepository memoryTasks && _followed.Add(memoryTasks))
+        {
+            memoryTasks.Deleted += taskId => RemoveWhere(record => record.TaskId == taskId);
+        }
+    }
+
+    public void Upsert(SessionOutcomeRecord record)
+        => _records[(record.BlockId, record.OccurrenceDate)] = record;
+
+    public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
+        => _records.Remove((blockId, occurrenceDate));
+
+    public IReadOnlyList<SessionOutcomeRecord> GetForTask(TaskId taskId)
+        => _records.Values
+            .Where(record => record.TaskId == taskId)
+            .OrderBy(record => record.OccurrenceDate)
+            .ToList();
+
+    public IReadOnlyList<SessionOutcomeRecord> GetForProject(ProjectId? projectId)
+        => _records.Values
+            .Where(record => record.ProjectId == projectId)
+            .OrderBy(record => record.OccurrenceDate)
+            .ToList();
+
+    public IReadOnlyList<SessionOutcomeRecord> GetBetween(DateOnly from, DateOnly to)
+        => _records.Values
+            .Where(record => record.OccurrenceDate >= from && record.OccurrenceDate <= to)
+            .OrderBy(record => record.OccurrenceDate)
+            .ToList();
+
+    private void RemoveWhere(Func<SessionOutcomeRecord, bool> doomed)
+    {
+        foreach (var key in _records.Where(pair => doomed(pair.Value)).Select(pair => pair.Key).ToList())
+        {
+            _records.Remove(key);
+        }
+    }
+}
+
+/// <summary>
+/// One handoff note per (block, occurrence date). Reads go through the block repository
+/// it is given: <see cref="GetForTask"/> joins through it as the SQL joins through
+/// calendar_blocks, and a note whose block is gone is never returned. A deleted block's notes
+/// are deleted with it, for good, as ON DELETE CASCADE does in SQLite (at once when the block
+/// repository is the in-memory one, else at the next use of this store), so a block put back
+/// with the same id comes back without them.
+/// </summary>
+public sealed class InMemorySessionNoteRepository : ISessionNoteRepository
+{
+    private readonly ICalendarBlockRepository _blocks;
+    private readonly Dictionary<(CalendarBlockId, DateOnly), SessionNote> _notes = [];
+
+    public InMemorySessionNoteRepository(ICalendarBlockRepository blocks)
+    {
+        _blocks = blocks;
+        if (blocks is InMemoryCalendarBlockRepository memory)
+        {
+            memory.Deleted += Cascade;
+        }
+    }
+
+    public void Upsert(SessionNote note)
+    {
+        PurgeDeleted();
+        _notes[(note.BlockId, note.OccurrenceDate)] = note;
+    }
+
+    public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
+    {
+        PurgeDeleted();
+        _notes.Remove((blockId, occurrenceDate));
+    }
+
+    public SessionNote? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
+    {
+        PurgeDeleted();
+        return _blocks.GetById(blockId) is null
+            ? null
+            : _notes.GetValueOrDefault((blockId, occurrenceDate));
+    }
+
+    public IReadOnlyList<SessionNote> GetForBlock(CalendarBlockId blockId)
+    {
+        PurgeDeleted();
+        return _blocks.GetById(blockId) is null
+            ? []
+            : _notes.Values
+                .Where(note => note.BlockId == blockId)
+                .OrderBy(note => note.OccurrenceDate)
+                .ToList();
+    }
+
+    public IReadOnlyList<SessionNote> GetForTask(TaskId taskId)
+    {
+        PurgeDeleted();
+        return _notes.Values
+            .Where(note => _blocks.GetById(note.BlockId)?.TaskId == taskId)
+            .OrderBy(note => note.OccurrenceDate)
+            .ToList();
+    }
+
+    private void Cascade(CalendarBlockId blockId)
+    {
+        foreach (var key in _notes.Keys.Where(key => key.Item1 == blockId).ToList())
+        {
+            _notes.Remove(key);
+        }
+    }
+
+    /// <summary>For a block repository that announces no deletions: drop what it no longer holds.</summary>
+    private void PurgeDeleted()
+    {
+        foreach (var blockId in _notes.Keys.Select(key => key.Item1).Distinct().ToList())
+        {
+            if (_blocks.GetById(blockId) is null)
+            {
+                Cascade(blockId);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// One occurrence exception per (block, original date), as strict as the SQLite table: an
+/// upsert for a block the block repository does not hold is refused as the foreign key
+/// refuses it, and a deleted block's exceptions are deleted with it, for good, as ON DELETE
+/// CASCADE does (at once when the block repository is the in-memory one, else at the next
+/// use of this store). <see cref="GetBetween"/> orders as the SQL does.
+/// </summary>
+public sealed class InMemoryOccurrenceExceptionRepository : IOccurrenceExceptionRepository
+{
+    private readonly ICalendarBlockRepository _blocks;
+    private readonly Dictionary<(CalendarBlockId, DateOnly), OccurrenceException> _exceptions = [];
+
+    public InMemoryOccurrenceExceptionRepository(ICalendarBlockRepository blocks)
+    {
+        _blocks = blocks;
+        if (blocks is InMemoryCalendarBlockRepository memory)
+        {
+            memory.Deleted += Cascade;
+        }
+    }
+
+    public void Upsert(OccurrenceException exception)
+    {
+        PurgeDeleted();
+        if (_blocks.GetById(exception.BlockId) is null)
+        {
+            throw new SqliteException("SQLite Error 19: 'FOREIGN KEY constraint failed'.", 19);
+        }
+
+        _exceptions[(exception.BlockId, exception.OccurrenceDate)] = exception;
+    }
+
+    public void Remove(CalendarBlockId blockId, DateOnly occurrenceDate)
+    {
+        PurgeDeleted();
+        _exceptions.Remove((blockId, occurrenceDate));
+    }
+
+    public OccurrenceException? Get(CalendarBlockId blockId, DateOnly occurrenceDate)
+    {
+        PurgeDeleted();
+        return _exceptions.GetValueOrDefault((blockId, occurrenceDate));
+    }
+
+    public IReadOnlyList<OccurrenceException> GetForBlock(CalendarBlockId blockId)
+    {
+        PurgeDeleted();
+        return _exceptions.Values
+            .Where(exception => exception.BlockId == blockId)
+            .OrderBy(exception => exception.OccurrenceDate)
+            .ToList();
+    }
+
+    public IReadOnlyList<OccurrenceException> GetBetween(DateOnly from, DateOnly to)
+    {
+        PurgeDeleted();
+        return _exceptions.Values
+            .Where(exception =>
+                (exception.OccurrenceDate >= from && exception.OccurrenceDate <= to)
+                || (exception.MovedDate is { } moved && moved >= from && moved <= to))
+            .OrderBy(exception => exception.OccurrenceDate)
+            .ThenBy(exception => exception.BlockId.ToString(), StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private void Cascade(CalendarBlockId blockId)
+    {
+        foreach (var key in _exceptions.Keys.Where(key => key.Item1 == blockId).ToList())
+        {
+            _exceptions.Remove(key);
+        }
+    }
+
+    /// <summary>For a block repository that announces no deletions: drop what it no longer holds.</summary>
+    private void PurgeDeleted()
+    {
+        foreach (var blockId in _exceptions.Keys.Select(key => key.Item1).Distinct().ToList())
+        {
+            if (_blocks.GetById(blockId) is null)
+            {
+                Cascade(blockId);
+            }
+        }
+    }
+}
+
+/// <summary>
 /// Passes the shared in-memory repositories straight through — no rollback, so
-/// atomicity itself is proven against real SQLite in BeBoosted.Tests.
+/// atomicity itself is proven against real SQLite in BeBoosted.Tests. An in-memory ledger it
+/// is given (or makes) follows its block and task repositories, so it cascades as SQLite's does.
 /// </summary>
 public sealed class InMemoryCalendarMutations(
     ICalendarBlockRepository blocks,
     IOccurrenceCompletionRepository completions,
     ITaskRepository tasks,
-    IPlanningProposalRepository? proposals = null) : ICalendarMutations
+    IPlanningProposalRepository? proposals = null,
+    ISessionOutcomeLedger? ledger = null,
+    ISessionNoteRepository? notes = null,
+    IOccurrenceExceptionRepository? exceptions = null) : ICalendarMutations
 {
     private readonly IPlanningProposalRepository _proposals =
         proposals ?? new InMemoryPlanningProposalRepository();
+    private readonly ISessionOutcomeLedger _ledger = Following(ledger ?? new InMemorySessionOutcomeLedger(), blocks, tasks);
+    private ISessionNoteRepository? _notes = notes;
+    private IOccurrenceExceptionRepository? _exceptions = exceptions;
+
+    /// <summary>The note store handed to every mutation; give it to the service for reads.</summary>
+    public ISessionNoteRepository Notes => _notes ??= new InMemorySessionNoteRepository(blocks);
+
+    /// <summary>The exception store handed to every mutation; give it to the service for reads.</summary>
+    public IOccurrenceExceptionRepository Exceptions
+        => _exceptions ??= new InMemoryOccurrenceExceptionRepository(blocks);
 
     public void Execute(
         Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-            IPlanningProposalRepository> mutation)
-        => mutation(blocks, completions, tasks, _proposals);
+            IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+            IOccurrenceExceptionRepository> mutation)
+        => mutation(blocks, completions, tasks, _proposals, _ledger, Notes, Exceptions);
+
+    private static ISessionOutcomeLedger Following(
+        ISessionOutcomeLedger ledger, ICalendarBlockRepository blocks, ITaskRepository tasks)
+    {
+        (ledger as InMemorySessionOutcomeLedger)?.Follow(blocks, tasks);
+        return ledger;
+    }
 }
 
 /// <summary>
@@ -255,6 +525,41 @@ public sealed class InMemoryPrioritizationRepository : IPrioritizationRepository
         => _ranks.GetValueOrDefault(periodKey, []);
 }
 
+/// <summary>The project sort's store; <see cref="SaveCount"/> counts finished sorts written.</summary>
+public sealed class InMemoryProjectPrioritizationRepository : IProjectPrioritizationRepository
+{
+    private readonly List<ProjectComparisonDecision> _decisions = [];
+    private readonly Dictionary<string, IReadOnlyList<ProjectRank>> _ranks = [];
+
+    public int SaveCount { get; private set; }
+
+    public void SaveSessionResult(
+        string periodKey, IReadOnlyList<ProjectComparisonDecision> decisions, IReadOnlyList<ProjectRank> ranks)
+    {
+        SaveCount++;
+        AppendDecisions(decisions);
+        ReplaceRanks(periodKey, ranks);
+    }
+
+    public void ReplaceSessionResult(
+        string periodKey, IReadOnlyList<ProjectComparisonDecision> decisions, IReadOnlyList<ProjectRank> ranks)
+    {
+        SaveCount++;
+        _decisions.RemoveAll(d => d.Period.Key == periodKey);
+        AppendDecisions(decisions);
+        ReplaceRanks(periodKey, ranks);
+    }
+
+    public void AppendDecisions(IReadOnlyList<ProjectComparisonDecision> decisions) => _decisions.AddRange(decisions);
+
+    public IReadOnlyList<ProjectComparisonDecision> GetDecisions(string periodKey)
+        => _decisions.Where(d => d.Period.Key == periodKey).ToList();
+
+    public void ReplaceRanks(string periodKey, IReadOnlyList<ProjectRank> ranks) => _ranks[periodKey] = [.. ranks];
+
+    public IReadOnlyList<ProjectRank> GetRanks(string periodKey) => _ranks.GetValueOrDefault(periodKey, []);
+}
+
 public sealed class InMemoryProjectRepository : IProjectRepository
 {
     private readonly Dictionary<ProjectId, Project> _projects = [];
@@ -319,7 +624,7 @@ public sealed class InMemoryProjectFileRepository : IProjectFileRepository
     private static ProjectFile Clone(ProjectFile file)
         => ProjectFile.Rehydrate(
             file.Id, file.ProjectId, file.Title, file.Description,
-            file.CreatedAt, file.ModifiedAt, file.FolderSegment, file.Drive);
+            file.CreatedAt, file.ModifiedAt, file.FolderSegment, file.Drive, file.Folder);
 
     public void Delete(ProjectFileId id)
     {
@@ -450,7 +755,7 @@ public sealed class InMemoryResourceGroupRepository : IResourceGroupRepository
     private static ResourceGroup Clone(ResourceGroup group)
         => ResourceGroup.Rehydrate(
             group.Id, group.FileId, group.Title, group.SortOrder,
-            group.CreatedAt, group.ModifiedAt, group.FolderSegment, group.DriveFolderId);
+            group.CreatedAt, group.ModifiedAt, group.FolderSegment, group.DriveFolderId, group.FolderItemPath);
 }
 
 public sealed class InMemoryResourceRepository : IResourceRepository
@@ -502,7 +807,7 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => Resource.Rehydrate(
             resource.Id, resource.FileId, resource.Kind, resource.Title, resource.Url,
             resource.Content, resource.OriginalFileName, resource.StoredPath, resource.AddedAt,
-            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive);
+            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive, resource.Folder);
 }
 
 public sealed class FakeResourceStorage : IResourceStorage
@@ -618,22 +923,81 @@ public sealed class InMemoryAiProvenanceRepository : IAiProvenanceRepository
 
     public void AddAnswer(AiAnswer answer) => _answers.Add(answer);
 
+    public void AddWithAnswer(AiProvenance provenance, AiAnswer answer)
+    {
+        Add(provenance);
+        AddAnswer(answer);
+    }
+
     public IReadOnlyList<AiAnswer> GetAnswersForProject(ProjectId projectId)
         => _answers.Where(a => a.ProjectId == projectId).ToList();
 
     public AiAnswer? GetAnswerByProvenance(AiProvenanceId provenanceId)
         => _answers.FirstOrDefault(a => a.ProvenanceId == provenanceId);
+
+    /// <summary>How many times <see cref="GetAnnotations"/> has been called, so a test can
+    /// show a refresh reads a note's annotations exactly once.</summary>
+    public int AnnotationReads { get; private set; }
+
+    public IReadOnlyList<Annotation> GetAnnotations(ResourceId resourceId)
+    {
+        AnnotationReads++;
+        var annotations = new List<Annotation>();
+        foreach (var answer in _answers
+            .Where(a => a.Anchor?.ResourceId == resourceId)
+            .OrderBy(a => a.Anchor?.Offset)
+            .ThenBy(a => a.CreatedAt)
+            .ThenBy(a => a.Id.ToString(), StringComparer.Ordinal))
+        {
+            if (_records.TryGetValue(answer.ProvenanceId, out var record))
+            {
+                annotations.Add(new Annotation(
+                    answer, record.NeedsReview, [.. record.SourceResourceIds.Where(id => id != resourceId)]));
+            }
+        }
+
+        return annotations;
+    }
+
+    /// <summary>Mirrors the cascade: the provenance goes, and its answers with it.</summary>
+    public void Delete(AiProvenanceId id)
+    {
+        _records.Remove(id);
+        _answers.RemoveAll(a => a.ProvenanceId == id);
+    }
 }
 
 public sealed class FakeFileReveal : BeBoosted.Desktop.Platform.IFileRevealService
 {
+    /// <summary>Every launch, of any kind, in order.</summary>
     public List<string> Opened { get; } = [];
 
-    public void OpenFile(string path) => Opened.Add(path);
+    /// <summary>Only the <see cref="OpenFile"/> launches.</summary>
+    public List<string> OpenedFiles { get; } = [];
 
-    public void RevealInFolder(string path) => Opened.Add(path);
+    /// <summary>Only the <see cref="RevealInFolder"/> launches.</summary>
+    public List<string> Revealed { get; } = [];
 
-    public void OpenUrl(string url) => Opened.Add(url);
+    /// <summary>Only the <see cref="OpenUrl"/> launches.</summary>
+    public List<string> OpenedUrls { get; } = [];
+
+    public void OpenFile(string path)
+    {
+        Opened.Add(path);
+        OpenedFiles.Add(path);
+    }
+
+    public void RevealInFolder(string path)
+    {
+        Opened.Add(path);
+        Revealed.Add(path);
+    }
+
+    public void OpenUrl(string url)
+    {
+        Opened.Add(url);
+        OpenedUrls.Add(url);
+    }
 }
 
 public sealed class FakeClock(DateOnly today) : IClock
@@ -677,24 +1041,31 @@ public static class TestShell
     /// <summary>Tuesday, August 11, 2026 — the date used across the design frames.</summary>
     public static readonly DateOnly DesignDate = new(2026, 8, 11);
 
-    /// <summary>A CalendarService over in-memory doubles with its own completion store.</summary>
+    /// <summary>
+    /// A CalendarService over in-memory doubles with its own completion store. Pass
+    /// <paramref name="exceptions"/> to choose the exception store it writes to; the coverage of
+    /// <see cref="CreateCalendarViewModel"/> reads the same one unless told otherwise.
+    /// </summary>
     public static CalendarService CreateCalendarService(
         InMemoryCalendarBlockRepository blocks,
         InMemoryTaskRepository tasks,
         IClock clock,
-        InMemoryPlanningProposalRepository? proposals = null)
+        InMemoryPlanningProposalRepository? proposals = null,
+        IOccurrenceExceptionRepository? exceptions = null)
     {
         blocks.Tasks = tasks;
         var completions = new InMemoryOccurrenceCompletionRepository();
+        var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals, exceptions: exceptions);
         return new CalendarService(
-            blocks, completions,
-            new InMemoryCalendarMutations(blocks, completions, tasks, proposals),
-            tasks, clock);
+            blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
     }
 
     /// <summary>
     /// A CalendarViewModel over shared in-memory repositories, wiring the Daily list's
     /// full dependency set (task capture/complete, inbox query, ranks, AI review flags).
+    /// Its coverage reads the exception store <paramref name="service"/> reads, unless
+    /// <paramref name="exceptions"/> names another, so a rig cannot split the two by leaving
+    /// the argument out.
     /// </summary>
     public static CalendarViewModel CreateCalendarViewModel(
         InMemorySettingsStore store,
@@ -705,7 +1076,10 @@ public static class TestShell
         CalendarService service,
         PlanningService planning,
         InMemoryPrioritizationRepository? ranks = null,
-        INoticeSink? notices = null)
+        INoticeSink? notices = null,
+        CalibrationService? calibration = null,
+        InMemoryOccurrenceCompletionRepository? completions = null,
+        IOccurrenceExceptionRepository? exceptions = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -716,8 +1090,23 @@ public static class TestShell
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
-            notices ?? new StrictNoticeSink());
+            new CoverageService(
+                blocks, completions ?? new InMemoryOccurrenceCompletionRepository(),
+                exceptions ?? ExceptionStoreOf(service), clock),
+            notices ?? new StrictNoticeSink(),
+            calibration);
     }
+
+    /// <summary>
+    /// The exception store <paramref name="service"/> was built with (it keeps it private),
+    /// whichever store the rig handed it.
+    /// </summary>
+    private static IOccurrenceExceptionRepository ExceptionStoreOf(CalendarService service)
+        => typeof(CalendarService)
+                .GetField("_exceptions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?.GetValue(service) as IOccurrenceExceptionRepository
+            ?? throw new InvalidOperationException(
+                "CalendarService no longer keeps its exception store in _exceptions; update TestShell.ExceptionStoreOf.");
 
     public static ShellViewModel Create(
         ISettingsStore? store = null,
@@ -731,30 +1120,55 @@ public static class TestShell
         IResourceStorage? resourceStorage = null,
         IProjectMutations? projectMutations = null,
         IAiProvider? aiProvider = null,
-        TestDriveHost? drive = null)
+        TestDriveHost? drive = null,
+        InMemorySessionOutcomeLedger? outcomeLedger = null,
+        InMemoryProjectFileRepository? files = null,
+        InMemoryResourceRepository? resources = null,
+        InMemoryAiProvenanceRepository? provenance = null,
+        ISessionNoteRepository? notes = null,
+        IClock? clock = null,
+        IProjectPrioritizationRepository? projectRanks = null,
+        BeBoosted.Application.Linked.IFolderSource? folderSource = null,
+        ITaskRepository? deskTasks = null,
+        IOccurrenceExceptionRepository? exceptions = null,
+        BeBoosted.Desktop.Platform.IKeymapService? keymap = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
-        var clock = new FakeClock(today ?? DesignDate);
+        clock ??= new FakeClock(today ?? DesignDate);
         var repository = tasks ?? new InMemoryTaskRepository();
         var blockRepository = blocks ?? new InMemoryCalendarBlockRepository();
         blockRepository.Tasks = repository;
         var completionRepository = completions ?? new InMemoryOccurrenceCompletionRepository();
+        var ledgerRepository = outcomeLedger ?? new InMemorySessionOutcomeLedger();
         var taskService = new TaskService(repository, clock);
         var proposalRepository = new InMemoryPlanningProposalRepository();
         var calendarMutations = new InMemoryCalendarMutations(
-            blockRepository, completionRepository, repository, proposalRepository);
+            blockRepository, completionRepository, repository, proposalRepository, ledgerRepository, notes,
+            exceptions);
+
+        // One exception store: the calendar writes it, and coverage, calibration and the
+        // project rows read the same one.
+        var exceptionStore = calendarMutations.Exceptions;
         var calendarService = new CalendarService(
-            blockRepository, completionRepository, calendarMutations, repository, clock);
+            blockRepository, completionRepository, calendarMutations, repository, clock,
+            calendarMutations.Notes, exceptionStore);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
+        var coverage = new CoverageService(blockRepository, completionRepository, exceptionStore, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();
         var prioritySort = new PrioritySortService(prioritization, clock);
+        var projectRepo = projects ?? new InMemoryProjectRepository();
+        var calibration = new CalibrationService(
+            ledgerRepository, blockRepository, completionRepository, exceptionStore, clock);
+        // The real service, so a shell's drafts plan with the week's project tier as the app's do.
+        var projectSort = new ProjectSortService(
+            projectRanks ?? new InMemoryProjectPrioritizationRepository(), clock);
         var planning = new PlanningService(
             proposalRepository,
-            inboxQuery, prioritization, calendarService, calendarMutations, clock);
-        var projectRepo = projects ?? new InMemoryProjectRepository();
-        var fileRepo = new InMemoryProjectFileRepository();
-        var resourceRepo = new InMemoryResourceRepository();
+            inboxQuery, prioritization, calendarService, calendarMutations, clock,
+            calibration, projectRepo, projectSort: projectSort);
+        var fileRepo = files ?? new InMemoryProjectFileRepository();
+        var resourceRepo = resources ?? new InMemoryResourceRepository();
         var groupRepo = new InMemoryResourceGroupRepository();
 
         // The service now leaves child rows to the database's ON DELETE CASCADE, so the
@@ -766,45 +1180,62 @@ public static class TestShell
         var storage = resourceStorage ?? new FakeResourceStorage();
         var aiPermissions = new AiPermissionSettings(settingsStore);
         var provider = aiProvider ?? new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(resourceRepo, projectRepo);
+        var provenanceRepo = provenance ?? new InMemoryAiProvenanceRepository();
         var aiService = new AiService(
-            provider, new InMemoryAiProvenanceRepository(), repository, aiPermissions, clock);
+            provider, provenanceRepo, repository, aiPermissions, clock);
         var projectService = new ProjectService(
             projectRepo, fileRepo, resourceRepo, storage,
             projectMutations
                 ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
-            completionRepository, clock, groupRepo, aiService);
+            completionRepository, exceptionStore, clock, groupRepo, aiService, dataPaths: new FakeAppDataPaths());
         // One shared sink: every guarded view model reports into it, and it is the same
         // instance the shell exposes as Failures — so a test can assert on the message a
         // guard produced no matter which surface routed the failed mutation.
         var failureNotice = new FailureNotice();
         var driveHost = drive ?? new TestDriveHost(settingsStore);
+        // The folder sync reads through the real reader by default: a folder-linked File's
+        // tests mirror a real temp folder.
         var driveServices = new BeBoosted.Desktop.Services.DriveServices(
             driveHost.Connection, driveHost.Client,
             new BeBoosted.Application.Drive.DriveSyncService(
                 driveHost.Client, driveHost.Connection, projectRepo, fileRepo, resourceRepo, groupRepo,
                 projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
+                storage, clock),
+            new BeBoosted.Application.Linked.FolderSyncService(
+                folderSource ?? new BeBoosted.Infrastructure.Linked.LocalFolderSource(),
+                projectRepo, fileRepo, resourceRepo, groupRepo,
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
                 storage, clock));
+        var opener = reveal ?? new FakeFileReveal();
         return new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
-                inboxQuery, prioritySort, aiService, failureNotice),
+                inboxQuery, prioritySort, aiService, coverage, failureNotice, calibration),
             new InboxViewModel(
-                taskService, calendarService, inboxQuery, projectRepo, aiService, clock, failureNotice),
+                taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, prioritySort, repository,
+                clock, failureNotice),
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
-                calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice,
+                calendarService, opener, aiService, clock, failureNotice,
                 driveServices),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
                 new ReversibleTestProtector(), failureNotice, TestDrive.Settings(settingsStore)),
-            new ChatViewModel(aiService, aiPermissions, clock, failureNotice),
+            new ChatViewModel(
+                aiService, aiPermissions, new CaptureModelSettings(settingsStore), projectRepo, settingsStore,
+                clock, failureNotice),
             prioritySort,
+            projectSort,
             aiPermissions,
-            new BeBoosted.Desktop.Platform.DefaultKeymapService(),
+            keymap ?? new BeBoosted.Desktop.Platform.DefaultKeymapService(),
             clock,
             failureNotice,
-            failureNotice);
+            failureNotice,
+            new DeskSources(
+                calendarService, deskTasks ?? repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
+                projectService, opener),
+            coverage);
     }
 
     /// <summary>

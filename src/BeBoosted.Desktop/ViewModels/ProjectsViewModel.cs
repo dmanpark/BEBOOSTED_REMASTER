@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Services;
@@ -86,6 +87,14 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     internal void NotifyTasksMutated() => TasksMutated?.Invoke();
 
+    /// <summary>
+    /// Raised with the entry of an undoable change made in a project (an occurrence ticked done),
+    /// for the shell to record on the Calendar's one ledger.
+    /// </summary>
+    internal event Action<IUndoEntry>? ChangeRecorded;
+
+    internal void RecordChange(IUndoEntry entry) => ChangeRecorded?.Invoke(entry);
+
     public string? GetProjectName(Domain.ProjectId? id)
         => id is { } projectId ? _projects.GetById(projectId)?.Name : null;
 
@@ -102,6 +111,18 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         OpenFile(file.Id);
         FileDetail?.SelectResource(resourceId);
     }
+
+    /// <summary>
+    /// The guard for a child surface that is not itself guarded — the open File's margin
+    /// questions — so its failures reach the notice sink like every other mutation here.
+    /// </summary>
+    internal Task<bool> GuardAsync(Func<Task> mutation, Action refresh) => TryMutateAsync(mutation, refresh);
+
+    /// <inheritdoc cref="GuardAsync"/>
+    internal bool Guard(Action mutation, Action refresh) => TryMutate(mutation, refresh);
+
+    /// <summary>A resource by id, wherever it is filed; null when it is gone.</summary>
+    internal Resource? FindResource(ResourceId resourceId) => _resources.GetById(resourceId);
 
     public ObservableCollection<ProjectCardViewModel> Projects { get; } = [];
 
@@ -175,7 +196,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         if (_files.GetById(id) is { } file && Detail is { } detail)
         {
             FileDetail = new FileDetailViewModel(
-                this, detail.Project, file, _service, _opener, _ai, _drive.Sync, _clock);
+                this, detail.Project, file, _service, _opener, _ai, _drive.Sync, _clock, _drive.FolderSync);
             if (file.IsLinked)
             {
                 // Not awaited: the File opens on its last good list and the sync fills it in.
@@ -250,7 +271,12 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         ReloadList();
     }
 
-    public static IBrush BrushFor(string hexColor) => new SolidColorBrush(Color.Parse(hexColor));
+    /// <summary>
+    /// Immutable, so it belongs to no thread: a <c>SolidColorBrush</c> is an AvaloniaObject
+    /// and gives whatever thread makes it a dispatcher, which view models made off the UI
+    /// thread (every plain test) must not do.
+    /// </summary>
+    public static IBrush BrushFor(string hexColor) => new ImmutableSolidColorBrush(Color.Parse(hexColor));
 }
 
 public sealed partial class ProjectCardViewModel(

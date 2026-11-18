@@ -44,4 +44,18 @@ public interface IAiProvider
     /// <summary>Answers a question using only the active project's Files, citing sources.</summary>
     Task<ProjectAnswerResult> AnswerQuestionAsync(
         ProjectId projectId, string question, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Answers a question about a passage of a resource, within the context's active project.
+    /// A provider without passage support answers the question alone.
+    /// </summary>
+    Task<ProjectAnswerResult> AnswerPassageAsync(
+        Resource resource,
+        string passage,
+        string question,
+        AiContext context,
+        CancellationToken cancellationToken = default)
+        => context.ActiveProjectId is { } projectId
+            ? AnswerQuestionAsync(projectId, question, cancellationToken)
+            : throw new ArgumentException("A passage question needs an active project.", nameof(context));
 }

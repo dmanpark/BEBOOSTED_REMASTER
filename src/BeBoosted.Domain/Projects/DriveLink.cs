@@ -1,6 +1,9 @@
 namespace BeBoosted.Domain.Projects;
 
-/// <summary>Why the last Google Drive sync of a linked File did not complete.</summary>
+/// <summary>
+/// Why the last sync of a linked File did not complete. Named for Drive, where it began; it
+/// describes a folder-linked File's sync too (stored as an integer, so the name stays).
+/// </summary>
 public enum DriveSyncProblem
 {
     None = 0,
@@ -9,6 +12,9 @@ public enum DriveSyncProblem
     SignInExpired = 3,
     NoAccess = 4,
     UnreadableReply = 5,
+
+    /// <summary>A folder-linked File's root no longer exists: it was moved or deleted.</summary>
+    SourceMissing = 6,
 }
 
 /// <summary>The Drive state of a linked File: which folder it mirrors and how the last sync went.</summary>

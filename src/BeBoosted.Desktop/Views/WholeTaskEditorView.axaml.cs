@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -14,9 +15,16 @@ namespace BeBoosted.Desktop.Views;
 /// Focus behavior for the whole-task editor: Tab cycles inside the card (or the
 /// active prompt), prompts take focus on open and return it to their trigger on
 /// dismissal, and returning from a pushed session editor refocuses its row.
+/// Inside an open date or time picker, Tab moves between its columns, and
+/// Escape closes only the picker (<see cref="PickerFields"/>).
 /// </summary>
 public partial class WholeTaskEditorView : UserControl
 {
+    /// <summary>The date and time fields: each one's Tab stop is its inner button, which opens it on Enter.</summary>
+    private static readonly string[] PickerFieldNames =
+        ["TaskDeadlinePicker", "InlineDatePicker", "InlineStartPicker", "InlineEndPicker"];
+
+    private readonly PickerFields _pickers;
     private IInputElement? _promptReturnFocus;
     private Control? _lastBodyFocus;
     private WholeTaskEditorViewModel? _viewModel;
@@ -24,6 +32,8 @@ public partial class WholeTaskEditorView : UserControl
     public WholeTaskEditorView()
     {
         InitializeComponent();
+        _pickers = new PickerFields(
+            this, PickerFieldNames.Select(name => this.FindControl<TemplatedControl>(name)).OfType<TemplatedControl>());
         DataContextChanged += (_, _) =>
         {
             if (_viewModel is not null)
@@ -195,10 +205,13 @@ public partial class WholeTaskEditorView : UserControl
         return EditorTabCycle.Focusables([.. order]);
     }
 
-    /// <summary>Tab is trapped: the maintained semantic cycle, prompts first.</summary>
+    /// <summary>
+    /// Tab is trapped: the maintained semantic cycle, prompts first, except a
+    /// Tab or Shift+Tab from inside an open picker, which moves between its columns.
+    /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Tab)
+        if (e.Key == Key.Tab && !_pickers.TabStaysInOpenPicker(e))
         {
             EditorTabCycle.Handle(this, TabOrder(), e);
         }

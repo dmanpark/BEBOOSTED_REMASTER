@@ -14,8 +14,14 @@ public sealed class ResourceGroup
         string folderSegment,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt,
-        string? driveFolderId)
+        string? driveFolderId,
+        string? folderItemPath)
     {
+        if (driveFolderId is not null && folderItemPath is not null)
+        {
+            throw new DomainException("A group mirrors one source, not two.");
+        }
+
         Id = id;
         FileId = fileId;
         Title = title;
@@ -24,6 +30,7 @@ public sealed class ResourceGroup
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
         DriveFolderId = driveFolderId;
+        FolderItemPath = folderItemPath;
     }
 
     public ResourceGroupId Id { get; }
@@ -49,8 +56,14 @@ public sealed class ResourceGroup
     /// <summary>The Drive subfolder this group mirrors, or null for an ordinary group.</summary>
     public string? DriveFolderId { get; }
 
+    /// <summary>
+    /// The subfolder of a linked File's local folder this group mirrors, relative to that
+    /// folder, or null. Never set together with <see cref="DriveFolderId"/>.
+    /// </summary>
+    public string? FolderItemPath { get; }
+
     public static ResourceGroup Create(ProjectFileId fileId, string title, int sortOrder, DateTimeOffset now)
-        => new(ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, null);
+        => new(ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, null, null);
 
     public static ResourceGroup CreateForDrive(
         ProjectFileId fileId, string title, int sortOrder, string driveFolderId, DateTimeOffset now)
@@ -62,8 +75,14 @@ public sealed class ResourceGroup
         }
 
         return new ResourceGroup(
-            ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, folderId);
+            ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, folderId, null);
     }
+
+    public static ResourceGroup CreateForFolder(
+        ProjectFileId fileId, string title, int sortOrder, string relativePath, DateTimeOffset now)
+        => new(
+            ResourceGroupId.New(), fileId, ValidateTitle(title), ValidateOrder(sortOrder), string.Empty, now, now, null,
+            FolderPaths.RequireRelative(relativePath, "A folder group needs a path inside its folder."));
 
     public static ResourceGroup Rehydrate(
         ResourceGroupId id,
@@ -74,7 +93,21 @@ public sealed class ResourceGroup
         DateTimeOffset modifiedAt,
         string folderSegment,
         string? driveFolderId)
-        => new(id, fileId, title, sortOrder, folderSegment, createdAt, modifiedAt, driveFolderId);
+        => Rehydrate(id, fileId, title, sortOrder, createdAt, modifiedAt, folderSegment, driveFolderId, folderItemPath: null);
+
+    public static ResourceGroup Rehydrate(
+        ResourceGroupId id,
+        ProjectFileId fileId,
+        string title,
+        int sortOrder,
+        DateTimeOffset createdAt,
+        DateTimeOffset modifiedAt,
+        string folderSegment,
+        // Neither identity is defaulted: a mapper that forgot one would compile and
+        // silently turn a mirrored group into an ordinary one.
+        string? driveFolderId,
+        string? folderItemPath)
+        => new(id, fileId, title, sortOrder, folderSegment, createdAt, modifiedAt, driveFolderId, folderItemPath);
 
     public void Rename(string title, DateTimeOffset now)
     {

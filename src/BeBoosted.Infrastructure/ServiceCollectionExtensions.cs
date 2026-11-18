@@ -2,6 +2,7 @@ using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Ai;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Drive;
+using BeBoosted.Application.Linked;
 using BeBoosted.Application.Planning;
 using BeBoosted.Application.Prioritization;
 using BeBoosted.Application.Projects;
@@ -10,6 +11,7 @@ using BeBoosted.Application.Tasks;
 using BeBoosted.Infrastructure.Ai;
 using BeBoosted.Infrastructure.Calendar;
 using BeBoosted.Infrastructure.Drive;
+using BeBoosted.Infrastructure.Linked;
 using BeBoosted.Infrastructure.Persistence;
 using BeBoosted.Infrastructure.Planning;
 using BeBoosted.Infrastructure.Prioritization;
@@ -35,11 +37,18 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<TaskService>();
         services.AddSingleton<ICalendarBlockRepository, SqliteCalendarBlockRepository>();
         services.AddSingleton<IOccurrenceCompletionRepository, SqliteOccurrenceCompletionRepository>();
+        services.AddSingleton<ISessionOutcomeLedger, SqliteSessionOutcomeLedger>();
+        services.AddSingleton<ISessionNoteRepository, SqliteSessionNoteRepository>();
+        services.AddSingleton<IOccurrenceExceptionRepository, SqliteOccurrenceExceptionRepository>();
         services.AddSingleton<ICalendarMutations, SqliteCalendarMutations>();
         services.AddSingleton<CalendarService>();
+        services.AddSingleton<CalibrationService>();
+        services.AddSingleton<CoverageService>();
         services.AddSingleton<InboxQueryService>();
         services.AddSingleton<IPrioritizationRepository, SqlitePrioritizationRepository>();
         services.AddSingleton<PrioritySortService>();
+        services.AddSingleton<IProjectPrioritizationRepository, SqliteProjectPrioritizationRepository>();
+        services.AddSingleton<ProjectSortService>();
         services.AddSingleton<IPlanningProposalRepository, SqlitePlanningProposalRepository>();
         services.AddSingleton<PlanningService>();
         services.AddSingleton<IProjectRepository, SqliteProjectRepository>();
@@ -84,6 +93,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDriveAuthorizer, GoogleDriveAuthorizer>();
         services.AddSingleton<DriveConnectionService>();
         services.AddSingleton<DriveSyncService>();
+        services.AddSingleton<IFolderSource, LocalFolderSource>();
+        services.AddSingleton<FolderSyncService>();
         return services;
     }
 }

@@ -14,11 +14,81 @@
 
   <Window.KeyBindings>
     <KeyBinding Gesture="Escape" Command="{Binding EscapePressedCommand}" />
-    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoApprovalCommand}" />
-    <KeyBinding Gesture="Meta+Z" Command="{Binding UndoApprovalCommand}" />
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoNewestEntryCommand}" />
+    <KeyBinding Gesture="Meta+Z" Command="{Binding UndoNewestEntryCommand}" />
     <KeyBinding Gesture="Ctrl+J" Command="{Binding FocusComposerCommand}" />
     <KeyBinding Gesture="Meta+J" Command="{Binding FocusComposerCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+H" Command="{Binding ToggleHorizonCommand}" />
+    <KeyBinding Gesture="Meta+Shift+H" Command="{Binding ToggleHorizonCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+L" Command="{Binding ToggleLedgerCommand}" />
+    <KeyBinding Gesture="Meta+Shift+L" Command="{Binding ToggleLedgerCommand}" />
   </Window.KeyBindings>
+
+  <Window.Resources>
+    <!-- The ↵ (U+21B5) the mockup draws after "Send". Drawn, not typed: none of the
+         bundled fonts carries the glyph, so as text it would fall back to whatever the
+         OS has. -->
+    <StreamGeometry x:Key="IconReturn">M10,2.5 L10,7.5 L2.5,7.5 M5,5 L2.5,7.5 L5,10</StreamGeometry>
+
+    <!-- One composer hint chip: what the built-in parser sees, with its remove button.
+         The × is drawn 20×20; its button is a 32×32 press area pulled back over the
+         chip's edge by the negative margin, so the chip itself stays compact. -->
+    <DataTemplate x:Key="HintChipTemplate" x:DataType="vm:CaptureHintViewModel">
+      <Border Background="{StaticResource BrushLimeWash}"
+              CornerRadius="{StaticResource RadiusSmall}"
+              Height="24" Padding="8,0,2,0">
+        <StackPanel Orientation="Horizontal" Spacing="3">
+          <TextBlock Classes="mono" Text="{Binding Label}"
+                     FontSize="{StaticResource TextSizeMeta}" VerticalAlignment="Center" />
+          <Button Classes="hintRemove" VerticalAlignment="Center"
+                  Command="{Binding DismissCommand}"
+                  AutomationProperties.Name="{Binding AccessibleName}">
+            <Border Name="HintRemoveMark" Width="20" Height="20"
+                    CornerRadius="{StaticResource RadiusSmall}">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    StrokeThickness="1.4"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+          </Button>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </Window.Resources>
+
+  <Window.Styles>
+    <Style Selector="Button.hintRemove">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Margin" Value="-6" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSmall}" />
+    </Style>
+    <Style Selector="Button.hintRemove:pointerover Border#HintRemoveMark">
+      <Setter Property="Background" Value="{StaticResource BrushHoverWash}" />
+    </Style>
+    <!-- The undo toast centres on the surface. While the Horizon or the session ledger (in the
+         Horizon's place) is open it centres in the room beside the drawer, which at the smallest
+         window would otherwise cover its Undo. -->
+    <Style Selector="Border.undoToast">
+      <Setter Property="Margin" Value="0,0,0,18" />
+    </Style>
+    <!-- 454 = the HorizonDrawer's and the LedgerDrawer's Width (440) + their right Margin (14). -->
+    <Style Selector="Border.undoToast.besideDrawer">
+      <Setter Property="Margin" Value="0,0,454,18" />
+    </Style>
+    <Style Selector="Path.returnGlyph">
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+      <Setter Property="Stroke" Value="{StaticResource BrushGraphite}" />
+      <Setter Property="StrokeThickness" Value="1.6" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="Fill" Value="{x:Null}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </Window.Styles>
 
   <!-- Two rows, not one: the failure bar is row 0 and everything the app draws is row
        1, so no surface can paint over the bar — including the Priority Sort, which is
@@ -121,16 +191,25 @@
     <!-- Main column -->
     <Grid Grid.Column="1" Grid.Row="1" RowDefinitions="*,Auto">
 
-      <ContentControl Grid.Row="0" Content="{Binding CurrentSection}" />
+      <ContentControl Grid.Row="0" Name="SectionHost" Content="{Binding CurrentSection}" />
 
-      <!-- Recedes the surface behind the open drawer so the duplicate list stops
-           competing with it. Deliberately light and non-blocking: the drawer is
-           dismissible and does not trap focus, so this must not read as a modal. -->
+      <!-- Recedes the surface behind an open drawer (the Inbox, the Horizon or the session
+           ledger, or the Inbox beside one of the other two) so
+           the duplicate list stops competing with it. Deliberately light and non-blocking:
+           the drawers are dismissible and do not trap focus, so this must not read as a
+           modal. -->
       <Border Grid.Row="0" Name="InboxScrim"
-              IsVisible="{Binding IsInboxOpen}"
               Background="{StaticResource BrushGraphite}"
               Opacity="0.12"
-              IsHitTestVisible="False" />
+              IsHitTestVisible="False">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.Or}">
+            <Binding Path="IsInboxOpen" />
+            <Binding Path="IsHorizonOpen" />
+            <Binding Path="IsLedgerOpen" />
+          </MultiBinding>
+        </Border.IsVisible>
+      </Border>
 
       <!-- Inbox drawer: floats over the current surface, never reflows the calendar. -->
       <Border Grid.Row="0"
@@ -179,50 +258,188 @@
         </DockPanel>
       </Border>
 
-      <!-- Collapsed chatbot composer -->
-      <Border Grid.Row="1" Margin="16,10,16,14"
-              Height="44"
+      <!-- Horizon drawer: the Inbox's sibling, mirrored to the top-right under the same
+           scrim, so both can be open at once (Escape closes this one first). It floats over
+           the surface like the Inbox; its weeks scroll inside it, and it ends where the
+           surface does, above the composer. -->
+      <Border Grid.Row="0"
+              Name="HorizonDrawer"
+              IsVisible="{Binding IsHorizonOpen}"
+              Width="440"
+              HorizontalAlignment="Right" VerticalAlignment="Top"
+              Margin="0,74,14,0"
+              Background="{StaticResource BrushPaperWhite}"
+              BorderBrush="{StaticResource BrushBorderDefault}"
+              BorderThickness="1"
+              CornerRadius="{StaticResource RadiusDrawer}"
+              BoxShadow="{StaticResource ShadowDrawer}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="16,13,14,10">
+            <TextBlock Text="Horizon" FontSize="{StaticResource TextSizeHeading}" FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Classes="icon" Name="HorizonCloseButton"
+                    Command="{Binding CloseHorizonCommand}"
+                    AutomationProperties.Name="Close the Horizon">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
+            </Button>
+            <!-- The chip's text again, as a plain label: the header chip is the toggle. -->
+            <Border Name="HorizonHeaderChip" HorizontalAlignment="Right" VerticalAlignment="Center"
+                    Margin="0,0,10,0" Padding="6,2"
+                    BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                    CornerRadius="{StaticResource RadiusSmall}">
+              <TextBlock Classes="meta" Text="{Binding HorizonChipText}"
+                         Foreground="{StaticResource BrushGraphite}" />
+            </Border>
+          </DockPanel>
+          <views:HorizonDrawerView Name="HorizonDrawerContent" DataContext="{Binding Horizon}" Margin="0,0,0,12" />
+        </DockPanel>
+      </Border>
+
+      <!-- The session ledger (H3d): in the Horizon's place, the same size and treatment, so the
+           two are never open together and the Inbox can stay open beside either. Every change
+           of this session that can still be undone, newest first; its rows scroll inside it,
+           and it ends where the surface does, above the composer. -->
+      <Border Grid.Row="0"
+              Name="LedgerDrawer"
+              IsVisible="{Binding IsLedgerOpen}"
+              Width="440"
+              HorizontalAlignment="Right" VerticalAlignment="Top"
+              Margin="0,74,14,0"
+              Background="{StaticResource BrushPaperWhite}"
+              BorderBrush="{StaticResource BrushBorderDefault}"
+              BorderThickness="1"
+              CornerRadius="{StaticResource RadiusDrawer}"
+              BoxShadow="{StaticResource ShadowDrawer}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="16,13,14,10">
+            <TextBlock Text="This session" FontSize="{StaticResource TextSizeHeading}" FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Classes="icon" Name="LedgerCloseButton" HorizontalAlignment="Right"
+                    Command="{Binding CloseLedgerCommand}"
+                    AutomationProperties.Name="Close the undo list">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5" />
+            </Button>
+          </DockPanel>
+          <views:LedgerDrawerView Name="LedgerDrawerContent" DataContext="{Binding Ledger}" />
+        </DockPanel>
+      </Border>
+
+      <!-- The Calendar's 10-second undo toast, offering the ledger's newest entry; Undo takes it
+           back. It belongs to the Calendar section and shows only there, but it is drawn here,
+           after the drawers, so that where a full Inbox and the toast share room at the smallest
+           window the toast is on top and takes the press (ruling 10). A notice too long for the
+           room (beside the open Horizon or ledger) wraps inside the toast, and Undo keeps its
+           place at the right; text that fits stays on one line. The message comes first among
+           the children, so it is read before Undo; the columns keep Undo at the right. Its
+           10-second timer lives in CalendarView.axaml.cs. After Undo, its × (named Dismiss) hides
+           it at once, as the timer does (H7); Escape and a click on its words leave it alone. -->
+      <Border Grid.Row="0" Name="UndoToast"
+              Classes="undoToast" Classes.besideDrawer="{Binding Calendar.IsRightDrawerOpen}"
+              HorizontalAlignment="Center" VerticalAlignment="Bottom"
+              Background="{StaticResource BrushGraphite}"
+              CornerRadius="{StaticResource RadiusPanel}"
+              BoxShadow="{StaticResource ShadowPanel}"
+              Padding="16,9">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="IsCalendarActive" />
+            <Binding Path="Calendar.IsUndoToastVisible" />
+          </MultiBinding>
+        </Border.IsVisible>
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock Grid.Column="0" Text="{Binding Calendar.UndoToastText}" TextWrapping="Wrap"
+                     Foreground="{StaticResource BrushPaperWhite}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Margin="14,0,0,0"
+                  Content="Undo" Height="26" Padding="12,0" FontWeight="SemiBold"
+                  Background="{StaticResource BrushHighlighterLime}"
+                  BorderBrush="{StaticResource BrushHighlighterLime}"
+                  IsVisible="{Binding Calendar.IsUndoAvailable}"
+                  Command="{Binding Calendar.UndoNewestEntryCommand}"
+                  AutomationProperties.Name="Undo" />
+          <!-- The ×: the drawers' close control, its hit area 32×32. The negative margins let the
+               hit area reach into the toast's padding, so a one-line toast keeps Undo's height
+               (26), and the toast its size and place. It keeps the icon style's rounding, so its
+               focus ring is rounded as every other button's is; its content is a transparent
+               32×32 panel, which the rounded border does not clip, so the hit area is square and
+               its corners take a press too (re-review N1). -->
+          <Button Grid.Column="2" Name="UndoToastDismiss" Classes="icon"
+                  Width="32" Height="32" Margin="4,-3,-8,-3" VerticalAlignment="Center"
+                  Command="{Binding Calendar.DismissUndoToastCommand}"
+                  AutomationProperties.Name="Dismiss">
+            <Panel Width="32" Height="32" Background="Transparent">
+              <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12"
+                    Stroke="{StaticResource BrushPencilGray}" StrokeThickness="1.5"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Panel>
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- Collapsed chatbot composer. The input line stays 44px; the hint chips row,
+           when it shows, grows the strip upward and row 0 (the surface) gives up the
+           height, so the strip never covers the surface's own content. -->
+      <Border Grid.Row="1" Margin="16,10,16,14" Name="ComposerStrip"
+              MinHeight="44"
               Background="{StaticResource BrushPaperWhite}"
               BorderBrush="{StaticResource BrushBorderDefault}"
               BorderThickness="1"
               CornerRadius="{StaticResource RadiusPanel}"
               BoxShadow="{StaticResource ShadowSubtle}"
               IsVisible="{Binding !Chat.IsExpanded}">
-        <DockPanel Margin="14,0" VerticalAlignment="Center">
-          <Border DockPanel.Dock="Left" Width="22" Height="22"
-                  Background="{StaticResource BrushHighlighterLime}"
-                  CornerRadius="5" VerticalAlignment="Center">
-            <Path Classes="icon" Data="{StaticResource IconSpark}" Width="12" Height="12"
-                  StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <!-- Same send affordance the expanded chat has always had. Without it,
-               submitting was Enter-only and the one visible hint (Ctrl+J) tells you
-               how to jump TO the box, not how to send FROM it. -->
-          <Button DockPanel.Dock="Right" Width="28" Height="28" Padding="0"
-                  Background="{StaticResource BrushGraphite}" CornerRadius="6"
-                  VerticalAlignment="Center" Margin="8,0,0,0"
-                  Command="{Binding Chat.SubmitCommand}"
-                  AutomationProperties.Name="Send"
-                  ToolTip.Tip="Send (Enter)">
-            <Path Data="M6,10 L6,2 M2.5,5.5 L6,2 L9.5,5.5" Stroke="{StaticResource BrushHighlighterLime}"
-                  StrokeThickness="1.6" Fill="{x:Null}" Width="12" Height="12" />
-          </Button>
-          <Border DockPanel.Dock="Right"
-                  BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
-                  CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
-            <TextBlock Classes="meta" Text="{Binding ComposerShortcutText}" />
-          </Border>
-          <TextBox Name="ComposerInput" Margin="7,0,10,0" VerticalAlignment="Center"
-                   Text="{Binding Chat.InputText}"
-                   PlaceholderText="{Binding Chat.Placeholder}"
-                   BorderThickness="0" Background="Transparent"
-                   VerticalContentAlignment="Center"
-                   AutomationProperties.Name="BeBoosted composer">
-            <TextBox.KeyBindings>
-              <KeyBinding Gesture="Enter" Command="{Binding Chat.SubmitCommand}" />
-            </TextBox.KeyBindings>
-          </TextBox>
-        </DockPanel>
+        <StackPanel>
+          <DockPanel Height="42" Margin="14,0,5,0">
+            <Border DockPanel.Dock="Left" Width="22" Height="22"
+                    Background="{StaticResource BrushHighlighterLime}"
+                    CornerRadius="5" VerticalAlignment="Center">
+              <Path Classes="icon" Data="{StaticResource IconSpark}" Width="12" Height="12"
+                    StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <!-- The one visible send: without it, submitting was Enter-only and the one
+                 visible hint (Ctrl+J) tells you how to jump TO the box, not how to send
+                 FROM it. -->
+            <Button DockPanel.Dock="Right" Classes="primary"
+                    VerticalAlignment="Center" Margin="10,0,0,0"
+                    Command="{Binding Chat.SubmitCommand}"
+                    AutomationProperties.Name="Send message"
+                    ToolTip.Tip="Send (Enter)">
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <TextBlock Text="Send" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Path Classes="returnGlyph" Data="{StaticResource IconReturn}" />
+              </StackPanel>
+            </Button>
+            <Border DockPanel.Dock="Right"
+                    BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                    CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+              <TextBlock Classes="meta" Text="{Binding ComposerShortcutText}" />
+            </Border>
+            <TextBox Name="ComposerInput" Margin="7,0,10,0" VerticalAlignment="Center"
+                     Text="{Binding Chat.InputText}"
+                     PlaceholderText="{Binding Chat.Placeholder}"
+                     BorderThickness="0" Background="Transparent"
+                     VerticalContentAlignment="Center"
+                     AutomationProperties.Name="BeBoosted composer">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Enter" Command="{Binding Chat.SubmitCommand}" />
+              </TextBox.KeyBindings>
+            </TextBox>
+          </DockPanel>
+          <DockPanel Name="ComposerHintsRow" Margin="53,0,14,9"
+                     IsVisible="{Binding !!Chat.Hints.Count}">
+            <TextBlock DockPanel.Dock="Right" Classes="meta" Text="preview"
+                       VerticalAlignment="Center" Margin="12,0,0,0"
+                       IsVisible="{Binding Chat.ShowPreviewTag}" />
+            <ItemsControl Name="ComposerHints" ItemsSource="{Binding Chat.Hints}"
+                          ItemTemplate="{StaticResource HintChipTemplate}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel ItemSpacing="8" LineSpacing="6" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+            </ItemsControl>
+          </DockPanel>
+        </StackPanel>
       </Border>
 
       <!-- Expanded chat: temporary, over the current surface (frame 07) -->
@@ -257,29 +474,47 @@
           </Border>
 
           <Border DockPanel.Dock="Bottom" Padding="22,10,22,16">
-            <Border Height="44" BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1"
-                    CornerRadius="{StaticResource RadiusPanel}">
-              <DockPanel Margin="14,0,6,0">
-                <Button DockPanel.Dock="Right" Width="28" Height="28" Padding="0"
-                        Background="{StaticResource BrushGraphite}" CornerRadius="6"
-                        VerticalAlignment="Center"
+            <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="primary" Height="44"
+                        Margin="10,0,0,0"
                         Command="{Binding Chat.SubmitCommand}"
-                        AutomationProperties.Name="Send">
-                  <Path Data="M6,10 L6,2 M2.5,5.5 L6,2 L9.5,5.5" Stroke="{StaticResource BrushHighlighterLime}"
-                        StrokeThickness="1.6" Fill="{x:Null}" Width="12" Height="12" />
+                        AutomationProperties.Name="Send message"
+                        ToolTip.Tip="Send (Enter)">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <TextBlock Text="Send" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Path Classes="returnGlyph" Data="{StaticResource IconReturn}" />
+                  </StackPanel>
                 </Button>
-                <TextBox Name="ChatInput" VerticalAlignment="Center" Margin="0,0,8,0"
-                         Text="{Binding Chat.InputText}"
-                         PlaceholderText="Reply or adjust…"
-                         BorderThickness="0" Background="Transparent"
-                         VerticalContentAlignment="Center"
-                         AutomationProperties.Name="Chat message">
-                  <TextBox.KeyBindings>
-                    <KeyBinding Gesture="Enter" Command="{Binding Chat.SubmitCommand}" />
-                  </TextBox.KeyBindings>
-                </TextBox>
+                <Border Height="44" BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusPanel}">
+                  <TextBox Name="ChatInput" VerticalAlignment="Center" Margin="14,0,8,0"
+                           Text="{Binding Chat.InputText}"
+                           PlaceholderText="Reply or adjust…"
+                           BorderThickness="0" Background="Transparent"
+                           VerticalContentAlignment="Center"
+                           AutomationProperties.Name="Chat message">
+                    <TextBox.KeyBindings>
+                      <KeyBinding Gesture="Enter" Command="{Binding Chat.SubmitCommand}" />
+                    </TextBox.KeyBindings>
+                  </TextBox>
+                </Border>
               </DockPanel>
-            </Border>
+              <DockPanel Name="ChatHintsRow" Margin="0,10,0,0"
+                         IsVisible="{Binding !!Chat.Hints.Count}">
+                <TextBlock DockPanel.Dock="Right" Classes="meta" Text="preview"
+                           VerticalAlignment="Center" Margin="12,0,0,0"
+                           IsVisible="{Binding Chat.ShowPreviewTag}" />
+                <ItemsControl Name="ChatHints" ItemsSource="{Binding Chat.Hints}"
+                              ItemTemplate="{StaticResource HintChipTemplate}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel ItemSpacing="8" LineSpacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                </ItemsControl>
+              </DockPanel>
+            </StackPanel>
           </Border>
 
           <ScrollViewer Name="ChatScroll" Padding="26,18">
@@ -390,6 +625,13 @@
 
     </Grid>
 
+  <!-- The Desk: one session, focused, over the section and the composer but beside the
+       rail. Declared before the editor's scrim so an editor opened over it draws above it
+       (Escape closes the editor first), and a sibling of the sort's overlay. -->
+  <Panel Grid.Row="1" Grid.Column="1" Name="DeskHost" IsVisible="{Binding IsDeskActive}">
+    <views:DeskView DataContext="{Binding ActiveDesk}" />
+  </Panel>
+
   <!-- Task editing, centered over every surface; the scrim blocks background
        interaction. The scope-led editors (whole task / session) are the only
        editing surfaces. Row 1, both columns: over the rail and the section, under
@@ -421,6 +663,19 @@
   <Panel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" IsVisible="{Binding IsSortActive}">
     <views:PrioritySortView DataContext="{Binding ActiveSort}" />
   </Panel>
+
+  <!-- The weekly project sort: the same surface, reached through a DataTemplate keyed on
+       the sort's view-model type. Same row and span, so the failure bar (which reports a
+       failed save of the project order) stays above it. -->
+  <ContentControl Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Name="ProjectSortHost"
+                  IsVisible="{Binding IsProjectSortActive}"
+                  Content="{Binding ActiveProjectSort}">
+    <ContentControl.DataTemplates>
+      <DataTemplate DataType="vm:ProjectSortViewModel">
+        <views:PrioritySortView />
+      </DataTemplate>
+    </ContentControl.DataTemplates>
+  </ContentControl>
   </Grid>
 
 </Window>

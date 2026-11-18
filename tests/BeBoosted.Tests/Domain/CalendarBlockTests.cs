@@ -32,6 +32,21 @@ public sealed class CalendarBlockTests
         Assert.Equal(TimeSpan.FromMinutes(75), session.Duration);
     }
 
+    /// <summary>H7: the refusal says "session", never "block" (the owner's D5).</summary>
+    [Fact]
+    public void ASessionThatEndsBeforeItStarts_IsRefusedInSessionsWords_AsCreatedAndAsRescheduled()
+    {
+        var created = Assert.Throws<DomainException>(() => CalendarBlock.CreateTaskSession(
+            TaskId.New(), Date, new TimeOnly(9, 45), new TimeOnly(8, 30), Now));
+        var session = CalendarBlock.CreateTaskSession(
+            TaskId.New(), Date, new TimeOnly(8, 30), new TimeOnly(9, 45), Now);
+        var rescheduled = Assert.Throws<DomainException>(
+            () => session.Reschedule(Date, new TimeOnly(10, 0), new TimeOnly(10, 0), Now));
+
+        Assert.Equal("A session must end after it starts.", created.Message);
+        Assert.Equal("A session must end after it starts.", rescheduled.Message);
+    }
+
     [Fact]
     public void CreateTaskSession_SupportsARepeatingSchedule()
     {

@@ -46,6 +46,7 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
         DurationMinutes = task.EstimatedDuration is { } estimate
             ? (decimal)estimate.TotalMinutes
             : null;
+        EstimateMarginNote = owner.EstimateMarginNoteFor(task);
         IsCompleted = task.IsCompleted;
         ApplySessions(sessions);
         WatchInlineValidation();
@@ -122,6 +123,10 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
     public ObservableCollection<ProjectOptionViewModel> ProjectOptions { get; }
 
     public bool HasProjects => ProjectOptions.Count > 1;
+
+    public string? EstimateMarginNote { get; }
+
+    public bool HasEstimateMarginNote => EstimateMarginNote is not null;
 
     // ---- Completion (whole-task authority; absent under any repeating schedule) ----
 

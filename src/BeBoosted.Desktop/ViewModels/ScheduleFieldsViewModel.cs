@@ -35,7 +35,7 @@ public sealed partial class ScheduleFieldsViewModel : ViewModelBase
     /// <summary>Field-pinned validation (frame 4n): the END control owns this error.</summary>
     public bool HasEndBeforeStart => Start is { } start && End is { } end && end <= start;
 
-    public string? EndFieldError => HasEndBeforeStart ? "A block must end after it starts." : null;
+    public string? EndFieldError => HasEndBeforeStart ? "A session must end after it starts." : null;
 
     partial void OnStartChanged(TimeSpan? value) => NotifyEndValidation();
 

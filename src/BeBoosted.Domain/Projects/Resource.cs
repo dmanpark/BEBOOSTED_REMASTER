@@ -35,8 +35,14 @@ public sealed class Resource
         ResourceIndexState indexState,
         DateTimeOffset modifiedAt,
         ResourceGroupId? groupId,
-        DriveItem? drive)
+        DriveItem? drive,
+        FolderItem? folder)
     {
+        if (drive is not null && folder is not null)
+        {
+            throw new DomainException("A resource mirrors one source, not two.");
+        }
+
         Id = id;
         FileId = fileId;
         Kind = kind;
@@ -50,6 +56,7 @@ public sealed class Resource
         ModifiedAt = modifiedAt;
         GroupId = groupId;
         Drive = drive;
+        Folder = folder;
     }
 
     public ResourceId Id { get; }
@@ -84,10 +91,16 @@ public sealed class Resource
     /// <summary>Set when this resource mirrors a Google Drive file.</summary>
     public DriveItem? Drive { get; private set; }
 
+    /// <summary>
+    /// Set when this resource mirrors an item in a linked File's local folder; its
+    /// <see cref="Url"/> is then the item's absolute local path. Never set together with Drive.
+    /// </summary>
+    public FolderItem? Folder { get; private set; }
+
     public static Resource CreateLink(ProjectFileId fileId, string title, string url, DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
-            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, null, null);
+            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, null, null, null);
 
     public static Resource CreateFromDrive(
         ProjectFileId fileId,
@@ -98,12 +111,25 @@ public sealed class Resource
         DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
-            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, groupId, drive);
+            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, groupId, drive, null);
+
+    /// <summary>A Link resource mirroring an item in a linked File's local folder; its Url is the absolute path.</summary>
+    public static Resource CreateFromFolder(
+        ProjectFileId fileId,
+        string title,
+        string absolutePath,
+        FolderItem folder,
+        ResourceGroupId? groupId,
+        DateTimeOffset now)
+        => new(
+            ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
+            ValidateLocalPath(absolutePath), null, null, null, now, ResourceIndexState.Pending, now, groupId, null,
+            ValidateFolderItem(folder));
 
     public static Resource CreateNote(ProjectFileId fileId, string title, string content, DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Note, ValidateTitle(title),
-            null, content ?? string.Empty, null, null, now, ResourceIndexState.Pending, now, null, null);
+            null, content ?? string.Empty, null, null, now, ResourceIndexState.Pending, now, null, null, null);
 
     public static Resource CreateStored(
         ProjectFileId fileId,
@@ -120,7 +146,7 @@ public sealed class Resource
 
         return new Resource(
             ResourceId.New(), fileId, kind, ValidateTitle(title),
-            null, null, originalFileName, storedPath, now, ResourceIndexState.Pending, now, null, null);
+            null, null, originalFileName, storedPath, now, ResourceIndexState.Pending, now, null, null, null);
     }
 
     public static Resource Rehydrate(
@@ -141,7 +167,29 @@ public sealed class Resource
         ResourceGroupId? groupId,
         // Not defaulted either, for the same reason as groupId.
         DriveItem? drive)
-        => new(id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt, groupId, drive);
+        => Rehydrate(
+            id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt,
+            groupId, drive, folder: null);
+
+    public static Resource Rehydrate(
+        ResourceId id,
+        ProjectFileId fileId,
+        ResourceKind kind,
+        string title,
+        string? url,
+        string? content,
+        string? originalFileName,
+        string? storedPath,
+        DateTimeOffset addedAt,
+        ResourceIndexState indexState,
+        DateTimeOffset modifiedAt,
+        // None of the last three is defaulted, for the reason given on the overload above.
+        ResourceGroupId? groupId,
+        DriveItem? drive,
+        FolderItem? folder)
+        => new(
+            id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt,
+            groupId, drive, folder);
 
     /// <summary>Refreshes a Drive-mirrored resource in place, keeping its id.</summary>
     public void UpdateFromDrive(string title, string url, DriveItem drive, ResourceGroupId? groupId, DateTimeOffset now)
@@ -154,6 +202,24 @@ public sealed class Resource
         Title = ValidateTitle(title);
         Url = ValidateUrl(url);
         Drive = drive;
+        GroupId = groupId;
+        Touch(now);
+    }
+
+    /// <summary>Refreshes a folder-mirrored resource in place, keeping its id.</summary>
+    public void UpdateFromFolder(string title, string absolutePath, FolderItem folder, ResourceGroupId? groupId, DateTimeOffset now)
+    {
+        if (Folder is null)
+        {
+            throw new DomainException("Only a resource mirrored from a folder can be updated from a folder.");
+        }
+
+        var validTitle = ValidateTitle(title);
+        var path = ValidateLocalPath(absolutePath);
+        var item = ValidateFolderItem(folder);
+        Title = validTitle;
+        Url = path;
+        Folder = item;
         GroupId = groupId;
         Touch(now);
     }
@@ -227,6 +293,22 @@ public sealed class Resource
         var trimmed = title?.Trim() ?? string.Empty;
         return trimmed.Length == 0 ? throw new DomainException("A resource needs a title.") : trimmed;
     }
+
+    /// <summary>A folder item's Url is the absolute local path it opens through.</summary>
+    private static string ValidateLocalPath(string absolutePath)
+    {
+        var trimmed = absolutePath?.Trim() ?? string.Empty;
+        return Path.IsPathFullyQualified(trimmed)
+            ? trimmed
+            : throw new DomainException("A folder item needs a full local path.");
+    }
+
+    private static FolderItem ValidateFolderItem(FolderItem folder)
+        => folder with
+        {
+            RelativePath = FolderPaths.RequireRelative(
+                folder.RelativePath, "A folder item needs a path inside its folder."),
+        };
 
     private void Touch(DateTimeOffset now) => ModifiedAt = now;
 }

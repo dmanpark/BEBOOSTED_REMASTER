@@ -43,7 +43,7 @@ public sealed class ProposedBlock
     {
         if (endTime <= startTime)
         {
-            throw new DomainException("A proposed block must end after it starts.");
+            throw new DomainException("A proposed session must end after it starts.");
         }
 
         Id = id;
@@ -79,7 +79,7 @@ public sealed class ProposedBlock
     {
         if (endTime <= startTime)
         {
-            throw new DomainException("A proposed block must end after it starts.");
+            throw new DomainException("A proposed session must end after it starts.");
         }
 
         Date = date;
@@ -134,7 +134,7 @@ public sealed class PlanningProposal
 
     public ProposedBlock GetBlock(CalendarBlockId id)
         => _blocks.FirstOrDefault(b => b.Id == id)
-            ?? throw new DomainException("That proposed block is no longer part of the draft.");
+            ?? throw new DomainException("That proposed session is no longer part of the draft.");
 
     public void MoveBlock(CalendarBlockId id, DateOnly date, TimeOnly startTime, DateTimeOffset now)
     {
@@ -190,7 +190,7 @@ public sealed class PlanningProposal
 
         if (block.Status != ProposedBlockStatus.Approved)
         {
-            throw new DomainException("Only an approved block can be reverted.");
+            throw new DomainException("Only an approved session can be reverted.");
         }
 
         block.Status = ProposedBlockStatus.Pending;
@@ -245,7 +245,7 @@ public sealed class PlanningProposal
         var block = GetBlock(id);
         return block.Status == ProposedBlockStatus.Pending
             ? block
-            : throw new DomainException("Only pending draft blocks can be changed.");
+            : throw new DomainException("Only pending draft sessions can be changed.");
     }
 
     private void Touch(DateTimeOffset now) => ModifiedAt = now;

@@ -315,9 +315,9 @@ public sealed class DailyListUiTests
                 && b.IsEnabled);
         Assert.NotNull(marker);
 
-        marker.Command!.Execute(marker.CommandParameter);
-        Assert.NotNull(shell.ActiveSort);
-        Assert.True(shell.ActiveSort.IsRerank);
+        // Task E2: the marker opens the rank flyout; its Re-rank button starts the re-rank
+        // (RankFlyoutTests clicks both for real).
+        Assert.NotNull(marker.Flyout);
     }
 
     [AvaloniaFact]
@@ -389,6 +389,59 @@ public sealed class DailyListUiTests
         Assert.False(lunch.HasStatus);
     }
 
+    /// <summary>
+    /// H7, the owner's D5: the review bar's count, its Review button's spoken name and the Needs
+    /// outcome chip's tooltip say "session", never "block".
+    /// </summary>
+    [AvaloniaFact]
+    public void TheReviewBar_AndTheNeedsOutcomeChip_SaySession()
+    {
+        var (window, shell, tasks, blocks, clock) = CreateShellWindow();
+        var service = TestShell.CreateCalendarService(blocks, tasks, clock);
+        foreach (var (title, date) in new[]
+        {
+            ("Elapsed work", TestShell.DesignDate), ("Yesterday's work", TestShell.DesignDate.AddDays(-1)),
+        })
+        {
+            var task = TaskItem.Create(title, clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+            tasks.Add(task);
+            service.ScheduleTask(task.Id, date, new TimeOnly(9, 0));
+        }
+
+        shell.Calendar.Reload();
+        window.CaptureRenderedFrame();
+
+        Assert.NotNull(FindText(window, "2 previous sessions need an outcome."));
+        var review = window.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.IsEffectivelyVisible && button.Content as string == "Review");
+        Assert.Equal("Review sessions needing an outcome", AutomationProperties.GetName(review));
+        var chip = Assert.IsType<Border>(FindText(window, "Needs outcome")?.Parent);
+        Assert.Equal("This session has elapsed — record what happened", ToolTip.GetTip(chip));
+    }
+
+    /// <summary>
+    /// Today's conflict mark: the other item can be a synced event and not a session, so the
+    /// tip says "something else" (the owner's copy ruling, 2026-11-18).
+    /// </summary>
+    [AvaloniaFact]
+    public void TheConflictMark_SaysItOverlapsSomethingElse()
+    {
+        var (window, shell, tasks, blocks, clock) = CreateShellWindow();
+        var service = TestShell.CreateCalendarService(blocks, tasks, clock);
+        foreach (var (title, start) in new[] { ("Essay", new TimeOnly(15, 0)), ("Reading", new TimeOnly(15, 30)) })
+        {
+            var task = TaskItem.Create(title, clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+            tasks.Add(task);
+            service.ScheduleTask(task.Id, TestShell.DesignDate, start);
+        }
+
+        shell.Calendar.Reload();
+        window.CaptureRenderedFrame();
+
+        var mark = Assert.IsType<Border>(FindText(window, "conflict")?.Parent);
+        Assert.Equal("Overlaps something else on this day", ToolTip.GetTip(mark));
+    }
+
     [AvaloniaFact]
     public void ReviewNotice_AndDraftSurfaces_FollowTheView()
     {
@@ -405,7 +458,7 @@ public sealed class DailyListUiTests
         window.CaptureRenderedFrame();
 
         Assert.True(shell.Calendar.HasReviewNotice);
-        Assert.NotNull(FindText(window, "1 previous block needs an outcome."));
+        Assert.NotNull(FindText(window, "1 previous session needs an outcome."));
 
         // Today: inline banner visible, floating card hidden.
         Assert.True(shell.Calendar.HasDraft);

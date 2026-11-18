@@ -7,6 +7,7 @@ using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 using Microsoft.Data.Sqlite;
@@ -28,6 +29,8 @@ public sealed class WholeTaskEditorViewModelTests
         InMemoryTaskRepository Tasks,
         InMemoryCalendarBlockRepository Blocks,
         InMemoryOccurrenceCompletionRepository Completions,
+        InMemorySessionOutcomeLedger Ledger,
+        InMemoryProjectRepository Projects,
         FakeClock Clock,
         CalendarService Service);
 
@@ -125,21 +128,27 @@ public sealed class WholeTaskEditorViewModelTests
         ICalendarBlockRepository blockPort = throwingBlocks is null ? blocks : throwingBlocks;
         blocks.Tasks = tasks;
         var completions = new InMemoryOccurrenceCompletionRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
         var proposals = new InMemoryPlanningProposalRepository();
-        var mutations = new InMemoryCalendarMutations(blockPort, completions, taskPort, proposals);
-        var service = new CalendarService(blockPort, completions, mutations, taskPort, clock);
+        var projects = new InMemoryProjectRepository();
+        var mutations = new InMemoryCalendarMutations(
+            blockPort, completions, taskPort, proposals, ledger);
+        var service = new CalendarService(
+            blockPort, completions, mutations, taskPort, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
+        var calibration = new CalibrationService(ledger, blockPort, completions, mutations.Exceptions, clock);
         var planning = new PlanningService(
-            proposals, new InboxQueryService(tasks, blocks), ranks, service, mutations, clock);
+            proposals, new InboxQueryService(tasks, blocks), ranks, service, mutations, clock,
+            calibration, projects);
         var calendar = TestShell.CreateCalendarViewModel(
-            new InMemorySettingsStore(), clock, tasks, blocks, new InMemoryProjectRepository(),
-            service, planning, ranks);
-        return new Context(calendar, tasks, blocks, completions, clock, service);
+            new InMemorySettingsStore(), clock, tasks, blocks, projects,
+            service, planning, ranks, calibration: calibration);
+        return new Context(calendar, tasks, blocks, completions, ledger, projects, clock, service);
     }
 
-    private static TaskItem AddTask(Context context, string title)
+    private static TaskItem AddTask(Context context, string title, ProjectId? projectId = null)
     {
-        var task = TaskItem.Create(title, context.Clock.Now);
+        var task = TaskItem.Create(title, context.Clock.Now, projectId: projectId);
         context.Tasks.Add(task);
         return task;
     }
@@ -160,6 +169,58 @@ public sealed class WholeTaskEditorViewModelTests
         Assert.NotNull(editor);
         Assert.Same(editor, context.Calendar.ActiveTaskEditor);
         return editor;
+    }
+
+    [Fact]
+    public void EstimateMarginNote_PrefersTheTasksOwnSessionHistory()
+    {
+        var context = Create();
+        var task = AddTask(context, "Draft essay");
+        context.Ledger.Upsert(new SessionOutcomeRecord(
+            CalendarBlockId.New(), Date, task.Id, null, BlockOutcome.NeedsMoreTime,
+            PlannedMinutes: 90, RemainingMinutes: 40, RecordedAt: context.Clock.Now));
+
+        var editor = Open(context, task);
+
+        Assert.True(editor.HasEstimateMarginNote);
+        Assert.Equal(
+            "Past sessions of this task: 2\u00A0h\u00A010 of 1\u00A0h\u00A030 planned",
+            editor.EstimateMarginNote);
+    }
+
+    [Fact]
+    public void EstimateMarginNote_FallsBackToTheProjectsCalibration()
+    {
+        var context = Create();
+        var project = Project.Create("Schoolwork", ProjectPalette.ColorFor(0), context.Clock.Now);
+        context.Projects.Add(project);
+        var task = AddTask(context, "Research notes", project.Id);
+        for (var index = 0; index < 3; index++)
+        {
+            context.Ledger.Upsert(new SessionOutcomeRecord(
+                CalendarBlockId.New(), Date.AddDays(-index), TaskId.New(), project.Id,
+                BlockOutcome.NeedsMoreTime, PlannedMinutes: 60, RemainingMinutes: 18,
+                RecordedAt: context.Clock.Now));
+        }
+
+        var editor = Open(context, task);
+
+        Assert.True(editor.HasEstimateMarginNote);
+        Assert.Equal(
+            "Your Schoolwork sessions run about 1.3× estimate (3 sessions)",
+            editor.EstimateMarginNote);
+    }
+
+    [Fact]
+    public void EstimateMarginNote_IsAbsentWithoutEnoughEvidence()
+    {
+        var context = Create();
+        var task = AddTask(context, "Research notes");
+
+        var editor = Open(context, task);
+
+        Assert.False(editor.HasEstimateMarginNote);
+        Assert.Null(editor.EstimateMarginNote);
     }
 
     [Fact]
@@ -1041,7 +1102,7 @@ public sealed class WholeTaskEditorViewModelTests
         Assert.Equal(0, announcements);
         Assert.Null(editor.Error); // never replaced by a generic line
         Assert.Equal(
-            "A block must end after it starts.", editor.InlineSchedule.EndFieldError);
+            "A session must end after it starts.", editor.InlineSchedule.EndFieldError);
     }
 
     // ---- Parent errors never outlive a successful child mutation ----

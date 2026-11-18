@@ -23,8 +23,8 @@ public sealed class FailureBarTests
         // elapsed unresolved block, so seed some here the way FeatureScreenshotCaptureTests
         // does: one-off sessions a few days before TestShell.DesignDate with no outcome.
         //
-        // Two, not one: the notice text is grammar-sensitive ("1 previous block needs an
-        // outcome." vs "N previous blocks need an outcome."), and the third test's search
+        // Two, not one: the notice text is grammar-sensitive ("1 previous session needs an
+        // outcome." vs "N previous sessions need an outcome."), and the third test's search
         // string is "need an outcome" (no "s"). That substring only occurs in the plural
         // phrasing, so a single seeded block would leave the review notice rendering a
         // string the test's own search can never match, regardless of this bar's

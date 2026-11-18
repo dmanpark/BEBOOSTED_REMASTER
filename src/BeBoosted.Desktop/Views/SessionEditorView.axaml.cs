@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -12,10 +13,20 @@ namespace BeBoosted.Desktop.Views;
 /// <summary>
 /// Focus behavior for the session editor: Tab cycles inside the card (or the
 /// active prompt), and prompts take focus on open, returning it to their
-/// trigger on dismissal.
+/// trigger on dismissal. Enter or Space on a date or time field opens its
+/// picker; inside an open picker Tab moves between its columns, and Escape
+/// closes it before it does anything else (<see cref="PickerFields"/>).
 /// </summary>
 public partial class SessionEditorView : UserControl
 {
+    /// <summary>The date and time fields: each is a Tab stop itself, not its inner button.</summary>
+    private static readonly string[] PickerFieldNames =
+    [
+        "SessionDatePicker", "SessionStartPicker", "SessionEndPicker",
+        "MoveDatePicker", "MoveStartPicker", "MoveEndPicker",
+    ];
+
+    private readonly PickerFields _pickers;
     private IInputElement? _promptReturnFocus;
     private Control? _lastBodyFocus;
     private SessionEditorViewModel? _viewModel;
@@ -23,6 +34,9 @@ public partial class SessionEditorView : UserControl
     public SessionEditorView()
     {
         InitializeComponent();
+        _pickers = new PickerFields(
+            this, PickerFieldNames.Select(name => this.FindControl<TemplatedControl>(name)).OfType<TemplatedControl>());
+
         DataContextChanged += (_, _) =>
         {
             if (_viewModel is not null)
@@ -134,9 +148,11 @@ public partial class SessionEditorView : UserControl
     /// <summary>
     /// The specification's explicit Tab order (spec "Keyboard traversal
     /// order"): schedule fields in visual order → occurrence checkbox
-    /// (repeating) → Repeats toggle → weekday chips → Remove this session /
-    /// Remove schedule → Edit whole task → Cancel → Save, with Close as the
-    /// final extra stop. A prompt or gate cycles over exactly its own actions.
+    /// (repeating) → Skip (or Restore) → Move only this occurrence → its
+    /// DATE, START and END while they show → Repeats toggle → weekday chips →
+    /// Remove this session / Remove schedule → Edit whole task → Cancel →
+    /// Save, with Close as the final extra stop. A hidden control is never a
+    /// stop. A prompt or gate cycles over exactly its own actions.
     /// </summary>
     private IReadOnlyList<InputElement> TabOrder()
     {
@@ -162,6 +178,12 @@ public partial class SessionEditorView : UserControl
             this.FindControl<TimePicker>("SessionStartPicker"),
             this.FindControl<TimePicker>("SessionEndPicker"),
             this.FindControl<CheckBox>("SessionOccurrenceBox"),
+            this.FindControl<Button>("SessionSkipLink"),
+            this.FindControl<Button>("SessionRestoreLink"),
+            this.FindControl<CheckBox>("SessionMoveBox"),
+            this.FindControl<DatePicker>("MoveDatePicker"),
+            this.FindControl<TimePicker>("MoveStartPicker"),
+            this.FindControl<TimePicker>("MoveEndPicker"),
             this.FindControl<CheckBox>("SessionRepeatsBox"),
         };
         EditorTabCycle.AddItemToggles(order, this.FindControl<ItemsControl>("SessionDaysList"));
@@ -173,13 +195,45 @@ public partial class SessionEditorView : UserControl
         return EditorTabCycle.Focusables([.. order]);
     }
 
-    /// <summary>Tab is trapped: the maintained semantic cycle, prompts first.</summary>
+    /// <summary>
+    /// Tab is trapped: the maintained semantic cycle, prompts first, except a
+    /// Tab or Shift+Tab from inside an open picker, which moves between its
+    /// columns. Enter or Space on a focused date or time field opens its picker.
+    /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Tab)
         {
-            EditorTabCycle.Handle(this, TabOrder(), e);
+            if (!_pickers.TabStaysInOpenPicker(e))
+            {
+                EditorTabCycle.Handle(this, TabOrder(), e);
+            }
         }
+        else if (e.Key is (Key.Enter or Key.Space) && e.KeyModifiers == KeyModifiers.None
+            && _pickers.TryGetParts(e.Source, out var parts)
+            && OpenPicker(parts.Button, parts.Popup))
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Opens a field's picker as a click on the field does: the field's own
+    /// button raises Click, which is what the picker listens for. The field is
+    /// the Tab stop, not that button, and Avalonia's DatePicker and TimePicker
+    /// handle no keys, so Enter and Space did nothing. Focus then goes to the
+    /// picker's first column (<see cref="PickerFields.FocusFirstColumn"/>).
+    /// </summary>
+    private static bool OpenPicker(Button button, Popup popup)
+    {
+        if (!button.IsEffectivelyEnabled)
+        {
+            return false;
+        }
+
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PickerFields.FocusFirstColumn(popup);
+        return popup.IsOpen;
     }
 
     private Visual ActiveFocusScope()

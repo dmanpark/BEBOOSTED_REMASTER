@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Tasks;
@@ -31,7 +32,9 @@ public sealed partial class TaskRowViewModel(
     Action refresh,
     string? projectName = null,
     Action<TaskRowViewModel>? onEditRequested = null,
-    Action<TaskRowViewModel>? onRerankRequested = null) : GuardedViewModelBase(notices)
+    Action<TaskRowViewModel>? onRerankRequested = null,
+    Func<TaskRowViewModel, IReadOnlyList<RankTrailRowViewModel>>? trailSource = null)
+    : GuardedViewModelBase(notices), ICoverageRow
 {
     public TaskItem Task { get; } = task;
 
@@ -55,7 +58,7 @@ public sealed partial class TaskRowViewModel(
 
             if (Task.Deadline is { } deadline)
             {
-                parts.Add(DescribeDeadline(deadline));
+                parts.Add(DescribeDeadline(deadline, clock.Today));
             }
 
             if (Task.EstimatedDuration is { } duration)
@@ -69,12 +72,81 @@ public sealed partial class TaskRowViewModel(
 
     public bool HasMeta => MetaText.Length > 0;
 
+    /// <summary>
+    /// This task's coverage as the list handed it over (<c>CoverageService.ForAll</c>, once
+    /// per rebuild); the row never asks the service itself.
+    /// </summary>
+    public CoverageDisplay CoverageView { get; init; } = CoverageDisplay.None;
+
+    public Domain.Calendar.Coverage? Coverage => CoverageView.Coverage;
+
+    public bool ShowCoverageRule => CoverageView.ShowCoverageRule;
+
+    public bool ShowCoverageShortfall => CoverageView.ShowCoverageShortfall;
+
+    public bool ShowCoverageLabel => CoverageView.ShowCoverageLabel;
+
+    public double CoverageFraction => CoverageView.CoverageFraction;
+
+    public string CoverageText => CoverageView.CoverageText;
+
+    public string CoverageAccessibleText => CoverageView.CoverageAccessibleText;
+
     /// <summary>Ordinal rank chip for the active planning period ("#1"); null when unranked.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasRank))]
     public partial string? RankText { get; set; }
 
     public bool HasRank => RankText is not null;
+
+    // ---- The rank flyout: the comparisons that placed this task ----
+
+    /// <summary>"Why #2 · This week"; set by the host with the rank, empty when unranked.</summary>
+    [ObservableProperty]
+    public partial string TrailHeading { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The chip's name, the heading in words ("Why Lab app is rank 2 this week"); set by the host
+    /// with the heading, empty when unranked.
+    /// </summary>
+    [ObservableProperty]
+    public partial string RankAccessibleName { get; set; } = string.Empty;
+
+    /// <summary>Filled when the flyout opens; empty until then.</summary>
+    public ObservableCollection<RankTrailRowViewModel> Trail { get; } = [];
+
+    public bool HasTrail => Trail.Count > 0;
+
+    public string TrailEmptyText => RankTrailRowViewModel.EmptyText;
+
+    private bool _trailReadFailed;
+
+    /// <summary>
+    /// Whether the flyout says the empty sentence: only after a read that worked and found no
+    /// comparisons. After a failed read the failure notice says why, and "Placed from an earlier
+    /// sort" would not be true (B38).
+    /// </summary>
+    public bool ShowsTrailEmptyText => !HasTrail && !_trailReadFailed;
+
+    /// <summary>
+    /// Re-reads the trail on every open. A read, so a failure reports the read's own sentence
+    /// and leaves the trail empty: the flyout then shows its heading and Re-rank.
+    /// </summary>
+    [RelayCommand]
+    private void LoadTrail()
+    {
+        Trail.Clear();
+        IReadOnlyList<RankTrailRowViewModel> rows = [];
+        _trailReadFailed = !TryRead(
+            () => rows = trailSource?.Invoke(this) ?? [], RankTrailRowViewModel.LoadFailedText);
+        foreach (var row in rows)
+        {
+            Trail.Add(row);
+        }
+
+        OnPropertyChanged(nameof(HasTrail));
+        OnPropertyChanged(nameof(ShowsTrailEmptyText));
+    }
 
     // Both commands below keep the write, and only the write, in the mutation lambda.
     // `onRemoved` is a rebuild — it drops the row from the host's collection and raises
@@ -132,13 +204,12 @@ public sealed partial class TaskRowViewModel(
     [RelayCommand]
     private void Edit() => onEditRequested?.Invoke(this);
 
-    /// <summary>The rank chip: re-place this task among the others.</summary>
+    /// <summary>The rank flyout's Re-rank: re-place this task among the others.</summary>
     [RelayCommand]
     private void Rerank() => onRerankRequested?.Invoke(this);
 
-    private string DescribeDeadline(DateOnly deadline)
+    internal static string DescribeDeadline(DateOnly deadline, DateOnly today)
     {
-        var today = clock.Today;
         if (deadline == today)
         {
             return "Today";

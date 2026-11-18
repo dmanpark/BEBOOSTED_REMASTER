@@ -64,7 +64,7 @@ public sealed class SqliteCalendarBlockRepository : ICalendarBlockRepository
         Bind(command, block);
         if (command.ExecuteNonQuery() == 0)
         {
-            throw new DomainException($"Calendar block {block.Id} no longer exists.");
+            throw new DomainException("That session no longer exists.");
         }
     }
 

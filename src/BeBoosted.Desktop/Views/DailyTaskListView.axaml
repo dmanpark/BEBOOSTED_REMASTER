@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:BeBoosted.Desktop.ViewModels"
              xmlns:views="using:BeBoosted.Desktop.Views"
+             xmlns:calendar="using:BeBoosted.Domain.Calendar"
              x:Class="BeBoosted.Desktop.Views.DailyTaskListView"
              x:DataType="vm:DailyListViewModel">
 
@@ -21,7 +22,6 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
       <Setter Property="BorderThickness" Value="0,0,0,1.5" />
     </Style>
-
     <Style Selector="Border.priorityRail">
       <Setter Property="Width" Value="3" />
       <Setter Property="Background" Value="Transparent" />
@@ -54,7 +54,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
     </Style>
 
-    <!-- The priority marker doubles as the re-rank affordance; it must read as text -->
+    <!-- The priority marker opens the rank's trail; it must read as text -->
     <Style Selector="Button.priorityMarker">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -67,6 +67,12 @@
     <Style Selector="Button.priorityMarker:disabled">
       <Setter Property="Opacity" Value="1" />
     </Style>
+    <!-- The rank flyout sits on paper with a hairline, like the Why evidence it mirrors -->
+    <Style Selector="FlyoutPresenter.rankTrail">
+      <Setter Property="Background" Value="{DynamicResource BrushPaperWhite}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderDefault}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
 
     <!-- Quiet row actions: dimmed at rest, full on hover or keyboard focus, always hit-testable -->
     <Style Selector="StackPanel.rowActions">
@@ -76,6 +82,36 @@
       <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Border.dailyRow:focus-within StackPanel.rowActions">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+
+    <!-- A skipped occurrence stays listed, muted as the Completed list is, except for the two
+         things that say why and what to do (the owner's ruling of 2026-11-13): its `skipped` chip
+         and Restore, its one action, are at full opacity at rest. Opacity multiplies down the
+         tree, so the dimming sits on the row's parts, not on the row: every part of the row grid
+         at the Completed list's 0.62, then the content column, its title line and the chip put
+         back to 1 level by level, their other parts muted again. Later styles win, so the order
+         matters, and these come after the quiet-actions rules above: on a skipped row Restore is
+         the only action shown, and it rests at 1, not at their 0.45. -->
+    <Style Selector="Border.dailyRow.skipped Grid#RowGrid > :is(Control)">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowContent">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowContent > :is(Control)">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowTitleLine">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel#RowTitleLine > :is(Control)">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped Border#RowOccurrenceChip">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.dailyRow.skipped StackPanel.rowActions">
       <Setter Property="Opacity" Value="1" />
     </Style>
 
@@ -162,9 +198,10 @@
     <DataTemplate DataType="vm:DailyRowViewModel">
       <Border Classes="dailyRow"
               Classes.done="{Binding IsDone}"
+              Classes.skipped="{Binding IsSkipped}"
               Focusable="True"
               AutomationProperties.Name="{Binding AccessibleName}">
-        <Grid ColumnDefinitions="3,12,26,34,*,Auto,Auto,150" Margin="0,0,12,0">
+        <Grid Name="RowGrid" ColumnDefinitions="3,12,26,34,*,Auto,Auto,150" Margin="0,0,12,0">
 
           <Border Grid.Column="0" Classes="priorityRail"
                   Classes.p1="{Binding IsP1}" Classes.p2="{Binding IsP2}" Classes.p3="{Binding IsP3}" />
@@ -217,7 +254,7 @@
                       <TextBlock Classes="meta" Text="proposed — not yet on your calendar" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,4,12">
-                      <Button Classes="primary" Content="Approve this block" Height="30"
+                      <Button Classes="primary" Content="Approve this session" Height="30"
                               Command="{Binding ApproveProposalCommand}" Click="OnFlyoutActionClick" />
                       <Button Content="Remove" Height="30"
                               Command="{Binding RemoveProposalCommand}" Click="OnFlyoutActionClick" />
@@ -247,6 +284,17 @@
                           <TextBlock Text="{Binding Why.Availability}" FontSize="{StaticResource TextSizeSmall}"
                                      TextWrapping="Wrap" />
                         </DockPanel>
+                        <!-- The same SOURCE line the Week block's Why shows (a re-slot names
+                             the Needs-more-time it came from); absent for ordinary drafts. -->
+                        <DockPanel IsVisible="{Binding Why.Source, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                          <TextBlock Classes="metaLabel" Text="SOURCE" Width="88" />
+                          <Border Background="{StaticResource BrushPaperWhite}"
+                                  BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1"
+                                  CornerRadius="4" Padding="7,2" HorizontalAlignment="Left">
+                            <TextBlock Classes="mono" Text="{Binding Why.Source}"
+                                       FontSize="{StaticResource TextSizeMeta}" />
+                          </Border>
+                        </DockPanel>
                       </StackPanel>
                     </Border>
                   </StackPanel>
@@ -255,16 +303,54 @@
             </Button>
           </Panel>
 
-          <!-- Priority marker — click to re-rank when the row carries a rank -->
+          <!-- Priority marker — opens the rank's trail (and Re-rank) when the row carries a rank -->
           <Panel Grid.Column="3" VerticalAlignment="Center">
             <Button Classes="priorityMarker"
                     IsEnabled="{Binding CanRerank}"
-                    Command="{Binding RerankCommand}"
-                    AutomationProperties.Name="{Binding Title, StringFormat='Re-rank {0}'}"
-                    ToolTip.Tip="{Binding PriorityAccessibleText}">
+                    AutomationProperties.Name="{Binding RankAccessibleName}"
+                    ToolTip.Tip="{Binding RankAccessibleName}">
               <TextBlock Classes="mono" Text="{Binding PriorityText}"
                          FontSize="{StaticResource TextSizeMeta}" FontWeight="SemiBold"
                          Foreground="{StaticResource BrushGraphite}" />
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                        FlyoutPresenterClasses="rankTrail"
+                        Opened="OnRankFlyoutOpened">
+                  <StackPanel Width="272" Spacing="0" Margin="2">
+                    <TextBlock Text="{Binding TrailHeading}" FontWeight="SemiBold"
+                               FontSize="{StaticResource TextSizeHeading}"
+                               Margin="2,0,2,8" TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding Trail}" IsVisible="{Binding HasTrail}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RankTrailRowViewModel">
+                          <Grid ColumnDefinitions="3,84,*" Margin="0,0,0,6"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                            <Border Grid.Column="0" Classes="trailTie"
+                                    Background="{StaticResource BrushLimeWash}"
+                                    IsVisible="{Binding IsTied}" />
+                            <TextBlock Grid.Column="1" Classes="meta" Margin="6,0,0,0"
+                                       Text="{Binding RelationText}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding Title}"
+                                       FontSize="{StaticResource TextSizeSmall}"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Classes="secondary" Text="{Binding TrailEmptyText}"
+                               IsVisible="{Binding ShowsTrailEmptyText}"
+                               FontSize="{StaticResource TextSizeSmall}"
+                               Margin="2,0,2,6" TextWrapping="Wrap" />
+                    <Border BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0"
+                            Margin="0,4,0,0" Padding="0,10,0,0">
+                      <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                              Height="30" Content="Re-rank"
+                              Command="{Binding RerankCommand}" Click="OnFlyoutActionClick"
+                              AutomationProperties.Name="{Binding Title, StringFormat='Re-rank {0}'}" />
+                    </Border>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
             </Button>
             <!-- A disabled control raises no tooltip: this surface explains the dash -->
             <Border Background="Transparent"
@@ -274,8 +360,8 @@
 
           <!-- Title, badges, and inline metadata. A titled session gets a second line
                naming its parent task (plus project/meta); every other row stays one line. -->
-          <StackPanel Grid.Column="4" Spacing="2" VerticalAlignment="Center">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
+          <StackPanel Name="RowContent" Grid.Column="4" Spacing="2" VerticalAlignment="Center">
+            <StackPanel Name="RowTitleLine" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
                         ClipToBounds="True">
               <!-- An obligation row's title opens the Task editor -->
               <Button Classes="link" IsVisible="{Binding CanEditRow}"
@@ -327,14 +413,22 @@
                       BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                       CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
                       IsVisible="{Binding NeedsOutcome}"
-                      ToolTip.Tip="This block has elapsed — record what happened">
+                      ToolTip.Tip="This session has elapsed — record what happened">
                 <TextBlock Classes="meta" Text="Needs outcome" />
+              </Border>
+              <!-- One occurrence moved or skipped: `moved` / `skipped`, in Needs outcome's treatment -->
+              <Border Name="RowOccurrenceChip"
+                      Background="{StaticResource BrushWorkbenchCream}"
+                      BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                      CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
+                      IsVisible="{Binding HasOccurrenceChip}">
+                <TextBlock Classes="meta" Text="{Binding OccurrenceChip}" />
               </Border>
               <Border Background="Transparent"
                       BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                       CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
                       IsVisible="{Binding IsConflicted}"
-                      ToolTip.Tip="Overlaps another block on this day">
+                      ToolTip.Tip="Overlaps something else on this day">
                 <TextBlock Classes="meta" Text="conflict" />
               </Border>
             </StackPanel>
@@ -351,6 +445,9 @@
               <TextBlock Classes="meta" Text="{Binding ParentMetaText, StringFormat='· {0}'}"
                          IsVisible="{Binding HasParentMetaText}" VerticalAlignment="Center" />
             </StackPanel>
+
+            <!-- Coverage: a 2px rule under the row content, label beneath when underfunded -->
+            <views:CoverageRuleView />
           </StackPanel>
 
           <!-- Quiet per-kind actions -->
@@ -389,6 +486,16 @@
               </Button.Flyout>
             </Button>
 
+            <!-- A moved or skipped occurrence goes back where its series puts it, in one click -->
+            <Button Name="RestoreOccurrenceButton" Classes="icon" Width="26" Height="26"
+                    IsVisible="{Binding ShowRestoreAction}"
+                    Command="{Binding RestoreOccurrenceCommand}"
+                    AutomationProperties.Name="{Binding RestoreActionName}"
+                    ToolTip.Tip="{Binding RestoreActionName}">
+              <Path Classes="icon" Data="{StaticResource IconRepeat}" Width="12" Height="12"
+                    StrokeThickness="1.3" Stroke="{StaticResource BrushIconStroke}" />
+            </Button>
+
             <Button Classes="icon" Width="26" Height="26"
                     IsVisible="{Binding ShowUnscheduleAction}"
                     Command="{Binding UnscheduleCommand}"
@@ -396,6 +503,16 @@
                     ToolTip.Tip="Unschedule — the task returns to Unscheduled">
               <Path Classes="icon" Data="{StaticResource IconClose}" Width="10" Height="10"
                     StrokeThickness="1.4" Stroke="{StaticResource BrushIconStroke}" />
+            </Button>
+
+            <!-- The session's Desk: quiet like the rest; D on the focused row opens it too -->
+            <Button Classes="icon" Width="26" Height="26"
+                    IsVisible="{Binding CanOpenDesk}"
+                    Command="{Binding OpenDeskCommand}"
+                    AutomationProperties.Name="{Binding OpenDeskActionName}"
+                    ToolTip.Tip="Open desk">
+              <Path Classes="icon" Data="{StaticResource IconProjects}" Width="12" Height="12"
+                    StrokeThickness="1.3" Stroke="{StaticResource BrushIconStroke}" />
             </Button>
 
             <!-- The other outcomes: quiet, never competing with the checkbox -->
@@ -408,6 +525,14 @@
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
                   <StackPanel Width="228" Spacing="6" Margin="2">
+                    <!-- Where I stopped: heads the outcomes it goes out with. The draft
+                         lives on the row, so the checkbox carries it too (type, then
+                         tick). One line; the length is the domain's own limit. -->
+                    <TextBox Text="{Binding HandoffDraft}"
+                             PlaceholderText="Where I stopped (optional)"
+                             MaxLength="{x:Static calendar:SessionNote.MaxLength}"
+                             AcceptsReturn="False" TextWrapping="NoWrap"
+                             AutomationProperties.Name="Where I stopped (optional)" />
                     <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
                             CornerRadius="{StaticResource RadiusControl}" Padding="8,7">
                       <StackPanel Spacing="6">
@@ -457,6 +582,25 @@
             </Button>
           </Panel>
 
+          <!-- NOTE: a handoff note is waiting for this session. At the row's top-left,
+               inside its bounds, above the vertically centred checkbox and clear of the
+               title column; the Week block's tab, on the list. Its tooltip reads the note;
+               it takes no focus and no clicks of its own. -->
+          <Border Grid.Column="0" Grid.ColumnSpan="8" Classes="indexTab" Margin="8,0,0,0"
+                  IsVisible="{Binding HasHandoffWaiting}"
+                  AutomationProperties.Name="{Binding HandoffAccessibleName}">
+            <ToolTip.Tip>
+              <StackPanel Spacing="2" MaxWidth="280">
+                <TextBlock Classes="meta" Text="{Binding HandoffFromText}"
+                           Foreground="{StaticResource BrushPaperWhite}" />
+                <TextBlock Text="{Binding HandoffText}" TextWrapping="Wrap"
+                           FontSize="{StaticResource TextSizeSmall}"
+                           Foreground="{StaticResource BrushPaperWhite}" />
+              </StackPanel>
+            </ToolTip.Tip>
+            <TextBlock Classes="indexTabLabel" Text="NOTE" />
+          </Border>
+
         </Grid>
       </Border>
     </DataTemplate>
@@ -488,10 +632,22 @@
             <Button Height="28" Content="Discard draft"
                     Command="{Binding Owner.DiscardDraftCommand}" />
           </StackPanel>
-          <StackPanel Spacing="2" VerticalAlignment="Center">
+          <StackPanel Spacing="4" VerticalAlignment="Center">
             <TextBlock Text="{Binding DraftTitle}" FontWeight="SemiBold"
                        FontSize="{StaticResource TextSizeBody}" />
             <TextBlock Classes="meta" Text="{Binding DraftSummaryText}" TextWrapping="Wrap" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasDraftRealityNote}">
+              <Line Name="DailyDraftRealityRule" Height="1"
+                    StartPoint="0,0" EndPoint="1,0"
+                    Stroke="{StaticResource BrushRuleMedium}" StrokeThickness="1"
+                    StrokeDashArray="3,3" Stretch="Fill" IsHitTestVisible="False" />
+              <TextBlock Name="DailyDraftRealityNoteText"
+                         Classes="meta mono"
+                         Foreground="{StaticResource BrushPencilGray}"
+                         Text="{Binding DraftRealityNote}"
+                         TextWrapping="Wrap"
+                         AutomationProperties.Name="Planning reality note" />
+            </StackPanel>
           </StackPanel>
         </DockPanel>
       </Border>
@@ -507,7 +663,7 @@
           <ItemsControl Name="ScheduledList" ItemsSource="{Binding ScheduledRows}" />
           <TextBlock Classes="secondary" Text="Nothing scheduled for this day."
                      FontSize="{StaticResource TextSizeBody}" Margin="12,14,12,4"
-                     IsVisible="{Binding IsScheduledEmpty}" />
+                     IsVisible="{Binding ShowNothingScheduled}" />
 
           <!-- Add task: the one canonical Task editor, prefilled for this date -->
           <Button Classes="addTask"

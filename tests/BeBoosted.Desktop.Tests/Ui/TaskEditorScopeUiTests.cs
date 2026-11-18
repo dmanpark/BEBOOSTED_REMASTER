@@ -483,7 +483,7 @@ public sealed class TaskEditorScopeUiTests
         Assert.Contains("invalid", endField.Classes);
         var message = Find<TextBlock>(scene.Window, "SessionEndFieldError");
         Assert.True(message.IsEffectivelyVisible);
-        Assert.Equal("A block must end after it starts.", message.Text);
+        Assert.Equal("A session must end after it starts.", message.Text);
         // Pinned beside/below the END field — inside the body, never the footer.
         var fieldTop = endField.TranslatePoint(default, scene.Window)!.Value.Y;
         var messageTop = message.TranslatePoint(default, scene.Window)!.Value.Y;
@@ -1042,15 +1042,17 @@ public sealed class TaskEditorScopeUiTests
         scene.Shell.Calendar.OpenSessionEditorForBlock(series.Id, Date);
         Render(scene);
 
-        // The specification's explicit order (spec lines 380-382): schedule
-        // fields in visual order → occurrence checkbox → Repeats → weekday
-        // chips → Remove schedule → Edit whole task → Cancel → Save; Close
-        // stays reachable as the final extra stop.
+        // The specification's explicit order (spec lines 380-382), with H1's
+        // occurrence controls after the occurrence checkbox: schedule fields in
+        // visual order → occurrence checkbox → Skip this occurrence → Move only
+        // this occurrence (its DATE, START and END follow it when ticked) →
+        // Repeats → weekday chips → Remove schedule → Edit whole task → Cancel →
+        // Save; Close stays reachable as the final extra stop.
         var editor = (SessionEditorViewModel)scene.Shell.Calendar.ActiveTaskEditor!;
         var occurrence = editor.OccurrenceCheckboxText;
         var expected = new List<string>
         {
-            "End time", occurrence, "Repeats",
+            "End time", occurrence, "Skip this occurrence", "Move only this occurrence", "Repeats",
             "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
             "Remove schedule", "Edit whole task",
             "SessionCancelButton", "SessionSaveButton",
@@ -1066,7 +1068,7 @@ public sealed class TaskEditorScopeUiTests
             "Close", "SessionSaveButton", "SessionCancelButton",
             "Edit whole task", "Remove schedule",
             "Saturday", "Friday", "Thursday", "Wednesday", "Tuesday", "Monday", "Sunday",
-            "Repeats", occurrence, "End time", "Start time",
+            "Repeats", "Move only this occurrence", "Skip this occurrence", occurrence, "End time", "Start time",
         };
         Assert.Equal(reversed, TabStops(scene, reversed.Count, backwards: true));
     }

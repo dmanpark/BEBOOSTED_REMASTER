@@ -28,26 +28,18 @@ public sealed partial class LocalHeuristicAiProvider(
         string message, AiContext context, CancellationToken cancellationToken = default)
     {
         var drafts = new List<ExtractedTaskDraft>();
-        var knownProjects = projects.GetAll();
+        var knownProjects = projects.GetAll().Select(project => (project.Id, project.Name)).ToList();
         foreach (var sentence in SplitSentences(message))
         {
-            var deadline = ParseDeadline(sentence, context.Today);
-            var duration = ParseDuration(sentence);
+            var deadline = CapturePhraseParser.ParseDeadline(sentence, context.Today);
+            var duration = CapturePhraseParser.ParseDuration(sentence);
             var title = CleanTitle(sentence);
             if (title.Length < 3)
             {
                 continue;
             }
 
-            ProjectId? projectId = context.ActiveProjectId;
-            foreach (var project in knownProjects)
-            {
-                if (sentence.Contains(project.Name, StringComparison.OrdinalIgnoreCase))
-                {
-                    projectId = project.Id;
-                    break;
-                }
-            }
+            var projectId = CapturePhraseParser.MatchProject(sentence, knownProjects)?.Id ?? context.ActiveProjectId;
 
             duration ??= DefaultDurationFor(title);
             drafts.Add(new ExtractedTaskDraft(title, duration, deadline, projectId, "from your message"));
@@ -59,13 +51,60 @@ public sealed partial class LocalHeuristicAiProvider(
     public Task<TaskMetadataSuggestion> SuggestMetadataAsync(
         string title, AiContext context, CancellationToken cancellationToken = default)
         => Task.FromResult(new TaskMetadataSuggestion(
-            ParseDuration(title) ?? DefaultDurationFor(title),
-            ParseDeadline(title, context.Today)));
+            CapturePhraseParser.ParseDuration(title) ?? DefaultDurationFor(title),
+            CapturePhraseParser.ParseDeadline(title, context.Today)));
 
     public Task<ProjectAnswerResult> AnswerQuestionAsync(
         ProjectId projectId, string question, CancellationToken cancellationToken = default)
     {
-        var terms = Regex.Matches(question.ToLowerInvariant(), "[a-z]{4,}")
+        var cited = Score(projectId, question).Values
+            .OrderByDescending(entry => entry.Score)
+            .ThenBy(entry => entry.Resource.AddedAt)
+            .Take(3)
+            .Select(entry => entry.Resource)
+            .ToList();
+
+        return Task.FromResult(ComposeAnswer(cited));
+    }
+
+    /// <summary>
+    /// Only resources the question's terms find are candidates, ranked by the question's
+    /// score. The passage's terms break ties between equal question scores and nothing more:
+    /// a passage of up to 1,000 characters would otherwise outweigh a short question and
+    /// match nearly everything. The note the passage comes from is never cited to itself.
+    /// </summary>
+    public Task<ProjectAnswerResult> AnswerPassageAsync(
+        Resource resource,
+        string passage,
+        string question,
+        AiContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (context.ActiveProjectId is not { } projectId)
+        {
+            throw new ArgumentException("A passage question needs an active project.", nameof(context));
+        }
+
+        var candidates = Score(projectId, question);
+        candidates.Remove(resource.Id);
+        var passageScores = candidates.Count == 0
+            ? []
+            : Score(projectId, passage);
+        var cited = candidates.Values
+            .OrderByDescending(entry => entry.Score)
+            .ThenByDescending(entry => passageScores.TryGetValue(entry.Resource.Id, out var match) ? match.Score : 0)
+            .ThenBy(entry => entry.Resource.AddedAt)
+            .Take(3)
+            .Select(entry => entry.Resource)
+            .ToList();
+
+        return Task.FromResult(ComposeAnswer(cited));
+    }
+
+    /// <summary>One point per distinct search term a resource in the project matches.</summary>
+    private Dictionary<ResourceId, (Resource Resource, int Score)> Score(ProjectId projectId, string text)
+    {
+        var terms = Regex.Matches(text.ToLowerInvariant(), "[a-z]{4,}")
             .Select(match => match.Value)
             .Where(word => !Stopwords.Contains(word))
             .Distinct()
@@ -82,24 +121,22 @@ public sealed partial class LocalHeuristicAiProvider(
             }
         }
 
-        var cited = scores.Values
-            .OrderByDescending(entry => entry.Score)
-            .ThenBy(entry => entry.Resource.AddedAt)
-            .Take(3)
-            .Select(entry => entry.Resource)
-            .ToList();
+        return scores;
+    }
 
+    private static ProjectAnswerResult ComposeAnswer(IReadOnlyList<Resource> cited)
+    {
         if (cited.Count == 0)
         {
-            return Task.FromResult(new ProjectAnswerResult(
+            return new ProjectAnswerResult(
                 "I couldn't find anything about that in this project's Files. "
                 + "Add a document, link, or note and ask again.",
-                []));
+                []);
         }
 
         var lines = cited.Select(resource => $"• {Describe(resource)}");
         var answer = "Here's what this project's Files say:\n" + string.Join("\n", lines);
-        return Task.FromResult(new ProjectAnswerResult(answer, cited));
+        return new ProjectAnswerResult(answer, cited);
     }
 
     private static string Describe(Resource resource) => resource.Kind switch
@@ -143,59 +180,6 @@ public sealed partial class LocalHeuristicAiProvider(
         return title.Length == 0
             ? title
             : char.ToUpperInvariant(title[0]) + title[1..];
-    }
-
-    internal static TimeSpan? ParseDuration(string text)
-    {
-        var minutes = Regex.Match(text, @"(\d+)\s*(?:min|minute)", RegexOptions.IgnoreCase);
-        if (minutes.Success)
-        {
-            return TimeSpan.FromMinutes(int.Parse(minutes.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
-        var hours = Regex.Match(text, @"(\d+)\s*(?:h\b|hour)", RegexOptions.IgnoreCase);
-        if (hours.Success)
-        {
-            return TimeSpan.FromHours(int.Parse(hours.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
-        var sessions = Regex.Match(
-            text, @"\b(two|three|2|3)\s+(?:focused\s+)?sessions?\b", RegexOptions.IgnoreCase);
-        if (sessions.Success)
-        {
-            var count = sessions.Groups[1].Value.ToLowerInvariant() switch
-            {
-                "two" or "2" => 2,
-                _ => 3,
-            };
-            return TimeSpan.FromMinutes(90 * count);
-        }
-
-        return null;
-    }
-
-    internal static DateOnly? ParseDeadline(string text, DateOnly today)
-    {
-        if (Regex.IsMatch(text, @"\btoday\b", RegexOptions.IgnoreCase))
-        {
-            return today;
-        }
-
-        if (Regex.IsMatch(text, @"\btomorrow\b", RegexOptions.IgnoreCase))
-        {
-            return today.AddDays(1);
-        }
-
-        foreach (var day in Enum.GetValues<DayOfWeek>())
-        {
-            if (Regex.IsMatch(text, $@"\b{day}\b", RegexOptions.IgnoreCase))
-            {
-                var offset = ((int)day - (int)today.DayOfWeek + 7) % 7;
-                return today.AddDays(offset == 0 ? 7 : offset);
-            }
-        }
-
-        return null;
     }
 
     internal static TimeSpan DefaultDurationFor(string title)

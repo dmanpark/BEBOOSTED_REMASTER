@@ -96,7 +96,8 @@ public sealed class DailyListViewModelTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blockPort, completions, tasks, proposals);
-        var service = new CalendarService(blockPort, completions, mutations, tasks, clock);
+        var service = new CalendarService(
+            blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blockPort), ranks, service,
@@ -412,6 +413,9 @@ public sealed class DailyListViewModelTests
         var row = context.Daily.ScheduledRows.Single();
         row.RemainingMinutes = 45;
         row.RecordNeedsMoreTimeCommand.Execute(null);
+        // Needs more time also proposes the remainder (the re-slot draft). Declining it
+        // returns the task to Unscheduled — the state this count is about.
+        context.Calendar.DiscardDraftCommand.Execute(null);
         context.Calendar.Reload();
         Assert.Equal("0 of 1 complete", context.Daily.ProgressText);
 
@@ -455,6 +459,7 @@ public sealed class DailyListViewModelTests
         var rowB = context.Daily.ScheduledRows.Single(r => r.BlockId == sessionB.Id);
         rowB.RemainingMinutes = 30;
         rowB.RecordNeedsMoreTimeCommand.Execute(null); // session B -> NeedsMoreTime
+        context.Calendar.DiscardDraftCommand.Execute(null); // decline the re-slot proposal
         context.Calendar.Reload();
         // Sanity check before completing the whole task: A is one done unit, and
         // the task is back in Unscheduled (both its sessions are now resolved) as
@@ -867,8 +872,13 @@ public sealed class DailyListViewModelTests
         Assert.Equal("0 of 1 complete", context.Daily.ProgressText);
     }
 
+    /// <summary>
+    /// The task is listed exactly once either way: right after Needs more time it is the
+    /// re-slot proposal in Scheduled (never also in Unscheduled), and once that proposal
+    /// is declined it is back in Unscheduled as one open unit.
+    /// </summary>
     [Fact]
-    public void NeedsMoreTime_MovesTheSessionToResolvedHistory_AndListsTheTaskOnceInUnscheduled()
+    public void NeedsMoreTime_MovesTheSessionToResolvedHistory_AndListsTheTaskOnce()
     {
         var context = Create();
         var task = AddTask(context, "Elapsed work", TimeSpan.FromMinutes(60));
@@ -878,6 +888,13 @@ public sealed class DailyListViewModelTests
         row.RemainingMinutes = 45;
 
         row.RecordNeedsMoreTimeCommand.Execute(null);
+
+        var proposed = Assert.Single(context.Daily.ScheduledRows, r => r.TaskId == task.Id);
+        Assert.Equal(DailyRowKind.Proposal, proposed.Kind);
+        Assert.DoesNotContain(context.Daily.UnscheduledRows, r => r.TaskId == task.Id);
+        Assert.Equal("Needs more time", Assert.Single(context.Daily.CompletedRows).StatusText);
+
+        context.Calendar.DiscardDraftCommand.Execute(null);
 
         Assert.DoesNotContain(context.Daily.ScheduledRows, r => r.TaskId == task.Id);
         Assert.Single(context.Daily.UnscheduledRows, r => r.TaskId == task.Id);
@@ -953,6 +970,27 @@ public sealed class DailyListViewModelTests
 
         editor.Start = new TimeSpan(10, 0, 0);
         Assert.Null(editor.WarningText);
+    }
+
+    /// <summary>
+    /// A synced event with no title has no name to give, so the warning calls it an untitled
+    /// event (the owner's copy ruling, 2026-11-18).
+    /// </summary>
+    [Fact]
+    public void ScheduleEditor_CallsAnUntitledSyncedEvent_AnUntitledEvent()
+    {
+        var context = Create();
+        context.Blocks.Add(CalendarBlock.Rehydrate(
+            CalendarBlockId.New(), null, null, Date,
+            new TimeOnly(15, 0), new TimeOnly(16, 0), BlockKind.ExternalEvent, null,
+            "google", "evt-untitled", 0, BlockOutcome.None, null, context.Clock.Now, context.Clock.Now));
+        AddTask(context, "Essay", TimeSpan.FromMinutes(30));
+        context.Calendar.Reload();
+        var editor = context.Daily.UnscheduledRows.Single().ScheduleEditor!;
+
+        editor.Start = new TimeSpan(15, 30, 0);
+
+        Assert.Equal("Overlaps an untitled event (3:00 – 4:00 PM).", editor.WarningText);
     }
 
     [Fact]

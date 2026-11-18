@@ -99,6 +99,28 @@
   </UserControl.Resources>
 
   <UserControl.Styles>
+    <!-- A margin annotation card (mockup F1). In a style rather than on the element so the
+         focused card's edge can darken — a local BorderBrush would win over :focus. -->
+    <Style Selector="Border.annotationCard">
+      <Setter Property="Background" Value="{StaticResource BrushPaperWhite}" />
+      <Setter Property="BorderBrush" Value="{StaticResource BrushBorderStrong}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
+      <Setter Property="Padding" Value="14,12" />
+      <Setter Property="Focusable" Value="True" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Border.annotationCard:focus">
+      <Setter Property="BorderBrush" Value="{StaticResource BrushGraphite}" />
+    </Style>
+    <!-- Open source · Remove: mono labels in pencil gray, as drawn. On the TextBlock, not the
+         Button: the base TextBlock style would otherwise paint them in graphite. -->
+    <Style Selector="TextBlock.annotationAction">
+      <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+      <Setter Property="FontSize" Value="{StaticResource TextSizeSmall}" />
+      <Setter Property="Foreground" Value="{StaticResource BrushPencilGray}" />
+    </Style>
+
     <!-- The name Tab actually lands on. AutomationProperties.Name on the Expander names its
          Group peer, which is right and still there, but the focusable element is the header
          toggle inside the template — and an unnamed toggle reports its content's ToString(),
@@ -156,15 +178,6 @@
       <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
     </Style>
-
-    <!-- The tactile folio: the product's one physical motif -->
-    <Style Selector="Button.folio">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Height" Value="NaN" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    </Style>
   </UserControl.Styles>
 
   <Panel>
@@ -202,7 +215,7 @@
                      FontSize="{StaticResource TextSizeHeading}" FontWeight="SemiBold"
                      HorizontalAlignment="Center" />
           <TextBlock Classes="secondary"
-                     Text="Projects gather related tasks, scheduled blocks, and Files."
+                     Text="Projects gather related tasks, scheduled sessions, and Files."
                      HorizontalAlignment="Center" />
         </StackPanel>
 
@@ -440,8 +453,8 @@
                                        IsVisible="{Binding HasDescription}" />
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
                               <TextBlock Classes="meta" Text="{Binding CountText}" />
-                              <TextBlock Classes="metaLabel" Text="DRIVE" IsVisible="{Binding IsLinked}"
-                                         AutomationProperties.Name="Linked to Google Drive" />
+                              <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}" IsVisible="{Binding IsLinked}"
+                                         AutomationProperties.Name="{Binding LinkBadgeName}" />
                             </StackPanel>
                           </StackPanel>
                         </Border>
@@ -485,6 +498,11 @@
                     <Button Classes="primary" Content="Link folder" HorizontalAlignment="Right"
                             IsEnabled="{Binding !IsLinkingDrive}" Click="OnLinkDriveFolderClick"
                             AutomationProperties.Name="Link the Google Drive folder" />
+                    <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                    <!-- The picker is the view's; the view model takes the path it returns. -->
+                    <Button Content="Link a folder on this computer" HorizontalAlignment="Left"
+                            Click="OnLinkLocalFolderClick"
+                            AutomationProperties.Name="Link a folder on this computer" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
@@ -524,12 +542,12 @@
           </StackPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
                       HorizontalAlignment="Right">
-            <!-- A linked File's contents belong to Drive, so everything that adds to it is
-                 hidden (IsEditable) and Sync now stands in their place. Rename and Delete
-                 stay: the title and the copy are BeBoosted's. -->
+            <!-- A linked File's contents belong to Drive or to its folder, so everything that
+                 adds to it is hidden (IsEditable) and Sync now stands in their place. Rename and
+                 Delete stay: the title and the copy are BeBoosted's. -->
             <Button Height="30" Padding="12,0" Content="Sync now"
                     Command="{Binding SyncNowCommand}" IsVisible="{Binding IsLinked}"
-                    AutomationProperties.Name="Sync this File with Google Drive now" />
+                    AutomationProperties.Name="{Binding SyncNowName}" />
             <Button Height="30" Padding="12,0" Content="Document" Click="OnAddDocumentClick"
                     IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="Add a document" />
@@ -649,7 +667,12 @@
                 BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                 CornerRadius="{StaticResource RadiusPanel}"
                 BoxShadow="{StaticResource ShadowFolio}" ClipToBounds="True">
-          <Grid ColumnDefinitions="1.15*,*">
+          <!-- 1.15 : 1, list to reading pane. While the note shows its margin column the
+               code-behind gives the pane two thirds instead (FileColumns), so the note beside
+               the 280 column keeps a readable measure; an unannotated note keeps this split. -->
+          <Grid ColumnDefinitions="1.15*,*"
+                AttachedToVisualTree="OnFileColumnsAttached"
+                DetachedFromVisualTree="OnFileColumnsDetached">
 
             <!-- resource list -->
             <Border Grid.Column="0" BorderBrush="{StaticResource BrushRuleDefault}"
@@ -665,8 +688,8 @@
                               VerticalAlignment="Center" IsVisible="{Binding IsLinked}"
                               BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
                               CornerRadius="3">
-                        <TextBlock Classes="metaLabel" Text="DRIVE"
-                                   AutomationProperties.Name="Linked to Google Drive" />
+                        <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}"
+                                   AutomationProperties.Name="{Binding LinkBadgeName}" />
                       </Border>
                       <TextBlock Classes="serif" Text="{Binding Title}" FontSize="26" FontWeight="Medium"
                                  TextTrimming="CharacterEllipsis" />
@@ -799,17 +822,32 @@
                  null DataContext they still rendered - a brand-new File offered
                  "Open in browser" and "Remove from File" for a resource that did not
                  exist. The list beside it already carries the empty state. -->
-            <ScrollViewer Grid.Column="1" IsVisible="{Binding HasSelection}">
+            <ScrollViewer x:Name="ReadingPane" Grid.Column="1" IsVisible="{Binding HasSelection}">
               <StackPanel Margin="28,22" Spacing="14"
                           DataContext="{Binding Selected}" x:DataType="vm:ResourceRowViewModel">
-                <StackPanel Orientation="Horizontal" Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                   <!-- x:Name, not AutomationProperties.Name: the latter would override the
                        automation peer's name and make a screen reader announce the literal
                        "Selected resource" instead of the resource's own title. -->
                   <TextBlock x:Name="SelectedResourceTitle"
                              Classes="serif" Text="{Binding Title}" FontSize="20" FontWeight="Medium"
                              TextWrapping="Wrap" />
-                </StackPanel>
+                  <!-- Margin questions start here, in the header row, and never beside the
+                       selection: selecting text must not reflow the note (spec amendment). The
+                       state is the File's, not the row's, so the button reads the pane's own
+                       DataContext. Notes only. Not focusable: a SelectableTextBlock clears its
+                       selection when it loses focus, so a focusable button would take the
+                       selection away on the very press meant to pin it. From the keyboard the
+                       same action is in the note's context menu, which keeps the selection. -->
+                  <Panel Grid.Column="1" VerticalAlignment="Center" IsVisible="{Binding IsNote}">
+                    <Button Content="Ask about this" Height="26" Padding="10,0" Focusable="False"
+                            FontSize="{StaticResource TextSizeSmall}"
+                            DataContext="{Binding #ReadingPane.DataContext}"
+                            x:DataType="vm:FileDetailViewModel"
+                            Command="{Binding AskAboutThisCommand}"
+                            AutomationProperties.Name="Ask about this" />
+                  </Panel>
+                </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="10">
                   <TextBlock Classes="meta" Text="{Binding PreviewMeta}" VerticalAlignment="Center" />
                   <Border Background="{StaticResource BrushLimeWash}" CornerRadius="3" Padding="7,2">
@@ -818,14 +856,135 @@
                   </Border>
                 </StackPanel>
 
-                <!-- note reading -->
-                <Border IsVisible="{Binding IsNote}"
-                        Background="#FFFFFF" BorderBrush="{StaticResource BrushRuleMedium}"
-                        BorderThickness="1" CornerRadius="{StaticResource RadiusControl}"
-                        Padding="22,18">
-                  <TextBlock Classes="serif" Text="{Binding NoteContent}" TextWrapping="Wrap"
-                             FontSize="{StaticResource TextSizeBodyLarge}" LineHeight="22" />
-                </Border>
+                <!-- note reading, with its margin column. The column (280) shows only while
+                     the note has annotations or a pinned passage, so an unannotated note keeps
+                     the whole width, exactly as before. The text and the column read the File's
+                     margin-question state, not the row's: Refresh replaces every row. -->
+                <Grid IsVisible="{Binding IsNote}" ColumnDefinitions="*,Auto">
+                  <Border Grid.Column="0"
+                          Background="#FFFFFF" BorderBrush="{StaticResource BrushRuleMedium}"
+                          BorderThickness="1" CornerRadius="{StaticResource RadiusControl}"
+                          Padding="22,18">
+                    <!-- Inlines are built in code-behind from NoteSegments, so a highlighted
+                         passage is a lime-wash Run and the runs concatenate to the content
+                         exactly: selection indices are content indices. SelectableTextBlock is
+                         not matched by the TextBlock styles, so the serif and the ink are set
+                         here as well as the class. -->
+                    <SelectableTextBlock x:Name="NoteText" Classes="serif"
+                                         FontFamily="{StaticResource FontSerif}"
+                                         Foreground="{StaticResource BrushGraphite}"
+                                         SelectionBrush="{StaticResource BrushHighlighterLime}"
+                                         FontSize="{StaticResource TextSizeBodyLarge}" LineHeight="22"
+                                         TextWrapping="Wrap"
+                                         DataContext="{Binding #ReadingPane.DataContext}"
+                                         x:DataType="vm:FileDetailViewModel"
+                                         AttachedToVisualTree="OnNoteTextAttached"
+                                         DetachedFromVisualTree="OnNoteTextDetached">
+                      <!-- The theme's own menu offers Copy alone; this keeps it as it was and
+                           adds the margin question beside it. -->
+                      <SelectableTextBlock.ContextFlyout>
+                        <MenuFlyout>
+                          <MenuItem Header="Copy"
+                                    Command="{Binding $parent[SelectableTextBlock].Copy}"
+                                    IsEnabled="{Binding $parent[SelectableTextBlock].CanCopy}"
+                                    InputGesture="{x:Static TextBox.CopyGesture}" />
+                          <MenuItem Header="Ask about this" Command="{Binding AskAboutThisCommand}" />
+                        </MenuFlyout>
+                      </SelectableTextBlock.ContextFlyout>
+                    </SelectableTextBlock>
+                  </Border>
+
+                  <Grid Grid.Column="1" x:Name="AnnotationColumn" Width="280" Margin="16,0,0,0"
+                        RowDefinitions="*,Auto"
+                        DataContext="{Binding #ReadingPane.DataContext}"
+                        x:DataType="vm:FileDetailViewModel"
+                        IsVisible="{Binding HasAnnotationColumn}">
+                    <!-- Each card is moved level with its passage's first line by code-behind
+                         (a top margin per container), pushed down so none overlap. -->
+                    <ItemsControl Grid.Row="0" x:Name="AnnotationCards" VerticalAlignment="Top"
+                                  ItemsSource="{Binding Annotations}"
+                                  AttachedToVisualTree="OnAnnotationCardsAttached"
+                                  DetachedFromVisualTree="OnAnnotationCardsDetached">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:AnnotationCardViewModel">
+                          <Border x:Name="AnnotationCard" Classes="annotationCard"
+                                  AutomationProperties.AccessibilityView="Content"
+                                  AutomationProperties.Name="{Binding AccessibleHeader}"
+                                  PointerPressed="OnAnnotationCardPressed">
+                            <StackPanel Spacing="10">
+                              <Border BorderBrush="{StaticResource BrushRuleMedium}"
+                                      BorderThickness="0,0,0,1" Padding="0,0,0,7">
+                                <TextBlock Classes="mono" Text="{Binding HeaderText}"
+                                           FontSize="{StaticResource TextSizeMeta}"
+                                           FontWeight="SemiBold" LetterSpacing="0.8" />
+                              </Border>
+                              <TextBlock Text="{Binding AnswerText}" TextWrapping="Wrap"
+                                         FontSize="{StaticResource TextSizeBody}" LineHeight="20" />
+                              <!-- Chat's citation chips, in lime wash. -->
+                              <ItemsControl ItemsSource="{Binding Citations}"
+                                            IsVisible="{Binding HasCitations}">
+                                <ItemsControl.ItemsPanel>
+                                  <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                  </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:CitationChipViewModel">
+                                    <Button Height="24" Padding="8,0" Margin="0,0,6,6"
+                                            Background="{StaticResource BrushLimeWash}"
+                                            BorderBrush="{StaticResource BrushLimeWash}"
+                                            Command="{Binding OpenCommand}"
+                                            AutomationProperties.Name="{Binding Label, StringFormat='Open source {0}'}">
+                                      <TextBlock Classes="mono" Text="{Binding Label}"
+                                                 FontSize="{StaticResource TextSizeMeta}" />
+                                    </Button>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                              <Border BorderBrush="{StaticResource BrushRuleMedium}"
+                                      BorderThickness="0,1,0,0" Padding="0,8,0,0">
+                                <DockPanel>
+                                  <Button DockPanel.Dock="Right" Classes="link"
+                                          Command="{Binding RemoveCommand}"
+                                          AutomationProperties.Name="Remove">
+                                    <TextBlock Classes="annotationAction" Text="Remove" />
+                                  </Button>
+                                  <Button Classes="link" HorizontalAlignment="Left"
+                                          Command="{Binding OpenSourceCommand}"
+                                          IsVisible="{Binding HasCitations}"
+                                          AutomationProperties.Name="Open source">
+                                    <TextBlock Classes="annotationAction" Text="Open source" />
+                                  </Button>
+                                </DockPanel>
+                              </Border>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- The question field at the column's foot. No idle button, as drawn:
+                         Enter asks, Escape unpins; while asking it is disabled and says so.
+                         Asking… is the field's inner right content, so it takes its own width
+                         and the question's text ends before it rather than running under it. -->
+                    <TextBox Grid.Row="1" Margin="0,12,0,0"
+                             x:Name="QuestionField" Text="{Binding QuestionText}"
+                             PlaceholderText="Ask about the selected passage…"
+                             IsEnabled="{Binding !IsAsking}"
+                             AutomationProperties.Name="Ask about the selected passage…"
+                             AttachedToVisualTree="OnQuestionFieldAttached"
+                             DetachedFromVisualTree="OnQuestionFieldDetached">
+                      <TextBox.KeyBindings>
+                        <KeyBinding Gesture="Enter" Command="{Binding SubmitQuestionCommand}" />
+                        <KeyBinding Gesture="Escape" Command="{Binding UnpinCommand}" />
+                      </TextBox.KeyBindings>
+                      <TextBox.InnerRightContent>
+                        <TextBlock Classes="meta" Text="Asking…" VerticalAlignment="Center"
+                                   Margin="6,0,10,0" IsVisible="{Binding IsAsking}" />
+                      </TextBox.InnerRightContent>
+                    </TextBox>
+                  </Grid>
+                </Grid>
 
                 <!-- link -->
                 <StackPanel IsVisible="{Binding IsLink}" Spacing="10">
@@ -837,6 +996,23 @@
                   </Border>
                   <Button Content="Open in browser" HorizontalAlignment="Left"
                           Command="{Binding OpenExternallyCommand}" />
+                </StackPanel>
+
+                <!-- folder item: its path inside the mirrored folder where a link shows its URL,
+                     opened on this computer and never in a browser. A type off the open list has no Open. -->
+                <StackPanel IsVisible="{Binding IsFolderItem}" Spacing="10">
+                  <Border Background="{StaticResource BrushWorkbenchCream}"
+                          BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                          CornerRadius="{StaticResource RadiusControl}" Padding="14,10">
+                    <TextBlock Classes="mono" Text="{Binding FolderPath}"
+                               FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap" />
+                  </Border>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Content="Open" Command="{Binding OpenExternallyCommand}"
+                            IsVisible="{Binding CanOpenExternally}" />
+                    <Button Content="Show in folder" Command="{Binding RevealInFolderCommand}"
+                            IsVisible="{Binding CanRevealInFolder}" />
+                  </StackPanel>
                 </StackPanel>
 
                 <!-- image -->

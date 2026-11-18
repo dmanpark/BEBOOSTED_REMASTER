@@ -70,7 +70,7 @@ public sealed class PlanningDeletionTests
     }
 
     [Fact]
-    public void UndoAfterTaskDeletion_ResurrectsNothing_AndHidesTheUndoOffer()
+    public void UndoAfterTaskDeletion_RestoresTheTask_AndResurrectsNoDraft()
     {
         var (shell, tasks, blocks) = CreateShell();
         Capture(shell, "Essay outline");
@@ -78,6 +78,7 @@ public sealed class PlanningDeletionTests
         shell.Calendar.ApproveDraftCommand.Execute(null);
         Assert.True(shell.Calendar.IsUndoToastVisible);
         var taskId = tasks.GetAll().Single().Id;
+        var sessionId = Assert.Single(blocks.GetAll()).Id;
 
         // Delete through the real editor path (the task is now scheduled).
         shell.Calendar.OpenTaskEditorForTask(taskId);
@@ -86,27 +87,32 @@ public sealed class PlanningDeletionTests
         editor.ConfirmPromptCommand.Execute(null);
         Assert.Null(tasks.GetById(taskId));
 
-        // Nothing remains undoable, and the affordance says so.
-        Assert.False(shell.Calendar.IsUndoToastVisible);
+        // The approval's entry is pruned with its session; the delete is an entry of its own
+        // (H3c), and the toast offers it.
+        var delete = Assert.IsType<DeleteTaskUndoEntry>(Assert.Single(shell.Calendar.UndoEntries));
+        Assert.True(shell.Calendar.IsUndoToastVisible);
+        Assert.Equal(delete.Description, shell.Calendar.UndoToastText);
 
         var exception = Record.Exception(
-            () => shell.Calendar.UndoLastApprovalCommand.Execute(null));
+            () => shell.Calendar.UndoNewestEntryCommand.Execute(null));
 
+        // The task and its session come back; no draft and no proposal do.
         Assert.Null(exception);
+        Assert.NotNull(tasks.GetById(taskId));
+        Assert.Equal(sessionId, Assert.Single(blocks.GetAll()).Id);
         Assert.False(shell.Calendar.HasDraft);
         Assert.Empty(RenderedProposals(shell));
-        Assert.Empty(blocks.GetAll());
-        Assert.Null(tasks.GetById(taskId));
+        Assert.Empty(shell.Calendar.UndoEntries);
     }
 
     /// <summary>
     /// A visible Undo toast is bound to the approval that raised it: when that
-    /// approval's blocks vanish with a deleted Task, the toast hides instead of
-    /// silently retargeting an older approval. (Ctrl+Z session semantics keep the
-    /// older entry reachable.)
+    /// approval's blocks vanish with a deleted Task, the toast never silently
+    /// retargets an older approval. Since H3c the delete is an entry of its own, so
+    /// the toast offers the delete; the older approval stays on the ledger, undoable.
     /// </summary>
     [Fact]
-    public void AStaleUndoToast_HidesInsteadOfTargetingAnOlderApproval()
+    public void AStaleUndoToast_NeverTargetsAnOlderApproval()
     {
         var (shell, tasks, blocks) = CreateShell();
         Capture(shell, "Essay outline");
@@ -115,6 +121,7 @@ public sealed class PlanningDeletionTests
         var essayProposal = RenderedProposals(shell).Single(p => p.Title == "Essay outline");
         var vocabProposal = RenderedProposals(shell).Single(p => p.Title == "Vocab review");
         shell.Calendar.ApproveProposalBlock(essayProposal.Id); // older undo entry
+        var older = Assert.IsType<ApprovalUndoEntry>(Assert.Single(shell.Calendar.UndoEntries));
         shell.Calendar.ApproveProposalBlock(vocabProposal.Id); // the visible toast's entry
         Assert.True(shell.Calendar.IsUndoToastVisible);
         var vocabId = tasks.GetAll().Single(t => t.Title == "Vocab review").Id;
@@ -124,11 +131,17 @@ public sealed class PlanningDeletionTests
         editor.RequestDeleteCommand.Execute(null);
         editor.ConfirmPromptCommand.Execute(null);
 
-        // The toast's own approval is gone — it must hide, never undo the older one.
-        Assert.False(shell.Calendar.IsUndoToastVisible);
+        // The toast's own approval is gone with its session; the toast offers the delete (H3c),
+        // never the older approval, which stays on the ledger.
+        Assert.Collection(
+            shell.Calendar.UndoEntries,
+            entry => Assert.Same(older, entry),
+            entry => Assert.IsType<DeleteTaskUndoEntry>(entry));
+        Assert.True(shell.Calendar.IsUndoToastVisible);
+        Assert.Equal(shell.Calendar.UndoEntries[^1].Description, shell.Calendar.UndoToastText);
 
-        // Ctrl+Z still reaches the older approval per session semantics.
-        shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        // The older approval is still undoable, directly, as a row of the ledger will.
+        shell.Calendar.UndoEntry(older);
         var reverted = Assert.Single(RenderedProposals(shell));
         Assert.Equal("Essay outline", reverted.Title);
         Assert.Empty(blocks.GetAll());
@@ -147,16 +160,17 @@ public sealed class PlanningDeletionTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
-        var service = new CalendarService(blocks, completions, mutations, tasks, clock);
+        var service = new CalendarService(blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var trip = new FailureSwitch();
         var planning = new BeBoosted.Application.Planning.PlanningService(
             proposals,
             new BeBoosted.Application.Tasks.InboxQueryService(tasks, blocks),
             new InMemoryPrioritizationRepository(), service,
             new SwitchedMutations(mutations, trip), clock);
+        var notices = new FailureNotice();
         var calendar = TestShell.CreateCalendarViewModel(
             new InMemorySettingsStore(), clock, tasks, blocks,
-            new InMemoryProjectRepository(), service, planning);
+            new InMemoryProjectRepository(), service, planning, notices: notices);
         tasks.Add(Domain.Tasks.TaskItem.Create("Essay outline", clock.Now));
         calendar.CreateDraft(Domain.Prioritization.PlanningPeriod.ForToday(TestShell.DesignDate));
         calendar.ApproveDraftCommand.Execute(null);
@@ -165,15 +179,15 @@ public sealed class PlanningDeletionTests
         calendar.DataChanged += () => changes++;
 
         trip.Armed = true;
-        Assert.ThrowsAny<InvalidOperationException>(
-            () => calendar.UndoLastApprovalCommand.Execute(null));
+        calendar.UndoNewestEntryCommand.Execute(null);
+        Assert.Contains("didn't save", Assert.IsType<string>(notices.Message), StringComparison.OrdinalIgnoreCase);
 
         // Nothing announced, nothing half-undone.
         Assert.Equal(0, changes);
         Assert.Single(blocks.GetAll());
 
         // The recovery entry survived the failure: a plain retry undoes the approval.
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
         Assert.Empty(blocks.GetAll());
         Assert.True(calendar.HasDraft);
         Assert.Equal(1, changes);
@@ -202,7 +216,10 @@ public sealed class PlanningDeletionTests
             Action<BeBoosted.Application.Calendar.ICalendarBlockRepository,
                 BeBoosted.Application.Calendar.IOccurrenceCompletionRepository,
                 BeBoosted.Application.Tasks.ITaskRepository,
-                BeBoosted.Application.Planning.IPlanningProposalRepository> mutation)
+                BeBoosted.Application.Planning.IPlanningProposalRepository,
+                BeBoosted.Application.Calendar.ISessionOutcomeLedger,
+                BeBoosted.Application.Calendar.ISessionNoteRepository,
+                BeBoosted.Application.Calendar.IOccurrenceExceptionRepository> mutation)
         {
             trip.Trip();
             inner.Execute(mutation);
@@ -217,6 +234,7 @@ public sealed class PlanningDeletionTests
         Capture(shell, "Vocab review");
         shell.PlanCommand.Execute(null);
         shell.Calendar.ApproveDraftCommand.Execute(null);
+        var approval = Assert.IsType<ApprovalUndoEntry>(Assert.Single(shell.Calendar.UndoEntries));
         var essayId = tasks.GetAll().Single(t => t.Title == "Essay outline").Id;
 
         shell.Calendar.OpenTaskEditorForTask(essayId);
@@ -224,9 +242,10 @@ public sealed class PlanningDeletionTests
         editor.RequestDeleteCommand.Execute(null);
         editor.ConfirmPromptCommand.Execute(null);
 
-        // The other task's approval remains undoable.
-        Assert.True(shell.Calendar.IsUndoToastVisible);
-        shell.Calendar.UndoLastApprovalCommand.Execute(null);
+        // The other task's approval remains undoable, narrowed to its session. The delete is an
+        // entry of its own above it (H3c), so the approval is undone directly.
+        Assert.Contains(approval, shell.Calendar.UndoEntries);
+        shell.Calendar.UndoEntry(approval);
 
         // Undo reverted only the surviving task's block — nothing for the deleted one.
         var reverted = Assert.Single(RenderedProposals(shell));

@@ -92,6 +92,19 @@ public sealed class RoutedAiProvider(
         ProjectId projectId, string question, CancellationToken cancellationToken = default)
         => heuristic.AnswerQuestionAsync(projectId, question, cancellationToken);
 
+    /// <summary>
+    /// Delegated for the same reason as <see cref="AnswerQuestionAsync"/>. Written out, not
+    /// left to the port's default body, which would answer the question alone and drop the
+    /// heuristic's passage ranking.
+    /// </summary>
+    public Task<ProjectAnswerResult> AnswerPassageAsync(
+        Resource resource,
+        string passage,
+        string question,
+        AiContext context,
+        CancellationToken cancellationToken = default)
+        => heuristic.AnswerPassageAsync(resource, passage, question, context, cancellationToken);
+
     private async Task<CaptureExtractionResult> DegradeAsync(
         CaptureModelSource source, string message, AiContext context,
         Exception? error, CancellationToken cancellationToken)

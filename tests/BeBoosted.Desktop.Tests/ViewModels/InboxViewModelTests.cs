@@ -24,10 +24,12 @@ public sealed class InboxViewModelTests
         var blocks = new InMemoryCalendarBlockRepository { Tasks = repo };
         var query = new InboxQueryService(repo, blocks);
         var completions = new InMemoryOccurrenceCompletionRepository();
+        var exceptions = new InMemoryOccurrenceExceptionRepository(blocks);
         var calendar = new CalendarService(
             blocks, completions,
-            mutations ?? new InMemoryCalendarMutations(blocks, completions, repo),
-            repo, clock);
+            mutations ?? new InMemoryCalendarMutations(blocks, completions, repo, exceptions: exceptions),
+            repo, clock, new InMemorySessionNoteRepository(blocks),
+            exceptions);
         var projectRepo = new InMemoryProjectRepository();
         var ai = new BeBoosted.Application.Ai.AiService(
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projectRepo),
@@ -37,7 +39,12 @@ public sealed class InboxViewModelTests
             clock);
         var notices = new FailureNotice();
         return new Context(
-            new InboxViewModel(new TaskService(repo, clock), calendar, query, projectRepo, ai, clock, notices),
+            new InboxViewModel(
+                new TaskService(repo, clock), calendar, query, projectRepo, ai,
+                new CoverageService(blocks, completions, exceptions, clock),
+                new BeBoosted.Application.Prioritization.PrioritySortService(
+                    new InMemoryPrioritizationRepository(), clock),
+                repo, clock, notices),
             repo, blocks, clock, notices);
     }
 
@@ -190,7 +197,9 @@ public sealed class InboxViewModelTests
         public void Execute(
             Action<Application.Calendar.ICalendarBlockRepository,
                 IOccurrenceCompletionRepository, ITaskRepository,
-                Application.Planning.IPlanningProposalRepository> mutation)
+                Application.Planning.IPlanningProposalRepository,
+                ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
             => throw new InvalidOperationException("injected failure");
     }
 

@@ -44,7 +44,9 @@ public sealed class SessionScheduleEditingTests : IDisposable
         _blocks = new SqliteCalendarBlockRepository(_database.Factory);
         _completions = new SqliteOccurrenceCompletionRepository(_database.Factory);
         _service = new CalendarService(
-            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+            _blocks, _completions, new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
     }
 
     private TaskItem AddTask(string title)
@@ -111,7 +113,7 @@ public sealed class SessionScheduleEditingTests : IDisposable
             task.Id, session.Id,
             OneOff(new DateOnly(2026, 8, 12), new TimeOnly(16, 0), new TimeOnly(15, 30))));
 
-        Assert.Equal("A block must end after it starts.", exception.Message);
+        Assert.Equal("A session must end after it starts.", exception.Message);
         Assert.Equal(new TimeOnly(9, 0), _blocks.GetById(session.Id)!.StartTime);
     }
 

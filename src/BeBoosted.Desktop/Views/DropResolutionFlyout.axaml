@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.DropResolutionFlyout"
+             x:DataType="vm:DropResolutionViewModel">
+
+  <!-- Swap or push on drop (H2): the choices a drop offers when it would displace another
+       session, as a short menu. Every item closes the flyout with a posted close
+       (OnFlyoutActionClick), so its command runs first; Cancel is the close alone. Focus starts on
+       the first item; Up and Down move between items as Tab does, and Escape closes the flyout,
+       which is Cancel. Existing tokens only: the hover wash and the rule. -->
+  <UserControl.Styles>
+    <Style Selector="Button.dropChoice">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+    </Style>
+    <Style Selector="Button.dropChoice:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+    <Style Selector="Button.dropChoice:focus-visible /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+  </UserControl.Styles>
+
+  <StackPanel Name="Choices" Width="232" Spacing="2" Margin="2"
+              KeyboardNavigation.TabNavigation="Cycle">
+    <Button Classes="dropChoice" Content="{Binding SwapText}" IsVisible="{Binding CanSwap}"
+            Command="{Binding SwapCommand}" Click="OnFlyoutActionClick" />
+    <Button Classes="dropChoice" Content="{Binding PushText}"
+            Command="{Binding PushCommand}" Click="OnFlyoutActionClick" />
+    <Button Classes="dropChoice" Content="Keep the overlap"
+            Command="{Binding KeepOverlapCommand}" Click="OnFlyoutActionClick" />
+    <Border Height="1" Margin="6,3" Background="{DynamicResource BrushRuleDefault}" />
+    <Button Classes="dropChoice" Content="Cancel" Click="OnFlyoutActionClick" />
+  </StackPanel>
+
+</UserControl>

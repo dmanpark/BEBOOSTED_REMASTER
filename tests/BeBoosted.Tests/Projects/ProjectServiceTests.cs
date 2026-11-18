@@ -78,7 +78,8 @@ public sealed class ProjectServiceTests : IDisposable
         _groups = new SqliteResourceGroupRepository(_database.Factory);
         _service = new ProjectService(
             _projects, _files, _resources, _storage, new SqliteProjectMutations(_database.Factory),
-            new SimpleLocalIndexer(_resources, _storage, _clock), _tasks, blocks, _completions, _clock,
+            new SimpleLocalIndexer(_resources, _storage, _clock), _tasks, blocks, _completions,
+            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
             _groups,
             provenanceInvalidator: null,
             reconciler: new ResourceLayoutReconciler(
@@ -132,7 +133,8 @@ public sealed class ProjectServiceTests : IDisposable
         => new(
             _projects, _files, _resources, _storage, mutations,
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks,
-            new SqliteCalendarBlockRepository(_database.Factory), _completions, _clock, _groups,
+            new SqliteCalendarBlockRepository(_database.Factory), _completions,
+            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, _groups,
             invalidator);
 
     /// <summary>Records every invalidation so a test can assert none happened.</summary>
@@ -207,7 +209,8 @@ public sealed class ProjectServiceTests : IDisposable
         => new(
             _projects, _files, _resources, resourceStorage, new SqliteProjectMutations(_database.Factory),
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks,
-            new SqliteCalendarBlockRepository(_database.Factory), _completions, _clock, _groups,
+            new SqliteCalendarBlockRepository(_database.Factory), _completions,
+            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, _groups,
             invalidator);
 
     /// <summary>A project holding one File with two imported documents.</summary>
@@ -233,7 +236,9 @@ public sealed class ProjectServiceTests : IDisposable
             new SqliteCalendarBlockRepository(_database.Factory),
             new SqliteOccurrenceCompletionRepository(_database.Factory),
             new SqliteCalendarMutations(_database.Factory),
-            _tasks, _clock);
+            _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     /// <summary>A project task scheduled through the unified editor path.</summary>
     private TaskId AddScheduledProjectTask(
@@ -522,7 +527,8 @@ public sealed class ProjectServiceTests : IDisposable
             new SqliteResourceRepository(_database.Factory), _storage,
             new SqliteProjectMutations(_database.Factory),
             new SimpleLocalIndexer(new SqliteResourceRepository(_database.Factory), _storage, _clock),
-            tasks2, blocks2, new SqliteOccurrenceCompletionRepository(_database.Factory), _clock,
+            tasks2, blocks2, new SqliteOccurrenceCompletionRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
             new SqliteResourceGroupRepository(_database.Factory));
 
         var reloaded = projects2.GetAll().Single(p => p.Name == "Schoolwork");

@@ -1,5 +1,8 @@
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Tasks;
 
@@ -8,6 +11,32 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 /// <summary>Plan-draft behavior through the calendar ViewModel (shell-level wiring included).</summary>
 public sealed class PlanDraftViewModelTests
 {
+    private static void SeedWeekdayHistory(
+        InMemoryTaskRepository tasks,
+        InMemoryCalendarBlockRepository blocks,
+        InMemorySessionOutcomeLedger ledger,
+        DayOfWeek day,
+        int minutes,
+        int weeks)
+    {
+        var offset = ((int)day - (int)TestShell.DesignDate.DayOfWeek + 7) % 7;
+        for (var index = 1; index <= weeks; index++)
+        {
+            var date = TestShell.DesignDate.AddDays(offset - (index * 7));
+            var task = TaskItem.Create($"History {day} {index}", new DateTimeOffset(date.ToDateTime(new TimeOnly(8, 0))));
+            task.Complete(new DateTimeOffset(date.ToDateTime(new TimeOnly(10, 0))));
+            tasks.Add(task);
+            var start = new TimeOnly(9, 0);
+            var block = CalendarBlock.CreateTaskSession(
+                task.Id, date, start, start.AddMinutes(minutes), task.CreatedAt);
+            block.RecordOutcome(BlockOutcome.Done, task.ModifiedAt);
+            blocks.Add(block);
+            ledger.Upsert(new SessionOutcomeRecord(
+                block.Id, date, task.Id, null, BlockOutcome.Done,
+                minutes, null, task.ModifiedAt));
+        }
+    }
+
     private static (Desktop.ViewModels.ShellViewModel Shell, InMemoryTaskRepository Tasks,
         InMemoryCalendarBlockRepository Blocks) CreateShell()
     {
@@ -34,9 +63,87 @@ public sealed class PlanDraftViewModelTests
             .ToList();
         Assert.Equal(4, proposals.Count); // four seeded inbox tasks, all placeable
         Assert.All(proposals, p => Assert.True(p.CanMove && p.CanResize && p.CanDelete));
-        Assert.Contains("4 blocks proposed", shell.Calendar.DraftSummaryText);
+        Assert.Contains("4 sessions proposed", shell.Calendar.DraftSummaryText);
         Assert.Contains("4 tasks scheduled", shell.Calendar.DraftSummaryText);
         Assert.NotNull(proposals[0].Why);
+    }
+
+    [Fact]
+    public void TodayDraft_ShowsTheWeekdaysRealizedWorkAfterThreeSampledWeeks()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 3);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+
+        Assert.True(shell.Calendar.HasDraftRealityNote);
+        Assert.Equal(
+            "Your Tuesdays have realized about 1\u00A0h of planned work (last 8 weeks).",
+            shell.Calendar.DraftRealityNote);
+    }
+
+    [Fact]
+    public void TodayDraft_HidesTheRealityNoteBelowThreeSampledWeeks()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 2);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+
+        Assert.False(shell.Calendar.HasDraftRealityNote);
+        Assert.Null(shell.Calendar.DraftRealityNote);
+    }
+
+    [Fact]
+    public void ChangingTheVisibleDate_RecomputesTheActiveTodayDraftsWeekdayNote()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 3);
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Wednesday, minutes: 30, weeks: 3);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+        shell.Calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+
+        shell.Calendar.VisibleDate = TestShell.DesignDate.AddDays(1);
+
+        Assert.Equal(
+            "Your Wednesdays have realized about 30\u00A0min of planned work (last 8 weeks).",
+            shell.Calendar.DraftRealityNote);
+    }
+
+    [Fact]
+    public void WeekDraft_ShowsAverageRealizedAndPlannedWork()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var blocks = new InMemoryCalendarBlockRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
+        SeedWeekdayHistory(tasks, blocks, ledger, DayOfWeek.Tuesday, minutes: 60, weeks: 3);
+        tasks.Add(TaskItem.Create(
+            "Plan me", new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(8, 0))),
+            estimatedDuration: TimeSpan.FromMinutes(30)));
+        var shell = TestShell.Create(tasks: tasks, blocks: blocks, outcomeLedger: ledger);
+
+        shell.Calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+
+        Assert.Equal(
+            "Your weeks have realized about 1\u00A0h of 1\u00A0h planned (last 8 weeks).",
+            shell.Calendar.DraftRealityNote);
     }
 
     /// <summary>Leftover tasks are described in Task language — never as "flexible".</summary>
@@ -80,7 +187,7 @@ public sealed class PlanDraftViewModelTests
 
         Assert.False(shell.Calendar.HasDraft);
         Assert.True(shell.Calendar.IsUndoToastVisible);
-        Assert.Contains("4 blocks", shell.Calendar.UndoToastText);
+        Assert.Contains("Approved plan · 4 sessions", shell.Calendar.UndoToastText);
         Assert.Equal(4, blocks.GetAll().Count);
         Assert.Empty(shell.Inbox.Tasks); // scheduled work leaves the Inbox queue
         Assert.DoesNotContain(
@@ -89,13 +196,13 @@ public sealed class PlanDraftViewModelTests
     }
 
     [Fact]
-    public void UndoLastApproval_RestoresTheDraftAndTheInbox()
+    public void UndoNewestEntry_RestoresTheDraftAndTheInbox()
     {
         var (shell, _, blocks) = CreateShell();
         shell.PlanCommand.Execute(null);
         shell.Calendar.ApproveDraftCommand.Execute(null);
 
-        shell.UndoApprovalCommand.Execute(null);
+        shell.UndoNewestEntryCommand.Execute(null);
 
         Assert.Empty(blocks.GetAll());
         Assert.True(shell.Calendar.HasDraft);
@@ -206,12 +313,23 @@ public sealed class PlanDraftViewModelTests
         Assert.Contains("Rank #1", proposals[0].Why!.Priority);
     }
 
-    /// <summary>A calendar VM over shared in-memory doubles (no shell), for guard tests.</summary>
+    /// <summary>Every message a guard reported, in order.</summary>
+    private sealed class RecordingSink : INoticeSink
+    {
+        public List<string> Messages { get; } = [];
+
+        public void Report(string message) => Messages.Add(message);
+    }
+
+    /// <summary>
+    /// A calendar VM over shared in-memory doubles (no shell), for guard tests. Without
+    /// <paramref name="notices"/> it reports into the strict default sink.
+    /// </summary>
     private static (Desktop.ViewModels.CalendarViewModel Calendar, InMemoryTaskRepository Tasks,
         InMemoryCalendarBlockRepository Blocks, InMemoryPlanningProposalRepository Proposals,
         Application.Calendar.CalendarService Service, Application.Planning.PlanningService Planning,
         FakeClock Clock)
-        CreateBareCalendar()
+        CreateBareCalendar(INoticeSink? notices = null)
     {
         var clock = new FakeClock(TestShell.DesignDate);
         var tasks = new InMemoryTaskRepository();
@@ -220,13 +338,13 @@ public sealed class PlanDraftViewModelTests
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blocks, completions, tasks, proposals);
         var service = new Application.Calendar.CalendarService(
-            blocks, completions, mutations, tasks, clock);
+            blocks, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var planning = new Application.Planning.PlanningService(
             proposals, new Application.Tasks.InboxQueryService(tasks, blocks),
             new InMemoryPrioritizationRepository(), service, mutations, clock);
         var calendar = TestShell.CreateCalendarViewModel(
             new InMemorySettingsStore(), clock, tasks, blocks,
-            new InMemoryProjectRepository(), service, planning);
+            new InMemoryProjectRepository(), service, planning, notices: notices);
         return (calendar, tasks, blocks, proposals, service, planning, clock);
     }
 
@@ -257,20 +375,23 @@ public sealed class PlanDraftViewModelTests
         Assert.Empty(blocks.GetAll());
         Assert.Equal(0, changes);
         Assert.True(calendar.HasDraft);
-        calendar.UndoLastApprovalCommand.Execute(null); // no recovery entry exists
+        calendar.UndoNewestEntryCommand.Execute(null); // no recovery entry exists
         Assert.Empty(blocks.GetAll());
         Assert.Equal(0, changes);
     }
 
     /// <summary>
     /// Undo validates every physical block before deleting anything — safe even on
-    /// the pass-through in-memory double, which has no rollback: a rejected undo
-    /// keeps its recovery entry, announces no success, and refreshes nothing.
+    /// the pass-through in-memory double, which has no rollback. A rejected undo is
+    /// stale for good (the owner's rule of 2026-11-14, which H3 applies to approvals
+    /// too): its entry leaves the ledger, its sentence reaches the notice sink
+    /// unchanged, and it announces no success.
     /// </summary>
     [Fact]
-    public void AnUndoAgainstACorruptedBlock_KeepsTheEntry_AndAnnouncesNoSuccess()
+    public void AnUndoAgainstACorruptedBlock_RemovesTheEntry_AndShowsItsSentence()
     {
-        var (calendar, tasks, blocks, _, _, _, clock) = CreateBareCalendar();
+        var notices = new RecordingSink();
+        var (calendar, tasks, blocks, _, _, _, clock) = CreateBareCalendar(notices);
         var task = TaskItem.Create("Essay outline", clock.Now);
         tasks.Add(task);
         calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
@@ -287,23 +408,55 @@ public sealed class PlanDraftViewModelTests
         var changes = 0;
         calendar.DataChanged += () => changes++;
 
-        calendar.UndoLastApprovalCommand.Execute(null);
+        calendar.UndoNewestEntryCommand.Execute(null);
 
         // Rejected before any write: the block survives, nothing announced as undone.
-        Assert.False(calendar.IsUndoAvailable);
+        Assert.Equal(["“Essay outline” has changed since, so this can't be undone."], notices.Messages);
+        Assert.False(calendar.IsUndoToastVisible && calendar.IsUndoAvailable, "the toast still offers Undo");
         Assert.Equal(0, changes);
         Assert.NotNull(blocks.GetById(block.Id));
 
-        // Restoring the block's owner lets a plain retry undo the approval.
+        // The entry is gone: restoring the block's owner and pressing again does nothing.
         blocks.Update(Domain.Calendar.CalendarBlock.Rehydrate(
             block.Id, task.Id, title: null, block.Date, block.StartTime, block.EndTime,
             Domain.Calendar.BlockKind.TaskSession, recurrence: null,
             Domain.Calendar.CalendarBlock.LocalProvider, externalId: null, syncState: 0,
             Domain.Calendar.BlockOutcome.None, outcomeRecordedAt: null, clock.Now, clock.Now));
-        calendar.UndoLastApprovalCommand.Execute(null);
-        Assert.Empty(blocks.GetAll());
-        Assert.Equal(1, changes);
-        Assert.True(calendar.HasDraft);
+        calendar.UndoNewestEntryCommand.Execute(null);
+        Assert.Empty(calendar.UndoEntries);
+        Assert.NotNull(blocks.GetById(block.Id));
+        Assert.Equal(0, changes);
+    }
+
+    /// <summary>
+    /// H7: an approval's undo refused for good says the sentence for how the approval was
+    /// recorded, the words its toast showed. A plan's approval (<c>Approved plan · 2 sessions</c>)
+    /// keeps the plan's sentence even once pruning has narrowed it to one session.
+    /// </summary>
+    [Fact]
+    public void APlanApprovalNarrowedToOneSessionByPruning_IsStillRefusedInThePlansWords()
+    {
+        var notices = new RecordingSink();
+        var (calendar, tasks, blocks, _, service, _, clock) = CreateBareCalendar(notices);
+        tasks.Add(TaskItem.Create("Essay outline", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        tasks.Add(TaskItem.Create("Vocab review", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+        calendar.ApproveDraftCommand.Execute(null);
+        var approval = Assert.IsType<Desktop.ViewModels.ApprovalUndoEntry>(Assert.Single(calendar.UndoEntries));
+        Assert.Equal("Approved plan · 2 sessions", approval.Description);
+        var sessions = blocks.GetAll().ToList();
+        Assert.Equal(2, sessions.Count);
+        // One session is deleted elsewhere; the reload prunes it from the approval.
+        blocks.Delete(sessions[0].Id);
+        calendar.Reload();
+        Assert.Equal([sessions[1].Id], approval.BlockIds);
+        // The other is given an outcome since.
+        service.RecordOutcome(sessions[1].Id, Domain.Calendar.BlockOutcome.Done);
+
+        calendar.UndoEntry(approval);
+
+        Assert.Equal(["The approved plan has changed since, so this can't be undone."], notices.Messages);
+        Assert.NotNull(blocks.GetById(sessions[1].Id));
     }
 
     /// <summary>
@@ -328,5 +481,84 @@ public sealed class PlanDraftViewModelTests
 
         planning.UndoApproval(draft.Id, [blockId]); // a valid retry still works
         Assert.Null(blocks.GetById(blockId));
+    }
+
+    /// <summary>
+    /// H7 commit 2's review, M1: a row's words are frozen at the change (ruling 4), so one session's
+    /// approval refused for good names the title its toast and its drawer row show, the one read
+    /// when it was approved, even after its task is renamed.
+    /// </summary>
+    [Fact]
+    public void ARenamedTasksApproval_IsRefusedInTheTitleItsToastAndRowShow()
+    {
+        var notices = new RecordingSink();
+        var (calendar, tasks, _, _, service, planning, clock) = CreateBareCalendar(notices);
+        var task = TaskItem.Create("Essay outline", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        tasks.Add(TaskItem.Create("Vocab review", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+        var draft = Assert.IsType<PlanningProposal>(planning.GetActiveDraft());
+        var essay = Assert.Single(draft.PendingBlocks, block => block.TaskId == task.Id);
+        calendar.ApproveProposalBlock(essay.Id);
+        var approval = Assert.IsType<Desktop.ViewModels.ApprovalUndoEntry>(Assert.Single(calendar.UndoEntries));
+        Assert.Equal("Approved “Essay outline”", approval.Description);
+        Assert.Equal("Approved “Essay outline”", calendar.UndoToastText);
+        // Renamed, then given an outcome: the approval has changed since.
+        task.Rename("Essay draft", clock.Now);
+        tasks.Update(task);
+        service.RecordOutcome(essay.Id, BlockOutcome.Done);
+
+        calendar.UndoEntry(approval);
+
+        Assert.Equal(["“Essay outline” has changed since, so this can't be undone."], notices.Messages);
+    }
+
+    /// <summary>
+    /// H7 commit 2's review, N3: whether an approval is one session's or a plan's is decided once,
+    /// so the toast's words and its undo's refusal always speak of the same thing.
+    /// </summary>
+    [Theory]
+    [InlineData(1, "Approved “Essay outline”", "“Essay outline” has changed since, so this can't be undone.")]
+    [InlineData(2, "Approved plan · 2 sessions", "The approved plan has changed since, so this can't be undone.")]
+    [InlineData(3, "Approved plan · 3 sessions", "The approved plan has changed since, so this can't be undone.")]
+    public void TheToastsWords_AndItsRefusalsForm_AgreeForOneSessionAndForAPlan(
+        int sessions, string toast, string refusal)
+    {
+        var notices = new RecordingSink();
+        var (calendar, tasks, blocks, _, service, _, clock) = CreateBareCalendar(notices);
+        foreach (var title in new[] { "Essay outline", "Vocab review", "Lab report" }.Take(sessions))
+        {
+            tasks.Add(TaskItem.Create(title, clock.Now, estimatedDuration: TimeSpan.FromMinutes(60)));
+        }
+
+        calendar.CreateDraft(PlanningPeriod.ForWeek(TestShell.DesignDate));
+        calendar.ApproveDraftCommand.Execute(null);
+        Assert.Equal(toast, calendar.UndoToastText);
+        Assert.Equal(sessions, blocks.GetAll().Count);
+        service.RecordOutcome(blocks.GetAll()[0].Id, BlockOutcome.Done);
+
+        calendar.UndoNewestEntryCommand.Execute(null);
+
+        Assert.Equal([refusal], notices.Messages);
+    }
+
+    /// <summary>
+    /// H7: a draft whose session's task is gone (the doubles do not cascade as the store does) is
+    /// refused in the plain copy's word, "session".
+    /// </summary>
+    [Fact]
+    public void ApprovingADraftWhoseTaskIsGone_SaysSoInSessionsWords()
+    {
+        var (calendar, tasks, blocks, _, _, _, clock) = CreateBareCalendar(new RecordingSink());
+        var task = TaskItem.Create("Essay outline", clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
+        tasks.Add(task);
+        calendar.CreateDraft(PlanningPeriod.ForToday(TestShell.DesignDate));
+        Assert.True(calendar.HasDraft);
+        tasks.Delete(task.Id);
+
+        calendar.ApproveDraftCommand.Execute(null);
+
+        Assert.Equal("A proposed session's task no longer exists — re-plan to refresh the draft.", calendar.UndoToastText);
+        Assert.Empty(blocks.GetAll());
     }
 }

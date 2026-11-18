@@ -117,6 +117,31 @@ public sealed class PrioritySortViewModelTests
         Assert.Contains("Comparison 1", context.Sort.StatusLabel);
     }
 
+    /// <summary>S3 (the owner's plural fix, which closes B29): one comparison, then comparisons.</summary>
+    [Fact]
+    public void TheFinishedStatus_CountsOneComparison_InTheSingular()
+    {
+        var context = Create(taskCount: 2);
+
+        context.Sort.ChooseLeftCommand.Execute(null);
+
+        Assert.True(context.Sort.IsFinished);
+        Assert.Equal("Priority Sort · This week · 1 comparison", context.Sort.StatusLabel);
+    }
+
+    [Fact]
+    public void TheFinishedStatus_CountsTwoComparisons_InThePlural()
+    {
+        var context = Create(taskCount: 5);
+        context.Sort.ChooseLeftCommand.Execute(null);
+        context.Sort.ChooseLeftCommand.Execute(null);
+        Assert.False(context.Sort.IsFinished);
+
+        context.Sort.BuildPlanNowCommand.Execute(null);
+
+        Assert.Equal("Priority Sort · This week · 2 comparisons", context.Sort.StatusLabel);
+    }
+
     [Fact]
     public void Close_InvokesCallbackWithoutSavingWhenUnfinished()
     {
@@ -379,6 +404,20 @@ public sealed class ShellPrioritySortTests
         Assert.True(sort.IsFinished);
         Assert.True(sort.HasResultsNote);
         Assert.Contains("No comparisons", sort.ResultsNote, StringComparison.Ordinal);
+    }
+
+    /// <summary>S3: a re-rank's finished status counts in the singular too.</summary>
+    [Fact]
+    public void AFinishedRerankOfOneQuestion_CountsOneComparison()
+    {
+        var shell = SortedShell("Alpha", "Beta");
+        shell.StartRerank(shell.Inbox.Tasks.Single(r => r.Title == "Alpha").Task.Id);
+        var sort = shell.ActiveSort!;
+
+        sort.ChooseLeftCommand.Execute(null);
+
+        Assert.True(sort.IsFinished);
+        Assert.Equal("Re-rank · Today · 1 comparison", sort.StatusLabel);
     }
 
     [Fact]

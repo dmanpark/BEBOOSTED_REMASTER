@@ -77,11 +77,14 @@ public sealed class DraftBatchSafetyTests
     private static (ChatViewModel Chat, FailureNotice Notices) Chat(ITaskRepository tasks)
     {
         var clock = new FakeClock(TestShell.DesignDate);
-        var permissions = new AiPermissionSettings(new InMemorySettingsStore());
+        var store = new InMemorySettingsStore();
+        var permissions = new AiPermissionSettings(store);
         var ai = new AiService(
             new TwoDraftProvider(), new InMemoryAiProvenanceRepository(), tasks, permissions, clock);
         var notices = new FailureNotice();
-        var chat = new ChatViewModel(ai, permissions, clock, notices);
+        var chat = new ChatViewModel(
+            ai, permissions, new CaptureModelSettings(store), new InMemoryProjectRepository(), store,
+            clock, notices);
         chat.Attach(
             contextProvider: () => new AiContext(null, clock.Today),
             projectNameLookup: _ => null,

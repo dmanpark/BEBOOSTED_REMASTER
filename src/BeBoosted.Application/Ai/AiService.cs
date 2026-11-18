@@ -41,22 +41,43 @@ public sealed class AiService(
     AiPermissionSettings permissions,
     IClock clock) : IProvenanceInvalidator
 {
+    /// <param name="dismissed">
+    /// Attributes the user removed from the composer's hints. They are cleared from every
+    /// draft here, before auto-add can save one, so the reviewed drafts and the auto-added
+    /// tasks are always the same. A dismissed project means "not from the text", so the
+    /// draft falls back to the scoped project (none when unscoped).
+    /// </param>
     public async Task<TaskExtractionOutcome> ExtractTasksAsync(
-        string message, AiContext context, CancellationToken cancellationToken = default)
+        string message,
+        AiContext context,
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<CaptureHintKind>? dismissed = null)
     {
         var result = await provider.ExtractTasksAsync(message, context, cancellationToken);
-        if (result.Drafts.Count == 0
+        var drafts = dismissed is { Count: > 0 }
+            ? result.Drafts.Select(draft => WithoutDismissed(draft, dismissed, context)).ToList()
+            : result.Drafts;
+        if (drafts.Count == 0
             || permissions.TaskCapture == TaskCapturePermission.ReviewBeforeAdding)
         {
             return new TaskExtractionOutcome(
-                result.Drafts, AddedAutomatically: false, [], result.DegradedNotice);
+                drafts, AddedAutomatically: false, [], result.DegradedNotice);
         }
 
         // Auto-add is allowed, but every task keeps its AI origin and provenance.
-        var added = AcceptDrafts(result.Drafts);
+        var added = AcceptDrafts(drafts);
         return new TaskExtractionOutcome(
-            result.Drafts, AddedAutomatically: true, added, result.DegradedNotice);
+            drafts, AddedAutomatically: true, added, result.DegradedNotice);
     }
+
+    private static ExtractedTaskDraft WithoutDismissed(
+        ExtractedTaskDraft draft, IReadOnlySet<CaptureHintKind> dismissed, AiContext context)
+        => draft with
+        {
+            Deadline = dismissed.Contains(CaptureHintKind.Deadline) ? null : draft.Deadline,
+            EstimatedDuration = dismissed.Contains(CaptureHintKind.Duration) ? null : draft.EstimatedDuration,
+            ProjectId = dismissed.Contains(CaptureHintKind.Project) ? context.ActiveProjectId : draft.ProjectId,
+        };
 
     /// <summary>Creates reviewed (or auto-added) tasks with AI origin and shared provenance.</summary>
     public IReadOnlyList<TaskItem> AcceptDrafts(IReadOnlyList<ExtractedTaskDraft> drafts)
@@ -100,6 +121,81 @@ public sealed class AiService(
         return new ProjectAnswerOutcome(answer, result.Citations, NeedsReview: false);
     }
 
+    /// <summary>The longest passage a margin question can be anchored to.</summary>
+    private const int MaxPassageLength = 1000;
+
+    /// <summary>
+    /// Asks about a passage of a note and keeps the answer beside it. The note is the one the
+    /// caller rendered, and <paramref name="offset"/> indexes the text the user saw, so the
+    /// note is not reloaded. The note is the first source, which is what flags the answer
+    /// Needs review when the note changes; the provenance and the anchored answer are written
+    /// together or not at all.
+    /// </summary>
+    public async Task<Annotation> AskAboutPassageAsync(
+        ProjectId projectId,
+        Resource note,
+        string passage,
+        int offset,
+        string question,
+        CancellationToken cancellationToken = default)
+    {
+        if (note.Kind != ResourceKind.Note)
+        {
+            throw new ArgumentException("Only a note's passages can be asked about.", nameof(note));
+        }
+
+        var trimmedQuestion = question.Trim();
+        if (trimmedQuestion.Length == 0)
+        {
+            throw new ArgumentException("The question is blank.", nameof(question));
+        }
+
+        var leading = passage.Length - passage.TrimStart().Length;
+        var text = passage.Trim();
+        if (text.Length == 0)
+        {
+            throw new ArgumentException("The passage is blank.", nameof(passage));
+        }
+
+        if (text.Length > MaxPassageLength)
+        {
+            throw new DomainException("Select a shorter passage — up to 1,000 characters.");
+        }
+
+        var content = note.Content ?? string.Empty;
+        if (offset < 0
+            || (long)offset + leading + text.Length > content.Length
+            || !content.AsSpan(offset + leading, text.Length).SequenceEqual(text))
+        {
+            throw new ArgumentException("The passage is not at that offset in the note.", nameof(offset));
+        }
+
+        var anchor = new PassageAnchor(note.Id, text, offset + leading);
+        var result = await provider.AnswerPassageAsync(
+            note, text, trimmedQuestion, new AiContext(projectId, clock.Today), cancellationToken);
+        var citations = result.Citations
+            .Select(citation => citation.Id)
+            .Where(id => id != note.Id)
+            .Distinct()
+            .ToList();
+        var record = AiProvenance.Create(AiOperationKind.ProjectAnswer, [note.Id, .. citations], clock.Now);
+        var answer = new AiAnswer(
+            Guid.NewGuid(), record.Id, projectId, trimmedQuestion, result.AnswerText, clock.Now, anchor);
+        provenance.AddWithAnswer(record, answer);
+        return new Annotation(answer, NeedsReview: false, citations);
+    }
+
+    /// <summary>
+    /// The answers anchored to a note, ordered by anchor offset, then creation time, each with
+    /// its Needs-review flag and the resources it cites other than the note.
+    /// </summary>
+    public IReadOnlyList<Annotation> GetAnnotations(ResourceId noteId) => provenance.GetAnnotations(noteId);
+
+    /// <summary>
+    /// Removes an annotation: its provenance goes, and with it the answer and its sources.
+    /// </summary>
+    public void RemoveAnnotation(AiProvenanceId provenanceId) => provenance.Delete(provenanceId);
+
     /// <summary>A source changed or was removed: everything derived from it needs review.</summary>
     public void InvalidateForResource(ResourceId resourceId)
     {
@@ -123,7 +219,10 @@ public sealed class AiService(
         var derivations = new List<ResourceDerivation>();
         foreach (var record in provenance.GetBySourceResource(resourceId))
         {
-            if (provenance.GetAnswerByProvenance(record.Id) is { } answer)
+            // An answer anchored to this resource shows beside its passage; listing it here
+            // too would duplicate it, under a "Cited in" line that misnames it.
+            if (provenance.GetAnswerByProvenance(record.Id) is { } answer
+                && answer.Anchor?.ResourceId != resourceId)
             {
                 derivations.Add(new ResourceDerivation(
                     "CHAT", $"Cited in “{answer.Question}”", record.NeedsReview));

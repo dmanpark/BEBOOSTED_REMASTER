@@ -107,10 +107,7 @@ public sealed class TimelineSurfaceTests
         scroller.ScrollToEnd();
         window.CaptureRenderedFrame();
 
-        var composerInput = window.FindControl<TextBox>("ComposerInput")!;
-        var composerBar = composerInput.GetVisualAncestors()
-            .OfType<Border>()
-            .First(border => border.Height == 44);
+        var composerBar = window.FindControl<Border>("ComposerStrip")!;
         var barTop = composerBar.TranslatePoint(default, window)!.Value.Y;
         var scrollerBottom = scroller.TranslatePoint(new Point(0, scroller.Bounds.Height), window)!.Value.Y;
 

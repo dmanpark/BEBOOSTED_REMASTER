@@ -20,10 +20,12 @@ public sealed class ProjectService(
     ITaskRepository tasks,
     ICalendarBlockRepository blocks,
     IOccurrenceCompletionRepository completions,
+    IOccurrenceExceptionRepository exceptions,
     IClock clock,
     IResourceGroupRepository groups,
     IProvenanceInvalidator? provenanceInvalidator = null,
-    ResourceLayoutReconciler? reconciler = null)
+    ResourceLayoutReconciler? reconciler = null,
+    IAppDataPaths? dataPaths = null)
 {
     public Project CreateProject(string name)
     {
@@ -118,14 +120,26 @@ public sealed class ProjectService(
         return file;
     }
 
-    /// <summary>
-    /// Creates a File that mirrors a Google Drive folder. Its folder segment is reserved
-    /// exactly as <see cref="CreateFile"/> does; its contents arrive only through the sync.
-    /// </summary>
+    /// <summary>Creates a File that mirrors a Google Drive folder.</summary>
     public ProjectFile CreateLinkedFile(ProjectId projectId, string title, string driveFolderId)
+        => CreateLinkedFile(projectId, title, LinkedSourceKind.Drive, driveFolderId);
+
+    /// <summary>
+    /// Creates a File that mirrors a Google Drive folder (<paramref name="root"/> is its folder id)
+    /// or a folder on this computer (<paramref name="root"/> is its full path). Its folder segment
+    /// is reserved exactly as <see cref="CreateFile"/> does; its contents arrive only through the
+    /// sync. A local folder must exist, and may neither lie inside the app's data directory nor
+    /// contain it: the app's own files are never mirrored back into it.
+    /// </summary>
+    public ProjectFile CreateLinkedFile(ProjectId projectId, string title, LinkedSourceKind kind, string root)
     {
         var project = Require(projectId);
-        var file = ProjectFile.CreateLinked(projectId, title, driveFolderId, clock.Now);
+        var file = kind switch
+        {
+            LinkedSourceKind.Drive => ProjectFile.CreateLinked(projectId, title, root, clock.Now),
+            LinkedSourceKind.Folder => ProjectFile.CreateFolderLinked(projectId, title, RequireMirrorableFolder(root), clock.Now),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown linked source."),
+        };
 
         var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
         var claimed = SiblingFileSegments(projectId, exclude: null);
@@ -136,19 +150,62 @@ public sealed class ProjectService(
         return file;
     }
 
+    /// <summary>
+    /// The trimmed root when it names an existing local folder that neither lies inside the
+    /// app's data directory nor contains it; otherwise the flyout's sentence for why not. Without
+    /// a known data directory nothing can be shown to be outside it, so every folder is refused
+    /// as unreadable.
+    /// </summary>
+    private string RequireMirrorableFolder(string root)
+    {
+        const string Unreadable = "That folder can't be read.";
+        var path = root?.Trim() ?? string.Empty;
+        if (!Path.IsPathFullyQualified(path)
+            || !Directory.Exists(path)
+            || dataPaths is not { } paths)
+        {
+            throw new DomainException(Unreadable);
+        }
+
+        // Compared as full paths, ignoring case, each ending in a separator so a sibling that
+        // merely shares a prefix ("BeBoosted2") is neither inside nor around the data.
+        var folder = WithTrailingSeparator(Path.GetFullPath(path));
+        var data = WithTrailingSeparator(Path.GetFullPath(paths.DataDirectory));
+        if (folder.StartsWith(data, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new DomainException("That folder is part of BeBoosted's own data, so it can't be linked.");
+        }
+
+        if (data.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new DomainException(
+                "That folder contains BeBoosted's own data, so it can't be linked. Pick a folder inside it.");
+        }
+
+        return path;
+
+        static string WithTrailingSeparator(string path)
+            => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+    }
+
     public ProjectFile? GetFile(ProjectFileId id) => files.GetById(id);
 
     /// <summary>
-    /// Refuses a content edit on a File that mirrors a Drive folder. Runs before any side
-    /// effect. Only the public content methods call it: the sync writes through
-    /// <see cref="IProjectMutations"/> and the repositories, never through this service.
+    /// Refuses a content edit on a File that mirrors a Drive folder or a folder on this
+    /// computer, in the words of its kind. Runs before any side effect. Only the public content
+    /// methods call it: the sync writes through <see cref="IProjectMutations"/> and the
+    /// repositories, never through this service.
     /// </summary>
     private void RequireUnlinked(ProjectFileId fileId)
     {
-        if (files.GetById(fileId) is { IsLinked: true })
+        switch (files.GetById(fileId)?.LinkKind)
         {
-            throw new DomainException(
-                "This File mirrors a Google Drive folder, so its contents can only change in Drive.");
+            case LinkedSourceKind.Drive:
+                throw new DomainException(
+                    "This File mirrors a Google Drive folder, so its contents can only change in Drive.");
+            case LinkedSourceKind.Folder:
+                throw new DomainException(
+                    "This File mirrors a folder on this computer, so its contents can only change there.");
         }
     }
 
@@ -721,11 +778,11 @@ public sealed class ProjectService(
         var active = rows
             .Where(row => row.State != ProjectBlockState.Done)
             .OrderBy(row => row.Date)
-            .ThenBy(row => row.Block.StartTime);
+            .ThenBy(row => row.StartTime);
         var completed = rows
             .Where(row => row.State == ProjectBlockState.Done)
             .OrderByDescending(row => row.Date)
-            .ThenByDescending(row => row.Block.StartTime)
+            .ThenByDescending(row => row.StartTime)
             .Take(RecentlyCompletedLimit);
         return active.Concat(completed).ToList();
     }
@@ -753,51 +810,120 @@ public sealed class ProjectService(
         }
 
         // Repeating sessions stay sparse: the next incomplete upcoming occurrence,
-        // recently completed occurrences, and — only when the most recent elapsed
-        // occurrence is still incomplete — one Overdue row for it. Completing that
-        // occurrence lets the older ones go quietly instead of resurfacing them.
-        DateOnly? latestElapsed = null;
-        var latestElapsedDone = false;
-        DateOnly? nextUpcoming = null;
-        for (var date = today.AddDays(-RecurringWindowDays);
-             date <= today.AddDays(RecurringWindowDays);
-             date = date.AddDays(1))
+        // recently completed occurrences, and at most one Overdue row (see
+        // OverdueOccurrence). Occurrences are where they sit now: a skipped one is not
+        // listed, a moved one is listed at its shown date and times, and completion is read
+        // by the original date.
+        var blockExceptions = exceptions.GetForBlock(block.Id);
+        var occurrences = OccurrenceExpansion.Expand(
+            block, blockExceptions, today.AddDays(-RecurringWindowDays), today.AddDays(RecurringWindowDays));
+        var done = new Dictionary<DateOnly, bool>();
+        ExpandedOccurrence? nextUpcoming = null;
+        foreach (var occurrence in occurrences)
         {
-            if (!block.OccursOn(date))
-            {
-                continue;
-            }
-
-            var isDone = completions.Get(block.Id, date) is not null;
+            var isDone = completions.Get(block.Id, occurrence.OriginalDate) is not null;
+            done[occurrence.OriginalDate] = isDone;
             if (isDone)
             {
-                yield return new ProjectScheduledBlock(block, date, title, ProjectBlockState.Done);
+                yield return OccurrenceRow(block, title, occurrence, ProjectBlockState.Done);
             }
 
-            if (IsUpcoming(date, block.EndTime, today, nowTime))
+            if (!isDone && IsUpcoming(occurrence.Date, occurrence.EndTime, today, nowTime))
             {
-                if (!isDone)
-                {
-                    nextUpcoming ??= date;
-                }
-            }
-            else
-            {
-                latestElapsed = date;
-                latestElapsedDone = isDone;
+                nextUpcoming ??= occurrence;
             }
         }
 
-        if (latestElapsed is { } overdue && !latestElapsedDone)
+        if (OverdueOccurrence(block, blockExceptions, occurrences, done, today, nowTime) is { } overdue)
         {
-            yield return new ProjectScheduledBlock(block, overdue, title, ProjectBlockState.Overdue);
+            yield return OccurrenceRow(block, title, overdue, ProjectBlockState.Overdue);
         }
 
         if (nextUpcoming is { } upcoming)
         {
-            yield return new ProjectScheduledBlock(block, upcoming, title, ProjectBlockState.Upcoming);
+            yield return OccurrenceRow(block, title, upcoming, ProjectBlockState.Upcoming);
         }
     }
+
+    /// <summary>
+    /// A repeating session's one Overdue row, if it has one. It is decided by the most recent
+    /// occurrence whose place in the series (its original date at the series' end) has
+    /// elapsed, among every occurrence the series has in the window, skipped and moved ones
+    /// included. When that occurrence is complete, skipped, or moved to a time still ahead,
+    /// there is no row, and the older ones go quietly instead of resurfacing; otherwise the
+    /// row is that occurrence, where it sits now. An occurrence moved from a place still ahead
+    /// to a time already past decides at the time it sits at, unless a place that elapsed
+    /// after it decides instead.
+    /// </summary>
+    private ExpandedOccurrence? OverdueOccurrence(
+        CalendarBlock block,
+        IReadOnlyList<OccurrenceException> blockExceptions,
+        IReadOnlyList<ExpandedOccurrence> occurrences,
+        IReadOnlyDictionary<DateOnly, bool> done,
+        DateOnly today,
+        TimeOnly now)
+    {
+        // Every place the series has in the window, and every moved occurrence listed in it.
+        var originalDates = occurrences
+            .Where(occurrence => occurrence.IsMoved)
+            .Select(occurrence => occurrence.OriginalDate)
+            .ToHashSet();
+        var to = today.AddDays(RecurringWindowDays);
+        for (var date = today.AddDays(-RecurringWindowDays); date <= to; date = date.AddDays(1))
+        {
+            if (block.OccursOn(date))
+            {
+                originalDates.Add(date);
+            }
+        }
+
+        DateTime? decidedAt = null;
+        var decider = default(ExpandedOccurrence);
+        foreach (var originalDate in originalDates)
+        {
+            var sits = OccurrenceExpansion.At(block, blockExceptions, originalDate);
+            DateTime? at = !IsUpcoming(originalDate, block.EndTime, today, now)
+                ? originalDate.ToDateTime(block.EndTime)
+                : sits.IsMoved && !IsUpcoming(sits.Date, sits.EndTime, today, now)
+                    ? sits.Date.ToDateTime(sits.EndTime)
+                    : null;
+            if (at is { } point
+                && (decidedAt is not { } latest
+                    || point > latest
+                    || (point == latest && originalDate > decider.OriginalDate)))
+            {
+                decidedAt = point;
+                decider = sits;
+            }
+        }
+
+        if (decidedAt is null)
+        {
+            return null;
+        }
+
+        var skipped = blockExceptions.Any(exception => exception.Kind == OccurrenceExceptionKind.Skip
+            && exception.OccurrenceDate == decider.OriginalDate
+            && exception.AppliesTo(block));
+        if (skipped || IsUpcoming(decider.Date, decider.EndTime, today, now))
+        {
+            return null;
+        }
+
+        var isDone = done.TryGetValue(decider.OriginalDate, out var known)
+            ? known
+            : completions.Get(block.Id, decider.OriginalDate) is not null;
+        return isDone ? null : decider;
+    }
+
+    private static ProjectScheduledBlock OccurrenceRow(
+        CalendarBlock block, string title, ExpandedOccurrence occurrence, ProjectBlockState state)
+        => new(block, occurrence.Date, title, state)
+        {
+            OriginalDate = occurrence.OriginalDate,
+            StartTime = occurrence.StartTime,
+            EndTime = occurrence.EndTime,
+        };
 
     private static bool IsUpcoming(DateOnly date, TimeOnly endTime, DateOnly today, TimeOnly now)
         => date > today || (date == today && endTime > now);

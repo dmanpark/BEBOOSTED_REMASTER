@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:BeBoosted.Desktop.ViewModels"
              xmlns:controls="using:BeBoosted.Desktop.Controls"
+             xmlns:calendar="using:BeBoosted.Domain.Calendar"
              x:Class="BeBoosted.Desktop.Views.CalendarBlockView"
              x:DataType="vm:CalendarBlockViewModel"
              Focusable="True"
@@ -29,14 +30,13 @@
 
          What that costs, stated exactly rather than waved at. Remove from calendar is
          unaffected — a block click opens the session editor, which carries it. Needs
-         more time and Didn't happen are reachable for an elapsed session (the header's
-         Review bar lists every elapsed block still without an outcome) and for one today
-         (Today's row carries the same overflow). For a squeezed FUTURE session on another
-         day they are reachable from nowhere while the overflow is hidden. That is judged
-         acceptable rather than overlooked: neither outcome means anything for work that
-         has not happened yet, and the block joins the Review bar the moment it elapses.
-         If that judgement is ever wrong, the answer is a wider threshold, not a control
-         laid outside the block it belongs to.
+         more time and Didn't happen stay reachable for every session that offers the
+         overflow, on any day, future ones included: the session's Desk offers both (D on
+         the focused block, or right-click it and choose Open desk). An elapsed session
+         also has them in the header's Review bar, which lists every elapsed block still
+         without an outcome, and a session today has them on its row on Today. If the
+         overflow is ever wanted on narrower blocks, the answer is a wider threshold, not a
+         control laid outside the block it belongs to.
 
          Visibility is style-driven rather than bound because a local binding outranks a
          style, so the narrow rule could never overrule a bound IsVisible; .offered is
@@ -50,7 +50,134 @@
     <Style Selector="Border#BlockBorder.narrow Button#OutcomeButton">
       <Setter Property="IsVisible" Value="False" />
     </Style>
+
+    <!-- The three controls that share the first column, style-driven for the same reason, so
+         the crowded rule below can overrule them: .offered is ShowCompletionControl,
+         ShowOccurrenceCompletionControl and IsProposal wearing a class. -->
+    <Style Selector="Button#CompleteButton, Button#OccurrenceDoneButton, Button#ProposalButton">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button#CompleteButton.offered, Button#OccurrenceDoneButton.offered, Button#ProposalButton.offered">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+
+    <!-- The NOTE tab hangs inside the block's top edge, so while it shows the content
+         steps down under it: 19 puts the title 2px below the tab's 18 (the tab's top is
+         on the block's 1px border), and the bottom margin gives back 3 of its 5 so a
+         one-hour block still holds the title and the time. A block too short for the tab,
+         the title and the time together (CalendarBlockView.NoteTabFitHeight, set as
+         .noTabRoom from its laid-out height) hides the tab and keeps its usual layout; its
+         accessible name still carries the note. Style-driven like the overflow above,
+         because a local Margin or IsVisible would outrank these. -->
+    <Style Selector="Grid#BlockContent">
+      <Setter Property="Margin" Value="8,5,8,5" />
+    </Style>
+    <Style Selector="Border#NoteTab">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border#BlockBorder.noteWaiting Border#NoteTab">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="Border#BlockBorder.noteWaiting Grid#BlockContent">
+      <Setter Property="Margin" Value="8,19,8,2" />
+    </Style>
+    <Style Selector="Border#BlockBorder.noTabRoom Border#NoteTab">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border#BlockBorder.noteWaiting.noTabRoom Grid#BlockContent">
+      <Setter Property="Margin" Value="8,5,8,5" />
+    </Style>
+
+    <!-- Two kinds of compact card (H4), as classes set in CalendarBlockView.axaml.cs beside
+         narrow and noTabRoom. .compact is either kind: a block under ShortBlockHeight, or one
+         whose overlap cluster is laid out in three or more columns (CrowdedColumnCount). It is
+         one line: the time line goes (the tooltip carries it), the content is centred where the
+         height allows, and the title row spans both rows so it centres on the control beside
+         it. These come after the NOTE rules because the later style wins: a compact card under
+         the tab keeps the tab's step down, and one too short for the tab takes the whole
+         height. A short card keeps its right-hand group and its completion control under the
+         rules every card follows (the title gives way first, to its minimum, and then the group's
+         items drop whole; see the DockPanel below). .crowded is the title alone, as drawn, at
+         every window width: the whole group goes, and so do the session checkbox, the occurrence
+         circle and the overflow, so that the title has their room. A crowded card drops nothing
+         for room, so its tooltip is the compact one. The narrow rule alone would leave the
+         overflow on a crowded card wider than OverflowFitWidth (from a window about 2,800px wide);
+         its outcomes are then reached as a narrow card's are, set out above. Enter and Space
+         still finish a crowded session, because they ask the view model and not the button
+         (Enter never opened the overflow on an open session: it presses the checkbox). A
+         proposal keeps its button: it is the only way to act on that one block. The block's
+         accessible name still carries what the hidden parts said: moved, done and needs an
+         outcome. -->
+    <Style Selector="Border#BlockBorder.compact TextBlock#TimeText">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact Grid#BlockContent">
+      <Setter Property="Margin" Value="8,0,8,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact.noteWaiting Grid#BlockContent">
+      <Setter Property="Margin" Value="8,19,8,2" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact.noteWaiting.noTabRoom Grid#BlockContent">
+      <Setter Property="Margin" Value="8,0,8,0" />
+    </Style>
+    <Style Selector="Border#BlockBorder.compact DockPanel#TitleRow">
+      <Setter Property="(Grid.RowSpan)" Value="2" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border#BlockBorder.crowded StackPanel#BlockMeta">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border#BlockBorder.crowded Button#CompleteButton, Border#BlockBorder.crowded Button#OccurrenceDoneButton, Border#BlockBorder.crowded Button#OutcomeButton">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <!-- The items of the right-hand group that give way on a squeezed block (H4c; the title row
+         below sets the rule out). .offered is HasSessionLabel, IsMoved and NeedsOutcome wearing a
+         class, and .dropped, set in code when an item has no room, overrules it: style-driven for
+         the overflow's reason, since a bound IsVisible would outrank .dropped. The lock keeps its
+         binding, because it never gives way. -->
+    <Style Selector="TextBlock#SessionLabel, Border#MovedChip, Border#NeedsOutcomeChip">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="TextBlock#SessionLabel.offered, Border#MovedChip.offered, Border#NeedsOutcomeChip.offered">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="TextBlock#SessionLabel.dropped, Border#MovedChip.dropped, Border#NeedsOutcomeChip.dropped">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
   </UserControl.Styles>
+
+  <UserControl.Resources>
+    <!-- The session's Desk, on the block's context flyout (right-click, or the menu key).
+         Attached in code only to a block that has a Desk: a proposal or a synced event
+         would otherwise open an empty flyout. D on the focused block opens it too. -->
+    <Flyout x:Key="DeskFlyout" Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+      <Button Content="Open desk" HorizontalAlignment="Stretch"
+              x:DataType="vm:CalendarBlockViewModel"
+              Command="{Binding OpenDeskCommand}"
+              AutomationProperties.Name="{Binding OpenDeskActionName}"
+              Click="OnFlyoutActionClick" />
+    </Flyout>
+
+    <!-- The block's tooltip, in mono: the time a compact card no longer draws (its own time text,
+         " · ", its title), then " · " and the words of each item of the right-hand group the
+         block dropped for room (H4c), in the group's order. It is the block's tip while the block
+         is compact or has dropped something, and a block that is neither has none. Its text is
+         set in code (SetTip in CalendarBlockView.axaml.cs).
+
+         One per block, and the only tip control a block ever has (H4c fix round, I1). Avalonia
+         keeps the last tooltip it built for a control with that tooltip's content still attached,
+         so a block whose tip alternated between two controls (this one and a compact style's
+         own, as it did) threw when it showed the first one again. That is also why there is no
+         compact style setting a tip any more.
+
+         A press puts it away, and while a block is pressed, moved or resized the tooltip service
+         is off for the whole surface (_tipsPausedOn), so no tip opens mid-gesture with the time
+         from before it; it never stands between a press and a drag or a click. -->
+    <TextBlock x:Key="BlockTip" Classes="mono"
+               FontSize="{StaticResource TextSizeSmall}"
+               Foreground="{StaticResource BrushPaperWhite}" />
+  </UserControl.Resources>
 
   <Border Name="BlockBorder"
           Classes="calendarBlock"
@@ -58,23 +185,24 @@
           Classes.done="{Binding IsDone}"
           Classes.conflict="{Binding IsConflicted}"
           Classes.proposal="{Binding IsProposal}"
-          Classes.editing="{Binding IsBeingEdited}">
+          Classes.editing="{Binding IsBeingEdited}"
+          Classes.noteWaiting="{Binding HasHandoffWaiting}">
     <Grid>
       <DockPanel Margin="0">
         <!-- project-accent edge (task blocks only) -->
         <Border DockPanel.Dock="Left" Width="3"
                 Background="{StaticResource BrushAccentSlate}"
                 IsVisible="{Binding IsSession}" />
-        <Grid Margin="8,5,8,5" RowDefinitions="Auto,*" ColumnDefinitions="Auto,*,Auto">
+        <Grid Name="BlockContent" RowDefinitions="Auto,*" ColumnDefinitions="Auto,*,Auto">
           <!-- Checkbox (one-off task sessions): one click done, one click back.
                Mirrors the Today row and the repeating-occurrence circle beside it. -->
           <Button Grid.Row="0" Grid.Column="0" Grid.RowSpan="2"
                   Name="CompleteButton"
                   Classes="icon" Classes.checked="{Binding IsDone}"
+                  Classes.offered="{Binding ShowCompletionControl}"
                   Width="20" Height="20" CornerRadius="10"
                   Margin="0,1,8,0" VerticalAlignment="Top"
                   BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1.5"
-                  IsVisible="{Binding ShowCompletionControl}"
                   Command="{Binding ToggleSessionDoneCommand}"
                   AutomationProperties.Name="{Binding CompletionControlName}"
                   ToolTip.Tip="{Binding CompletionControlName}">
@@ -95,6 +223,14 @@
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
                 <StackPanel Width="228" Spacing="6" Margin="2">
+                  <!-- Where I stopped: heads the outcomes it goes out with. The draft
+                       lives on the block, so the checkbox carries it too (type, then
+                       tick). One line; the length is the domain's own limit. -->
+                  <TextBox Name="HandoffField" Text="{Binding HandoffDraft}"
+                           PlaceholderText="Where I stopped (optional)"
+                           MaxLength="{x:Static calendar:SessionNote.MaxLength}"
+                           AcceptsReturn="False" TextWrapping="NoWrap"
+                           AutomationProperties.Name="Where I stopped (optional)" />
                   <!-- No "Done" here: the checkbox one click away already is Done,
                        and Today's overflow has never carried it either. -->
                   <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
@@ -128,10 +264,10 @@
           <Button Grid.Row="0" Grid.Column="0" Grid.RowSpan="2"
                   Name="OccurrenceDoneButton"
                   Classes="icon" Classes.checked="{Binding IsDone}"
+                  Classes.offered="{Binding ShowOccurrenceCompletionControl}"
                   Width="20" Height="20" CornerRadius="10"
                   Margin="0,1,8,0" VerticalAlignment="Top"
                   BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1.5"
-                  IsVisible="{Binding ShowOccurrenceCompletionControl}"
                   Command="{Binding ToggleOccurrenceDoneCommand}"
                   AutomationProperties.Name="{Binding OccurrenceCompletionControlName}"
                   ToolTip.Tip="{Binding OccurrenceCompletionControlName}">
@@ -142,10 +278,10 @@
           <!-- Draft proposal control: approve / remove / Why? -->
           <Button Grid.Row="0" Grid.Column="0" Grid.RowSpan="2"
                   Name="ProposalButton"
-                  Classes="icon" Width="20" Height="20" CornerRadius="5"
+                  Classes="icon" Classes.offered="{Binding IsProposal}"
+                  Width="20" Height="20" CornerRadius="5"
                   Margin="0,1,8,0" VerticalAlignment="Top"
                   Background="{StaticResource BrushHighlighterLime}"
-                  IsVisible="{Binding IsProposal}"
                   AutomationProperties.Name="{Binding Title, StringFormat='Proposal actions for {0}'}"
                   ToolTip.Tip="Approve, remove, or see why">
             <Path Classes="icon" Data="{StaticResource IconSpark}" Width="11" Height="11"
@@ -158,7 +294,7 @@
                     <TextBlock Classes="meta" Text="drag to move · edge to resize" />
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,4,12">
-                    <Button Classes="primary" Content="Approve this block" Height="30"
+                    <Button Classes="primary" Content="Approve this session" Height="30"
                             Command="{Binding ApproveThisCommand}"
                             Click="OnFlyoutActionClick" />
                     <Button Content="Remove" Height="30"
@@ -219,27 +355,48 @@
                are small, fixed and load-bearing: the chip is the "Needs outcome" copy an
                earlier task existed to unify, and the lock is the "synced — BeBoosted
                never edits it" contract. The title is the one thing here that can shrink
-               gracefully, because it trims. So it is the one that yields.
+               gracefully, because it trims. So it is the one that yields first.
+
+               But only so far (H4c, the owner's ruling on a squeezed block, option A). Laid
+               out at the width it wants on a row narrower than that, the group ran past its
+               own space: over the title, over the overflow in the next column (taking its
+               clicks), and past the block's edge. Now the controls either side never give way
+               and an item of the group shows whole or not at all. The title trims to
+               MinimumSharedTitleWidth (48px; less only when the title itself is shorter); then
+               the session label drops; then Needs outcome; then moved. The lock never drops: it
+               is all an external event has here, and it is 11px. Which items drop is worked out
+               in code from this row's laid-out width and each item's own (SetGivingWay in
+               CalendarBlockView.axaml.cs) and set as .dropped (the styles above). What dropped
+               goes in the block's tooltip, after the time and the title; the accessible name
+               carries it all along.
 
                Inside the group a StackPanel is fine and wanted: its children are small
                and fixed, and measuring them unconstrained is exactly right for them. The
                6px gaps are per-child left margins rather than Spacing so that a group
                with every child hidden takes no width at all and costs the title nothing. -->
-          <DockPanel Grid.Row="0" Grid.Column="1">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-              <TextBlock Classes="meta" Text="{Binding SessionLabel}"
-                         IsVisible="{Binding HasSessionLabel}" VerticalAlignment="Center"
+          <DockPanel Name="TitleRow" Grid.Row="0" Grid.Column="1">
+            <StackPanel Name="BlockMeta" DockPanel.Dock="Right" Orientation="Horizontal">
+              <TextBlock Name="SessionLabel" Classes="meta" Classes.offered="{Binding HasSessionLabel}"
+                         Text="{Binding SessionLabel}" VerticalAlignment="Center"
                          Margin="6,0,0,0" />
-              <Path Classes="icon" Data="{StaticResource IconLock}"
+              <Path Name="LockIcon" Classes="icon" Data="{StaticResource IconLock}"
                     Width="11" Height="11" Margin="6,0,0,0"
                     StrokeThickness="1.2" Stroke="{StaticResource BrushPencilGray}"
                     IsVisible="{Binding IsLocked}" VerticalAlignment="Center"
                     ToolTip.Tip="Synced from an external calendar — BeBoosted never edits it" />
-              <Border Background="{StaticResource BrushWorkbenchCream}"
+              <!-- One occurrence moved off its series: the Needs outcome chip's treatment. -->
+              <Border Name="MovedChip" Background="{StaticResource BrushWorkbenchCream}"
                       BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                       CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
-                      IsVisible="{Binding NeedsOutcome}">
-                <TextBlock Classes="meta" Text="Needs outcome" />
+                      Classes.offered="{Binding IsMoved}"
+                      AutomationProperties.Name="{Binding MovedChipText}">
+                <TextBlock Classes="meta" Text="{Binding MovedChipText}" />
+              </Border>
+              <Border Name="NeedsOutcomeChip" Background="{StaticResource BrushWorkbenchCream}"
+                      BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                      CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
+                      Classes.offered="{Binding NeedsOutcome}">
+                <TextBlock Name="NeedsOutcomeText" Classes="meta" Text="Needs outcome" />
               </Border>
             </StackPanel>
             <TextBlock Name="TitleText" Text="{Binding Title}"
@@ -248,11 +405,29 @@
           </DockPanel>
           <!-- The time line under the title is constrained by its star column already,
                so trimming it only needs asking for. -->
-          <TextBlock Grid.Row="1" Grid.Column="1" Classes="meta"
+          <TextBlock Name="TimeText" Grid.Row="1" Grid.Column="1" Classes="meta"
                      Text="{Binding TimeText}" Margin="0,1,0,0"
                      TextTrimming="CharacterEllipsis" />
         </Grid>
       </DockPanel>
+
+      <!-- NOTE: a handoff note is waiting for this session. Inside the block's top edge,
+           8px in from its left (7 plus the 1px border), its top on the block's own
+           border; never above it, where the block before this one touches. Its tooltip
+           reads the note; it takes no focus and no clicks of its own. -->
+      <Border Name="NoteTab" Classes="indexTab" Margin="7,-1,0,0"
+              AutomationProperties.Name="{Binding HandoffAccessibleName}">
+        <ToolTip.Tip>
+          <StackPanel Spacing="2" MaxWidth="280">
+            <TextBlock Classes="meta" Text="{Binding HandoffFromText}"
+                       Foreground="{StaticResource BrushPaperWhite}" />
+            <TextBlock Text="{Binding HandoffText}" TextWrapping="Wrap"
+                       FontSize="{StaticResource TextSizeSmall}"
+                       Foreground="{StaticResource BrushPaperWhite}" />
+          </StackPanel>
+        </ToolTip.Tip>
+        <TextBlock Classes="indexTabLabel" Text="NOTE" />
+      </Border>
 
       <controls:HatchOverlay IsVisible="{Binding IsConflicted}" IsHitTestVisible="False" />
 

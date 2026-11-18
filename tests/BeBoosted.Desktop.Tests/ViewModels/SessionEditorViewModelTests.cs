@@ -86,7 +86,8 @@ public sealed class SessionEditorViewModelTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blockPort, completions, tasks, proposals);
-        var service = new CalendarService(blockPort, completions, mutations, tasks, clock);
+        var service = new CalendarService(
+            blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blockPort), ranks, service, mutations, clock);
@@ -448,11 +449,12 @@ public sealed class SessionEditorViewModelTests
     }
 
     /// <summary>
-    /// Unticking Repeats hides the occurrence section, so its staged value is
-    /// discarded at once — rechecking must not resurrect it.
+    /// Unticking Repeats hides the occurrence section and clears its checkbox; rechecking
+    /// brings back the completion that was stored (the owner's ruling, 2026-11-16, D2), as
+    /// it brings back a stored move. A completion staged in this editor is not brought back.
     /// </summary>
     [Fact]
-    public void UntickingRepeats_DiscardsTheStagedOccurrenceCompletion_Immediately()
+    public void UntickingRepeats_HidesTheOccurrence_AndRetickingBringsBackTheStoredCompletion()
     {
         var context = Create();
         var task = AddTask(context, "Stats HW");
@@ -467,7 +469,7 @@ public sealed class SessionEditorViewModelTests
         Assert.False(editor.IsOccurrenceCompleted);
 
         editor.Schedule.RepeatsWeekly = true;
-        Assert.False(editor.IsOccurrenceCompleted);
+        Assert.True(editor.IsOccurrenceCompleted); // the stored completion comes back (owner's ruling, 2026-11-16, D2)
     }
 
     /// <summary>
@@ -492,7 +494,7 @@ public sealed class SessionEditorViewModelTests
         Assert.Equal(new TimeOnly(10, 0), context.Blocks.GetById(session.Id)!.EndTime);
         Assert.Equal(0, announcements);
         Assert.Null(editor.Error); // never replaced by a generic line
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
     }
 
     /// <summary>
@@ -517,7 +519,7 @@ public sealed class SessionEditorViewModelTests
         Assert.NotNull(editor.Gate);                            // the gate holds
         Assert.Equal(new TimeOnly(10, 0), context.Blocks.GetById(session.Id)!.EndTime);
         Assert.Null(editor.Error);                              // no footer copy
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
     }
 
     [Fact]
@@ -539,7 +541,7 @@ public sealed class SessionEditorViewModelTests
         Assert.NotNull(editor.Gate);
         Assert.Equal(new TimeOnly(17, 0), context.Blocks.GetById(session.Id)!.EndTime);
         Assert.Null(editor.Error);
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
     }
 
     /// <summary>
@@ -650,7 +652,7 @@ public sealed class SessionEditorViewModelTests
 
         // Frame 4n: the message pins to the END field inside the editor; the
         // generic footer line stays empty and nothing persists or navigates.
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
         Assert.Null(editor.Error);
         Assert.Same(editor, context.Calendar.ActiveTaskEditor);
         Assert.Equal(new TimeOnly(10, 0), context.Blocks.GetById(only.Id)!.EndTime);
@@ -857,7 +859,7 @@ public sealed class SessionEditorViewModelTests
         // Frame 4n: the invalid END pins its own error and holds the gate; the
         // footer never repeats the field message, nothing announces, nothing
         // navigates.
-        Assert.Equal("A block must end after it starts.", editor.Schedule.EndFieldError);
+        Assert.Equal("A session must end after it starts.", editor.Schedule.EndFieldError);
         Assert.Null(editor.Error);
         Assert.NotNull(editor.Gate);
         Assert.Same(editor, context.Calendar.ActiveTaskEditor);

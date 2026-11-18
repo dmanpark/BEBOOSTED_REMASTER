@@ -55,12 +55,20 @@ public sealed class TaskDeletionPlanningTests : IDisposable
 
     /// <summary>A database as shipped before the proposal-integrity backstop.</summary>
     private void ApplyLegacyMigrations()
-        => _runner.Apply(EmbeddedMigrations.Load().Where(m => m.Version <= 10).ToList());
+    {
+        _runner.Apply(EmbeddedMigrations.Load().Where(m => m.Version <= 10).ToList());
+        using var connection = _database.Factory.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE tasks ADD COLUMN original_estimate_minutes INTEGER;";
+        command.ExecuteNonQuery();
+    }
 
     private CalendarService CreateService(ICalendarMutations? mutations = null)
         => new(
             _blocks, new SqliteOccurrenceCompletionRepository(_database.Factory),
-            mutations ?? new SqliteCalendarMutations(_database.Factory), _tasks, _clock);
+            mutations ?? new SqliteCalendarMutations(_database.Factory), _tasks, _clock,
+            new SqliteSessionNoteRepository(_database.Factory),
+            new SqliteOccurrenceExceptionRepository(_database.Factory));
 
     private PlanningService CreatePlanning(CalendarService calendar)
         => new(
@@ -186,7 +194,8 @@ public sealed class TaskDeletionPlanningTests : IDisposable
     {
         public void Execute(
             Action<ICalendarBlockRepository, IOccurrenceCompletionRepository, ITaskRepository,
-                IPlanningProposalRepository> mutation)
+                IPlanningProposalRepository, ISessionOutcomeLedger, ISessionNoteRepository,
+                IOccurrenceExceptionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -194,7 +203,10 @@ public sealed class TaskDeletionPlanningTests : IDisposable
                 new SqliteCalendarBlockRepository(connection, transaction),
                 new SqliteOccurrenceCompletionRepository(connection, transaction),
                 new FailingTaskDeletes(new SqliteTaskRepository(connection, transaction)),
-                new SqlitePlanningProposalRepository(connection, transaction));
+                new SqlitePlanningProposalRepository(connection, transaction),
+                new SqliteSessionOutcomeLedger(connection, transaction),
+                new SqliteSessionNoteRepository(connection, transaction),
+                new SqliteOccurrenceExceptionRepository(connection, transaction));
             transaction.Commit();
         }
     }

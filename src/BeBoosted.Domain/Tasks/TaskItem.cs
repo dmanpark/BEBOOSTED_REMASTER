@@ -12,6 +12,7 @@ public sealed class TaskItem
         TaskId id,
         string title,
         TimeSpan? estimatedDuration,
+        TimeSpan? originalEstimate,
         DateOnly? deadline,
         ProjectId? projectId,
         SchedulingConstraints? constraints,
@@ -26,6 +27,7 @@ public sealed class TaskItem
         Id = id;
         Title = title;
         EstimatedDuration = estimatedDuration;
+        OriginalEstimate = originalEstimate;
         Deadline = deadline;
         ProjectId = projectId;
         Constraints = constraints;
@@ -43,6 +45,9 @@ public sealed class TaskItem
     public string Title { get; private set; }
 
     public TimeSpan? EstimatedDuration { get; private set; }
+
+    /// <summary>The first estimate the user supplied, retained when the working estimate changes.</summary>
+    public TimeSpan? OriginalEstimate { get; private set; }
 
     public DateOnly? Deadline { get; private set; }
 
@@ -79,6 +84,7 @@ public sealed class TaskItem
             TaskId.New(),
             ValidateTitle(title),
             null,
+            null,
             deadline,
             projectId,
             constraints,
@@ -102,6 +108,7 @@ public sealed class TaskItem
         TaskId id,
         string title,
         TimeSpan? estimatedDuration,
+        TimeSpan? originalEstimate,
         DateOnly? deadline,
         ProjectId? projectId,
         SchedulingConstraints? constraints,
@@ -113,7 +120,7 @@ public sealed class TaskItem
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt)
         => new(
-            id, title, estimatedDuration, deadline, projectId, constraints, recurrence,
+            id, title, estimatedDuration, originalEstimate, deadline, projectId, constraints, recurrence,
             origin, provenanceId, isCompleted, completedAt, createdAt, modifiedAt);
 
     public void Rename(string title, DateTimeOffset now)
@@ -130,6 +137,11 @@ public sealed class TaskItem
         }
 
         EstimatedDuration = duration;
+        if (OriginalEstimate is null && duration is not null)
+        {
+            OriginalEstimate = duration;
+        }
+
         Touch(now);
     }
 

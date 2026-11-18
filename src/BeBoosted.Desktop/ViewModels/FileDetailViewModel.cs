@@ -3,6 +3,7 @@ using System.Globalization;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using BeBoosted.Application.Drive;
+using BeBoosted.Application.Linked;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
 using BeBoosted.Domain.Projects;
@@ -21,6 +22,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
     private readonly DriveSyncService? _driveSync;
+    private readonly FolderSyncService? _folderSync;
     private readonly Application.Abstractions.IClock? _clock;
 
     /// <summary>The last sync this view model started; a request while it runs joins it.</summary>
@@ -34,13 +36,15 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         IFileRevealService opener,
         Application.Ai.AiService ai,
         DriveSyncService? driveSync = null,
-        Application.Abstractions.IClock? clock = null)
+        Application.Abstractions.IClock? clock = null,
+        FolderSyncService? folderSync = null)
     {
         _owner = owner;
         _service = service;
         _opener = opener;
         _ai = ai;
         _driveSync = driveSync;
+        _folderSync = folderSync;
         _clock = clock;
         Project = project;
         File = file;
@@ -123,14 +127,23 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// </summary>
     public bool IsEditable => !IsLinked;
 
+    /// <summary>DRIVE or FOLDER beside the title; empty for an ordinary File.</summary>
+    public string LinkBadge => LinkedFileText.Badge(File.LinkKind);
+
+    public string LinkBadgeName => LinkedFileText.BadgeName(File.LinkKind);
+
+    public string SyncNowName => LinkedFileText.SyncNowName(File.LinkKind);
+
     /// <summary>
     /// The line under "Nothing collected yet." An ordinary File points at the actions above;
     /// a linked File has none, so it says either that nothing has synced yet or that the
     /// folder really is empty.
     /// </summary>
-    public string EmptyStateHint => File.Drive switch
+    public string EmptyStateHint => File.Link switch
     {
         null => "Add documents, links, notes, or images with the actions above.",
+        { Kind: LinkedSourceKind.Folder, LastSyncedAt: null } => "What's in the folder appears here after a sync.",
+        { Kind: LinkedSourceKind.Folder } => "This folder is empty.",
         { LastSyncedAt: null } => "What's in the Drive folder appears here after a sync.",
         _ => "This Drive folder is empty.",
     };
@@ -157,7 +170,21 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// its sync runs opens a new view model whose own request is refused as already running;
     /// it still has to say "Syncing…" and hold Sync now back until that sync lands.
     /// </summary>
-    private bool IsFileSyncing => IsSyncing || (_driveSync?.IsSyncing(File.Id) ?? false);
+    private bool IsFileSyncing => IsSyncing || File.LinkKind switch
+    {
+        LinkedSourceKind.Drive => _driveSync?.IsSyncing(File.Id) ?? false,
+        LinkedSourceKind.Folder => _folderSync?.IsSyncing(File.Id) ?? false,
+        _ => false,
+    };
+
+    /// <summary>The sync this File's kind runs through, or null when this screen was given none.</summary>
+    private Func<Domain.ProjectFileId, bool, CancellationToken, Task<DriveSyncOutcome>>? SyncForKind()
+        => File.LinkKind switch
+        {
+            LinkedSourceKind.Drive when _driveSync is { } drive => drive.SyncAsync,
+            LinkedSourceKind.Folder when _folderSync is { } folder => folder.SyncAsync,
+            _ => null,
+        };
 
     /// <summary>
     /// The sync opening a linked File starts: non-forced, so the open throttle applies.
@@ -170,11 +197,11 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanSyncNow))]
     private Task SyncNowAsync() => StartSync(force: true);
 
-    private bool CanSyncNow() => IsLinked && _driveSync is not null && !IsFileSyncing;
+    private bool CanSyncNow() => SyncForKind() is not null && !IsFileSyncing;
 
     private Task StartSync(bool force)
     {
-        if (_driveSync is null || !IsLinked)
+        if (SyncForKind() is not { } sync)
         {
             return Task.CompletedTask;
         }
@@ -186,7 +213,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             return running;
         }
 
-        _sync = SyncAsync(_driveSync, force);
+        _sync = SyncAsync(sync, force);
         return _sync;
     }
 
@@ -203,20 +230,24 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// is one the user has left. A File deleted or relinked meanwhile (FileGone) is not
     /// reloaded — the owner's own refresh deals with a File that has gone.
     /// </summary>
-    private async Task SyncAsync(DriveSyncService driveSync, bool force)
+    private async Task SyncAsync(
+        Func<Domain.ProjectFileId, bool, CancellationToken, Task<DriveSyncOutcome>> sync, bool force)
     {
         var fileId = File.Id;
+        var kind = File.LinkKind;
         IsSyncing = true;
         DriveStatus = ComputeDriveStatus();
         DriveSyncOutcome? outcome = null;
         string? unexpected = null;
         try
         {
-            outcome = await driveSync.SyncAsync(fileId, force, CancellationToken.None);
+            outcome = await sync(fileId, force, CancellationToken.None);
         }
         catch (Exception error)
         {
-            Log.Error(error, "A Google Drive sync of a linked File failed unexpectedly");
+            Log.Error(error, kind == LinkedSourceKind.Folder
+                ? "A folder sync of a linked File failed unexpectedly"
+                : "A Google Drive sync of a linked File failed unexpectedly");
             unexpected = "Sync failed unexpectedly — details are in the log.";
         }
         finally
@@ -266,9 +297,12 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         SyncNowCommand.NotifyCanExecuteChanged();
     }
 
-    private string ComputeDriveStatus() => File.Drive is { } link
-        ? DriveStatusText.For(link, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now)
-        : string.Empty;
+    private string ComputeDriveStatus() => (File.Drive, File.Folder) switch
+    {
+        ({ } drive, _) => DriveStatusText.For(drive, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now),
+        (_, { } folder) => DriveStatusText.For(folder, IsFileSyncing, _clock?.Now ?? DateTimeOffset.Now),
+        _ => string.Empty,
+    };
 
     /// <summary>
     /// Every resource in this File, grouped or not — the canonical index. The count, the
@@ -546,24 +580,23 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     /// <summary>
     /// Deleting a File takes its resources and their bytes with it, so the prompt
     /// counts what goes rather than asking a bare "are you sure". A linked File holds no
-    /// bytes, only BeBoosted's copy of the list, and its prompt says Drive is untouched.
+    /// bytes, only BeBoosted's copy of the list, and its prompt says its Drive folder or
+    /// local folder is untouched.
     /// </summary>
     [RelayCommand]
     private void RequestDelete()
     {
         var count = Resources.Count;
+        var untouched = LinkedFileText.Untouched(File.LinkKind);
         Confirmation = new ConfirmationPrompt(
             (count, IsLinked) switch
             {
                 (0, false) => $"Delete '{Title}'? It's empty, so nothing else goes with it.",
                 (_, false) => $"Delete '{Title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
                     + "and any stored documents are deleted too.",
-                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. "
-                    + "Nothing in Google Drive is changed.",
-                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. "
-                    + "Nothing in Google Drive is changed.",
-                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. "
-                    + "Nothing in Google Drive is changed.",
+                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. {untouched}",
+                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. {untouched}",
+                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. {untouched}",
             },
             "Delete File",
             IsTaskDeletion: false);
@@ -662,6 +695,11 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             row.MoveTargets = MoveTargetsFor(groups, row);
         }
 
+        // The row the selection lands on below, and its annotations — read here, once per
+        // refresh, with every other read.
+        var target = rows.FirstOrDefault(row => row.Resource.Id == previous) ?? rows.FirstOrDefault();
+        var cards = LoadAnnotationCards(target);
+
         _refreshingGroups = true;
         try
         {
@@ -718,6 +756,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(EmptyStateHint)); // a linked File's changes once it has synced
         OnPropertyChanged(nameof(ShowLooseHeader));
+        ShowAnnotations(Selected, cards);
 
         // Explicitly, not only through OnSelectedChanged: when the selected value stayed
         // null — an empty File, or one whose last resource just went — nothing changed and
@@ -836,17 +875,281 @@ public sealed partial class FileDetailViewModel : ViewModelBase
 
     [RelayCommand]
     private void Back() => _owner.CloseFileCommand.Execute(null);
+
+    // Margin questions. The state lives here, keyed to the selected resource's id, rather
+    // than on the row: Refresh replaces every row instance, and a pinned passage or a typed
+    // question must survive a refresh of the same note.
+
+    /// <summary>The resource the annotation state below belongs to; null before any selection.</summary>
+    private Domain.ResourceId? _annotatedResourceId;
+
+    /// <summary>The note text the user has selected, as the view last reported it.</summary>
+    private int _selectionStart;
+
+    private int _selectionLength;
+
+    /// <summary>The selected note's annotations, unplaced first, then by passage start and creation.</summary>
+    public ObservableCollection<AnnotationCardViewModel> Annotations { get; } = [];
+
+    /// <summary>
+    /// The selected note as plain and highlighted segments covering its content exactly —
+    /// placed annotations plus the pinned passage. Empty for anything but a note.
+    /// </summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<NoteSegment> NoteSegments { get; private set; } = [];
+
+    /// <summary>The annotation column shows while the note has annotations or a passage is pinned.
+    /// A text selection alone never shows it — selecting must not reflow the note.</summary>
+    public bool HasAnnotationColumn => Annotations.Count > 0 || PinnedPassage is not null;
+
+    /// <summary>A note is selected and so is some of its text (more than whitespace).</summary>
+    public bool CanAskAboutSelection => SelectedPassage() is not null;
+
+    /// <summary>The passage the question field will ask about, highlighted while pinned.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnnotationColumn))]
+    public partial PassageRange? PinnedPassage { get; private set; }
+
+    [ObservableProperty]
+    public partial string QuestionText { get; set; } = string.Empty;
+
+    /// <summary>True from a submit until it settles; the question field is disabled meanwhile.</summary>
+    [ObservableProperty]
+    public partial bool IsAsking { get; private set; }
+
+    /// <summary>Raised when a passage is pinned: the view moves focus to the question field.</summary>
+    public event Action? QuestionFocusRequested;
+
+    partial void OnPinnedPassageChanged(PassageRange? value) => UpdateNoteSegments();
+
+    /// <summary>
+    /// The view reports every selection change in the note's text here, normalized so the
+    /// length is never negative. A length of 0 clears the selection.
+    /// </summary>
+    public void SetTextSelection(int start, int length)
+    {
+        (_selectionStart, _selectionLength) = start >= 0 && length > 0 ? (start, length) : (0, 0);
+        NotifyTextSelection();
+    }
+
+    private void NotifyTextSelection()
+    {
+        OnPropertyChanged(nameof(CanAskAboutSelection));
+        AskAboutThisCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// The current text selection in the selected note, trimmed of surrounding whitespace the
+    /// way the service trims it, so the pinned highlight is exactly the passage that is saved.
+    /// Null when there is none, or when it no longer fits the note.
+    /// </summary>
+    private PassageRange? SelectedPassage()
+    {
+        if (_selectionLength <= 0
+            || Selected is not { IsNote: true } row
+            || row.Resource.Content is not { } content
+            || (long)_selectionStart + _selectionLength > content.Length)
+        {
+            return null;
+        }
+
+        var raw = content.AsSpan(_selectionStart, _selectionLength);
+        var text = raw.Trim();
+        if (text.IsEmpty)
+        {
+            return null;
+        }
+
+        var leading = raw.Length - raw.TrimStart().Length;
+        return new PassageRange(_selectionStart + leading, text.Length, text.ToString());
+    }
+
+    /// <summary>Pins the selected passage and asks the view to focus the question field.</summary>
+    [RelayCommand(CanExecute = nameof(CanAskAboutSelection))]
+    private void AskAboutThis()
+    {
+        if (SelectedPassage() is not { } passage)
+        {
+            return;
+        }
+
+        PinnedPassage = passage;
+        QuestionFocusRequested?.Invoke();
+    }
+
+    /// <summary>Escape: the pin and the question go, and the column hides if nothing else holds it.</summary>
+    [RelayCommand]
+    private void Unpin()
+    {
+        PinnedPassage = null;
+        QuestionText = string.Empty;
+    }
+
+    /// <summary>
+    /// Asks about the pinned passage. Guarded through the owner, so a refusal reaches the
+    /// notice sink — the over-long passage's sentence unchanged — and the pin and the
+    /// question stay for another try. The ask runs on the thread pool: the heuristic scores
+    /// a passage with synchronous queries. Nothing inside that <c>Task.Run</c> may create an
+    /// Avalonia object.
+    /// </summary>
+    [RelayCommand]
+    private async Task SubmitQuestionAsync()
+    {
+        if (IsAsking
+            || PinnedPassage is not { } pin
+            || string.IsNullOrWhiteSpace(QuestionText)
+            || Selected is not { IsNote: true } row)
+        {
+            return;
+        }
+
+        var projectId = Project.Id;
+        var note = row.Resource;
+        var question = QuestionText;
+        IsAsking = true;
+        try
+        {
+            var asked = await _owner.GuardAsync(
+                () => Task.Run(() => _ai.AskAboutPassageAsync(projectId, note, pin.Text, pin.Start, question)),
+                Refresh);
+
+            // Only the pin this ask was for: switching notes meanwhile has already cleared it,
+            // and a passage pinned since is the user's next question, not this one — even when
+            // it is the same range and text, so this compares the instance, not the value.
+            if (asked && ReferenceEquals(PinnedPassage, pin))
+            {
+                PinnedPassage = null;
+                QuestionText = string.Empty;
+            }
+        }
+        finally
+        {
+            IsAsking = false;
+        }
+    }
+
+    /// <summary>A card's Remove. Guarded through the owner; the refresh reloads the cards once.</summary>
+    internal void RemoveAnnotation(AnnotationCardViewModel card)
+        => _owner.Guard(() => _ai.RemoveAnnotation(card.ProvenanceId), Refresh);
+
+    /// <summary>
+    /// The user moved to another resource. A refresh settles the annotation state itself,
+    /// once, after the rows are rebuilt, so the selection it restores is ignored here.
+    /// </summary>
+    partial void OnSelectedChanged(ResourceRowViewModel? oldValue, ResourceRowViewModel? newValue)
+    {
+        if (_refreshingGroups || newValue?.Resource.Id == _annotatedResourceId)
+        {
+            return;
+        }
+
+        IReadOnlyList<AnnotationCardViewModel> cards;
+        try
+        {
+            cards = LoadAnnotationCards(newValue);
+        }
+        catch (Exception error)
+        {
+            // A selection setter is written by a ListBox binding: a throw here would escape
+            // into the layout pass. The note still reads; it just shows no annotations.
+            Log.Error(error, "A note's annotations could not be read");
+            cards = [];
+        }
+
+        ShowAnnotations(newValue, cards);
+    }
+
+    /// <summary>
+    /// Reads and builds the cards for a row without touching any observable state, so a
+    /// failed read leaves the screen as it was. Anything but a note has none.
+    /// </summary>
+    private List<AnnotationCardViewModel> LoadAnnotationCards(ResourceRowViewModel? row)
+    {
+        if (row is not { IsNote: true })
+        {
+            return [];
+        }
+
+        var content = row.Resource.Content ?? string.Empty;
+        return _ai.GetAnnotations(row.Resource.Id)
+            .Select(annotation => new AnnotationCardViewModel(
+                this, annotation, content, CitationChipsFor(annotation.Citations)))
+            .OrderBy(card => card.IsPlaced)
+            .ThenBy(card => card.Start)
+            .ThenBy(card => card.CreatedAt)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Chips for the cited resources that still exist, by title (ignoring case), then id:
+    /// persistence keeps no citation order. Each opens like a chat citation chip.
+    /// </summary>
+    private List<CitationChipViewModel> CitationChipsFor(IReadOnlyList<Domain.ResourceId> citations)
+        => citations
+            .Select(_owner.FindResource)
+            .OfType<Resource>()
+            .OrderBy(resource => resource.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(resource => resource.Id.Value)
+            .Select(resource => new CitationChipViewModel(resource.Title, resource.Id, _owner.ShowResource))
+            .ToList();
+
+    /// <summary>
+    /// Shows the cards for a row. A different resource than before also drops the text
+    /// selection, the pin and the question; the same one (a refresh) keeps them.
+    /// </summary>
+    private void ShowAnnotations(ResourceRowViewModel? row, IReadOnlyList<AnnotationCardViewModel> cards)
+    {
+        // The cards first, so the segments recomputed when the pin clears read the new note's.
+        Annotations.Clear();
+        foreach (var card in cards)
+        {
+            Annotations.Add(card);
+        }
+
+        var id = row?.Resource.Id;
+        if (id != _annotatedResourceId)
+        {
+            _annotatedResourceId = id;
+            (_selectionStart, _selectionLength) = (0, 0);
+            PinnedPassage = null;
+            QuestionText = string.Empty;
+        }
+
+        OnPropertyChanged(nameof(HasAnnotationColumn));
+        NotifyTextSelection();
+        UpdateNoteSegments();
+    }
+
+    private void UpdateNoteSegments()
+    {
+        if (Selected is not { IsNote: true } row)
+        {
+            NoteSegments = [];
+            return;
+        }
+
+        var ranges = Annotations
+            .Where(card => card.IsPlaced)
+            .Select(card => (card.Start, card.Length))
+            .ToList();
+        if (PinnedPassage is { } pin)
+        {
+            ranges.Add((pin.Start, pin.Length));
+        }
+
+        NoteSegments = PassagePlacement.Segments(row.Resource.Content ?? string.Empty, ranges);
+    }
 }
 
 public sealed partial class ResourceRowViewModel : ViewModelBase
 {
     private readonly FileDetailViewModel _owner;
-    private readonly IFileRevealService _opener;
+    private readonly ResourceOpener _opener;
 
     public ResourceRowViewModel(FileDetailViewModel owner, Resource resource, IFileRevealService opener)
     {
         _owner = owner;
-        _opener = opener;
+        _opener = new ResourceOpener(opener);
         Resource = resource;
     }
 
@@ -854,15 +1157,22 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
 
     public string Title => Resource.Title;
 
-    /// <summary>Type chip: PDF / DOC / URL / NOTE / IMG.</summary>
-    public string KindChip => Resource.Kind switch
+    /// <summary>
+    /// Type chip: PDF / DOC / URL / NOTE / IMG. A folder item is a link underneath but a file to
+    /// the reader, so it is chipped by its extension the way a document is.
+    /// </summary>
+    public string KindChip => Resource switch
     {
-        ResourceKind.Link => "URL",
-        ResourceKind.Note => "NOTE",
-        ResourceKind.Image => "IMG",
-        _ => Path.GetExtension(Resource.OriginalFileName ?? string.Empty).TrimStart('.').ToUpperInvariant()
-            is { Length: > 0 and <= 4 } extension ? extension : "DOC",
+        { Folder: { } folder } => ExtensionChip(folder.RelativePath),
+        { Kind: ResourceKind.Link } => "URL",
+        { Kind: ResourceKind.Note } => "NOTE",
+        { Kind: ResourceKind.Image } => "IMG",
+        _ => ExtensionChip(Resource.OriginalFileName ?? string.Empty),
     };
+
+    private static string ExtensionChip(string fileName)
+        => Path.GetExtension(fileName).TrimStart('.').ToUpperInvariant()
+            is { Length: > 0 and <= 4 } extension ? extension : "DOC";
 
     /// <summary>
     /// Whether this row's rename, remove and move actions are offered: false inside a
@@ -874,16 +1184,19 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     public string TypeLabel => Resource.Drive is { } drive ? DriveTypes.LabelFor(drive.MimeType) : string.Empty;
 
     /// <summary>
-    /// A Drive item's folder path, only when it sits deeper than a top-level folder
+    /// A Drive or folder item's folder path, only when it sits deeper than a top-level folder
     /// ("Research / Notes"). A shallower path says no more than the group header above it.
     /// </summary>
-    public string PathLabel => Resource.Drive?.Path is { } path && path.Contains(" / ", StringComparison.Ordinal)
-        ? path
-        : string.Empty;
+    public string PathLabel
+        => (Resource.Drive?.Path ?? (Resource.Folder is { } folder ? FolderSyncPlanner.DisplayPath(folder.RelativePath) : null))
+            is { } path && path.Contains(" / ", StringComparison.Ordinal)
+            ? path
+            : string.Empty;
 
     /// <summary>
-    /// The row's second line. A Drive item names its type and, when deep, its path; an
-    /// ordinary resource keeps its source, date and index state.
+    /// The row's second line. A Drive item names its type and, when deep, its path; a folder
+    /// item, which has no type to name, its last change and, when deep, its path; an ordinary
+    /// resource keeps its source, date and index state.
     /// </summary>
     public string MetaText
     {
@@ -892,6 +1205,12 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
             if (Resource.Drive is not null)
             {
                 return PathLabel.Length == 0 ? TypeLabel : $"{TypeLabel} · {PathLabel}";
+            }
+
+            if (Resource.Folder is { } folder)
+            {
+                var changed = folder.ModifiedTime.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
+                return PathLabel.Length == 0 ? changed : $"{changed} · {PathLabel}";
             }
 
             var added = Resource.AddedAt.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
@@ -917,6 +1236,11 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
         get
         {
             var added = Resource.AddedAt.LocalDateTime.ToString("MMM d", CultureInfo.CurrentCulture);
+            if (Resource.Folder is { } folder)
+            {
+                return $"{Path.GetFileName(folder.RelativePath)} · added {added}";
+            }
+
             return Resource.Kind switch
             {
                 ResourceKind.Note => $"note · added {added}",
@@ -936,13 +1260,20 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
 
     public bool IsNote => Resource.Kind == ResourceKind.Note;
 
-    public bool IsLink => Resource.Kind == ResourceKind.Link;
+    /// <summary>A web link, Drive items included. A folder item is Link-kind but has its own panel.</summary>
+    public bool IsLink => Resource.Kind == ResourceKind.Link && Resource.Folder is null;
 
     public bool IsImage => Resource.Kind == ResourceKind.Image;
 
     public bool IsDocument => Resource.Kind == ResourceKind.Document;
 
     public bool HasStoredFile => Resource.StoredPath is not null;
+
+    /// <summary>A file in a folder this File mirrors: opened locally or shown in its folder, never in a browser.</summary>
+    public bool IsFolderItem => Resource.Folder is not null;
+
+    /// <summary>A folder item's path inside the mirrored folder, shown where a link shows its URL.</summary>
+    public string? FolderPath => Resource.Folder?.RelativePath;
 
     public string? NoteContent => Resource.Content;
 
@@ -994,49 +1325,42 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
     [RelayCommand]
     private void Select() => _owner.Selected = this;
 
-    [RelayCommand]
-    private void OpenExternally()
-    {
-        if (IsLink && Resource.Url is { } url)
-        {
-            _opener.OpenUrl(url);
-        }
-        else if (StoredAbsolutePath is { } path)
-        {
-            LaunchStored(path, () => _opener.OpenFile(path));
-        }
-    }
+    /// <summary>
+    /// Whether this row offers Open: not for a note, nor for a mirrored folder item whose type is
+    /// not on the open list, nor for a stored file whose path did not resolve. Read from the path
+    /// Open itself uses.
+    /// </summary>
+    public bool CanOpenExternally => _opener.CanOpen(Resource, StoredAbsolutePath);
+
+    /// <summary>Whether this row offers Show in folder: a resolved stored file or a mirrored folder item.</summary>
+    public bool CanRevealInFolder => _opener.CanReveal(Resource, StoredAbsolutePath);
 
     [RelayCommand]
-    private void RevealInFolder()
-    {
-        if (StoredAbsolutePath is { } path)
-        {
-            LaunchStored(path, () => _opener.RevealInFolder(path));
-        }
-    }
+    private void OpenExternally() => Report(_opener.Open(Resource, StoredAbsolutePath));
 
-    /// <summary>Never hands a dead path to the shell — that throws out of the command.</summary>
-    private void LaunchStored(string path, Action launch)
-    {
-        if (!File.Exists(path))
-        {
-            OpenNotice = $"The stored file for '{Title}' is missing from disk.";
-            return;
-        }
+    [RelayCommand]
+    private void RevealInFolder() => Report(_opener.Reveal(Resource, StoredAbsolutePath));
 
-        try
+    /// <summary>
+    /// A launch clears the notice. A missing file says so. An open or a reveal that failed or was
+    /// refused says so in one plain sentence, never in the platform's words. Anything else leaves it.
+    /// </summary>
+    private void Report(OpenResult result)
+    {
+        switch (result.Outcome)
         {
-            launch();
-            OpenNotice = null;
-        }
-        catch (Exception exception) when (exception
-            is System.ComponentModel.Win32Exception
-            or IOException
-            or InvalidOperationException
-            or PlatformNotSupportedException)
-        {
-            OpenNotice = $"Couldn't open '{Title}': {exception.Message}";
+            case OpenOutcome.Launched:
+                OpenNotice = null;
+                break;
+            case OpenOutcome.Missing:
+                OpenNotice = $"The stored file for '{Title}' is missing from disk.";
+                break;
+            case OpenOutcome.CouldNotOpen:
+                OpenNotice = $"Couldn't open '{Title}'.";
+                break;
+            case OpenOutcome.CouldNotReveal:
+                OpenNotice = $"Couldn't show '{Title}' in its folder.";
+                break;
         }
     }
 
