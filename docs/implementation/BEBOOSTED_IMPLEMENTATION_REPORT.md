@@ -24,8 +24,8 @@ complete.
 - **Current usability:** a first-time user can capture tasks, rank them, draft and
   approve a realistic day or week, record outcomes, keep project materials in Files, and
   ask project-scoped questions — entirely offline, no account.
-- **Windows status:** verified — clean builds with warnings-as-errors, [[TBD: final BeBoosted.Tests count]] +
-  [[TBD: final BeBoosted.Desktop.Tests passed / skipped]] tests passing, dev and packaged (self-contained
+- **Windows status:** verified — clean builds with warnings-as-errors, 1,561 +
+  2,173 tests passing (25 opt-in captures skipped), dev and packaged (self-contained
   win-x64) launches on clean profiles applying migrations 1–20.
 - **macOS status:** code-ready, not runtime-verified. The solution publishes for
   osx-arm64 from Windows; platform behavior sits behind `IAppDataPaths`,
@@ -897,7 +897,7 @@ the final whole-branch review (`2026-11-06-reality-loop-final-review.md`).
     host.
 - **Program close — H7 and H8**, built after the owner answered the final review on
   2026-11-16.
-  - *H7* ([[TBD: H7 commits]]). The undo toast has a × button (32×32 hit area, accessible
+  - *H7* (`7a2e087`, `c7afd7c`, `21fc87b`, `6f101da`, `d74448b`). The undo toast has a × button (32×32 hit area, accessible
     name `Dismiss`); Escape does not touch the toast, and its words are not a click target.
     The toast's 10-second timer restarts when the Calendar comes back with the toast still
     showing, so it no longer stays up after a trip to Projects or Settings. A refused
@@ -913,11 +913,17 @@ the final whole-branch review (`2026-11-06-reality-loop-final-review.md`).
     ({Ctrl+Z}).` with the key text from `IKeymapService`. After a failed trail read the
     rank flyout no longer adds `Placed from an earlier sort; no comparisons this time.`;
     the failure notice stands alone.
-  - *H8* ([[TBD: H8 commit]]). Turning Repeats off and on again in the session editor keeps
+  - *H8* (`cb0610f`). Turning Repeats off and on again in the session editor keeps
     an occurrence's stored completion, with its ledger row and note. Before, the re-tick
     cleared the completion and Save then reopened the occurrence. The owner: "An editor
     Save that silently drops a completion, its ledger row and its note, on a path with no
     undo, is data loss."
+  - *The owner's copy answers of 2026-11-18* (`4ac1ebb`). A refusal that showed an internal
+    id now reads `That session no longer exists.`; Today's conflict mark says `Overlaps
+    something else on this day` (the other item can be a synced event, not a session); the
+    Change time warning names an untitled synced event `an untitled event`; the Why line's
+    placement reason reads `First uninterrupted open stretch`. Today's own rank keeps
+    `Why {title} is rank {2} today`; the day form is for navigated days only.
 
 ### Architecture and behavior decisions
 - **The house shape held across the branch** (final review, section 2). New read models
@@ -1008,7 +1014,7 @@ approved: R1–R159, 51 of them told to the owner at the time and 108 not record
 The owner approved them as a whole on 2026-11-16, with notes on R72 (see "Known issues
 and technical debt") and R81 (see "Known remaining limitations" below).
 
-### Tests added (totals [[TBD: final BeBoosted.Tests count]] + [[TBD: final BeBoosted.Desktop.Tests passed / skipped]])
+### Tests added (totals 1,561 + 2,173 passed / 25 skipped)
 **Baseline, checked.** The plan's baseline, 756 + 808 passed / 4 skipped, is the count the
 Drive verification record took with version 1.1.0 (`11c9e91`). The commits after it, up
 to `13a3475`, added 24 test cases (15 facts and 9 inline-data rows, read from the diff).
@@ -1019,8 +1025,9 @@ project at `13a3475` was never measured.
 
 At the Slice H gate (`7d47a18`) the counts were 1,530 + 2,112 passed / 25 skipped: 2,054
 more passing test cases than at `13a3475` (757 + 1,297) and 21 more opt-in screenshot
-captures, which skip unless `BEBOOSTED_SCREENSHOT_DIR` is set. After H7 and H8:
-[[TBD: final BeBoosted.Tests count]] + [[TBD: final BeBoosted.Desktop.Tests passed / skipped]].
+captures, which skip unless `BEBOOSTED_SCREENSHOT_DIR` is set. After H7, H8 and the
+owner's copy answers, at the Program-close gate (`aab8d0a`): 1,561 + 2,173 passed / 25
+skipped (31 + 61 more than at the Slice H gate).
 
 What they cover, by slice: migration 0015 and its backfill (a task pointing at a deleted
 project included), ledger round trips and cascades, ledger writes inside every outcome,
@@ -1063,12 +1070,25 @@ Slice F  2026-11-12  0334fa3  1167 + 1215 / 15   migrations 18 and 19 applied; e
 Slice G  2026-11-12  23288fd  1184 + 1422 / 18   no migration of its own; exit 0 on the second
                                                  launch (the first start had no window at 5 s)
 Slice H  2026-11-16  7d47a18  1530 + 2112 / 25   migration 20 applied; window at 5.6 s; exit 0
-Program close  [[TBD: Program-close gate head and date]]
-               [[TBD: final BeBoosted.Tests count]] + [[TBD: final BeBoosted.Desktop.Tests passed / skipped]]
+Program close
+         2026-11-18  aab8d0a  1561 + 2173 / 25   no migration of its own; window at 3.3 s; exit 0;
+                                                 Desktop run in two halves (1100 + 1073)
 ```
 - **Migration check on a copy of the real profile**, before `.\bb install` (owner,
-  2026-11-12 and 2026-11-16): [[TBD: migration check on the profile copy: schema version before, backfill rows]].
-- **Version 1.2.0 and `.\bb install`:** [[TBD: version 1.2.0 install result]].
+  2026-11-12 and 2026-11-16): **passed** (2026-11-17, with the build at `8066edc`; the
+  copy answers that followed touch no schema, and the owner ruled the check still valid).
+  The copy started at schema version 14 (`drive_linked_files`) and the 1.2.0 build moved it
+  to 20, migrations 15–20 in order; integrity and foreign-key checks were clean before and
+  after, and every existing table kept its row count. The A7 backfill wrote 17
+  `session_outcomes` rows, one per one-off session marked Done and ended; the 3 completed
+  repeating occurrences are not backfilled, as the A7 ruling specifies, and still count in
+  the weekday realization figures, which read occurrence completions directly. The live
+  profile was only read, to make the copy, and the copy was deleted.
+- **Version 1.2.0 and `.\bb install`:** installed 2026-11-18 from `aab8d0a`. The installer
+  backed up the database to `%LOCALAPPDATA%\BeBoosted\backups\20261118-130347` before
+  replacing files and reported success; the installed `BeBoosted.exe` reports
+  `1.2.0+aab8d0a`. The live profile moves to schema 20 the first time the owner opens the
+  installed app (the post-install checks in the progress file).
 - **Reviews.** Every task's diff had an independent review and every fix round a scoped
   re-review before the task counted as done; the verification record has each verdict.
   The final whole-branch review (`13a3475..f8e2442`, read-only) triaged 85 deferred items:
@@ -1282,8 +1302,8 @@ remodeling.
 - **Build:** `dotnet build -warnaserror` clean across all 6 projects (Debug and the
   Release publishes).
 - **Tests:** at the Reality Loop's close, BeBoosted.Tests
-  [[TBD: final BeBoosted.Tests count]] passed; BeBoosted.Desktop.Tests
-  [[TBD: final BeBoosted.Desktop.Tests passed / skipped]] (the skips are the opt-in
+  1,561 passed; BeBoosted.Desktop.Tests
+  2,173 passed / 25 skipped (the skips are the opt-in
   screenshot captures, which run only with `BEBOOSTED_SCREENSHOT_DIR` set). At Phase 8 the
   totals were 131 + 104 (103 passed, 1 skip); at `13a3475`, 1,588 passed / 4 skipped. Two
   parallel-execution flakes were found and fixed during the Phase gates (pool-scoped

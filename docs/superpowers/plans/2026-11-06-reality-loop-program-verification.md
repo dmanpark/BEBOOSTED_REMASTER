@@ -966,3 +966,29 @@ As the owner ruled (2026-11-12 and 2026-11-16): `beboosted.db` copied from `%LOC
 | New tables | — | `session_notes`, `project_ranks`, `project_comparisons`, `occurrence_exceptions`: empty |
 
 The run: window at 7 s, exit code 0; the log shows migrations 15–20 applied and no warning, error or fatal line. **The check passed.**
+
+The owner, 2026-11-18, on the 3 completed repeating occurrences left out of the backfill: "that’s what the A7 ruling asked for, and they aren’t lost. The weekday realization figures read occurrence completions directly (a de-duplicated union with the ledger), so those three still count there. They’re only missing from the duration ratio, which never used repeating occurrences before 1.2.0 anyway." And: "The migration check stays valid", since the copy answers below touch no schema.
+
+### The owner's copy answers (2026-11-18)
+
+`4ac1ebb`: `That session no longer exists.` (was `Calendar session {id} no longer exists.`, in `CalendarService` twice and `SqliteCalendarBlockRepository`), `Overlaps something else on this day` (Today's conflict mark), `an untitled event` (the Change time warning's name for an untitled synced event), `First uninterrupted open stretch` (the Why line's placement reason). Today's own rank already said "today". Red first: five assertions changed and two tests added (`DailyListViewModelTests.ScheduleEditor_CallsAnUntitledSyncedEvent_AnUntitledEvent`, `DailyListUiTests.TheConflictMark_SaysItOverlapsSomethingElse`); all eight failed on the old words. Independent review: **Approved with notes** (a 2026-11 mockup prompt in `docs/design` still says "open block", left as a historical prompt; a local session whose task row is missing would also be called "an untitled event", and no normal path reaches it, since deleting a task deletes its sessions). `aab8d0a` records the owner's answers in the progress file.
+
+### Gate at `aab8d0a` (2026-11-18)
+
+Each check ran as a separate command, one at a time; the Desktop suite in the owner's two halves at `MaxParallelThreads=2`.
+
+| Check | Result |
+| --- | --- |
+| `dotnet format BeBoosted.slnx --verify-no-changes` | PASS, exit 0. |
+| `dotnet build BeBoosted.slnx -warnaserror` | PASS, 0 warnings, 0 errors. |
+| `dotnet test tests/BeBoosted.Tests` | PASS: **1561 passed**, 0 failed. TRX kept. |
+| `dotnet test tests/BeBoosted.Desktop.Tests`, ViewModels half | PASS: **1100 passed**, 0 failed. TRX kept. |
+| `dotnet test tests/BeBoosted.Desktop.Tests`, the rest | PASS: **1073 passed**, 0 failed, **25 skipped** (the opt-in captures). 5 m 17 s. TRX kept. |
+| `dotnet publish src/BeBoosted.Desktop -c Release -r win-x64 --self-contained -warnaserror` | PASS, no warnings; `BeBoosted.exe` reports `1.2.0+aab8d0a`. |
+| Disposable-profile launch of the published build | PASS: window at 3.3 s, exit code 0 (8.4 s in all); migrations 1–20 applied; no warning, error or fatal line; the scratch profile deleted. |
+
+Final counts: **1561 + 2173 passed / 25 skipped.**
+
+### Version 1.2.0 installed (2026-11-18)
+
+`.\bb install` from the worktree at `aab8d0a`, exit 0: published self-contained win-x64, compiled `publish\BeBoosted-Setup-1.2.0.exe` with Inno Setup, and ran it silently. BeBoosted was not running; the installed copy before was `1.1.0+40d8c53`. The installer's log: "Backed up the BeBoosted database to `%LOCALAPPDATA%\BeBoosted\backups\20261118-130347`" and "Installation process succeeded." The installed `%LOCALAPPDATA%\Programs\BeBoosted\BeBoosted.exe` reports `1.2.0+aab8d0a`. The installed app was not opened here (never against the real profile); the live profile moves to schema 20 the first time the owner opens it, at the start of the post-install checks.
