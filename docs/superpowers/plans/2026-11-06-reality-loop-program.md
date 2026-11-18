@@ -830,7 +830,7 @@ Copy: heading `This session` · empty `Nothing to undo yet.` · row examples `Ma
 
 - [x] Update `docs/implementation/BEBOOSTED_IMPLEMENTATION_REPORT.md` with a "Reality Loop (Slices A–H)" section following the per-phase template (scope, work completed, decisions, tests added, verification, screenshots, problems, limitations, commit).
 - [x] Bump `<Version>` in `src/BeBoosted.Desktop/BeBoosted.Desktop.csproj` to `1.2.0`; `.\bb install`; record the install result in the verification file.
-- [ ] Merge order: `feature/drive-linked-files` → `main` first (it is unmerged), then `feature/reality-loop` → `main`.
+- [x] Merge order: `feature/drive-linked-files` → `main` first (it is unmerged), then `feature/reality-loop` → `main`.
 
 ## Known limitations carried by this program
 

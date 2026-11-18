@@ -992,3 +992,7 @@ Final counts: **1561 + 2173 passed / 25 skipped.**
 ### Version 1.2.0 installed (2026-11-18)
 
 `.\bb install` from the worktree at `aab8d0a`, exit 0: published self-contained win-x64, compiled `publish\BeBoosted-Setup-1.2.0.exe` with Inno Setup, and ran it silently. BeBoosted was not running; the installed copy before was `1.1.0+40d8c53`. The installer's log: "Backed up the BeBoosted database to `%LOCALAPPDATA%\BeBoosted\backups\20261118-130347`" and "Installation process succeeded." The installed `%LOCALAPPDATA%\Programs\BeBoosted\BeBoosted.exe` reports `1.2.0+aab8d0a`. The installed app was not opened here (never against the real profile); the live profile moves to schema 20 the first time the owner opens it, at the start of the post-install checks.
+
+### Local merges (2026-11-18)
+
+In the main checkout (clean before; switched from `feature/drive-linked-files` to `main`): `git merge --no-ff feature/drive-linked-files` → `62956fe`, its tree identical to `13a3475`; then `git merge --no-ff feature/reality-loop` → `2dcdd24`, its tree identical to the branch's final head `411ca0c`. No conflicts. Nothing pushed: `main` is 208 commits ahead of `origin/main` (4 of them were already ahead before the merges); pushing is the owner's decision (2026-11-16).

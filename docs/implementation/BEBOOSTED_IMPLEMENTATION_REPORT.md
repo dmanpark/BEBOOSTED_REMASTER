@@ -1214,11 +1214,12 @@ the backlog the owner accepted on 2026-11-16 is section 1 of the final review.
 
 ### Local commit
 Branch `feature/reality-loop`, cut from `13a3475`; final head
-[[TBD: final head of feature/reality-loop]]. The slice gates passed at `8187e9c` (A),
+`411ca0c` (the Program-close gate and the installed build at `aab8d0a`). The slice gates passed at `8187e9c` (A),
 `44e1e0b` (B), `4403eff` (C), `206dabc` (D), `1a4ca5d` (E), `0334fa3` (F), `23288fd` (G)
-and `7d47a18` (H); the verification record lists every task's commits. Merged locally,
-`feature/drive-linked-files` into `main` first and then `feature/reality-loop`:
-[[TBD: merge commits]]. Nothing goes to GitHub without the owner's say (2026-11-16).
+and `7d47a18` (H); the verification record lists every task's commits. Merged locally
+on 2026-11-18, `feature/drive-linked-files` into `main` first (`62956fe`) and then
+`feature/reality-loop` (`2dcdd24`), each with `--no-ff`; the hashes are recorded by the
+commit after them on `main`. Nothing goes to GitHub without the owner's say (2026-11-16).
 
 ---
 
@@ -1472,10 +1473,11 @@ BEBOOSTED_DATA_DIR=<temp-dir> ./publish/win-x64/BeBoosted.exe
 
 **Reality Loop.** Branch `feature/reality-loop`, cut from `13a3475` on
 `feature/drive-linked-files` (the installed 1.1.0 build), final head
-[[TBD: final head of feature/reality-loop]]. Merged locally in the plan's order,
-`feature/drive-linked-files` into `main` first (it was unmerged), then
-`feature/reality-loop`: [[TBD: merge commits]]. `origin/main` is behind; pushing is a
-separate decision for the owner.
+`411ca0c`. Merged locally in the plan's order on 2026-11-18,
+`feature/drive-linked-files` into `main` first (it was unmerged; `62956fe`), then
+`feature/reality-loop` (`2dcdd24`); then docs: record the merge commits *(the commit
+carrying this hash update)*. `origin/main` is behind; pushing is a separate decision for
+the owner.
 
 ## Final acceptance checklist
 
