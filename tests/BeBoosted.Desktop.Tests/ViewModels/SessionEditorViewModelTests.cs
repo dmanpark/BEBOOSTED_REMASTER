@@ -449,11 +449,12 @@ public sealed class SessionEditorViewModelTests
     }
 
     /// <summary>
-    /// Unticking Repeats hides the occurrence section, so its staged value is
-    /// discarded at once — rechecking must not resurrect it.
+    /// Unticking Repeats hides the occurrence section and clears its checkbox; rechecking
+    /// brings back the completion that was stored (the owner's ruling, 2026-11-16, D2), as
+    /// it brings back a stored move. A completion staged in this editor is not brought back.
     /// </summary>
     [Fact]
-    public void UntickingRepeats_DiscardsTheStagedOccurrenceCompletion_Immediately()
+    public void UntickingRepeats_HidesTheOccurrence_AndRetickingBringsBackTheStoredCompletion()
     {
         var context = Create();
         var task = AddTask(context, "Stats HW");
@@ -468,7 +469,7 @@ public sealed class SessionEditorViewModelTests
         Assert.False(editor.IsOccurrenceCompleted);
 
         editor.Schedule.RepeatsWeekly = true;
-        Assert.False(editor.IsOccurrenceCompleted);
+        Assert.True(editor.IsOccurrenceCompleted); // the stored completion comes back (owner's ruling, 2026-11-16, D2)
     }
 
     /// <summary>

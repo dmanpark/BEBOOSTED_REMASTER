@@ -152,8 +152,9 @@ public sealed partial class SessionEditorViewModel : ViewModelBase
                         Schedule.Date = new DateTimeOffset(occurrence.ToDateTime(TimeOnly.MinValue));
                     }
 
-                    // The occurrence section is gone with its checkbox: the staged
-                    // value is discarded now, so rechecking cannot resurrect it.
+                    // The occurrence section is gone with its checkbox: the staged value is
+                    // discarded now, so rechecking cannot resurrect it. Only the stored
+                    // completion (_savedOccurrenceCompleted) comes back on the recheck.
                     IsOccurrenceCompleted = false;
                     // A staged move goes the same way.
                     IsMovingOccurrence = false;
@@ -174,9 +175,12 @@ public sealed partial class SessionEditorViewModel : ViewModelBase
 
                     // And a stored move comes back as stored (H1e, controller's ruling R3):
                     // turning Repeats off and on again changes nothing about the move, so Save
-                    // never restores an occurrence the user did not untick. A staged move on an
-                    // occurrence that was not moved stays discarded, and so does a staged
-                    // completion, as before.
+                    // never restores an occurrence the user did not untick. The stored
+                    // completion comes back the same way (H8, the owner's ruling of 2026-11-16),
+                    // so Save never reopens an occurrence the user did not untick, deleting its
+                    // ledger row and note. A staged move on an occurrence that was not moved
+                    // stays discarded, and so does a staged completion change.
+                    IsOccurrenceCompleted = _savedOccurrenceCompleted;
                     if (_savedMoving)
                     {
                         (MoveDate, MoveStart, MoveEnd) = _savedMove;
