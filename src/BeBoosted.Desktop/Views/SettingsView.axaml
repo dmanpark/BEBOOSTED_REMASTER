@@ -137,6 +137,52 @@
         </StackPanel>
       </Border>
 
+      <!-- Google Drive -->
+      <Border Background="{StaticResource BrushPaperWhite}"
+              BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+              CornerRadius="{StaticResource RadiusPanel}" Padding="24,20"
+              DataContext="{Binding Drive}">
+        <StackPanel Spacing="13">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Google Drive" FontSize="{StaticResource TextSizeHeading}"
+                       FontWeight="SemiBold" />
+            <TextBlock Classes="meta" Text="linked files" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Spacing="6">
+            <TextBlock Classes="metaLabel" Text="CLIENT ID" />
+            <Border Classes="focusRing">
+              <TextBox Text="{Binding ClientIdEntry}" IsEnabled="{Binding !IsConnected}"
+                       AutomationProperties.Name="Google Client ID" />
+            </Border>
+          </StackPanel>
+          <StackPanel Spacing="6">
+            <TextBlock Classes="metaLabel" Text="CLIENT SECRET" />
+            <Border Classes="focusRing">
+              <TextBox Text="{Binding ClientSecretEntry}" PasswordChar="•"
+                       IsEnabled="{Binding !IsConnected}"
+                       AutomationProperties.Name="Google Client secret" />
+            </Border>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Border Classes="focusRing">
+              <Button Content="Connect" Command="{Binding ConnectCommand}"
+                      AutomationProperties.Name="Connect Google Drive" />
+            </Border>
+            <Border Classes="focusRing" IsVisible="{Binding IsWaiting}">
+              <Button Content="Cancel" Command="{Binding CancelCommand}"
+                      AutomationProperties.Name="Cancel Google Drive connection" />
+            </Border>
+            <Border Classes="focusRing" IsVisible="{Binding IsConnected}">
+              <Button Content="Disconnect" Command="{Binding DisconnectCommand}"
+                      AutomationProperties.Name="Disconnect Google Drive" />
+            </Border>
+          </StackPanel>
+          <TextBlock Classes="secondary" FontSize="{StaticResource TextSizeSmall}"
+                     Text="{Binding StatusLine}" TextWrapping="Wrap"
+                     AutomationProperties.Name="Google Drive status" />
+        </StackPanel>
+      </Border>
+
       <!-- Task capture -->
       <Border Background="{StaticResource BrushPaperWhite}"
               BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"

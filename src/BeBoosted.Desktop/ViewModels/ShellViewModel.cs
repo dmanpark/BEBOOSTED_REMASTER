@@ -84,6 +84,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // The header's "New task" button opens the same editor as the shell's own
         // New task button, with the project already chosen.
         Projects.NewTaskRequested += Calendar.OpenNewTaskEditorInProject;
+        Projects.SettingsRequested += () => Navigate(AppSection.Settings);
 
         Inbox.PropertyChanged += (_, e) =>
         {
@@ -180,6 +181,11 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // to the next section would misattribute it, so navigation clears it.
         Failures.Clear();
         RefreshChatScope();
+
+        if (section == AppSection.Projects)
+        {
+            Projects.OnShown();
+        }
     }
 
     [RelayCommand]

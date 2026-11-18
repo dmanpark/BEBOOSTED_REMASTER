@@ -303,7 +303,7 @@ public sealed class ResourceGroupRemovalTests
             resourceRepo.Add(Resource.Rehydrate(
                 LateMember, fileId, ResourceKind.Note, "Late arrival", null,
                 "filed while the delete was in flight", null, null, now,
-                ResourceIndexState.Pending, now, groupId));
+                ResourceIndexState.Pending, now, groupId, null));
             mutation(
                 new SqliteProjectRepository(connection, transaction),
                 new SqliteProjectFileRepository(connection, transaction),
@@ -436,7 +436,7 @@ public sealed class ResourceGroupRemovalTests
         else
         {
             f.Files.Update(ProjectFile.Rehydrate(
-                f.File.Id, f.Project.Id, f.File.Title, f.File.Description, f.Now, f.Now, string.Empty));
+                f.File.Id, f.Project.Id, f.File.Title, f.File.Description, f.Now, f.Now, string.Empty, null));
         }
 
         f.CreateService().UngroupGroup(group.Id);

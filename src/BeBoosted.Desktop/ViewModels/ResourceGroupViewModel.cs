@@ -50,6 +50,12 @@ public sealed partial class ResourceGroupViewModel : ViewModelBase
     [ObservableProperty]
     public partial bool IsExpanded { get; set; } = true;
 
+    /// <summary>
+    /// Whether the header offers Rename, Ungroup and Delete group: false inside a linked
+    /// File, whose groups are its Drive subfolders. Set by the refresh that built it.
+    /// </summary>
+    public bool IsEditable { get; init; } = true;
+
     [ObservableProperty]
     public partial string RenameTitle { get; set; } = string.Empty;
 

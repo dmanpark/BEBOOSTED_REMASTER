@@ -177,7 +177,7 @@ public sealed class SettingsViewModelTests
         var settings = new SettingsViewModel(
             new BeBoosted.Infrastructure.Storage.DefaultAppDataPaths(Path.GetTempPath()), permissions,
             new CaptureModelSettings(store), new BeBoosted.Infrastructure.Security.UnavailableSecretProtector(),
-            new StrictNoticeSink());
+            new StrictNoticeSink(), TestDrive.Settings());
 
         Assert.True(settings.IsTaskCaptureReview);
         Assert.True(settings.IsPlanningReview);

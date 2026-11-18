@@ -142,7 +142,7 @@ public sealed class ResourceGroupTests
         var createdAt = Now;
         var modifiedAt = Now.AddDays(1);
 
-        var group = ResourceGroup.Rehydrate(id, fileId, "References", 2, createdAt, modifiedAt, "References-2");
+        var group = ResourceGroup.Rehydrate(id, fileId, "References", 2, createdAt, modifiedAt, "References-2", null);
 
         Assert.Equal(id, group.Id);
         Assert.Equal(fileId, group.FileId);
@@ -189,7 +189,7 @@ public sealed class ResourceGroupTests
 
         var resource = Resource.Rehydrate(
             ResourceId.New(), ProjectFileId.New(), ResourceKind.Note, "Source",
-            null, "body", null, null, Now, ResourceIndexState.Pending, Now, groupId);
+            null, "body", null, null, Now, ResourceIndexState.Pending, Now, groupId, null);
 
         Assert.Equal(groupId, resource.GroupId);
     }
@@ -203,7 +203,7 @@ public sealed class ResourceGroupTests
     {
         var resource = Resource.Rehydrate(
             ResourceId.New(), ProjectFileId.New(), ResourceKind.Note, "Source",
-            null, "body", null, null, Now, ResourceIndexState.Pending, Now, null);
+            null, "body", null, null, Now, ResourceIndexState.Pending, Now, null, null);
 
         Assert.Null(resource.GroupId);
     }

@@ -12,7 +12,8 @@ public sealed class ProjectFile
         string? description,
         string folderSegment,
         DateTimeOffset createdAt,
-        DateTimeOffset modifiedAt)
+        DateTimeOffset modifiedAt,
+        DriveLink? drive)
     {
         Id = id;
         ProjectId = projectId;
@@ -21,6 +22,7 @@ public sealed class ProjectFile
         FolderSegment = folderSegment;
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
+        Drive = drive;
     }
 
     public ProjectFileId Id { get; }
@@ -44,8 +46,26 @@ public sealed class ProjectFile
 
     public DateTimeOffset ModifiedAt { get; private set; }
 
+    /// <summary>The Google Drive folder this File mirrors, or null for an ordinary File.</summary>
+    public DriveLink? Drive { get; private set; }
+
+    public bool IsLinked => Drive is not null;
+
     public static ProjectFile Create(ProjectId projectId, string title, string? description, DateTimeOffset now)
-        => new(ProjectFileId.New(), projectId, ValidateTitle(title), Normalize(description), string.Empty, now, now);
+        => new(ProjectFileId.New(), projectId, ValidateTitle(title), Normalize(description), string.Empty, now, now, null);
+
+    public static ProjectFile CreateLinked(ProjectId projectId, string title, string driveFolderId, DateTimeOffset now)
+    {
+        var folderId = driveFolderId?.Trim() ?? string.Empty;
+        if (folderId.Length == 0)
+        {
+            throw new DomainException("A linked File needs a Drive folder.");
+        }
+
+        return new ProjectFile(
+            ProjectFileId.New(), projectId, ValidateTitle(title), null, string.Empty, now, now,
+            new DriveLink(folderId, null, DriveSyncProblem.None, null));
+    }
 
     public static ProjectFile Rehydrate(
         ProjectFileId id,
@@ -54,8 +74,9 @@ public sealed class ProjectFile
         string? description,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt,
-        string folderSegment)
-        => new(id, projectId, title, description, folderSegment, createdAt, modifiedAt);
+        string folderSegment,
+        DriveLink? drive)
+        => new(id, projectId, title, description, folderSegment, createdAt, modifiedAt, drive);
 
     public void Rename(string title, DateTimeOffset now)
     {
@@ -84,6 +105,24 @@ public sealed class ProjectFile
         FolderSegment = trimmed;
         ModifiedAt = now;
     }
+
+    /// <summary>Records a completed sync. Sync bookkeeping is not a user edit, so ModifiedAt is untouched.</summary>
+    public void RecordSyncSucceeded(DateTimeOffset now)
+        => Drive = RequireDrive() with { LastSyncedAt = now, Problem = DriveSyncProblem.None, ProblemAt = null };
+
+    /// <summary>Records a failed sync, keeping the last success time. ModifiedAt is untouched.</summary>
+    public void RecordSyncFailed(DriveSyncProblem problem, DateTimeOffset now)
+    {
+        if (problem == DriveSyncProblem.None)
+        {
+            throw new DomainException("A failed sync needs a problem.");
+        }
+
+        Drive = RequireDrive() with { Problem = problem, ProblemAt = now };
+    }
+
+    private DriveLink RequireDrive()
+        => Drive ?? throw new DomainException("Only a linked File has a sync state.");
 
     private static string ValidateTitle(string title)
     {

@@ -244,7 +244,7 @@ public sealed class ResourceGroupServiceTests
         else
         {
             f.Files.Update(ProjectFile.Rehydrate(
-                f.File.Id, f.Project.Id, f.File.Title, f.File.Description, f.Now, f.Now, string.Empty));
+                f.File.Id, f.Project.Id, f.File.Title, f.File.Description, f.Now, f.Now, string.Empty, null));
         }
 
         Assert.Throws<DomainException>(() => service.CreateGroup(f.File.Id, "Sources"));

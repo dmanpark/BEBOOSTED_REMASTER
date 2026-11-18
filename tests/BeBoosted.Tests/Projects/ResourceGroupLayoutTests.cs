@@ -209,7 +209,7 @@ public sealed class ResourceGroupLayoutTests
         var loose = LegacyDocument(f, f.File.Id, "Loose.pdf", "loose bytes");
 
         var unclaimed = ResourceGroup.Rehydrate(
-            group.Id, f.File.Id, group.Title, group.SortOrder, f.Now, f.Now, string.Empty);
+            group.Id, f.File.Id, group.Title, group.SortOrder, f.Now, f.Now, string.Empty, null);
         var lying = new LyingGroups(
             f.Groups, fileId => fileId == f.File.Id ? [unclaimed] : f.Groups.GetForFile(fileId));
         var moved = new ResourceLayoutReconciler(

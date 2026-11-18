@@ -159,6 +159,17 @@ public partial class ProjectsView : UserControl
         }
     }
 
+    private void OnNewFileFlyoutOpening(object? sender, EventArgs e)
+        => Vm?.Detail?.RefreshDriveConnection();
+
+    private async void OnLinkDriveFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.Detail is { } detail && await detail.TryLinkDriveFolderAsync())
+        {
+            CloseFlyout(sender);
+        }
+    }
+
     // Rename flyouts seed their field on the way open, so the box shows the current
     // name rather than whatever was typed the last time it was used.
     private void OnBeginProjectRenameClick(object? sender, RoutedEventArgs e)

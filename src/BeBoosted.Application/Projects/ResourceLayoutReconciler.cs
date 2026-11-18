@@ -44,6 +44,11 @@ public sealed class ResourceLayoutReconciler(
 
         foreach (var file in files.GetForProject(project.Id))
         {
+            if (file.IsLinked)
+            {
+                continue; // mirrors a Drive folder: its items hold no bytes to place
+            }
+
             if (file.FolderSegment.Length == 0 && project.FolderSegment.Length != 0)
             {
                 // Half-backfilled: the Project holds a claimed segment, this File never

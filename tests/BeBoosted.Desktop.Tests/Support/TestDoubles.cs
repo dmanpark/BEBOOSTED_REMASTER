@@ -319,7 +319,7 @@ public sealed class InMemoryProjectFileRepository : IProjectFileRepository
     private static ProjectFile Clone(ProjectFile file)
         => ProjectFile.Rehydrate(
             file.Id, file.ProjectId, file.Title, file.Description,
-            file.CreatedAt, file.ModifiedAt, file.FolderSegment);
+            file.CreatedAt, file.ModifiedAt, file.FolderSegment, file.Drive);
 
     public void Delete(ProjectFileId id)
     {
@@ -450,7 +450,7 @@ public sealed class InMemoryResourceGroupRepository : IResourceGroupRepository
     private static ResourceGroup Clone(ResourceGroup group)
         => ResourceGroup.Rehydrate(
             group.Id, group.FileId, group.Title, group.SortOrder,
-            group.CreatedAt, group.ModifiedAt, group.FolderSegment);
+            group.CreatedAt, group.ModifiedAt, group.FolderSegment, group.DriveFolderId);
 }
 
 public sealed class InMemoryResourceRepository : IResourceRepository
@@ -502,7 +502,7 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => Resource.Rehydrate(
             resource.Id, resource.FileId, resource.Kind, resource.Title, resource.Url,
             resource.Content, resource.OriginalFileName, resource.StoredPath, resource.AddedAt,
-            resource.IndexState, resource.ModifiedAt, resource.GroupId);
+            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive);
 }
 
 public sealed class FakeResourceStorage : IResourceStorage
@@ -730,7 +730,8 @@ public static class TestShell
         BeBoosted.Desktop.Platform.IFileRevealService? reveal = null,
         IResourceStorage? resourceStorage = null,
         IProjectMutations? projectMutations = null,
-        IAiProvider? aiProvider = null)
+        IAiProvider? aiProvider = null,
+        TestDriveHost? drive = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -777,6 +778,13 @@ public static class TestShell
         // instance the shell exposes as Failures — so a test can assert on the message a
         // guard produced no matter which surface routed the failed mutation.
         var failureNotice = new FailureNotice();
+        var driveHost = drive ?? new TestDriveHost(settingsStore);
+        var driveServices = new BeBoosted.Desktop.Services.DriveServices(
+            driveHost.Connection, driveHost.Client,
+            new BeBoosted.Application.Drive.DriveSyncService(
+                driveHost.Client, driveHost.Connection, projectRepo, fileRepo, resourceRepo, groupRepo,
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
+                storage, clock));
         return new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
@@ -785,10 +793,11 @@ public static class TestShell
                 taskService, calendarService, inboxQuery, projectRepo, aiService, clock, failureNotice),
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
-                calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice),
+                calendarService, reveal ?? new FakeFileReveal(), aiService, clock, failureNotice,
+                driveServices),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
-                new ReversibleTestProtector(), failureNotice),
+                new ReversibleTestProtector(), failureNotice, TestDrive.Settings(settingsStore)),
             new ChatViewModel(aiService, aiPermissions, clock, failureNotice),
             prioritySort,
             aiPermissions,

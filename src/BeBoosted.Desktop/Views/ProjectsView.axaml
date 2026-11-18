@@ -57,12 +57,18 @@
                      HorizontalAlignment="Center" />
         </Border>
         <!-- Hidden until the File has somewhere to file this row, so a File with no
-             groups keeps exactly the row it has always had. -->
+             groups keeps exactly the row it has always had — and never offered in a
+             linked File, whose rows sit where Drive keeps them. -->
         <Button DockPanel.Dock="Right" Content="Move to…" Margin="8,0,0,0"
                 Height="26" Padding="10,0" VerticalAlignment="Center"
                 FontSize="{StaticResource TextSizeSmall}"
-                IsVisible="{Binding HasMoveTargets}"
                 AutomationProperties.Name="{Binding Title, StringFormat='Move {0}'}">
+          <Button.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="IsEditable" />
+              <Binding Path="HasMoveTargets" />
+            </MultiBinding>
+          </Button.IsVisible>
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
               <ItemsControl ItemsSource="{Binding MoveTargets}" MinWidth="200">
@@ -85,7 +91,8 @@
         <StackPanel Margin="12,0,0,0" Spacing="2" VerticalAlignment="Center">
           <TextBlock Text="{Binding Title}" FontWeight="Medium"
                      TextTrimming="CharacterEllipsis" />
-          <TextBlock Classes="meta" Text="{Binding MetaText}" />
+          <!-- A Drive row's line is its type and, when deep, its folder path (MetaText). -->
+          <TextBlock Classes="meta" Text="{Binding MetaText}" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </DockPanel>
     </DataTemplate>
@@ -431,7 +438,11 @@
                             <TextBlock Classes="secondary" Text="{Binding Description}"
                                        FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
                                        IsVisible="{Binding HasDescription}" />
-                            <TextBlock Classes="meta" Text="{Binding CountText}" Margin="0,4,0,0" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                              <TextBlock Classes="meta" Text="{Binding CountText}" />
+                              <TextBlock Classes="metaLabel" Text="DRIVE" IsVisible="{Binding IsLinked}"
+                                         AutomationProperties.Name="Linked to Google Drive" />
+                            </StackPanel>
                           </StackPanel>
                         </Border>
                       </StackPanel>
@@ -448,7 +459,7 @@
                 <TextBlock Classes="secondary" Text="New File" />
               </StackPanel>
               <Button.Flyout>
-                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewFileFlyoutOpening">
                   <StackPanel Width="264" Spacing="10" Margin="4">
                     <TextBlock Text="New File" FontWeight="SemiBold" />
                     <TextBox Text="{Binding NewFileTitle}" PlaceholderText="Title"
@@ -457,6 +468,23 @@
                              AutomationProperties.Name="File description" />
                     <Button Classes="primary" Content="Create" HorizontalAlignment="Right"
                             Click="OnCreateFileClick" />
+                    <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                    <TextBlock Text="Link a Google Drive folder" FontWeight="SemiBold" />
+                    <StackPanel Spacing="8" IsVisible="{Binding !IsDriveConnected}">
+                      <TextBlock Classes="secondary" Text="Connect Google Drive in Settings first."
+                                 TextWrapping="Wrap" />
+                      <Button Classes="link" HorizontalAlignment="Left" Content="Open Settings"
+                              Command="{Binding OpenDriveSettingsCommand}"
+                              AutomationProperties.Name="Open Settings to connect Google Drive" />
+                    </StackPanel>
+                    <TextBox Text="{Binding NewDriveFolderLink}" PlaceholderText="Paste a folder link"
+                             AutomationProperties.Name="Google Drive folder link" />
+                    <TextBlock Classes="secondary" Text="{Binding DriveLinkError}" TextWrapping="Wrap"
+                               IsVisible="{Binding DriveLinkError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               AutomationProperties.Name="Google Drive link problem" />
+                    <Button Classes="primary" Content="Link folder" HorizontalAlignment="Right"
+                            IsEnabled="{Binding !IsLinkingDrive}" Click="OnLinkDriveFolderClick"
+                            AutomationProperties.Name="Link the Google Drive folder" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
@@ -496,9 +524,16 @@
           </StackPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
                       HorizontalAlignment="Right">
+            <!-- A linked File's contents belong to Drive, so everything that adds to it is
+                 hidden (IsEditable) and Sync now stands in their place. Rename and Delete
+                 stay: the title and the copy are BeBoosted's. -->
+            <Button Height="30" Padding="12,0" Content="Sync now"
+                    Command="{Binding SyncNowCommand}" IsVisible="{Binding IsLinked}"
+                    AutomationProperties.Name="Sync this File with Google Drive now" />
             <Button Height="30" Padding="12,0" Content="Document" Click="OnAddDocumentClick"
+                    IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="Add a document" />
-            <Button Height="30" Padding="12,0" Content="Link"
+            <Button Height="30" Padding="12,0" Content="Link" IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="Add a link">
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
@@ -514,7 +549,7 @@
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <Button Height="30" Padding="12,0" Content="Note"
+            <Button Height="30" Padding="12,0" Content="Note" IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="Add a note">
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
@@ -532,10 +567,11 @@
               </Button.Flyout>
             </Button>
             <Button Height="30" Padding="12,0" Content="Image" Click="OnAddImageClick"
+                    IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="Add an image" />
             <!-- Beside the other things a File can gain, not among the Rename/Delete
                  actions that act on the File itself. -->
-            <Button Height="30" Padding="12,0" Content="New group"
+            <Button Height="30" Padding="12,0" Content="New group" IsVisible="{Binding IsEditable}"
                     AutomationProperties.Name="New resource group">
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
@@ -622,12 +658,30 @@
                 <Border DockPanel.Dock="Top" Padding="26,22,26,14"
                         BorderBrush="{StaticResource BrushRuleLight}" BorderThickness="0,0,0,1">
                   <StackPanel Spacing="4">
-                    <TextBlock Classes="serif" Text="{Binding Title}" FontSize="26" FontWeight="Medium" />
+                    <!-- Left-aligned with the badge docked after the title, so the badge sits
+                         beside a short title and a long one trims instead of pushing it out. -->
+                    <DockPanel HorizontalAlignment="Left">
+                      <Border DockPanel.Dock="Right" Margin="10,0,0,0" Padding="6,2"
+                              VerticalAlignment="Center" IsVisible="{Binding IsLinked}"
+                              BorderBrush="{StaticResource BrushBorderEmphasis}" BorderThickness="1"
+                              CornerRadius="3">
+                        <TextBlock Classes="metaLabel" Text="DRIVE"
+                                   AutomationProperties.Name="Linked to Google Drive" />
+                      </Border>
+                      <TextBlock Classes="serif" Text="{Binding Title}" FontSize="26" FontWeight="Medium"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <TextBlock Classes="secondary" Text="{Binding Description}"
                                  IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                       <TextBlock Classes="secondary" Text="{Binding CountText}" />
                     </StackPanel>
+                    <!-- The last sync's outcome, problems included: shown here rather than on
+                         the transient failure bar because it stays true until a sync succeeds.
+                         No AutomationProperties.Name, so a screen reader reads the sentence. -->
+                    <TextBlock x:Name="DriveStatusLine" Classes="secondary"
+                               FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
+                               Text="{Binding DriveStatus}" IsVisible="{Binding IsLinked}" />
                   </StackPanel>
                 </Border>
                 <TextBlock DockPanel.Dock="Top" Foreground="{StaticResource BrushInkHover}"
@@ -646,8 +700,9 @@
                 <StackPanel DockPanel.Dock="Top" IsVisible="{Binding ShowEmptyState}"
                             Margin="26,20" Spacing="6">
                   <TextBlock Text="Nothing collected yet." FontWeight="Medium" />
-                  <TextBlock Classes="secondary" TextWrapping="Wrap"
-                             Text="Add documents, links, notes, or images with the actions above." />
+                  <!-- A linked File has no actions above to point at: EmptyStateHint says
+                       instead whether it has synced yet or its folder is empty. -->
+                  <TextBlock Classes="secondary" TextWrapping="Wrap" Text="{Binding EmptyStateHint}" />
                 </StackPanel>
                 <!-- One ScrollViewer for the whole File, wrapping the groups and the loose
                      list together. This is deliberate and replaces the single filling
@@ -680,8 +735,10 @@
                                            TextTrimming="CharacterEllipsis" />
                                 <TextBlock Grid.Column="1" Text="{Binding CountText}" Classes="meta"
                                            VerticalAlignment="Center" />
+                                <!-- A linked File's groups are its Drive subfolders: not
+                                     BeBoosted's to rename, dissolve or delete. -->
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
-                                            VerticalAlignment="Center">
+                                            VerticalAlignment="Center" IsVisible="{Binding IsEditable}">
                                   <Button Content="Rename" Height="26" Padding="10,0"
                                           FontSize="{StaticResource TextSizeSmall}"
                                           Click="OnBeginGroupRenameClick"
@@ -856,7 +913,7 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0"
-                            HorizontalAlignment="Left">
+                            HorizontalAlignment="Left" IsVisible="{Binding IsEditable}">
                   <Button Content="Rename" Click="OnBeginResourceRenameClick"
                           AutomationProperties.Name="{Binding Title, StringFormat='Rename {0}'}">
                     <Button.Flyout>

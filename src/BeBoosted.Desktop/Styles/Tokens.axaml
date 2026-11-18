@@ -22,6 +22,10 @@
   <Color x:Key="ColorInkHover">#5A6B1E</Color>
   <Color x:Key="ColorAccentUmber">#C2803F</Color>
   <Color x:Key="ColorAccentSlate">#7B8FA6</Color>
+  <!-- The beboosted logo's own colours, used only by the logo mark. -->
+  <Color x:Key="ColorLogoOlive">#5A6E2E</Color>
+  <Color x:Key="ColorLogoLime">#96A84E</Color>
+  <Color x:Key="ColorLogoGraphite">#2A2A28</Color>
 
   <!-- Graphite rules and borders (alpha ramp over #20231F) -->
   <Color x:Key="ColorRuleFaint">#1420231F</Color>
@@ -58,6 +62,9 @@
   <SolidColorBrush x:Key="BrushInkHover" Color="{StaticResource ColorInkHover}" />
   <SolidColorBrush x:Key="BrushAccentUmber" Color="{StaticResource ColorAccentUmber}" />
   <SolidColorBrush x:Key="BrushAccentSlate" Color="{StaticResource ColorAccentSlate}" />
+  <SolidColorBrush x:Key="BrushLogoOlive" Color="{StaticResource ColorLogoOlive}" />
+  <SolidColorBrush x:Key="BrushLogoLime" Color="{StaticResource ColorLogoLime}" />
+  <SolidColorBrush x:Key="BrushLogoGraphite" Color="{StaticResource ColorLogoGraphite}" />
   <SolidColorBrush x:Key="BrushRuleFaint" Color="{StaticResource ColorRuleFaint}" />
   <SolidColorBrush x:Key="BrushRuleLight" Color="{StaticResource ColorRuleLight}" />
   <SolidColorBrush x:Key="BrushRuleDefault" Color="{StaticResource ColorRuleDefault}" />

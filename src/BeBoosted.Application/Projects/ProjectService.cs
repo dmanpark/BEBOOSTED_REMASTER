@@ -118,6 +118,40 @@ public sealed class ProjectService(
         return file;
     }
 
+    /// <summary>
+    /// Creates a File that mirrors a Google Drive folder. Its folder segment is reserved
+    /// exactly as <see cref="CreateFile"/> does; its contents arrive only through the sync.
+    /// </summary>
+    public ProjectFile CreateLinkedFile(ProjectId projectId, string title, string driveFolderId)
+    {
+        var project = Require(projectId);
+        var file = ProjectFile.CreateLinked(projectId, title, driveFolderId, clock.Now);
+
+        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
+        var claimed = SiblingFileSegments(projectId, exclude: null);
+        var reserved = storage.ReserveFolderSegment(project.FolderSegment, preferred, claimed);
+        file.RelocateTo(reserved, clock.Now);
+
+        files.Add(file);
+        return file;
+    }
+
+    public ProjectFile? GetFile(ProjectFileId id) => files.GetById(id);
+
+    /// <summary>
+    /// Refuses a content edit on a File that mirrors a Drive folder. Runs before any side
+    /// effect. Only the public content methods call it: the sync writes through
+    /// <see cref="IProjectMutations"/> and the repositories, never through this service.
+    /// </summary>
+    private void RequireUnlinked(ProjectFileId fileId)
+    {
+        if (files.GetById(fileId) is { IsLinked: true })
+        {
+            throw new DomainException(
+                "This File mirrors a Google Drive folder, so its contents can only change in Drive.");
+        }
+    }
+
     /// <summary>Returns the renamed File so callers can refresh from it.</summary>
     public ProjectFile RenameFile(ProjectFileId id, string title)
     {
@@ -266,6 +300,7 @@ public sealed class ProjectService(
 
     public ResourceGroup CreateGroup(ProjectFileId fileId, string title)
     {
+        RequireUnlinked(fileId);
         var (project, file) = RequireClaimedGroupParent(fileId);
         var siblings = groups.GetForFile(fileId);
         var order = siblings.Count == 0 ? 0 : checked(siblings.Max(g => g.SortOrder) + 1);
@@ -308,6 +343,7 @@ public sealed class ProjectService(
     public ResourceGroup RenameGroup(ResourceGroupId id, string title)
     {
         var group = groups.GetById(id) ?? throw new DomainException("That group no longer exists.");
+        RequireUnlinked(group.FileId);
         var (project, file) = RequireClaimedGroupParent(group.FileId);
 
         // Read before RelocateTo overwrites it. Reservation creates the directory it
@@ -339,6 +375,7 @@ public sealed class ProjectService(
     {
         var resource = resources.GetById(id)
             ?? throw new DomainException("That resource no longer exists.");
+        RequireUnlinked(resource.FileId);
         var (project, _) = RequireClaimedGroupParent(resource.FileId);
 
         // Only the service can see both sides. Resource.MoveToGroup takes a bare id, and
@@ -411,6 +448,7 @@ public sealed class ProjectService(
             return;
         }
 
+        RequireUnlinked(group.FileId);
         var file = files.GetById(group.FileId);
         var project = file is null ? null : projects.GetById(file.ProjectId);
 
@@ -481,6 +519,8 @@ public sealed class ProjectService(
             return;
         }
 
+        RequireUnlinked(group.FileId);
+
         // Filled inside the callback below and read after it. The list outlives the
         // callback, so it still does the job a snapshot has to do: once the commit lands the
         // rows are gone, and neither the ids to invalidate nor the paths to delete can be
@@ -520,16 +560,23 @@ public sealed class ProjectService(
     }
 
     public Resource AddLink(ProjectFileId fileId, string title, string url)
-        => AddAndIndex(Resource.CreateLink(fileId, title, url, clock.Now));
+    {
+        RequireUnlinked(fileId);
+        return AddAndIndex(Resource.CreateLink(fileId, title, url, clock.Now));
+    }
 
     public Resource AddNote(ProjectFileId fileId, string title, string content)
-        => AddAndIndex(Resource.CreateNote(fileId, title, content, clock.Now));
+    {
+        RequireUnlinked(fileId);
+        return AddAndIndex(Resource.CreateNote(fileId, title, content, clock.Now));
+    }
 
     /// <summary>Imports a document or image: bytes are copied into app-controlled storage.</summary>
     public Resource ImportFile(ProjectFileId fileId, ResourceKind kind, string sourcePath, string? title = null)
     {
         var file = files.GetById(fileId)
             ?? throw new DomainException("That file no longer exists.");
+        RequireUnlinked(fileId);
         var project = Require(file.ProjectId);
         var originalName = Path.GetFileName(sourcePath);
         if (!SupportedImports.Accepts(kind, originalName))
@@ -566,7 +613,7 @@ public sealed class ProjectService(
             id, fileId, kind,
             string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(originalName) : title.Trim(),
             null, null, originalName, storedPath, clock.Now, ResourceIndexState.Pending, clock.Now,
-            groupId: null); // A newly imported resource arrives loose in the File.
+            groupId: null, drive: null); // A newly imported resource arrives loose in the File.
         return AddAndIndex(resource);
     }
 
@@ -578,6 +625,7 @@ public sealed class ProjectService(
     {
         var resource = resources.GetById(id)
             ?? throw new DomainException("That resource no longer exists.");
+        RequireUnlinked(resource.FileId);
         resource.Rename(title, clock.Now);
         resources.Update(resource);
         return resource;
@@ -596,6 +644,7 @@ public sealed class ProjectService(
             return;
         }
 
+        RequireUnlinked(resource.FileId);
         mutations.Execute((_, _, resourceRepo, _, _) => resourceRepo.Delete(id));
 
         if (resource.StoredPath is { } storedPath)
@@ -614,6 +663,7 @@ public sealed class ProjectService(
     {
         var resource = resources.GetById(id)
             ?? throw new DomainException("That resource no longer exists.");
+        RequireUnlinked(resource.FileId);
         resource.UpdateNoteContent(content, clock.Now);
         indexer.Index(resource);
         resources.Update(resource);

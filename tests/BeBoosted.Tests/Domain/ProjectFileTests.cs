@@ -47,7 +47,7 @@ public sealed class ProjectFileTests
     public void Rehydrate_CarriesTheStoredFolderSegment()
     {
         var file = ProjectFile.Rehydrate(
-            ProjectFileId.New(), ProjectId.New(), "Transcripts", null, Now, Now, "Transcripts-2");
+            ProjectFileId.New(), ProjectId.New(), "Transcripts", null, Now, Now, "Transcripts-2", null);
 
         Assert.Equal("Transcripts-2", file.FolderSegment);
     }

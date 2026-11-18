@@ -13,8 +13,11 @@ public sealed partial class SettingsViewModel(
     AiPermissionSettings aiPermissions,
     CaptureModelSettings captureModel,
     ISecretProtector protector,
-    INoticeSink notices) : ViewModelBase
+    INoticeSink notices,
+    DriveSettingsViewModel drive) : ViewModelBase
 {
+    public DriveSettingsViewModel Drive => drive;
+
     public string DataDirectory => paths.DataDirectory;
 
     public string Version =>

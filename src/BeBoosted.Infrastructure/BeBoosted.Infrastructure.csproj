@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\BeBoosted.Application\BeBoosted.Application.csproj" />
     <InternalsVisibleTo Include="BeBoosted.Tests" />
+    <InternalsVisibleTo Include="BeBoosted.Desktop.Tests" />
   </ItemGroup>
 
   <ItemGroup>

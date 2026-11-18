@@ -34,14 +34,17 @@
             BorderThickness="0,0,1,0">
       <DockPanel LastChildFill="False" Margin="0,12,0,14">
         <StackPanel DockPanel.Dock="Top" Spacing="4" HorizontalAlignment="Center">
-          <Border Width="30" Height="30" Background="{StaticResource BrushGraphite}"
-                  Margin="0,0,0,14" HorizontalAlignment="Center">
-            <TextBlock Text="B"
-                       FontFamily="{StaticResource FontMono}"
-                       FontWeight="SemiBold" FontSize="15"
-                       Foreground="{StaticResource BrushHighlighterLime}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+          <!-- The beboosted logo mark: 15 rows of 2px cells, 30px tall like the rail's
+               old monogram tile. One Canvas unit per cell keeps the three colour layers
+               aligned. -->
+          <Viewbox Width="14" Height="30" Margin="0,0,0,14" HorizontalAlignment="Center"
+                   AutomationProperties.Name="beboosted">
+            <Canvas Width="7" Height="15">
+              <Path Data="{StaticResource LogoMarkOlive}" Fill="{StaticResource BrushLogoOlive}" />
+              <Path Data="{StaticResource LogoMarkLime}" Fill="{StaticResource BrushLogoLime}" />
+              <Path Data="{StaticResource LogoMarkGraphite}" Fill="{StaticResource BrushLogoGraphite}" />
+            </Canvas>
+          </Viewbox>
 
           <RadioButton Classes="rail" GroupName="railSections"
                        IsChecked="{Binding IsCalendarActive, Mode=OneWay}"

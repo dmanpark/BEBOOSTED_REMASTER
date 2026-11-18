@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Media;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Platform;
+using BeBoosted.Desktop.Services;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -23,6 +24,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     private readonly IFileRevealService _opener;
     private readonly Application.Ai.AiService _ai;
     private readonly Application.Abstractions.IClock _clock;
+    private readonly DriveServices _drive;
 
     public ProjectsViewModel(
         ProjectService service,
@@ -33,7 +35,8 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         IFileRevealService opener,
         Application.Ai.AiService ai,
         Application.Abstractions.IClock clock,
-        INoticeSink notices)
+        INoticeSink notices,
+        DriveServices drive)
         : base(notices)
     {
         _service = service;
@@ -44,6 +47,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         _opener = opener;
         _ai = ai;
         _clock = clock;
+        _drive = drive;
         ReloadList();
     }
 
@@ -69,6 +73,11 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     public event Action? TasksMutated;
 
     internal void RequestTaskEdit(Domain.TaskId taskId) => TaskEditRequested?.Invoke(taskId);
+
+    /// <summary>Raised when a Drive prompt sends the user to Settings to connect.</summary>
+    public event Action? SettingsRequested;
+
+    internal void RequestSettings() => SettingsRequested?.Invoke();
 
     internal void RequestNewTaskInProject(Domain.ProjectId projectId) => NewTaskRequested?.Invoke(projectId);
 
@@ -157,7 +166,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         if (_projects.GetById(id) is { } project)
         {
             Detail = new ProjectDetailViewModel(
-                this, project, _service, _files, _calendar, _clock, _notices);
+                this, project, _service, _files, _calendar, _clock, _notices, _drive);
         }
     }
 
@@ -165,7 +174,29 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     {
         if (_files.GetById(id) is { } file && Detail is { } detail)
         {
-            FileDetail = new FileDetailViewModel(this, detail.Project, file, _service, _opener, _ai);
+            FileDetail = new FileDetailViewModel(
+                this, detail.Project, file, _service, _opener, _ai, _drive.Sync, _clock);
+            if (file.IsLinked)
+            {
+                // Not awaited: the File opens on its last good list and the sync fills it in.
+                // SyncOnOpenAsync catches everything it meets, so nothing is lost here.
+                _ = FileDetail.SyncOnOpenAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The shell has brought this section back on screen. The open File survives a visit to
+    /// another section, and Settings may have connected or disconnected Drive meanwhile, so
+    /// a linked File asks for its sync on open again (Ruling 18): throttled as usual, but a
+    /// changed connection is told at once.
+    /// </summary>
+    public void OnShown()
+    {
+        if (FileDetail is { IsLinked: true } file)
+        {
+            // Not awaited, like OpenFile's: SyncOnOpenAsync catches everything it meets.
+            _ = file.SyncOnOpenAsync();
         }
     }
 
