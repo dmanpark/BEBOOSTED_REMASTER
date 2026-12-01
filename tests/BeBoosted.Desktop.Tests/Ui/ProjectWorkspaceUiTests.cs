@@ -214,27 +214,62 @@ public sealed class ProjectWorkspaceUiTests
         scene.Window.Close();
     }
 
-    /// <summary>
-    /// Until the Board arrives (A5) the center holds the File shelf, and a File must stay
-    /// reachable: its card opens the File.
-    /// </summary>
+    /// <summary>The center is the Board, and the File actions that sat on the shelf stay reachable from its Add.</summary>
     [AvaloniaFact]
-    public void TheCenter_KeepsTheFileShelfUntilTheBoardArrives()
+    public void TheCenter_HostsTheBoard()
     {
         var scene = Show();
-        var detail = scene.Shell.Projects.Detail!;
-        detail.NewFileTitle = "Lab notes";
-        Assert.True(detail.TryCreateFile());
-        scene.Shell.Projects.CloseFileCommand.Execute(null);
-        Render(scene.Window);
         var center = Named<Control>(Workspace(scene.Window), "ProjectCenter");
 
+        Assert.IsType<BoardView>(center);
         Assert.Contains(
             center.GetVisualDescendants().OfType<Button>(),
             b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Create a new File");
-        Click(scene.Window, VisibleButton(center, "Open File Lab notes"));
+        scene.Window.Close();
+    }
 
-        Assert.Equal("Lab notes", scene.Shell.Projects.FileDetail?.Title);
+    /// <summary>A Ctrl+click on the selected entry must not leave the rail with nothing selected.</summary>
+    [AvaloniaFact]
+    public void CtrlClickingTheSelectedRailEntry_KeepsItSelected()
+    {
+        var scene = Show();
+        var rail = Named<Border>(Workspace(scene.Window), "SectionRail");
+        var item = Assert.Single(rail.GetVisualDescendants().OfType<ListBoxItem>(), i => i.IsEffectivelyVisible);
+        var centre = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), scene.Window)!.Value;
+
+        scene.Window.MouseDown(centre, MouseButton.Left, RawInputModifiers.Control);
+        scene.Window.MouseUp(centre, MouseButton.Left, RawInputModifiers.Control);
+        Render(scene.Window);
+
+        Assert.NotNull(scene.Shell.Projects.Detail!.SelectedRailEntry);
+        Assert.True(item.IsSelected);
+        scene.Window.Close();
+    }
+
+    /// <summary>A name longer than the header trims inside it, clear of the actions on the right.</summary>
+    [AvaloniaFact]
+    public void ALongProjectName_TrimsBeforeTheHeadersActions()
+    {
+        var scene = Show();
+        var detail = scene.Shell.Projects.Detail!;
+        detail.BeginRename();
+        var longName = string.Concat(Enumerable.Repeat("Physics Bridge Load Testing ", 8)).Trim();
+        detail.RenameName = longName;
+        Assert.True(detail.TryCommitRename());
+        Render(scene.Window);
+        var header = Named<Border>(Workspace(scene.Window), "ProjectHeader");
+
+        var title = Assert.Single(
+            header.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text == longName);
+        var ask = Assert.Single(
+            header.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Ask BeBoosted about this project");
+        var titleRight = title.TranslatePoint(new Point(title.Bounds.Width, 0), header)!.Value.X;
+        var askLeft = ask.TranslatePoint(default, header)!.Value.X;
+
+        Assert.True(titleRight <= askLeft, $"title ends at {titleRight}, actions start at {askLeft}");
+        Assert.True(title.TextLayout.TextLines.Any(line => line.HasCollapsed), "the title is not trimmed");
         scene.Window.Close();
     }
 

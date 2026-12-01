@@ -84,7 +84,7 @@ public sealed class WorkspaceSeedTests
         var resources = new InMemoryResourceRepository();
         var shell = TestShell.Create(projects: projects, files: files, resources: resources);
 
-        var seeded = WorkspaceSeed.Populate(ProjectServiceOf(shell.Projects));
+        var seeded = WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
 
         AssertTheSample(seeded, projects, files, resources);
     }
@@ -139,13 +139,5 @@ public sealed class WorkspaceSeedTests
             .OrderBy(r => r.PinnedAt).Select(r => r.Title);
         Assert.Equal(["Final truss design", "Spec sheet v2"], pinned);
     }
-
-    /// <summary>The <see cref="ProjectService"/> the shell's Projects view model was built with (it keeps it private).</summary>
-    private static ProjectService ProjectServiceOf(BeBoosted.Desktop.ViewModels.ProjectsViewModel projects)
-        => typeof(BeBoosted.Desktop.ViewModels.ProjectsViewModel)
-                .GetField("_service", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                ?.GetValue(projects) as ProjectService
-            ?? throw new InvalidOperationException(
-                "ProjectsViewModel no longer keeps its ProjectService in _service; update ProjectServiceOf.");
 }
 #endif

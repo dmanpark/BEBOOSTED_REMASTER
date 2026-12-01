@@ -1043,6 +1043,18 @@ public static class TestShell
     /// <summary>Tuesday, August 11, 2026 — the date used across the design frames.</summary>
     public static readonly DateOnly DesignDate = new(2026, 8, 11);
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ShellViewModel, ProjectService>
+        ProjectServices = new();
+
+    /// <summary>
+    /// The <see cref="ProjectService"/> a shell from <see cref="Create"/> was built with, for
+    /// tests that write through the Application services (the workspace seed, Board data).
+    /// </summary>
+    public static ProjectService ProjectServiceOf(ShellViewModel shell)
+        => ProjectServices.TryGetValue(shell, out var service)
+            ? service
+            : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
+
     /// <summary>
     /// A CalendarService over in-memory doubles with its own completion store. Pass
     /// <paramref name="exceptions"/> to choose the exception store it writes to; the coverage of
@@ -1210,7 +1222,7 @@ public static class TestShell
                 projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();
-        return new ShellViewModel(
+        var shell = new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
                 inboxQuery, prioritySort, aiService, coverage, failureNotice, calibration),
@@ -1238,6 +1250,8 @@ public static class TestShell
                 calendarService, deskTasks ?? repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
                 projectService, opener),
             coverage);
+        ProjectServices.AddOrUpdate(shell, projectService);
+        return shell;
     }
 
     /// <summary>

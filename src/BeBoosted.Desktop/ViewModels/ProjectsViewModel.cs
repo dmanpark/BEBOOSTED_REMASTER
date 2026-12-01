@@ -207,6 +207,27 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     }
 
     /// <summary>
+    /// Opens a Board card: its File's reading surface (Frame 06), selected at the card. The
+    /// project detail stays as it was underneath, so Back finds the Board's chip, query and
+    /// scroll where they were.
+    /// </summary>
+    internal void OpenResource(ProjectFileId fileId, ResourceId resourceId)
+    {
+        OpenFile(fileId);
+        FileDetail?.SelectResource(resourceId);
+    }
+
+    /// <summary>How long the Board's search waits after the last key.</summary>
+    public static readonly TimeSpan BoardSearchDebounce = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// The Board's search pause, handed to each project the page opens. Tests swap in a wait
+    /// they release by hand, so no test sleeps.
+    /// </summary>
+    internal Func<CancellationToken, Task> BoardSearchDelay { get; set; }
+        = token => Task.Delay(BoardSearchDebounce, token);
+
+    /// <summary>
     /// The shell has brought this section back on screen. The open File survives a visit to
     /// another section, and Settings may have connected or disconnected Drive meanwhile, so
     /// a linked File asks for its sync on open again (Ruling 18): throttled as usual, but a

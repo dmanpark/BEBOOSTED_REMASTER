@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
@@ -82,63 +81,6 @@ public partial class ProjectWorkspaceView : UserControl
     {
         Vm?.RequestDeleteCommand.Execute(null);
         ProjectsView.CloseFlyout(sender);
-    }
-
-    // ---- the File shelf (the center until the Board arrives) ---------------------------
-
-    private void OnCreateFileClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.TryCreateFile() == true)
-        {
-            ProjectsView.CloseFlyout(sender);
-        }
-    }
-
-    private void OnNewFileFlyoutOpening(object? sender, EventArgs e)
-    {
-        if (Vm is { } detail)
-        {
-            detail.RefreshDriveConnection();
-            detail.ClearLinkErrors();
-        }
-    }
-
-    private async void OnLinkDriveFolderClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm is { } detail && await detail.TryLinkDriveFolderAsync())
-        {
-            ProjectsView.CloseFlyout(sender);
-        }
-    }
-
-    /// <summary>
-    /// The import picker's pattern, for one folder: the view picks, the view model links by path.
-    /// Cancelling the picker does nothing. The modal picker closes the flyout, so a refused
-    /// choice, or one with no local path, is reported to the notice bar by the view model.
-    /// </summary>
-    private async void OnLinkLocalFolderClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm is not { } detail
-            || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storageProvider)
-        {
-            return;
-        }
-
-        var picked = await storageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Link a folder on this computer",
-            AllowMultiple = false,
-        });
-
-        if (picked.Count == 0)
-        {
-            return;
-        }
-
-        if (detail.TryLinkLocalFolder(picked[0].TryGetLocalPath()))
-        {
-            ProjectsView.CloseFlyout(sender);
-        }
     }
 
     // ---- the right column's checkboxes -------------------------------------------------

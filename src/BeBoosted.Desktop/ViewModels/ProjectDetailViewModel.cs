@@ -98,8 +98,12 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         _drive = drive;
         Project = project;
         SelectedRailEntry = RailEntries[0];
+        Board = new BoardViewModel(owner, service, clock, project.Id, project.AccentColor, owner.BoardSearchDelay);
         Refresh();
     }
+
+    /// <summary>The center's Board. It lives as long as this page, so a File opened from it comes back to it unchanged.</summary>
+    public BoardViewModel Board { get; }
 
     public Project Project { get; private set; }
 
@@ -290,11 +294,14 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             Tasks.Add(row);
         }
 
+        var files = _files.GetForProject(Project.Id);
         Files.Clear();
-        foreach (var file in _files.GetForProject(Project.Id))
+        foreach (var file in files)
         {
             Files.Add(new FolioCardViewModel(this, file, _service.CountResources(file.Id), Project.AccentColor));
         }
+
+        Board.Refresh(files);
 
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(TaskCountText));
