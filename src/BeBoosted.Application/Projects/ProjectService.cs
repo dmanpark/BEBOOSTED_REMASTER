@@ -728,6 +728,103 @@ public sealed class ProjectService(
         return resource;
     }
 
+    /// <summary>
+    /// A project's Board. With a non-blank query every match comes back in
+    /// <see cref="BoardView.Cards"/> and nothing is pinned-split; the match is
+    /// <see cref="IResourceRepository.SearchInProject"/>'s (title, custom title and indexed
+    /// text, which for a note includes its content). Otherwise pinned cards come first in pin
+    /// order and the rest newest first. <paramref name="fileId"/> narrows either to one File.
+    /// </summary>
+    public BoardView GetBoard(ProjectId projectId, ProjectFileId? fileId, string? query)
+    {
+        var projectFiles = files.GetForProject(projectId).ToDictionary(f => f.Id);
+        if (fileId is { } only && !projectFiles.ContainsKey(only))
+        {
+            return new BoardView([], []);
+        }
+
+        var searching = !string.IsNullOrWhiteSpace(query);
+        var found = searching
+            ? resources.SearchInProject(projectId, query!.Trim())
+            : projectFiles.Keys.SelectMany(resources.GetForFile).ToList();
+        var cards = found
+            .Where(r => projectFiles.ContainsKey(r.FileId) && (fileId is null || r.FileId == fileId))
+            .Select(r => ToCard(r, projectFiles[r.FileId]))
+            .ToList();
+
+        var rest = (searching ? cards : cards.Where(c => c.PinnedAt is null))
+            .OrderByDescending(c => c.AddedAt)
+            .ToList();
+        var pinned = searching
+            ? []
+            : cards.Where(c => c.PinnedAt is not null).OrderBy(c => c.PinnedAt).ThenBy(c => c.AddedAt).ToList();
+        return new BoardView(pinned, rest);
+    }
+
+    private static BoardCard ToCard(Resource resource, ProjectFile file)
+        => new(
+            resource.Id, resource.FileId, file.Title, file.LinkKind, resource.Kind, resource.DisplayTitle,
+            resource.Kind == ResourceKind.Document ? ExtensionOf(resource.OriginalFileName) : null,
+            resource.Url, resource.Kind == ResourceKind.Note ? NotePreview(resource.Content) : null,
+            resource.StoredPath, resource.AddedAt, resource.PinnedAt);
+
+    private static string? ExtensionOf(string? fileName)
+    {
+        var extension = Path.GetExtension(fileName ?? string.Empty).TrimStart('.');
+        return extension.Length == 0 ? null : extension.ToUpperInvariant();
+    }
+
+    /// <summary>The first two non-empty lines of a note, joined by a newline; null when it has none.</summary>
+    private static string? NotePreview(string? content)
+    {
+        var lines = (content ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => line.Length > 0)
+            .Take(2)
+            .ToList();
+        return lines.Count == 0 ? null : string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// Pins a card to the top of its Board. Allowed on linked cards: pinning changes neither
+    /// the bytes nor the identity, so no reconcile and no provenance invalidation.
+    /// </summary>
+    public void PinResource(ResourceId id)
+    {
+        var resource = RequireResource(id);
+        resource.Pin(clock.Now);
+        resources.Update(resource);
+    }
+
+    public void UnpinResource(ResourceId id)
+    {
+        var resource = RequireResource(id);
+        resource.Unpin(clock.Now);
+        resources.Update(resource);
+    }
+
+    /// <summary>
+    /// Renames a card. An ordinary card renames its <see cref="Resource.Title"/>, as
+    /// <see cref="RenameResource"/> does. A card in a linked File can't go through that path
+    /// (its contents change only at the source), so it sets <see cref="Resource.CustomTitle"/>
+    /// instead, which sync never touches; a blank name clears it and the source title returns.
+    /// </summary>
+    public Resource RenameCard(ResourceId id, string title)
+    {
+        var resource = RequireResource(id);
+        if (files.GetById(resource.FileId)?.LinkKind is null)
+        {
+            return RenameResource(id, title);
+        }
+
+        resource.SetCustomTitle(title, clock.Now);
+        resources.Update(resource);
+        return resource;
+    }
+
+    private Resource RequireResource(ResourceId id)
+        => resources.GetById(id) ?? throw new DomainException("That resource no longer exists.");
+
     public IReadOnlyList<Resource> GetResources(ProjectFileId fileId) => resources.GetForFile(fileId);
 
     /// <summary>Absolute path of a stored document/image, or null for links/notes.</summary>

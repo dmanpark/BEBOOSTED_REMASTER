@@ -37,14 +37,14 @@ internal static class WorkspaceSeed
             var photos = projects.CreateFile(bridge.Id, "Photos", "Build and test photos.");
             var labDrive = projects.CreateLinkedFile(bridge.Id, "Lab Drive", LabDriveFolderId);
 
-            projects.ImportFile(
+            var trussDesign = projects.ImportFile(
                 photos.Id, ResourceKind.Image,
                 Write(source, "final_truss_design.png", SamplePng.Truss()), "Final truss design");
             projects.ImportFile(
                 photos.Id, ResourceKind.Image,
                 Write(source, "joint_test.png", SamplePng.Joint()), "Joint test");
 
-            projects.ImportFile(
+            var specSheet = projects.ImportFile(
                 reference.Id, ResourceKind.Document,
                 Write(source, "spec_sheet_v2.pdf", SamplePdf.WithLine("Physics Bridge: spec sheet v2")), "Spec sheet v2");
             projects.ImportFile(
@@ -63,7 +63,10 @@ internal static class WorkspaceSeed
                 reference.Id, "Glue cure times",
                 "PVA: clamp 30 min, full cure 24 h.\nCA: sets in 10 s, brittle.");
 
-            // Pins ("Final truss design" and "Spec sheet v2") arrive with Task A2's migration.
+            // Pin order matters: the Board lists pinned cards in the order they were pinned.
+            projects.PinResource(trussDesign.Id);
+            projects.PinResource(specSheet.Id);
+
             var overgrome = projects.CreateProject("Overgrome");
             var stockBot = projects.CreateProject("Stock Bot");
 

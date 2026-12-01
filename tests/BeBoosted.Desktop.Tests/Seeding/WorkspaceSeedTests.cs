@@ -134,6 +134,10 @@ public sealed class WorkspaceSeedTests
         Assert.Equal("Glue cure times", note.Title);
         Assert.Equal("PVA: clamp 30 min, full cure 24 h.\nCA: sets in 10 s, brittle.", note.Content);
         Assert.Equal(7, reference.Count);
+
+        var pinned = photos.Concat(reference).Where(r => r.PinnedAt is not null)
+            .OrderBy(r => r.PinnedAt).Select(r => r.Title);
+        Assert.Equal(["Final truss design", "Spec sheet v2"], pinned);
     }
 
     /// <summary>The <see cref="ProjectService"/> the shell's Projects view model was built with (it keeps it private).</summary>

@@ -793,7 +793,8 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => _resources.Values
             .Where(r => _indexText.GetValueOrDefault(r.Id, string.Empty)
                     .Contains(query, StringComparison.OrdinalIgnoreCase)
-                || r.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
+                || r.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (r.CustomTitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             .OrderBy(r => r.AddedAt)
             .Select(Clone)
             .ToList();
