@@ -396,9 +396,6 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-
-      <!-- Between the chips and Add while they share the first row. -->
-      <Border Width="1" Height="22" Background="{StaticResource BrushRuleDefault}" />
     </controls:BoardToolbarPanel>
 
     <!-- ================= Cards ================= -->

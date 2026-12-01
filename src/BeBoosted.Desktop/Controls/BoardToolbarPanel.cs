@@ -2,22 +2,22 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using Avalonia.VisualTree;
 
 namespace BeBoosted.Desktop.Controls;
 
 /// <summary>
-/// The Board's toolbar: the search field, the File chips, a divider and Add, with no sideways
-/// scrolling. Its children are, in order, Add (first, so it keeps the tab position it had in
-/// the toolbar's DockPanel), the search field (a <see cref="TextBox"/>, or a panel holding one),
-/// the chips and the divider.
+/// The Board's toolbar: the search field, the File chips and Add, with no sideways scrolling.
+/// Its children are, in order, Add (first, so it keeps the tab position it had in the
+/// toolbar's DockPanel), the search field (a <see cref="TextBox"/>, or a panel holding one) and
+/// the chips.
 /// <para>
-/// With room, the search field is <see cref="SearchWidth"/> wide and the chips, the divider and
-/// Add follow it on one row. As the width runs out the search field gives way first, but never
-/// below the width its whole placeholder needs, measured here from the field's own text, font,
-/// padding and border, so the placeholder is never cut. If the chips still do not fit they move
-/// onto a row of their own under the toolbar, as wide as the toolbar, and wrap there if they
-/// must; the search field then fills the first row up to Add, and the divider, which only
-/// separates chips from Add, is not shown.
+/// With room, the search field is <see cref="SearchWidth"/> wide and the chips and Add follow
+/// it on one row, a gutter apart. As the width runs out the search field gives way first, but
+/// never below the width its whole placeholder needs, measured here from the field's text,
+/// template, padding and border, so the placeholder is never cut. If the chips still do not
+/// fit they move onto a row of their own under the toolbar, as wide as the toolbar, and wrap
+/// there if they must; the search field then fills the first row up to Add.
 /// </para>
 /// </summary>
 public sealed class BoardToolbarPanel : Panel
@@ -65,11 +65,12 @@ public sealed class BoardToolbarPanel : Panel
 
     private Control? Chips => Children.Count > 2 ? Children[2] : null;
 
-    private Control? Divider => Children.Count > 3 ? Children[3] : null;
-
     /// <summary>
-    /// The narrowest the search field may be: its placeholder's whole text in the field's font,
-    /// plus the padding (which holds the search icon and the clear button) and the border.
+    /// The narrowest the search field may be: its placeholder's whole text, in the font the
+    /// field's template gives the placeholder, plus the field's padding (which holds the search
+    /// icon and the clear button) and its border. The theme draws the placeholder smaller than
+    /// typed text, so the field's own font would overstate it; until the template is applied the
+    /// field's font stands in.
     /// </summary>
     public double MinSearchWidth
     {
@@ -81,11 +82,13 @@ public sealed class BoardToolbarPanel : Panel
                 return 0;
             }
 
-            using var text = new TextLayout(
-                box.PlaceholderText,
-                new Typeface(box.FontFamily, box.FontStyle, box.FontWeight, box.FontStretch),
-                box.FontSize,
-                foreground: null);
+            var placeholder = box.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(t => t.IsVisible && t.Text == box.PlaceholderText);
+            var fontSize = placeholder?.FontSize ?? box.FontSize;
+            var typeface = placeholder is null
+                ? new Typeface(box.FontFamily, box.FontStyle, box.FontWeight, box.FontStretch)
+                : new Typeface(placeholder.FontFamily, placeholder.FontStyle, placeholder.FontWeight, placeholder.FontStretch);
+            using var text = new TextLayout(box.PlaceholderText, typeface, fontSize, foreground: null);
             return Math.Ceiling(text.WidthIncludingTrailingWhitespace
                 + box.Padding.Left + box.Padding.Right
                 + box.BorderThickness.Left + box.BorderThickness.Right);
@@ -93,13 +96,13 @@ public sealed class BoardToolbarPanel : Panel
     }
 
     /// <summary>Where each part goes at one width: the search field's width and whether the chips share its row.</summary>
-    private (double SearchWidth, bool ChipsInline) Plan(double width, double addWidth, double dividerWidth)
+    private (double SearchWidth, bool ChipsInline) Plan(double width, double addWidth)
     {
         var minimum = MinSearchWidth;
         var preferred = Math.Max(SearchWidth, minimum);
 
-        // Search, gutter, chips, gutter, divider, gutter, Add.
-        var room = width - addWidth - dividerWidth - (3 * ColumnSpacing);
+        // Search, gutter, chips, gutter, Add.
+        var room = width - addWidth - (2 * ColumnSpacing);
         if (_chipsLineWidth + minimum <= room)
         {
             return (Math.Clamp(room - _chipsLineWidth, minimum, preferred), true);
@@ -113,16 +116,14 @@ public sealed class BoardToolbarPanel : Panel
     {
         var infinite = new Size(double.PositiveInfinity, double.PositiveInfinity);
         Add?.Measure(infinite);
-        Divider?.Measure(infinite);
         Chips?.Measure(infinite);
         _chipsLineWidth = Chips?.DesiredSize.Width ?? 0;
         var add = Add?.DesiredSize ?? default;
-        var divider = Divider?.DesiredSize ?? default;
 
         var width = double.IsInfinity(availableSize.Width)
-            ? Math.Max(SearchWidth, MinSearchWidth) + _chipsLineWidth + divider.Width + add.Width + (3 * ColumnSpacing)
+            ? Math.Max(SearchWidth, MinSearchWidth) + _chipsLineWidth + add.Width + (2 * ColumnSpacing)
             : availableSize.Width;
-        var (searchWidth, inline) = Plan(width, add.Width, divider.Width);
+        var (searchWidth, inline) = Plan(width, add.Width);
         Search?.Measure(new Size(searchWidth, double.PositiveInfinity));
         var search = Search?.DesiredSize ?? default;
 
@@ -131,7 +132,7 @@ public sealed class BoardToolbarPanel : Panel
 
         var firstRow = Math.Max(search.Height, add.Height);
         var height = inline
-            ? Math.Max(Math.Max(firstRow, chips.Height), divider.Height)
+            ? Math.Max(firstRow, chips.Height)
             : firstRow + RowSpacing + chips.Height;
         return new Size(width, height);
     }
@@ -139,34 +140,23 @@ public sealed class BoardToolbarPanel : Panel
     protected override Size ArrangeOverride(Size finalSize)
     {
         var add = Add?.DesiredSize ?? default;
-        var divider = Divider?.DesiredSize ?? default;
         var search = Search?.DesiredSize ?? default;
         var chips = Chips?.DesiredSize ?? default;
-        var (searchWidth, inline) = Plan(finalSize.Width, add.Width, divider.Width);
+        var (searchWidth, inline) = Plan(finalSize.Width, add.Width);
 
         var firstRow = Math.Max(search.Height, add.Height);
         if (inline)
         {
-            firstRow = Math.Max(Math.Max(firstRow, chips.Height), divider.Height);
+            firstRow = Math.Max(firstRow, chips.Height);
         }
 
         double Middle(double height) => (firstRow - height) / 2;
 
-        var addLeft = finalSize.Width - add.Width;
         Search?.Arrange(new Rect(0, Middle(search.Height), searchWidth, search.Height));
-        Add?.Arrange(new Rect(addLeft, Middle(add.Height), add.Width, add.Height));
-        if (inline)
-        {
-            Chips?.Arrange(new Rect(searchWidth + ColumnSpacing, Middle(chips.Height), _chipsLineWidth, chips.Height));
-            Divider?.Arrange(new Rect(
-                addLeft - ColumnSpacing - divider.Width, Middle(divider.Height), divider.Width, divider.Height));
-        }
-        else
-        {
-            Chips?.Arrange(new Rect(0, firstRow + RowSpacing, finalSize.Width, chips.Height));
-            Divider?.Arrange(default);
-        }
-
+        Add?.Arrange(new Rect(finalSize.Width - add.Width, Middle(add.Height), add.Width, add.Height));
+        Chips?.Arrange(inline
+            ? new Rect(searchWidth + ColumnSpacing, Middle(chips.Height), _chipsLineWidth, chips.Height)
+            : new Rect(0, firstRow + RowSpacing, finalSize.Width, chips.Height));
         return finalSize;
     }
 }

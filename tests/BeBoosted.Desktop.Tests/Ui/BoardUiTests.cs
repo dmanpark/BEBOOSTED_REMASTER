@@ -579,9 +579,35 @@ public sealed class BoardUiTests
         Assert.True(layout.ChipsOnFirstRow, "The chips left the search field's row.");
         Assert.InRange(layout.Search.Width, 0, 239);
         AssertPlaceholderWhole(layout);
+
+        // And it gave way as far as it could: no wider than the placeholder's text, the field's
+        // padding and border, and the 2px this loop steps by.
+        var box = Named<TextBox>(layout.Board, "BoardSearch");
+        var needed = layout.PlaceholderTextWidth + box.Padding.Left + box.Padding.Right
+            + box.BorderThickness.Left + box.BorderThickness.Right;
+        Assert.True(
+            layout.Search.Width < Math.Ceiling(needed) + 2,
+            $"The field stopped at {layout.Search.Width}px; its placeholder needs {needed}px.");
         AssertEveryChipFullyVisible(layout);
         AssertAddOnTheFirstRowAtTheRight(layout);
         window.Close();
+    }
+
+    /// <summary>
+    /// The seed's three Files (All, Reference, Photos, Lab Drive with its badge) share the search
+    /// field's row at 1280×800, with nothing between the last chip and Add but the gutter.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheToolbar_At1280_KeepsTheSeedsThreeFilesOnOneRow_WithAddAGutterFromTheLastChip()
+    {
+        var layout = ShowToolbar(1280);
+
+        Assert.True(layout.ChipsOnFirstRow, "The chips left the search field's row.");
+        Assert.Equal(ToolbarGutter, layout.Add.Left - layout.Chips.Max(c => c.Right), precision: 0);
+        AssertPlaceholderWhole(layout);
+        AssertEveryChipFullyVisible(layout);
+        AssertAddOnTheFirstRowAtTheRight(layout);
+        layout.Window.Close();
     }
 
     [AvaloniaTheory]
