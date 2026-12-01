@@ -419,7 +419,13 @@ public sealed class BoardUiTests
 
     // ---- A7: the toolbar at narrow widths ------------------------------------------------
 
-    private sealed record ToolbarLayout(BoardView Board, Rect Search, Rect Add, List<Rect> Chips, Window Window)
+    /// <summary>The gap between the search field and what sits to its right.</summary>
+    private const double ToolbarGutter = 14;
+
+    private const string SearchPlaceholder = "Search this project";
+
+    private sealed record ToolbarLayout(
+        BoardView Board, Rect Search, Rect Add, List<Rect> Chips, Window Window, TextBlock Placeholder)
     {
         /// <summary>The center column the toolbar sits in, in the Board's coordinates.</summary>
         public Rect Center => new(0, 0, Board.Bounds.Width, Board.Bounds.Height);
@@ -427,6 +433,26 @@ public sealed class BoardUiTests
         public bool ChipsOnFirstRow => Chips.All(c => c.Top < Search.Bottom && c.Bottom > Search.Top);
 
         public bool ChipsBelowFirstRow => Chips.All(c => c.Top >= Math.Max(Search.Bottom, Add.Bottom));
+
+        /// <summary>The placeholder's whole text on one line, in the placeholder's own font.</summary>
+        public double PlaceholderTextWidth
+        {
+            get
+            {
+                var probe = new TextBlock
+                {
+                    Text = Placeholder.Text,
+                    FontFamily = Placeholder.FontFamily,
+                    FontSize = Placeholder.FontSize,
+                    FontWeight = Placeholder.FontWeight,
+                    FontStyle = Placeholder.FontStyle,
+                    FontStretch = Placeholder.FontStretch,
+                    LetterSpacing = Placeholder.LetterSpacing,
+                };
+                probe.Measure(Size.Infinity);
+                return probe.DesiredSize.Width;
+            }
+        }
     }
 
     /// <summary>
@@ -450,6 +476,16 @@ public sealed class BoardUiTests
         window.Show();
         shell.NavigateCommand.Execute(AppSection.Projects);
         shell.Projects.OpenProject(project.Id);
+        var layout = Relayout(window, width);
+        Assert.Equal(4 + extraFiles.Length, layout.Chips.Count);
+        return layout;
+    }
+
+    /// <summary>Resizes the window, lays it out, and reads the toolbar back.</summary>
+    private static ToolbarLayout Relayout(Window window, double width)
+    {
+        window.Width = width;
+        Render(window);
         Render(window);
         var board = Board(window);
 
@@ -462,8 +498,10 @@ public sealed class BoardUiTests
             .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("boardChip"))
             .Select(InBoard)
             .ToList();
-        Assert.Equal(4 + extraFiles.Length, chips.Count);
-        return new ToolbarLayout(board, search, add, chips, window);
+        var placeholder = Assert.Single(
+            Named<TextBox>(board, "BoardSearch").GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text == SearchPlaceholder);
+        return new ToolbarLayout(board, search, add, chips, window, placeholder);
     }
 
     private static void AssertEveryChipFullyVisible(ToolbarLayout layout)
@@ -480,7 +518,25 @@ public sealed class BoardUiTests
     private static void AssertAddOnTheFirstRowAtTheRight(ToolbarLayout layout)
     {
         Assert.Equal(layout.Search.Center.Y, layout.Add.Center.Y, precision: 0);
-        Assert.Equal(layout.Center.Width - 24, layout.Add.Right, precision: 0);
+        Assert.True(
+            Math.Abs(layout.Center.Width - 24 - layout.Add.Right) < 0.5,
+            $"Add ends at {layout.Add.Right} in a {layout.Center.Width}px center column (window {layout.Window.Width}).");
+    }
+
+    /// <summary>
+    /// The placeholder's whole text fits inside the field: from where the template lays the
+    /// placeholder out to the field's inner right edge (inside its right padding, where the
+    /// clear button sits, and its border) there is room for every glyph.
+    /// </summary>
+    private static void AssertPlaceholderWhole(ToolbarLayout layout)
+    {
+        var box = Named<TextBox>(layout.Board, "BoardSearch");
+        Assert.True(layout.Placeholder.IsEffectivelyVisible, "The placeholder is not showing.");
+        var left = layout.Placeholder.TranslatePoint(default, box)!.Value.X;
+        var room = box.Bounds.Width - box.Padding.Right - box.BorderThickness.Right - left;
+        Assert.True(
+            room >= layout.PlaceholderTextWidth - 0.5,
+            $"The placeholder has {room}px inside a {box.Bounds.Width}px field for {layout.PlaceholderTextWidth}px of text.");
     }
 
     [AvaloniaFact]
@@ -492,31 +548,54 @@ public sealed class BoardUiTests
         Assert.True(layout.ChipsOnFirstRow, "The chips left the search field's row.");
         AssertEveryChipFullyVisible(layout);
         AssertAddOnTheFirstRowAtTheRight(layout);
+        AssertPlaceholderWhole(layout);
         layout.Window.Close();
     }
 
+    /// <summary>
+    /// Narrows the window a few pixels at a time to the last width that still keeps the chips on
+    /// the search field's row: there the field has given way as far as it goes, and the whole
+    /// placeholder still shows.
+    /// </summary>
     [AvaloniaFact]
-    public void TheToolbar_WhenNarrower_ShrinksTheSearchFieldFirst_NotBelow160_AndKeepsTheChipsOnItsRow()
+    public void TheToolbar_AtItsNarrowestOneRowWidth_ShrinksTheSearchField_NoFurtherThanItsPlaceholder()
     {
-        var layout = ShowToolbar(1280);
+        var layout = ShowToolbar(1440);
+        var window = layout.Window;
+        double? narrowest = null;
+        for (var width = 1440.0; width >= 1100; width -= 2)
+        {
+            if (!Relayout(window, width).ChipsOnFirstRow)
+            {
+                break;
+            }
 
-        Assert.InRange(layout.Search.Width, 160, 239);
+            narrowest = width;
+        }
+
+        Assert.NotNull(narrowest);
+        // Back to that width: the controls are live, and the loop left them one step narrower.
+        layout = Relayout(window, narrowest.Value);
         Assert.True(layout.ChipsOnFirstRow, "The chips left the search field's row.");
+        Assert.InRange(layout.Search.Width, 0, 239);
+        AssertPlaceholderWhole(layout);
         AssertEveryChipFullyVisible(layout);
         AssertAddOnTheFirstRowAtTheRight(layout);
-        layout.Window.Close();
+        window.Close();
     }
 
     [AvaloniaTheory]
     [InlineData(1100)]
     [InlineData(1280, "Field notes", "Budget")]
-    public void TheToolbar_WhenTheChipsCannotFit_WrapsThemUnderIt_EachFullyVisible_WithAddStillOnTheFirstRow(
+    public void TheToolbar_WhenTheChipsCannotFit_WrapsThemUnderIt_AndTheSearchFieldFillsRowOneUpToAdd(
         double width, params string[] extraFiles)
     {
         var layout = ShowToolbar(width, extraFiles);
 
-        Assert.True(layout.Search.Width >= 160, $"The search field is {layout.Search.Width}px wide.");
         Assert.True(layout.ChipsBelowFirstRow, "The chips did not move under the toolbar's first row.");
+        Assert.Equal(24, layout.Search.Left, precision: 0);
+        Assert.Equal(ToolbarGutter, layout.Add.Left - layout.Search.Right, precision: 0);
+        AssertPlaceholderWhole(layout);
         AssertEveryChipFullyVisible(layout);
         AssertAddOnTheFirstRowAtTheRight(layout);
         layout.Window.Close();

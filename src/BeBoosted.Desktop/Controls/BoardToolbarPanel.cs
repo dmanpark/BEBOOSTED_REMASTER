@@ -1,26 +1,31 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 
 namespace BeBoosted.Desktop.Controls;
 
 /// <summary>
-/// The Board's toolbar: the search field, the File chips and the trailing Add, with no sideways
-/// scrolling. Its three children are, in order, the trailing group (first, so Add keeps the
-/// tab position it had in the toolbar's DockPanel), the search field and the chips. As the
-/// width runs out the search field gives way first, from
-/// <see cref="SearchWidth"/> down to <see cref="MinSearchWidth"/>; if the chips still do not fit
-/// beside it they move onto a row of their own under the toolbar, as wide as the toolbar, and
-/// wrap there if they must. The trailing group stays right-aligned on the first row throughout.
+/// The Board's toolbar: the search field, the File chips, a divider and Add, with no sideways
+/// scrolling. Its children are, in order, Add (first, so it keeps the tab position it had in
+/// the toolbar's DockPanel), the search field (a <see cref="TextBox"/>, or a panel holding one),
+/// the chips and the divider.
+/// <para>
+/// With room, the search field is <see cref="SearchWidth"/> wide and the chips, the divider and
+/// Add follow it on one row. As the width runs out the search field gives way first, but never
+/// below the width its whole placeholder needs, measured here from the field's own text, font,
+/// padding and border, so the placeholder is never cut. If the chips still do not fit they move
+/// onto a row of their own under the toolbar, as wide as the toolbar, and wrap there if they
+/// must; the search field then fills the first row up to Add, and the divider, which only
+/// separates chips from Add, is not shown.
+/// </para>
 /// </summary>
 public sealed class BoardToolbarPanel : Panel
 {
     public static readonly StyledProperty<double> SearchWidthProperty =
         AvaloniaProperty.Register<BoardToolbarPanel, double>(nameof(SearchWidth), 240);
 
-    public static readonly StyledProperty<double> MinSearchWidthProperty =
-        AvaloniaProperty.Register<BoardToolbarPanel, double>(nameof(MinSearchWidth), 160);
-
-    /// <summary>The space between the search field and the chips beside it.</summary>
+    /// <summary>The gutter between neighbours on the first row.</summary>
     public static readonly StyledProperty<double> ColumnSpacingProperty =
         AvaloniaProperty.Register<BoardToolbarPanel, double>(nameof(ColumnSpacing), 14);
 
@@ -33,20 +38,13 @@ public sealed class BoardToolbarPanel : Panel
 
     static BoardToolbarPanel()
     {
-        AffectsMeasure<BoardToolbarPanel>(
-            SearchWidthProperty, MinSearchWidthProperty, ColumnSpacingProperty, RowSpacingProperty);
+        AffectsMeasure<BoardToolbarPanel>(SearchWidthProperty, ColumnSpacingProperty, RowSpacingProperty);
     }
 
     public double SearchWidth
     {
         get => GetValue(SearchWidthProperty);
         set => SetValue(SearchWidthProperty, value);
-    }
-
-    public double MinSearchWidth
-    {
-        get => GetValue(MinSearchWidthProperty);
-        set => SetValue(MinSearchWidthProperty, value);
     }
 
     public double ColumnSpacing
@@ -61,68 +59,114 @@ public sealed class BoardToolbarPanel : Panel
         set => SetValue(RowSpacingProperty, value);
     }
 
-    private Control? Trailing => Children.Count > 0 ? Children[0] : null;
+    private Control? Add => Children.Count > 0 ? Children[0] : null;
 
     private Control? Search => Children.Count > 1 ? Children[1] : null;
 
     private Control? Chips => Children.Count > 2 ? Children[2] : null;
 
-    /// <summary>Where each part goes at one width: the search field's width and whether the chips share its row.</summary>
-    private (double SearchWidth, bool ChipsInline) Plan(double width, double trailingWidth)
+    private Control? Divider => Children.Count > 3 ? Children[3] : null;
+
+    /// <summary>
+    /// The narrowest the search field may be: its placeholder's whole text in the field's font,
+    /// plus the padding (which holds the search icon and the clear button) and the border.
+    /// </summary>
+    public double MinSearchWidth
     {
-        var room = width - trailingWidth - ColumnSpacing;
-        if (_chipsLineWidth + MinSearchWidth <= room)
+        get
         {
-            return (Math.Clamp(room - _chipsLineWidth, MinSearchWidth, SearchWidth), true);
+            var box = Search as TextBox ?? (Search as Panel)?.Children.OfType<TextBox>().FirstOrDefault();
+            if (box is null || string.IsNullOrEmpty(box.PlaceholderText))
+            {
+                return 0;
+            }
+
+            using var text = new TextLayout(
+                box.PlaceholderText,
+                new Typeface(box.FontFamily, box.FontStyle, box.FontWeight, box.FontStretch),
+                box.FontSize,
+                foreground: null);
+            return Math.Ceiling(text.WidthIncludingTrailingWhitespace
+                + box.Padding.Left + box.Padding.Right
+                + box.BorderThickness.Left + box.BorderThickness.Right);
+        }
+    }
+
+    /// <summary>Where each part goes at one width: the search field's width and whether the chips share its row.</summary>
+    private (double SearchWidth, bool ChipsInline) Plan(double width, double addWidth, double dividerWidth)
+    {
+        var minimum = MinSearchWidth;
+        var preferred = Math.Max(SearchWidth, minimum);
+
+        // Search, gutter, chips, gutter, divider, gutter, Add.
+        var room = width - addWidth - dividerWidth - (3 * ColumnSpacing);
+        if (_chipsLineWidth + minimum <= room)
+        {
+            return (Math.Clamp(room - _chipsLineWidth, minimum, preferred), true);
         }
 
-        return (Math.Clamp(width - trailingWidth, MinSearchWidth, SearchWidth), false);
+        // Search, gutter, Add; the chips have the row below to themselves.
+        return (Math.Max(minimum, width - addWidth - ColumnSpacing), false);
     }
 
     protected override Size MeasureOverride(Size availableSize)
     {
         var infinite = new Size(double.PositiveInfinity, double.PositiveInfinity);
-        Trailing?.Measure(infinite);
+        Add?.Measure(infinite);
+        Divider?.Measure(infinite);
         Chips?.Measure(infinite);
         _chipsLineWidth = Chips?.DesiredSize.Width ?? 0;
-        var trailing = Trailing?.DesiredSize ?? default;
+        var add = Add?.DesiredSize ?? default;
+        var divider = Divider?.DesiredSize ?? default;
 
         var width = double.IsInfinity(availableSize.Width)
-            ? SearchWidth + ColumnSpacing + _chipsLineWidth + trailing.Width
+            ? Math.Max(SearchWidth, MinSearchWidth) + _chipsLineWidth + divider.Width + add.Width + (3 * ColumnSpacing)
             : availableSize.Width;
-        var (searchWidth, inline) = Plan(width, trailing.Width);
+        var (searchWidth, inline) = Plan(width, add.Width, divider.Width);
         Search?.Measure(new Size(searchWidth, double.PositiveInfinity));
         var search = Search?.DesiredSize ?? default;
 
         Chips?.Measure(new Size(inline ? _chipsLineWidth : width, double.PositiveInfinity));
         var chips = Chips?.DesiredSize ?? default;
 
-        var firstRow = Math.Max(search.Height, trailing.Height);
+        var firstRow = Math.Max(search.Height, add.Height);
         var height = inline
-            ? Math.Max(firstRow, chips.Height)
+            ? Math.Max(Math.Max(firstRow, chips.Height), divider.Height)
             : firstRow + RowSpacing + chips.Height;
         return new Size(width, height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var trailing = Trailing?.DesiredSize ?? default;
+        var add = Add?.DesiredSize ?? default;
+        var divider = Divider?.DesiredSize ?? default;
         var search = Search?.DesiredSize ?? default;
         var chips = Chips?.DesiredSize ?? default;
-        var (searchWidth, inline) = Plan(finalSize.Width, trailing.Width);
+        var (searchWidth, inline) = Plan(finalSize.Width, add.Width, divider.Width);
 
-        var firstRow = Math.Max(search.Height, trailing.Height);
+        var firstRow = Math.Max(search.Height, add.Height);
         if (inline)
         {
-            firstRow = Math.Max(firstRow, chips.Height);
+            firstRow = Math.Max(Math.Max(firstRow, chips.Height), divider.Height);
         }
 
-        Search?.Arrange(new Rect(0, (firstRow - search.Height) / 2, searchWidth, search.Height));
-        Trailing?.Arrange(new Rect(
-            finalSize.Width - trailing.Width, (firstRow - trailing.Height) / 2, trailing.Width, trailing.Height));
-        Chips?.Arrange(inline
-            ? new Rect(searchWidth + ColumnSpacing, (firstRow - chips.Height) / 2, _chipsLineWidth, chips.Height)
-            : new Rect(0, firstRow + RowSpacing, finalSize.Width, chips.Height));
+        double Middle(double height) => (firstRow - height) / 2;
+
+        var addLeft = finalSize.Width - add.Width;
+        Search?.Arrange(new Rect(0, Middle(search.Height), searchWidth, search.Height));
+        Add?.Arrange(new Rect(addLeft, Middle(add.Height), add.Width, add.Height));
+        if (inline)
+        {
+            Chips?.Arrange(new Rect(searchWidth + ColumnSpacing, Middle(chips.Height), _chipsLineWidth, chips.Height));
+            Divider?.Arrange(new Rect(
+                addLeft - ColumnSpacing - divider.Width, Middle(divider.Height), divider.Width, divider.Height));
+        }
+        else
+        {
+            Chips?.Arrange(new Rect(0, firstRow + RowSpacing, finalSize.Width, chips.Height));
+            Divider?.Arrange(default);
+        }
+
         return finalSize;
     }
 }
