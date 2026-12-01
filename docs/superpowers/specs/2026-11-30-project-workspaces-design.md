@@ -230,6 +230,10 @@ All four are additive. No backfill beyond defaults.
 | Board, no cards | `Nothing here yet. Add a document, link, note, or image.` |
 | Board, no search results | `No cards match "{query}".` |
 | Pinned row label | `PINNED` |
+| Board search failed | `Couldn't search this project. The cards shown are from before the search.` |
+| Open source, file missing | `The stored file for '{Title}' is missing from disk.` (the existing Frame 06 and Desk wording) |
+| A File's groups couldn't be read | `Couldn't read that File's groups.` |
+| A File couldn't be read | `Couldn't read that File.` |
 | Add flyout, File question | `Add to which File?` |
 | Add flyout, linked File row | `Synced from {Drive / the folder}. Add files there.` |
 | Rename, linked card hint | `Sync won't change this name. Clear it to use the name from {Drive / the folder}.` |

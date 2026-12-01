@@ -34,3 +34,14 @@ Head at the gate: `d8361e4` (captures), code through `72a91b3` (A6).
 6. **Copy outside the table** (A6), waiting for the owner: `That search didn't run. The cards shown are from before it.`; `'{title}' isn't where it was. Sync the File to see where it went.` (Frame 06 and the Desk say `The stored file for '{Title}' is missing from disk.` for the same case); `That File's groups couldn't be read.`; `That File couldn't be read.`
 
 Gate: **green**.
+
+### Follow-up after the owner's review (`d3a7bae`, 2026-11-30)
+
+Owner rulings 1–4, landed as `fix: Slice A gate follow-ups` and reviewed clean. Suites after: BeBoosted.Tests 1589 passed; Desktop.Tests 2255 passed, 29 skipped (opt-in captures), 0 failed. Format and `-warnaserror` build clean.
+
+1. **Notices** use the app's "Couldn't …" pattern and are in the spec's Copy table: `Couldn't search this project. The cards shown are from before the search.`, `The stored file for '{Title}' is missing from disk.` (now one shared string for the Desk, Frame 06 and the Board), `Couldn't read that File's groups.`, `Couldn't read that File.` (finding 6 closed)
+2. **Right column** no longer shows `Nothing in this project yet.` with no tasks. On `main` that sentence was only Frame 05's empty TASKS line (`ProjectsView.axaml:353`), never on the Projects index, so it now appears nowhere. (finding 5 closed)
+3. **File chips** no longer scroll or clip. The search field gives way first, down to 160px; then the chips wrap onto a second row with `Add` right-aligned on the first. New capture `A1-board-five-files-1280x800.png`: five Files, every chip fully visible on the second row. When the chips wrap, the search field returns to its full 240px. At the narrowest one-row width the placeholder clips to "Search this projec". (finding 3 closed; two owner calls open, below)
+4. **Thumbnails.** Cause: the test storage double kept no bytes, so captures had no file to decode. The seed already draws a truss and a joint on graph paper. Fixed in the test doubles only; every capture in `PW-A/` now shows the drawings. Eye check: `bb seed` on a scratch folder with one seeded image temporarily swapped for a Windows wallpaper JPG (swap reverted, `git diff` clean). The real app showed the photo as the "Final truss design" thumbnail and the drawn joint on "Joint test", with the pinned cards in seed order (truss first), which confirms finding 1 is a fixed-clock artifact of the captures. (finding 2 closed)
+
+Open for the owner: the placeholder clipping at narrow widths (shorter placeholder or a higher floor), and whether the search field should stay narrow after the chips wrap. Deferred to the final review by the owner: finding 1 (pin order in captures) and finding 4 (Lab Drive row not dimmed).
