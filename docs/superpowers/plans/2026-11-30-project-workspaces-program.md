@@ -139,11 +139,11 @@ Header (52px, thin rule beneath): a 3px vertical bar in `AccentBrush` beside the
 
 Toolbar: search field (200ms debounce after the last key), File chips (`All` plus one per File; linked Files carry the `DRIVE` / `FOLDER` badge Frame 05 uses), `Add`. Pinned row under `PINNED`, hidden when empty or searching. Grid: `StretchGridPanel` lays out fixed-height (176px) cards with a 192px minimum width, 16px gutters and 24px side padding, as many columns as fit, stretched to fill. Card: the folio treatment from Frame 05's File cards, mono kind label (`PDF`, `DOCX`, `IMAGE`, `NOTE`, `LINK`), body by kind (image thumbnail decoded from the stored file by the view; note preview; link domain; document filename in mono), serif title up to two lines, footer File title and mono date, pin glyph when pinned. Click opens Frame 06 at the resource; Back returns to the same Board state.
 
-- [ ] **Step 1: Failing view-model tests:** chip and query drive `GetBoard`; the debounce fires once for a burst of keys (inject the delay so the test controls it); `{n} CARDS MATCH` copy for 0, 1 and 3; opening a card calls `OpenFile` then `SelectResource`; Back keeps chip and query.
-- [ ] **Step 2: Failing layout tests for `StretchGridPanel`:** 888px → 4 columns of ~198px; 728px → 3 of ~216px; 400px → 1 column; children keep 176px height.
-- [ ] **Step 3: Failing UI test:** the seeded Physics Bridge renders two pinned cards and the rest in the grid at 1440×960.
-- [ ] **Step 4: Implement.** Thumbnails are built in the view from `StoredPath` (never in the view model), at card size, cached per resource id and `ModifiedAt`.
-- [ ] **Step 5:** Suites green. Commit: `feat: the Board`.
+- [x] **Step 1: Failing view-model tests:** chip and query drive `GetBoard`; the debounce fires once for a burst of keys (inject the delay so the test controls it); `{n} CARDS MATCH` copy for 0, 1 and 3; opening a card calls `OpenFile` then `SelectResource`; Back keeps chip and query.
+- [x] **Step 2: Failing layout tests for `StretchGridPanel`:** 888px → 4 columns of ~198px; 728px → 3 of ~216px; 400px → 1 column; children keep 176px height.
+- [x] **Step 3: Failing UI test:** the seeded Physics Bridge renders two pinned cards and the rest in the grid at 1440×960.
+- [x] **Step 4: Implement.** Thumbnails are built in the view from `StoredPath` (never in the view model), at card size, cached per resource id and `ModifiedAt`.
+- [x] **Step 5:** Suites green. Commit: `feat: the Board`.
 
 ### Task A6: Card menu, File chip menu, and Add
 

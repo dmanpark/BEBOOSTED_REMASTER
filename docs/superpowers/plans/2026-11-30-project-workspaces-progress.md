@@ -11,7 +11,7 @@ Read this file first when resuming.
 
 ## Where things stand
 
-- **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`) done. Next: Task A5.** After A4: BeBoosted.Tests 1588 passed; Desktop.Tests 2201 passed, 25 skipped.
+- **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`), A5 (`1320e34`) done. Next: Task A6.** After A5: BeBoosted.Tests 1588 passed; Desktop.Tests 2227 passed, 25 skipped.
 - **Baseline (2026-11-30, before A1, SDK 10.0.404):** `dotnet build BeBoosted.slnx -warnaserror` clean; BeBoosted.Tests 1561 passed; BeBoosted.Desktop.Tests 2173 passed, 25 skipped (2198).
 - **Next free migration:** 0021 (0021–0024 assigned by the plan).
 - **Waiting on the owner:** the laptop `beboosted.db` copy for Task B0 (not needed until Slice B).
@@ -32,6 +32,8 @@ Read this file first when resuming.
 | 2026-11-30 | A2: seeder pins move to A3 (no Application pin method until then; the seeder writes no SQL). `Migration0019Tests` now migrates only to 19, since 0021 changes the resources table's trailing columns. Two `Rehydrate` callers the plan didn't list (`ResourceGroupFixture`, `ResourceGroupRemovalTests`) gained the new parameters. The domain tests' red step was a compile failure (members absent); the persistence tests were watched failing on `no column named pinned_at`. |
 | 2026-11-30 | A3: `GetBoard` reuses `SearchInProject` for the query path (a note's `index_text` holds its content). The in-memory `SearchInProject` double now matches `CustomTitle`. The seed pins "Final truss design" then "Spec sheet v2". Review fix: no null-forgiving operator in `GetBoard`. |
 | 2026-11-30 | A4: the center column hosts the existing File shelf until A5 puts the Board there. Kept a `Projects ›` breadcrumb in the header: the icon rail's Projects button doesn't close an open project, so it is the only way back to the index. The right column is one task list with sessions on their rows, as Frame 05; `New task` sits at its foot. Accessible names `Project actions` (overflow) and `Save project name` are not in the Copy table. |
+| 2026-11-30 | A5: until A6, `Add` holds the old File shelf's flyout and File chips have an `Open File`-only menu. Board chips use `CornerRadius="15"` on a 30px chip: a full pill (radius = half height, the app's existing rule for round shapes), as in frame A1; no radius token added. The A4 review's rail Ctrl+click and title-trimming fixes landed here. |
+| 2026-11-30 | Plan correction (A6): `BoardCard` gains `OriginalFileName` and `ModifiedAt` so the Board stops reading each document row on reload (`BoardCard.cs` and `ProjectService.cs` are outside A6's named files). |
 | 2026-11-30 | Plan reading (A5): `StretchGridPanel` owns the 24px side padding; the plan's 888/728/400px test widths are the panel's outer width. Only that reading makes 4×198 and 3×216 true. |
 
 ## History
