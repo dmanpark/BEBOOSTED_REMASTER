@@ -586,20 +586,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     [RelayCommand]
     private void RequestDelete()
     {
-        var count = Resources.Count;
-        var untouched = LinkedFileText.Untouched(File.LinkKind);
-        Confirmation = new ConfirmationPrompt(
-            (count, IsLinked) switch
-            {
-                (0, false) => $"Delete '{Title}'? It's empty, so nothing else goes with it.",
-                (_, false) => $"Delete '{Title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
-                    + "and any stored documents are deleted too.",
-                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. {untouched}",
-                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. {untouched}",
-                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. {untouched}",
-            },
-            "Delete File",
-            IsTaskDeletion: false);
+        Confirmation = DeletePrompt(Title, Resources.Count, File.LinkKind);
         _pendingConfirmedAction = () =>
         {
             // Routes through TryListMutation like every other mutation here: its only
@@ -611,6 +598,26 @@ public sealed partial class FileDetailViewModel : ViewModelBase
                 _owner.CloseFile();
             }
         };
+    }
+
+    /// <summary>
+    /// A File's delete prompt, shared with the Board's File chip so both ask in the same words.
+    /// </summary>
+    internal static ConfirmationPrompt DeletePrompt(string title, int count, LinkedSourceKind? linkKind)
+    {
+        var untouched = LinkedFileText.Untouched(linkKind);
+        return new ConfirmationPrompt(
+            (count, linkKind is not null) switch
+            {
+                (0, false) => $"Delete '{title}'? It's empty, so nothing else goes with it.",
+                (_, false) => $"Delete '{title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
+                    + "and any stored documents are deleted too.",
+                (0, true) => $"Delete '{title}'? It's empty, so nothing else goes with it. {untouched}",
+                (1, true) => $"Delete '{title}'? Its 1 item is removed from BeBoosted. {untouched}",
+                _ => $"Delete '{title}'? Its {count} items are removed from BeBoosted. {untouched}",
+            },
+            "Delete File",
+            IsTaskDeletion: false);
     }
 
     [RelayCommand]

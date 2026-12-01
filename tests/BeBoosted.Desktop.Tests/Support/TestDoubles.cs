@@ -789,8 +789,21 @@ public sealed class InMemoryResourceRepository : IResourceRepository
 
     public string? GetIndexText(ResourceId id) => _indexText.GetValueOrDefault(id);
 
+    /// <summary>
+    /// Thrown by the next <see cref="SearchInProject"/> and then cleared; null, the default,
+    /// lets searches run. The Board's delayed search is otherwise impossible to fail.
+    /// </summary>
+    public Exception? NextSearchFailure { get; set; }
+
     public IReadOnlyList<Resource> SearchInProject(ProjectId projectId, string query)
-        => _resources.Values
+    {
+        if (NextSearchFailure is { } failure)
+        {
+            NextSearchFailure = null;
+            throw failure;
+        }
+
+        return _resources.Values
             .Where(r => _indexText.GetValueOrDefault(r.Id, string.Empty)
                     .Contains(query, StringComparison.OrdinalIgnoreCase)
                 || r.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -798,6 +811,7 @@ public sealed class InMemoryResourceRepository : IResourceRepository
             .OrderBy(r => r.AddedAt)
             .Select(Clone)
             .ToList();
+    }
 
     /// <summary>
     /// A detached copy, carrying GroupId with everything else. Storing the caller's own

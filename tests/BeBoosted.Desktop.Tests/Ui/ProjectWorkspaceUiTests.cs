@@ -214,7 +214,7 @@ public sealed class ProjectWorkspaceUiTests
         scene.Window.Close();
     }
 
-    /// <summary>The center is the Board, and the File actions that sat on the shelf stay reachable from its Add.</summary>
+    /// <summary>The center is the Board, and its Add (where New File… now lives) is on it.</summary>
     [AvaloniaFact]
     public void TheCenter_HostsTheBoard()
     {
@@ -224,7 +224,7 @@ public sealed class ProjectWorkspaceUiTests
         Assert.IsType<BoardView>(center);
         Assert.Contains(
             center.GetVisualDescendants().OfType<Button>(),
-            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Create a new File");
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Add to this project");
         scene.Window.Close();
     }
 

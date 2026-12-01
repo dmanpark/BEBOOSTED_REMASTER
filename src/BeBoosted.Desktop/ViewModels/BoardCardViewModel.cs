@@ -1,7 +1,9 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using BeBoosted.Application.Projects;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.ViewModels;
@@ -9,33 +11,25 @@ namespace BeBoosted.Desktop.ViewModels;
 /// <summary>
 /// One card on the Board. It shows only what the app stores: the kind, the title, a body by
 /// kind (a note's first lines, a link's domain, a document's original file name, an image's
-/// stored path for the view to decode), the File it sits in and the day it was added.
+/// stored path for the view to decode), the File it sits in and the day it was added. Its
+/// context menu (Rename, Pin or Unpin, Move to…, Open source, Remove) acts through the Board.
 /// </summary>
 public sealed partial class BoardCardViewModel : ViewModelBase
 {
-    private readonly Action<BoardCardViewModel> _open;
+    private readonly BoardViewModel _board;
 
+    /// <param name="board">The Board the card's actions go through.</param>
     /// <param name="card">The board query's row.</param>
-    /// <param name="originalFileName">A document's or image's original file name, when the app has it.</param>
     /// <param name="imagePath">An image's stored bytes, resolved to an absolute path; null otherwise.</param>
-    /// <param name="modifiedAt">When the resource last changed: with the id, the key a thumbnail is cached under.</param>
     /// <param name="today">The day the card is shown on; a date outside its year carries the year.</param>
-    /// <param name="open">Opens the card's File at the card.</param>
-    public BoardCardViewModel(
-        BoardCard card,
-        string? originalFileName,
-        string? imagePath,
-        DateTimeOffset modifiedAt,
-        DateOnly today,
-        Action<BoardCardViewModel> open)
+    public BoardCardViewModel(BoardViewModel board, BoardCard card, string? imagePath, DateOnly today)
     {
+        _board = board;
         Card = card;
-        _open = open;
         DocumentFileName = card.Kind == ResourceKind.Document
-            ? originalFileName ?? Path.GetFileName(card.StoredPath) ?? card.Title
+            ? card.OriginalFileName ?? Path.GetFileName(card.StoredPath) ?? card.Title
             : null;
         ImagePath = card.Kind == ResourceKind.Image ? imagePath : null;
-        ModifiedAt = modifiedAt;
         DateText = DateLabel(card.AddedAt, today);
     }
 
@@ -69,6 +63,9 @@ public sealed partial class BoardCardViewModel : ViewModelBase
 
     public bool IsPinned => Card.PinnedAt is not null;
 
+    /// <summary>A card in a Drive- or folder-linked File: its contents belong to the source.</summary>
+    public bool IsLinked => Card.FileLink is not null;
+
     /// <summary>A note's first two lines.</summary>
     public string? NotePreview => Card.NotePreview;
 
@@ -84,7 +81,8 @@ public sealed partial class BoardCardViewModel : ViewModelBase
     /// <summary>An image's stored bytes; the view decodes its thumbnail from here.</summary>
     public string? ImagePath { get; }
 
-    public DateTimeOffset ModifiedAt { get; }
+    /// <summary>When the resource last changed: with the id, the key a thumbnail is cached under.</summary>
+    public DateTimeOffset ModifiedAt => Card.ModifiedAt;
 
     /// <summary>The day the card was added, in mono: <c>NOV 18</c>.</summary>
     public string DateText { get; }
@@ -92,7 +90,85 @@ public sealed partial class BoardCardViewModel : ViewModelBase
     public string OpenName => $"Open {Title}";
 
     [RelayCommand]
-    private void Open() => _open(this);
+    private void Open() => _board.OpenCard(this);
+
+    // ---- the context menu ---------------------------------------------------------------
+
+    /// <summary><c>Pin</c> or <c>Unpin</c>, whichever the card is not.</summary>
+    public string PinLabel => IsPinned ? "Unpin" : "Pin";
+
+    /// <summary>The hover pin's accessible name: what clicking it does, and to which card.</summary>
+    public string PinName => $"{PinLabel} {Title}";
+
+    [RelayCommand]
+    private void TogglePin() => _board.TogglePin(this);
+
+    /// <summary>
+    /// Move to… is offered on an ordinary card only: a linked card's place comes from its
+    /// source. In this slice its targets are the groups of the card's own File.
+    /// </summary>
+    public bool CanMove => !IsLinked;
+
+    /// <summary>Where Move to… may file this card, read when the menu opens.</summary>
+    public ObservableCollection<BoardMoveTargetViewModel> MoveTargets { get; } = [];
+
+    [ObservableProperty]
+    public partial bool HasMoveTargets { get; private set; }
+
+    /// <summary>Open source: a linked card only, opened where it lives.</summary>
+    public bool CanOpenSource => IsLinked;
+
+    [RelayCommand]
+    private void OpenSource() => _board.OpenSource(this);
+
+    /// <summary>Remove: an ordinary card only; a linked card is removed at its source.</summary>
+    public bool CanRemove => !IsLinked;
+
+    [RelayCommand]
+    private void Remove() => _board.RequestRemove(this);
+
+    /// <summary>Fills what the menu offers that needs a read: Move to…'s targets.</summary>
+    public void PrepareMenu()
+    {
+        MoveTargets.Clear();
+        if (CanMove)
+        {
+            foreach (var target in _board.MoveTargetsFor(this))
+            {
+                MoveTargets.Add(target);
+            }
+        }
+
+        HasMoveTargets = MoveTargets.Count > 0;
+    }
+
+    // Rename flyout
+    [ObservableProperty]
+    public partial string RenameTitle { get; set; } = string.Empty;
+
+    /// <summary>A linked card's rename hint (spec Copy table); empty for an ordinary card.</summary>
+    public string RenameHint => Card.FileLink is { } kind
+        ? $"Sync won't change this name. Clear it to use the name from {LinkedFileText.Source(kind)}."
+        : string.Empty;
+
+    public bool HasRenameHint => IsLinked;
+
+    /// <summary>Seeds the flyout so the field opens on the name the card shows.</summary>
+    public void BeginRename() => RenameTitle = Title;
+
+    /// <summary>
+    /// Returns true when the rename committed (the view closes its flyout). A blank name is
+    /// refused on an ordinary card; on a linked card it clears the user's name.
+    /// </summary>
+    public bool TryCommitRename()
+    {
+        if (!IsLinked && string.IsNullOrWhiteSpace(RenameTitle))
+        {
+            return false;
+        }
+
+        return _board.RenameCard(this, RenameTitle);
+    }
 
     private static string DateLabel(DateTimeOffset addedAt, DateOnly today)
     {
@@ -116,4 +192,18 @@ public sealed partial class BoardCardViewModel : ViewModelBase
         var name = Path.GetFileName(url.TrimEnd('/', '\\'));
         return name.Length > 0 ? name : url;
     }
+}
+
+/// <summary>One of Move to…'s targets: a group of the card's File, or the File itself (loose).</summary>
+public sealed partial class BoardMoveTargetViewModel(
+    BoardViewModel board, BoardCardViewModel card, ResourceGroupId? groupId, string title) : ViewModelBase
+{
+    public ResourceGroupId? GroupId { get; } = groupId;
+
+    public string Title { get; } = title;
+
+    public string MoveName => $"Move {card.Title} to {Title}";
+
+    [RelayCommand]
+    private void Move() => board.MoveCard(card, GroupId);
 }

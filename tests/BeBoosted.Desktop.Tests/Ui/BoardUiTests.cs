@@ -228,4 +228,192 @@ public sealed class BoardUiTests
         Assert.Equal("Lab notes", shell.Projects.FileDetail?.Title);
         window.Close();
     }
+
+    // ---- A6: menus, Add and the hover pin --------------------------------------------------
+
+    private sealed record MenuScene(ShellViewModel Shell, Window Window, BoardView Board);
+
+    /// <summary>Reference (a note, a link), Photos (empty) and a Drive-linked Lab Drive with one synced card.</summary>
+    private static MenuScene ShowMenuScene()
+    {
+        var resources = new InMemoryResourceRepository();
+        var shell = TestShell.Create(resources: resources);
+        var service = TestShell.ProjectServiceOf(shell);
+        var project = service.CreateProject("Physics Bridge");
+        var reference = service.CreateFile(project.Id, "Reference", null);
+        service.CreateFile(project.Id, "Photos", null);
+        service.AddNote(reference.Id, "Truss notes", "Warren truss.");
+        service.AddLink(reference.Id, "Truss calculator", "https://calc.example/truss");
+        var drive = service.CreateLinkedFile(project.Id, "Lab Drive", "drive-folder");
+        resources.Add(Resource.CreateFromDrive(
+            drive.Id, "Load test results", "https://drive.example/d/load",
+            new DriveItem("drive-item", "application/pdf", null, "Lab Drive"), null,
+            new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(9, 0)))));
+
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.OpenProject(project.Id);
+        Render(window);
+        return new MenuScene(shell, window, Board(window));
+    }
+
+    private static Button CardNamed(BoardView board, string title)
+        => Assert.Single(
+            CardsIn(Named<ItemsControl>(board, "BoardCards")).Concat(CardsIn(Named<ItemsControl>(board, "PinnedCards"))),
+            c => TitleOf(c) == title);
+
+    private static Button ButtonNamed(BoardView board, string name)
+        => Assert.Single(
+            board.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == name);
+
+    /// <summary>Opens a control's context menu and returns its visible items' headers.</summary>
+    private static List<string> OpenMenu(Window window, Control owner)
+    {
+        var menu = Assert.IsType<ContextMenu>(owner.ContextMenu);
+        menu.Open(owner);
+        Render(window);
+        var headers = menu.Items.OfType<MenuItem>()
+            .Where(m => m.IsVisible)
+            .Select(m => m.Header as string ?? string.Empty)
+            .ToList();
+        menu.Close();
+        Render(window);
+        return headers;
+    }
+
+    [AvaloniaFact]
+    public void ACardsMenu_OffersOpenSource_OnALinkedCardOnly()
+    {
+        var scene = ShowMenuScene();
+
+        Assert.Equal(
+            ["Rename", "Pin", "Move to…", "Remove"],
+            OpenMenu(scene.Window, CardNamed(scene.Board, "Truss notes")));
+        Assert.Equal(
+            ["Rename", "Pin", "Open source"],
+            OpenMenu(scene.Window, CardNamed(scene.Board, "Load test results")));
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void AFileChipsMenu_OffersOpenFileRenameAndDelete()
+    {
+        var scene = ShowMenuScene();
+
+        Assert.Equal(
+            ["Open File", "Rename", "Delete"],
+            OpenMenu(scene.Window, ButtonNamed(scene.Board, "Show cards in Reference")));
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void RenameFromALinkedCardsMenu_OpensTheFlyout_WithTheSyncHint()
+    {
+        var scene = ShowMenuScene();
+        var card = CardNamed(scene.Board, "Load test results");
+        var menu = Assert.IsType<ContextMenu>(card.ContextMenu);
+        menu.Open(card);
+        Render(scene.Window);
+
+        Assert.Single(menu.Items.OfType<MenuItem>(), m => (m.Header as string) == "Rename")
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Render(scene.Window);
+
+        var flyout = Assert.IsType<Flyout>(Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(card));
+        Assert.True(flyout.IsOpen);
+        var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+        Assert.Contains(
+            content.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible
+                && t.Text == "Sync won't change this name. Clear it to use the name from Drive.");
+        Assert.Contains(
+            content.GetVisualDescendants().OfType<TextBox>(),
+            t => t.Text == "Load test results");
+        flyout.Hide();
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Add_OnAll_AsksWhichFile_WithTheLinkedFileDisabled()
+    {
+        var scene = ShowMenuScene();
+        var add = ButtonNamed(scene.Board, "Add to this project");
+        Assert.True(add.IsEffectivelyEnabled);
+
+        Click(scene.Window, add);
+
+        var flyout = Assert.IsType<Flyout>(add.Flyout);
+        Assert.True(flyout.IsOpen);
+        var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+        Dispatcher.UIThread.RunJobs();
+        TopLevel.GetTopLevel(content)?.CaptureRenderedFrame();
+        var text = content.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible)
+            .Select(t => t.Text)
+            .ToList();
+        Assert.Contains("Add to which File?", text);
+        Assert.Contains("Synced from Drive. Add files there.", text);
+        Assert.Contains("New File…", text);
+        var radios = content.GetVisualDescendants().OfType<RadioButton>()
+            .ToDictionary(r => AutomationProperties.GetName(r) ?? string.Empty);
+        Assert.True(radios["Add to Reference"].IsChecked);
+        Assert.False(radios["Add to Lab Drive"].IsEnabled);
+        Assert.Equal(
+            ["Add a document", "Add a link", "Add a note", "Add an image"],
+            content.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("addAction"))
+                .Select(b => AutomationProperties.GetName(b)));
+        flyout.Hide();
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Add_IsDisabled_WhileALinkedFilesChipIsSelected()
+    {
+        var scene = ShowMenuScene();
+
+        Click(scene.Window, ButtonNamed(scene.Board, "Show cards in Lab Drive"));
+
+        Assert.False(ButtonNamed(scene.Board, "Add to this project").IsEffectivelyEnabled);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheChips_TakeTheHorizonChipsShape_NotAPill()
+    {
+        var scene = ShowMenuScene();
+        var chip = ButtonNamed(scene.Board, "Show cards in Reference");
+
+        Assert.Equal(28, chip.Bounds.Height);
+        Assert.True(scene.Board.TryFindResource("RadiusButton", out var radius));
+        Assert.Equal(radius, chip.CornerRadius);
+        Assert.Equal(new Thickness(10, 0), chip.Padding);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ThePin_ShowsWhenPinned_AndOnHover()
+    {
+        var scene = ShowMenuScene();
+        scene.Shell.Projects.Detail!.Board.Cards.Single(c => c.Title == "Truss notes").TogglePinCommand.Execute(null);
+        Render(scene.Window);
+        static Button PinOf(Button card)
+            => Assert.Single(card.GetVisualDescendants().OfType<Button>(), b => b.Classes.Contains("cardPin"));
+        var pinned = CardNamed(scene.Board, "Truss notes");
+        var plain = CardNamed(scene.Board, "Truss calculator");
+        Assert.Equal(1, PinOf(pinned).Opacity);
+        Assert.Equal(0, PinOf(plain).Opacity);
+
+        var centre = plain.TranslatePoint(new Point(plain.Bounds.Width / 2, plain.Bounds.Height / 2), scene.Window)!.Value;
+        scene.Window.MouseMove(centre);
+        Render(scene.Window);
+
+        Assert.True(PinOf(plain).Opacity > 0);
+        Assert.Equal("Pin Truss calculator", AutomationProperties.GetName(PinOf(plain)));
+        Click(scene.Window, PinOf(plain));
+        Assert.Contains(scene.Shell.Projects.Detail.Board.Pinned, c => c.Title == "Truss calculator");
+        scene.Window.Close();
+    }
 }

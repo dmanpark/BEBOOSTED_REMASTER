@@ -91,16 +91,21 @@ public sealed class FolderLinkedFileUiTests : IDisposable
         host.CaptureRenderedFrame();
     }
 
-    /// <summary>Opens the New File flyout by pointer and returns its realized content.</summary>
+    /// <summary>
+    /// Opens the Board's Add flyout by pointer, goes on to its New File… step (where the File
+    /// shelf's actions now live), and returns the flyout's realized content.
+    /// </summary>
     private static Control OpenNewFileFlyout(MainWindow window)
     {
-        var button = Assert.Single(VisibleButtons(window), b => AutomationProperties.GetName(b) == "Create a new File");
+        var button = Assert.Single(VisibleButtons(window), b => AutomationProperties.GetName(b) == "Add to this project");
         Click(window, button);
         var flyout = Assert.IsType<Flyout>(button.Flyout);
-        Assert.True(flyout.IsOpen, "New File did not open its flyout.");
+        Assert.True(flyout.IsOpen, "Add did not open its flyout.");
         var content = Assert.IsAssignableFrom<Control>(flyout.Content);
         Dispatcher.UIThread.RunJobs();
-        TopLevel.GetTopLevel(content)?.CaptureRenderedFrame();
+        var host = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(content));
+        host.CaptureRenderedFrame();
+        Click(host, Assert.Single(VisibleButtons(content), b => AutomationProperties.GetName(b) == "New File…"));
         return content;
     }
 
@@ -172,7 +177,7 @@ public sealed class FolderLinkedFileUiTests : IDisposable
 
     private static Flyout NewFileFlyout(MainWindow window)
         => Assert.IsType<Flyout>(
-            Assert.Single(VisibleButtons(window), b => AutomationProperties.GetName(b) == "Create a new File").Flyout);
+            Assert.Single(VisibleButtons(window), b => AutomationProperties.GetName(b) == "Add to this project").Flyout);
 
     [AvaloniaFact]
     public void TheDesk_BadgesEachLinkedFile_ByItsKind()

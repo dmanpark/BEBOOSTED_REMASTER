@@ -44,7 +44,9 @@ public sealed class BoardViewModelTests
         ManualDelay Delay,
         Project Project,
         ProjectFile Reference,
-        ProjectFile Photos)
+        ProjectFile Photos,
+        InMemoryResourceRepository Resources,
+        FakeFileReveal Reveal)
     {
         public ProjectDetailViewModel Detail => Shell.Projects.Detail ?? throw new InvalidOperationException("No detail.");
 
@@ -53,7 +55,9 @@ public sealed class BoardViewModelTests
 
     private static Scene Open(bool withCards = true)
     {
-        var shell = TestShell.Create();
+        var resources = new InMemoryResourceRepository();
+        var reveal = new FakeFileReveal();
+        var shell = TestShell.Create(resources: resources, reveal: reveal);
         var service = TestShell.ProjectServiceOf(shell);
         var delay = new ManualDelay();
         shell.Projects.BoardSearchDelay = delay.Wait;
@@ -71,7 +75,7 @@ public sealed class BoardViewModelTests
         }
 
         shell.Projects.OpenProject(project.Id);
-        return new Scene(shell, service, delay, project, reference, photos);
+        return new Scene(shell, service, delay, project, reference, photos, resources, reveal);
     }
 
     private static List<string> Titles(IEnumerable<BoardCardViewModel> cards)
@@ -299,5 +303,295 @@ public sealed class BoardViewModelTests
         Assert.Equal("truss", board.SearchText);
         Assert.True(board.Chips.Single(c => c.Title == "Reference").IsSelected);
         Assert.Equal(["Truss calculator", "Truss notes"], Titles(board.Cards));
+    }
+
+    // ---- A6: card menu, File chip menu and Add ------------------------------------------
+
+    /// <summary>A Drive-linked File holding one synced card, added behind the service as sync would.</summary>
+    private static (ProjectFile File, Resource Card) AddDriveFile(Scene scene, string title = "Lab Drive")
+    {
+        var drive = scene.Service.CreateLinkedFile(scene.Project.Id, title, "drive-folder");
+        var card = Resource.CreateFromDrive(
+            drive.Id, "Load test results", "https://drive.example/d/load",
+            new DriveItem("drive-item", "application/pdf", null, "Lab Drive"), null,
+            new DateTimeOffset(TestShell.DesignDate.ToDateTime(new TimeOnly(9, 0))));
+        scene.Resources.Add(card);
+        scene.Detail.Refresh();
+        return (drive, card);
+    }
+
+    /// <summary>Counts the Board's reloads (one Reset of its grid each) and the shell's announcements.</summary>
+    private sealed class Counts
+    {
+        public Counts(Scene scene)
+        {
+            scene.Board.Cards.CollectionChanged += (_, e) =>
+            {
+                if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                {
+                    Reloads++;
+                }
+            };
+            scene.Shell.Calendar.DataChanged += () => Announcements++;
+        }
+
+        public int Reloads { get; private set; }
+
+        public int Announcements { get; private set; }
+    }
+
+    [Fact]
+    public void OpenSource_IsOfferedOnLinkedCardsOnly_AndOpensTheSource()
+    {
+        var scene = Open();
+        AddDriveFile(scene);
+
+        Assert.All(scene.Board.Cards.Where(c => !c.IsLinked), c => Assert.False(c.CanOpenSource));
+        var linked = scene.Board.Cards.Single(c => c.Title == "Load test results");
+        Assert.True(linked.CanOpenSource);
+        Assert.False(linked.CanRemove);
+        Assert.False(linked.CanMove);
+
+        linked.OpenSourceCommand.Execute(null);
+
+        Assert.Equal(["https://drive.example/d/load"], scene.Reveal.OpenedUrls);
+    }
+
+    [Fact]
+    public void Pin_MovesACardIntoThePinnedRow_AndUnpinMovesItBack_EachWithOneReload()
+    {
+        var scene = Open();
+        var counts = new Counts(scene);
+        var card = scene.Board.Cards.Single(c => c.Title == "Truss notes");
+        Assert.Equal("Pin", card.PinLabel);
+
+        card.TogglePinCommand.Execute(null);
+
+        Assert.Equal(["Truss notes"], Titles(scene.Board.Pinned));
+        Assert.DoesNotContain(scene.Board.Cards, c => c.Title == "Truss notes");
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+        var pinned = scene.Board.Pinned.Single();
+        Assert.True(pinned.IsPinned);
+        Assert.Equal("Unpin", pinned.PinLabel);
+
+        pinned.TogglePinCommand.Execute(null);
+
+        Assert.Empty(scene.Board.Pinned);
+        Assert.Contains(scene.Board.Cards, c => c.Title == "Truss notes");
+        Assert.Equal((2, 2), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void Rename_OnALinkedCard_WritesTheCustomTitle_AndTheCardShowsIt()
+    {
+        var scene = Open();
+        var (_, synced) = AddDriveFile(scene);
+        var counts = new Counts(scene);
+        var card = scene.Board.Cards.Single(c => c.Id == synced.Id);
+        Assert.Equal(
+            "Sync won't change this name. Clear it to use the name from Drive.",
+            card.RenameHint);
+
+        card.BeginRename();
+        Assert.Equal("Load test results", card.RenameTitle);
+        card.RenameTitle = "Load test 5";
+        Assert.True(card.TryCommitRename());
+
+        Assert.Equal("Load test 5", scene.Board.Cards.Single(c => c.Id == synced.Id).Title);
+        var stored = scene.Resources.GetById(synced.Id)!;
+        Assert.Equal("Load test 5", stored.CustomTitle);
+        Assert.Equal("Load test results", stored.Title);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+
+        var renamed = scene.Board.Cards.Single(c => c.Id == synced.Id);
+        renamed.BeginRename();
+        renamed.RenameTitle = "  ";
+        Assert.True(renamed.TryCommitRename());
+
+        Assert.Equal("Load test results", scene.Board.Cards.Single(c => c.Id == synced.Id).Title);
+    }
+
+    [Fact]
+    public void Rename_OnAnOrdinaryCard_RenamesIt_AndHasNoHint()
+    {
+        var scene = Open();
+        var card = scene.Board.Cards.Single(c => c.Title == "Truss notes");
+        Assert.Equal(string.Empty, card.RenameHint);
+
+        card.BeginRename();
+        card.RenameTitle = "Warren truss notes";
+        Assert.True(card.TryCommitRename());
+
+        Assert.Contains(scene.Board.Cards, c => c.Title == "Warren truss notes");
+    }
+
+    [Fact]
+    public void TheAddFlyout_PreselectsTheLastUsedFile_AndNeverOffersALinkedFile()
+    {
+        var scene = Open();
+        AddDriveFile(scene);
+        var board = scene.Board;
+
+        board.BeginAdd();
+        Assert.True(board.AsksWhichFile);
+        Assert.Equal(["Reference", "Photos", "Lab Drive"], board.AddTargets.Select(t => t.Title));
+        Assert.Equal(scene.Reference.Id, board.AddFileId);
+        var linked = board.AddTargets.Single(t => t.Title == "Lab Drive");
+        Assert.False(linked.IsEnabled);
+        Assert.Equal("Synced from Drive. Add files there.", linked.LinkedSentence);
+        linked.IsChosen = true;
+        Assert.False(linked.IsChosen);
+        Assert.Equal(scene.Reference.Id, board.AddFileId);
+
+        board.AddTargets.Single(t => t.Title == "Photos").IsChosen = true;
+        Assert.Equal(scene.Photos.Id, board.AddFileId);
+        board.NewNoteTitle = "Joint photo notes";
+        Assert.True(board.TryAddNote());
+        Assert.Contains(board.Cards, c => c.Title == "Joint photo notes" && c.FileId == scene.Photos.Id);
+
+        // Back to the projects and in again: a new page, the same session.
+        scene.Shell.Projects.CloseDetail();
+        scene.Shell.Projects.OpenProject(scene.Project.Id);
+        scene.Board.BeginAdd();
+
+        Assert.Equal(scene.Photos.Id, scene.Board.AddFileId);
+        Assert.True(scene.Board.AddTargets.Single(t => t.Title == "Photos").IsChosen);
+        Assert.DoesNotContain(scene.Board.AddTargets, t => t.IsLinked && t.IsChosen);
+    }
+
+    [Fact]
+    public void TheAddFlyout_WithOnlyLinkedFiles_ChoosesNothing()
+    {
+        var scene = Open(withCards: false);
+        scene.Service.DeleteFile(scene.Reference.Id);
+        scene.Service.DeleteFile(scene.Photos.Id);
+        AddDriveFile(scene);
+
+        scene.Board.BeginAdd();
+
+        Assert.Null(scene.Board.AddFileId);
+        Assert.False(scene.Board.CanAddToFile);
+        scene.Board.NewNoteTitle = "Nowhere";
+        Assert.False(scene.Board.TryAddNote());
+    }
+
+    [Fact]
+    public void Add_IsDisabled_OnALinkedChip_AndGoesToTheChipsFile_OnAnOrdinaryOne()
+    {
+        var scene = Open();
+        AddDriveFile(scene);
+        var board = scene.Board;
+        Assert.True(board.IsAddEnabled);
+
+        board.Chips.Single(c => c.Title == "Lab Drive").SelectCommand.Execute(null);
+
+        Assert.False(board.IsAddEnabled);
+        Assert.Null(board.AddFileId);
+
+        board.Chips.Single(c => c.Title == "Photos").SelectCommand.Execute(null);
+
+        Assert.True(board.IsAddEnabled);
+        Assert.False(board.AsksWhichFile);
+        Assert.Equal(scene.Photos.Id, board.AddFileId);
+        board.NewLinkUrl = "https://example.com/joint";
+        Assert.True(board.TryAddLink());
+        Assert.Contains(board.Cards, c => c.Title == "https://example.com/joint" && c.FileId == scene.Photos.Id);
+    }
+
+    [Fact]
+    public void Remove_AsksFirst_AndOnConfirmRemovesTheCard_WithOneReload()
+    {
+        var scene = Open();
+        var counts = new Counts(scene);
+        var card = scene.Board.Cards.Single(c => c.Title == "Spec sheet");
+
+        card.RemoveCommand.Execute(null);
+
+        Assert.Equal(
+            "Remove 'Spec sheet' from this File? Its stored document is deleted too.",
+            scene.Detail.Confirmation?.Message);
+        Assert.Equal("Remove", scene.Detail.Confirmation?.ConfirmLabel);
+        Assert.Contains(scene.Board.Cards, c => c.Title == "Spec sheet");
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.DoesNotContain(scene.Board.Cards, c => c.Title == "Spec sheet");
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void MoveTo_OffersTheGroupsOfTheCardsFile_AndMovesIntoOne()
+    {
+        var scene = Open();
+        var specs = scene.Service.CreateGroup(scene.Reference.Id, "Specs");
+        scene.Detail.Refresh();
+        var card = scene.Board.Cards.Single(c => c.Title == "Truss notes");
+
+        card.PrepareMenu();
+        var target = Assert.Single(card.MoveTargets);
+        Assert.Equal("Specs", target.Title);
+        target.MoveCommand.Execute(null);
+
+        Assert.Equal(specs.Id, scene.Resources.GetById(card.Id)!.GroupId);
+        var moved = scene.Board.Cards.Single(c => c.Title == "Truss notes");
+        moved.PrepareMenu();
+        Assert.Equal(["loose in this File"], moved.MoveTargets.Select(t => t.Title));
+    }
+
+    [Fact]
+    public void AChipsRename_RenamesTheFile()
+    {
+        var scene = Open();
+        var chip = scene.Board.Chips.Single(c => c.Title == "Photos");
+
+        chip.BeginRename();
+        chip.RenameTitle = "Photographs";
+        Assert.True(chip.TryCommitRename());
+
+        Assert.Equal(["All", "Reference", "Photographs"], scene.Board.Chips.Select(c => c.Title));
+    }
+
+    [Fact]
+    public void AChipsDelete_AsksInTheFileSurfacesWords_AndDeletesTheFile()
+    {
+        var scene = Open();
+        scene.Board.Chips.Single(c => c.Title == "Photos").SelectCommand.Execute(null);
+
+        scene.Board.Chips.Single(c => c.Title == "Photos").RequestDeleteCommand.Execute(null);
+
+        Assert.Equal(
+            "Delete 'Photos'? Its 2 resources and any stored documents are deleted too.",
+            scene.Detail.Confirmation?.Message);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(["All", "Reference"], scene.Board.Chips.Select(c => c.Title));
+        Assert.True(scene.Board.Chips[0].IsSelected);
+        Assert.Equal(3, scene.Board.Cards.Count);
+    }
+
+    [Fact]
+    public void AFailedSearch_IsReportedInTheDomainsWords_AndKeepsTheLastGoodCards()
+    {
+        var scene = Open();
+        scene.Resources.NextSearchFailure = new DomainException("The search index is being rebuilt.");
+
+        Search(scene, "truss");
+
+        Assert.Equal("The search index is being rebuilt.", scene.Shell.Failures.Message);
+        Assert.Equal(5, scene.Board.Cards.Count);
+        Assert.False(scene.Board.IsSearching);
+    }
+
+    [Fact]
+    public void AFailedSearch_InStorage_NeverShowsTheStoragesMessage()
+    {
+        var scene = Open();
+        scene.Resources.NextSearchFailure =
+            new Microsoft.Data.Sqlite.SqliteException("SQLite Error 5: 'database is locked'.", 5);
+
+        Search(scene, "truss");
+
+        Assert.Equal(BoardViewModel.SearchFailedText, scene.Shell.Failures.Message);
+        Assert.Equal(5, scene.Board.Cards.Count);
     }
 }

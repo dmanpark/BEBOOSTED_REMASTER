@@ -217,6 +217,26 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         FileDetail?.SelectResource(resourceId);
     }
 
+    /// <summary>The File each project's Board last added to, for this app session only.</summary>
+    private readonly Dictionary<ProjectId, ProjectFileId> _lastAddFiles = [];
+
+    /// <summary>The File the Board's Add last went to in this project, this session; null if none.</summary>
+    internal ProjectFileId? LastAddFile(ProjectId projectId)
+        => _lastAddFiles.TryGetValue(projectId, out var fileId) ? fileId : null;
+
+    internal void RememberAddFile(ProjectId projectId, ProjectFileId fileId) => _lastAddFiles[projectId] = fileId;
+
+    /// <summary>
+    /// A Board card's Open source, through the one opener: a resource that may only be shown in
+    /// its folder (a mirrored item whose type is never opened) is shown there instead.
+    /// </summary>
+    internal OpenResult OpenSource(Resource resource)
+    {
+        var opener = new ResourceOpener(_opener);
+        var result = opener.Open(resource, null);
+        return result.Outcome == OpenOutcome.Refused ? opener.Reveal(resource, null) : result;
+    }
+
     /// <summary>How long the Board's search waits after the last key.</summary>
     public static readonly TimeSpan BoardSearchDebounce = TimeSpan.FromMilliseconds(200);
 

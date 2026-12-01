@@ -31,6 +31,16 @@ public static class LinkedFileText
         _ => "Sync this File with Google Drive now",
     };
 
+    /// <summary>
+    /// Where a linked File's contents come from, as the Board's sentences name it:
+    /// <c>Drive</c> or <c>the folder</c>.
+    /// </summary>
+    public static string Source(LinkedSourceKind kind) => kind switch
+    {
+        LinkedSourceKind.Folder => "the folder",
+        _ => "Drive",
+    };
+
     /// <summary>The last sentence of a linked File's delete prompt: its source is never touched.</summary>
     public static string Untouched(LinkedSourceKind? kind) => kind switch
     {

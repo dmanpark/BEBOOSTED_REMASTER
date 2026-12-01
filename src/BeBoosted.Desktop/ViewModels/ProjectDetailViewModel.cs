@@ -98,7 +98,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         _drive = drive;
         Project = project;
         SelectedRailEntry = RailEntries[0];
-        Board = new BoardViewModel(owner, service, clock, project.Id, project.AccentColor, owner.BoardSearchDelay);
+        Board = new BoardViewModel(
+            owner, this, service, clock, project.Id, project.AccentColor, owner.BoardSearchDelay, notices);
         Refresh();
     }
 
@@ -224,6 +225,16 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         };
     }
 
+    /// <summary>
+    /// Puts a Board action's two-step confirmation (Remove a card, Delete a File) on this page's
+    /// confirmation card, through the same pending-action slot the project's own delete uses.
+    /// </summary>
+    internal void Ask(ConfirmationPrompt prompt, Action confirmed)
+    {
+        Confirmation = prompt;
+        _pendingConfirmedAction = confirmed;
+    }
+
     [RelayCommand]
     private void ConfirmPrompt()
     {
@@ -298,7 +309,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         Files.Clear();
         foreach (var file in files)
         {
-            Files.Add(new FolioCardViewModel(this, file, _service.CountResources(file.Id), Project.AccentColor));
+            Files.Add(new FolioCardViewModel(this, file));
         }
 
         Board.Refresh(files);
@@ -909,21 +920,17 @@ public sealed partial class ProjectTaskRowViewModel(
     }
 }
 
-public sealed partial class FolioCardViewModel(
-    ProjectDetailViewModel owner, ProjectFile file, int resourceCount, string accentColor) : ViewModelBase
+/// <summary>
+/// One of the project's Files, as <see cref="ProjectDetailViewModel.Files"/> lists them. Nothing
+/// on screen shows these since the Board's chips replaced the File shelf; the list is kept for
+/// the project delete prompt's count and the callers that read a project's Files. It reads no
+/// more than the Files themselves.
+/// </summary>
+public sealed partial class FolioCardViewModel(ProjectDetailViewModel owner, ProjectFile file) : ViewModelBase
 {
     public ProjectFile File { get; } = file;
 
     public string Title => File.Title;
-
-    public string? Description => File.Description;
-
-    public bool HasDescription => File.Description is not null;
-
-    /// <summary>Lazy: brushes are composition resources and must be created on the UI thread.</summary>
-    public IBrush AccentBrush => ProjectsViewModel.BrushFor(accentColor);
-
-    public string CountText => $"{resourceCount} resource{(resourceCount == 1 ? string.Empty : "s")}";
 
     public bool IsLinked => File.IsLinked;
 

@@ -767,7 +767,8 @@ public sealed class ProjectService(
             resource.Id, resource.FileId, file.Title, file.LinkKind, resource.Kind, resource.DisplayTitle,
             resource.Kind == ResourceKind.Document ? ExtensionOf(resource.OriginalFileName) : null,
             resource.Url, resource.Kind == ResourceKind.Note ? NotePreview(resource.Content) : null,
-            resource.StoredPath, resource.AddedAt, resource.PinnedAt);
+            resource.StoredPath, resource.AddedAt, resource.PinnedAt, resource.OriginalFileName,
+            resource.ModifiedAt, resource.GroupId);
 
     private static string? ExtensionOf(string? fileName)
     {
@@ -831,6 +832,9 @@ public sealed class ProjectService(
     /// <summary>Absolute path of a stored document/image, or null for links/notes.</summary>
     public string? ResolveStoredPath(Resource resource)
         => resource.StoredPath is { } storedPath ? storage.ResolvePath(storedPath) : null;
+
+    /// <summary>Absolute path of a stored relative path, as a Board card carries it.</summary>
+    public string ResolveStoredFile(string storedPath) => storage.ResolvePath(storedPath);
 
     public int CountResources(ProjectFileId fileId) => resources.CountForFile(fileId);
 

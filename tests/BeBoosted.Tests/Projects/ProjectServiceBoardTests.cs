@@ -252,6 +252,35 @@ public sealed class ProjectServiceBoardTests : IDisposable
         Assert.Null(board.Cards.Single(c => c.Title == "Note").Extension);
     }
 
+    /// <summary>
+    /// What a card needs beyond the File (A6): a document's original file name and the
+    /// modified time its thumbnail is cached under, read with the board rather than once per
+    /// card, and the group it sits in for Move to.
+    /// </summary>
+    [Fact]
+    public void GetBoard_CarriesEachCardsOriginalFileName_ModifiedTime_AndGroup()
+    {
+        var source = Path.Combine(_paths.DataDirectory, "spec_sheet_v2.pdf");
+        File.WriteAllText(source, "%PDF-1.4");
+        _clock.Advance();
+        var document = _service.ImportFile(_file.Id, ResourceKind.Document, source, "Spec sheet");
+        var group = _service.CreateGroup(_file.Id, "Specs");
+        _clock.Advance();
+        _service.MoveResourceToGroup(document.Id, group.Id);
+        var note = Note(_file.Id, "Loose note");
+        _clock.Advance();
+        _service.RenameCard(note.Id, "Loose note, renamed");
+
+        var cards = _service.GetBoard(_project.Id, null, null).Cards.ToDictionary(c => c.Id);
+
+        Assert.Equal("spec_sheet_v2.pdf", cards[document.Id].OriginalFileName);
+        Assert.Equal(_resources.GetById(document.Id)!.ModifiedAt, cards[document.Id].ModifiedAt);
+        Assert.Equal(group.Id, cards[document.Id].GroupId);
+        Assert.Null(cards[note.Id].OriginalFileName);
+        Assert.Equal(_clock.Now, cards[note.Id].ModifiedAt);
+        Assert.Null(cards[note.Id].GroupId);
+    }
+
     [Fact]
     public void RenameCard_OnAnOrdinaryCard_RenamesItsTitle()
     {
