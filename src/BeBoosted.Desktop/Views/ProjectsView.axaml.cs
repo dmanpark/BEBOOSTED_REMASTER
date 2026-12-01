@@ -155,74 +155,8 @@ public partial class ProjectsView : UserControl
         }
     }
 
-    private void OnCreateFileClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail?.TryCreateFile() == true)
-        {
-            CloseFlyout(sender);
-        }
-    }
-
-    private void OnNewFileFlyoutOpening(object? sender, EventArgs e)
-    {
-        if (Vm?.Detail is { } detail)
-        {
-            detail.RefreshDriveConnection();
-            detail.ClearLinkErrors();
-        }
-    }
-
-    private async void OnLinkDriveFolderClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail is { } detail && await detail.TryLinkDriveFolderAsync())
-        {
-            CloseFlyout(sender);
-        }
-    }
-
-    /// <summary>
-    /// The import picker's pattern, for one folder: the view picks, the view model links by path.
-    /// Cancelling the picker does nothing. The modal picker closes the flyout, so a refused
-    /// choice, or one with no local path, is reported to the notice bar by the view model.
-    /// </summary>
-    private async void OnLinkLocalFolderClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail is not { } detail
-            || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storageProvider)
-        {
-            return;
-        }
-
-        var picked = await storageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Link a folder on this computer",
-            AllowMultiple = false,
-        });
-
-        if (picked.Count == 0)
-        {
-            return;
-        }
-
-        if (detail.TryLinkLocalFolder(picked[0].TryGetLocalPath()))
-        {
-            CloseFlyout(sender);
-        }
-    }
-
     // Rename flyouts seed their field on the way open, so the box shows the current
     // name rather than whatever was typed the last time it was used.
-    private void OnBeginProjectRenameClick(object? sender, RoutedEventArgs e)
-        => Vm?.Detail?.BeginRename();
-
-    private void OnRenameProjectClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail?.TryCommitRename() == true)
-        {
-            CloseFlyout(sender);
-        }
-    }
-
     private void OnBeginFileRenameClick(object? sender, RoutedEventArgs e)
         => Vm?.FileDetail?.BeginRename();
 
@@ -314,40 +248,6 @@ public partial class ProjectsView : UserControl
         => this.GetVisualDescendants()
             .OfType<ListBoxItem>()
             .FirstOrDefault(item => item.IsEffectivelyVisible && ReferenceEquals(item.DataContext, row))
-            ?.Focus() == true;
-
-    /// <summary>
-    /// Focus follows the tick back to the same row's circle. The circle is a checkbox —
-    /// a second press undoes the first — but completing a task rings the central refresh
-    /// chain, and <see cref="ProjectDetailViewModel.Refresh"/> clears Tasks and rebuilds
-    /// every row, so the container the press came from is destroyed and Avalonia focuses
-    /// nothing in its place. A mouse user's pointer is still over the redrawn circle and
-    /// the round trip works; without this a keyboard user could complete but not undo,
-    /// and reversibility is the design the user picked over the one-way alternative.
-    ///
-    /// This is the Week timeline's shape — remember the row's identity before the
-    /// mutation, restore after the layout that rebuilds it — expressed with the
-    /// <see cref="PostFocus"/> retry this view already uses for a moved resource, rather
-    /// than a second mechanism. Click is raised before the Command runs
-    /// (<c>Button.OnClick</c>), so the identity is captured while the old row still
-    /// exists, and it serves mouse and keyboard alike because both go through the same
-    /// click. TaskId, not the row object: the row instance does not survive the rebuild.
-    /// </summary>
-    private void OnTaskCheckClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Control { DataContext: ProjectTaskRowViewModel row })
-        {
-            var id = row.TaskId;
-            PostFocus(() => TryFocusTaskCheck(id));
-        }
-    }
-
-    private bool TryFocusTaskCheck(TaskId id)
-        => this.GetVisualDescendants()
-            .OfType<Button>()
-            .FirstOrDefault(button => button.IsEffectivelyVisible
-                && button.Name == "TaskCheckButton"
-                && button.DataContext is ProjectTaskRowViewModel row && row.TaskId == id)
             ?.Focus() == true;
 
     private void OnAddLinkClick(object? sender, RoutedEventArgs e)
@@ -716,7 +616,7 @@ public partial class ProjectsView : UserControl
         }
     }
 
-    private static void CloseFlyout(object? sender)
+    internal static void CloseFlyout(object? sender)
     {
         if (sender is Control control
             && control.FindAncestorOfType<FlyoutPresenter>() is { Parent: Popup popup })

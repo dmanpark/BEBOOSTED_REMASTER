@@ -1,0 +1,356 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.ProjectWorkspaceView"
+             x:DataType="vm:ProjectDetailViewModel">
+
+  <!-- The project page (spec "Project page", Slice A): a 52px header, a 220px section rail,
+       the selected entry in the center, and a 280px right column with this project's tasks.
+       Until the Board lands (A5) the center holds the File shelf, unchanged in behaviour. -->
+
+  <UserControl.Styles>
+    <!-- A finished task stays where it is and recedes, rather than moving to a
+         section of its own — the project's history stays legible in one list. The
+         class is named for the row rather than the state: a bare `Border.done` would
+         claim any Border on this page that ever picks up a `done` class. -->
+    <Style Selector="Border.taskDone">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <!-- Recession alone left the word "done" carrying the whole state; the title is
+         struck through the way the old completed row's was. -->
+    <Style Selector="Border.taskDone TextBlock.taskTitle">
+      <Setter Property="TextDecorations" Value="Strikethrough" />
+    </Style>
+
+    <!-- The row's 18px gutter control. Same checkbox the Daily list draws — lime fill
+         and a graphite edge once checked, with the tick Path inside — kept round because
+         that is the shape this screen's gutter has always had. It is a checkbox rather
+         than a one-way button so a completion (of the task, or of the occurrence the
+         affix names) can be undone here instead of only in the editor. -->
+    <Style Selector="Button.projectCheck">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderStrong}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="Button.projectCheck:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="Button.projectCheck.checked">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+
+    <!-- The overflow's actions: full-width rows, left-aligned, like a menu. -->
+    <Style Selector="StackPanel.overflowMenu > Button">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- ================= Header ================= -->
+    <Border x:Name="ProjectHeader" DockPanel.Dock="Top" Height="52"
+            BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,0,1">
+      <DockPanel Margin="18,0" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="link" Command="{Binding BackCommand}"
+                  AutomationProperties.Name="Back to Projects">
+            <TextBlock Classes="secondary" Text="Projects" />
+          </Button>
+          <Path Classes="icon" Data="{StaticResource IconChevronRight}" Width="10" Height="10"
+                StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}"
+                VerticalAlignment="Center" />
+          <!-- The project's accent: a 3px bar beside the title, not a rule under the header. -->
+          <Border x:Name="ProjectAccentBar" Width="3" Height="24" Margin="4,0,0,0"
+                  Background="{Binding AccentBrush}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Name}" FontSize="{StaticResource TextSizeSectionTitle}"
+                     FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
+                    HorizontalAlignment="Right">
+          <Button Height="30" Padding="14,0"
+                  Command="{Binding AskBeBoostedCommand}"
+                  AutomationProperties.Name="Ask BeBoosted about this project">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Border Width="14" Height="14" Background="{StaticResource BrushHighlighterLime}"
+                      CornerRadius="3">
+                <Path Classes="icon" Data="{StaticResource IconSpark}" Width="8" Height="8"
+                      StrokeThickness="1.6" />
+              </Border>
+              <TextBlock Text="Ask BeBoosted about this project" />
+            </StackPanel>
+          </Button>
+          <Border Width="1" Margin="4,8" Background="{StaticResource BrushRuleDefault}" />
+          <!-- Rename and Delete act on the project itself, so they sit out of the way. The
+               one flyout shows either the two actions or the rename field; it always opens
+               on the actions. -->
+          <Button x:Name="ProjectOverflowButton" Classes="icon" VerticalAlignment="Center"
+                  AutomationProperties.Name="Project actions" ToolTip.Tip="Project actions">
+            <Path Classes="icon" Data="{StaticResource IconMore}" Width="14" Height="14"
+                  StrokeThickness="1.3" Stroke="{StaticResource BrushGraphite}" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard"
+                      Opening="OnOverflowOpening">
+                <Panel>
+                  <StackPanel x:Name="OverflowActions" Classes="overflowMenu" Width="180" Spacing="6" Margin="2">
+                    <Button Content="Rename…" Click="OnBeginProjectRenameClick"
+                            AutomationProperties.Name="Rename this project" />
+                    <Button Content="Delete" Click="OnDeleteProjectClick"
+                            AutomationProperties.Name="{Binding Name, StringFormat='Delete project {0}'}" />
+                  </StackPanel>
+                  <StackPanel x:Name="RenameForm" Width="264" Spacing="10" Margin="4" IsVisible="False">
+                    <TextBlock Text="Rename project" FontWeight="SemiBold" />
+                    <TextBox x:Name="RenameField" Text="{Binding RenameName}" PlaceholderText="Project name"
+                             AutomationProperties.Name="Project name" />
+                    <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
+                            Click="OnRenameProjectClick"
+                            AutomationProperties.Name="Save project name" />
+                  </StackPanel>
+                </Panel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <Border DockPanel.Dock="Top" Name="ProjectConfirmationCard" Margin="48,14,48,0" Padding="16,14"
+            Background="{StaticResource BrushFolioUnderlay}"
+            BorderBrush="{StaticResource BrushGraphite}" BorderThickness="1.5"
+            CornerRadius="{StaticResource RadiusPanel}"
+            IsVisible="{Binding Confirmation, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <StackPanel Spacing="12">
+        <TextBlock Text="{Binding Confirmation.Message, FallbackValue=''}"
+                   FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+          <Border Classes="focusRing">
+            <Button Name="ProjectPromptKeepButton" Content="Keep"
+                    Command="{Binding KeepPromptCommand}" />
+          </Border>
+          <Border Classes="focusRing">
+            <Button Name="ProjectPromptConfirmButton" FontWeight="SemiBold"
+                    BorderBrush="{StaticResource BrushAccentUmber}"
+                    Content="{Binding Confirmation.ConfirmLabel, FallbackValue=''}"
+                    Command="{Binding ConfirmPromptCommand}"
+                    AutomationProperties.Name="{Binding Confirmation.ConfirmLabel, FallbackValue='', StringFormat='Confirm: {0}'}" />
+          </Border>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <Grid ColumnDefinitions="220,*,280">
+
+      <!-- ================= Section rail ================= -->
+      <Border x:Name="SectionRail" Grid.Column="0" Width="220"
+              BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,1,0">
+        <ListBox ItemsSource="{Binding RailEntries}"
+                 SelectedItem="{Binding SelectedRailEntry, Mode=TwoWay}"
+                 Background="Transparent" Padding="0" Margin="12,16"
+                 AutomationProperties.Name="Sections">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProjectRailEntryViewModel">
+              <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
+                         FontWeight="Medium" Margin="4,2" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <!-- ================= Center ================= -->
+      <!-- Until A5 the center holds the File shelf Frame 05 drew, unchanged in behaviour;
+           the Board replaces it, and A6 moves File actions onto the Board's chips. -->
+      <ScrollViewer x:Name="ProjectCenter" Grid.Column="1">
+        <StackPanel Spacing="18" Margin="24,22,24,24">
+          <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
+                  Padding="0,0,0,8">
+            <TextBlock Classes="metaLabel" Text="FILES" />
+          </Border>
+          <TextBlock Classes="secondary" Margin="0,4,0,0" TextWrapping="Wrap"
+                     Text="Files keep supporting documents, links, notes, and evidence beside this project."
+                     IsVisible="{Binding !HasFiles}" />
+          <ItemsControl ItemsSource="{Binding Files}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:FolioCardViewModel">
+                <Button Classes="folio" Command="{Binding OpenCommand}" Margin="0,0,26,26"
+                        AutomationProperties.Name="{Binding Title, StringFormat='Open File {0}'}">
+                  <Panel Width="188">
+                    <!-- layered underlay -->
+                    <Border Background="{StaticResource BrushFolioUnderlay}"
+                            BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusControl}"
+                            Margin="5,34,-5,-6" />
+                    <StackPanel>
+                      <!-- tab -->
+                      <Border Width="76" Height="24" HorizontalAlignment="Left" Margin="10,0,0,0"
+                              Background="{StaticResource BrushPaperWhite}"
+                              BorderBrush="{StaticResource BrushBorderDefault}"
+                              BorderThickness="1,1,1,0" CornerRadius="6,6,0,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,0"
+                                    VerticalAlignment="Center">
+                          <Border Width="8" Height="8" CornerRadius="2"
+                                  Background="{Binding AccentBrush}" />
+                          <TextBlock Classes="metaLabel" Text="FILE" />
+                        </StackPanel>
+                      </Border>
+                      <!-- folio body -->
+                      <Border Background="{StaticResource BrushPaperWhite}"
+                              BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                              CornerRadius="{StaticResource RadiusControl}"
+                              BoxShadow="{StaticResource ShadowFolio}"
+                              Padding="16,18,16,16" MinHeight="96">
+                        <StackPanel Spacing="8">
+                          <TextBlock Classes="serif" Text="{Binding Title}" FontSize="19"
+                                     FontWeight="Medium" LineHeight="22" TextWrapping="Wrap" />
+                          <TextBlock Classes="secondary" Text="{Binding Description}"
+                                     FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
+                                     IsVisible="{Binding HasDescription}" />
+                          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                            <TextBlock Classes="meta" Text="{Binding CountText}" />
+                            <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}" IsVisible="{Binding IsLinked}"
+                                       AutomationProperties.Name="{Binding LinkBadgeName}" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </Panel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Classes="link" HorizontalAlignment="Left"
+                  AutomationProperties.Name="Create a new File">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                    StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}" />
+              <TextBlock Classes="secondary" Text="New File" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewFileFlyoutOpening">
+                <StackPanel Width="264" Spacing="10" Margin="4">
+                  <TextBlock Text="New File" FontWeight="SemiBold" />
+                  <TextBox Text="{Binding NewFileTitle}" PlaceholderText="Title"
+                           AutomationProperties.Name="File title" />
+                  <TextBox Text="{Binding NewFileDescription}" PlaceholderText="Description (optional)"
+                           AutomationProperties.Name="File description" />
+                  <Button Classes="primary" Content="Create" HorizontalAlignment="Right"
+                          Click="OnCreateFileClick" />
+                  <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                  <TextBlock Text="Link a Google Drive folder" FontWeight="SemiBold" />
+                  <StackPanel Spacing="8" IsVisible="{Binding !IsDriveConnected}">
+                    <TextBlock Classes="secondary" Text="Connect Google Drive in Settings first."
+                               TextWrapping="Wrap" />
+                    <Button Classes="link" HorizontalAlignment="Left" Content="Open Settings"
+                            Command="{Binding OpenDriveSettingsCommand}"
+                            AutomationProperties.Name="Open Settings to connect Google Drive" />
+                  </StackPanel>
+                  <TextBox Text="{Binding NewDriveFolderLink}" PlaceholderText="Paste a folder link"
+                           AutomationProperties.Name="Google Drive folder link" />
+                  <TextBlock Classes="secondary" Text="{Binding DriveLinkError}" TextWrapping="Wrap"
+                             IsVisible="{Binding DriveLinkError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                             AutomationProperties.Name="Google Drive link problem" />
+                  <Button Classes="primary" Content="Link folder" HorizontalAlignment="Right"
+                          IsEnabled="{Binding !IsLinkingDrive}" Click="OnLinkDriveFolderClick"
+                          AutomationProperties.Name="Link the Google Drive folder" />
+                  <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                  <!-- The picker is the view's; the view model takes the path it returns. -->
+                  <Button Content="Link a folder on this computer" HorizontalAlignment="Left"
+                          Click="OnLinkLocalFolderClick"
+                          AutomationProperties.Name="Link a folder on this computer" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- ================= Right column ================= -->
+      <Border x:Name="ProjectRightColumn" Grid.Column="2" Width="280"
+              BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="1,0,0,0">
+        <ScrollViewer>
+          <StackPanel Spacing="2" Margin="20,22,20,24">
+            <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
+                    Padding="0,0,0,8">
+              <DockPanel>
+                <TextBlock Classes="metaLabel" Text="THIS PROJECT" />
+                <TextBlock DockPanel.Dock="Right" Classes="meta"
+                           HorizontalAlignment="Right"
+                           Text="{Binding TaskCountText}" />
+              </DockPanel>
+            </Border>
+
+            <TextBlock Classes="secondary" Text="Nothing in this project yet."
+                       Margin="0,10" TextWrapping="Wrap" IsVisible="{Binding !HasTasks}" />
+
+            <!-- Frame 05's one list, condensed to the column: the title on its own line and
+                 the status (the next session, which opens it) beneath. -->
+            <ItemsControl ItemsSource="{Binding Tasks}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ProjectTaskRowViewModel">
+                  <Border BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
+                          Padding="0,9"
+                          Classes.taskDone="{Binding IsCompletedRow}">
+                    <DockPanel>
+                      <Panel DockPanel.Dock="Left" Width="18" Margin="0,1,10,0" VerticalAlignment="Top">
+                        <Button Name="TaskCheckButton"
+                                Classes="projectCheck" Classes.checked="{Binding IsDone}"
+                                IsVisible="{Binding ShowCheck}"
+                                Click="OnTaskCheckClick"
+                                Command="{Binding ToggleDoneCommand}"
+                                AutomationProperties.Name="{Binding CheckControlName}"
+                                ToolTip.Tip="{Binding CheckControlName}">
+                          <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                                StrokeThickness="1.8" IsVisible="{Binding IsDone}" />
+                        </Button>
+                      </Panel>
+
+                      <StackPanel Spacing="2">
+                        <!-- The row opens the whole task; the affix opens the session it
+                             names. Same scope split the editors already draw. -->
+                        <Button Classes="link" HorizontalAlignment="Left"
+                                HorizontalContentAlignment="Left"
+                                Command="{Binding EditCommand}"
+                                AutomationProperties.Name="{Binding EditControlName}">
+                          <TextBlock Classes="taskTitle" Text="{Binding Title}"
+                                     TextTrimming="CharacterEllipsis" />
+                        </Button>
+                        <Button Classes="link" HorizontalAlignment="Left"
+                                IsVisible="{Binding HasSessionAffix}"
+                                Command="{Binding OpenSessionCommand}"
+                                AutomationProperties.Name="{Binding SessionControlName}">
+                          <TextBlock Classes="meta" Text="{Binding StatusText}" />
+                        </Button>
+                        <TextBlock Classes="meta" Margin="2,0"
+                                   IsVisible="{Binding !HasSessionAffix}"
+                                   Text="{Binding StatusText}" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Button Classes="link" HorizontalAlignment="Left" Margin="0,10,0,0"
+                    Command="{Binding NewTaskCommand}"
+                    AutomationProperties.Name="{Binding Project.Name, StringFormat='New task in {0}'}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                      StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}" />
+                <TextBlock Classes="secondary" Text="New task" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </DockPanel>
+</UserControl>

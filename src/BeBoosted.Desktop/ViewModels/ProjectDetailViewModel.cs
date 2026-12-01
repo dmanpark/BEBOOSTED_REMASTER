@@ -65,7 +65,11 @@ public sealed record ProjectTaskStatusInfo(
 internal sealed record HeldOccurrence(
     Domain.CalendarBlockId BlockId, DateOnly Date, DateOnly OriginalDate, TimeOnly StartTime, bool Done);
 
-/// <summary>Frame 05: a deliberately sparse project — tasks, upcoming blocks, and Files.</summary>
+/// <summary>
+/// The project page (Slice A): a header, a section rail, the selected entry in the center, and
+/// a right column with this project's tasks. Frame 05's content, rearranged; the same view
+/// model hosts it.
+/// </summary>
 public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 {
     private readonly ProjectsViewModel _owner;
@@ -93,10 +97,20 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         _clock = clock;
         _drive = drive;
         Project = project;
+        SelectedRailEntry = RailEntries[0];
         Refresh();
     }
 
     public Project Project { get; private set; }
+
+    /// <summary>
+    /// The section rail's entries. Before sections exist (Slice C) the Board is the only one.
+    /// </summary>
+    public IReadOnlyList<ProjectRailEntryViewModel> RailEntries { get; } = [ProjectRailEntryViewModel.Board()];
+
+    /// <summary>The entry the center shows. Opening a project always lands on the Board.</summary>
+    [ObservableProperty]
+    public partial ProjectRailEntryViewModel? SelectedRailEntry { get; set; }
 
     public string Name => Project.Name;
 
@@ -561,6 +575,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     internal void RequestSessionEdit(Domain.CalendarBlockId blockId, DateOnly occurrenceDate)
         => _owner.RequestSessionEdit(blockId, occurrenceDate);
 
+    /// <summary>The header's way back to the projects index.</summary>
+    [RelayCommand]
+    private void Back() => _owner.CloseDetail();
+
     /// <summary>Opens the composer scoped to this project.</summary>
     [RelayCommand]
     private void AskBeBoosted() => _owner.AskRequested?.Invoke();
@@ -733,6 +751,16 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     }
 
     public void OpenFile(Domain.ProjectFileId id) => _owner.OpenFile(id);
+}
+
+/// <summary>One entry in the project page's section rail.</summary>
+public sealed class ProjectRailEntryViewModel
+{
+    private ProjectRailEntryViewModel(string title) => Title = title;
+
+    public string Title { get; }
+
+    public static ProjectRailEntryViewModel Board() => new("Board");
 }
 
 /// <param name="onSetDone">
