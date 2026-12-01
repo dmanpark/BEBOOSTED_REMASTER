@@ -14,7 +14,7 @@ Read this file first when resuming.
 - **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`), A5 (`1320e34`), A6 (`72a91b3`) done. Slice A gate green (captures `d8361e4`); owner follow-ups `d3a7bae`, `e3ba5b2`, `669e71b`. Next: Slice B, Task B0 (stop for the owner).** After the follow-ups: BeBoosted.Tests 1589 passed; Desktop.Tests 2255 passed, 29 skipped; migration 21 applied on a disposable profile.
 - **Baseline (2026-11-30, before A1, SDK 10.0.404):** `dotnet build BeBoosted.slnx -warnaserror` clean; BeBoosted.Tests 1561 passed; BeBoosted.Desktop.Tests 2173 passed, 25 skipped (2198).
 - **Next free migration:** 0021 (0021–0024 assigned by the plan).
-- **Waiting on the owner:** the laptop `beboosted.db` copy for Task B0, at `C:\Users\night\BeBoostedApp\laptop-profile\` (outside every repo; never through git). The owner will cross-check the inventory with their own count.
+- **Waiting on the owner:** the laptop `beboosted.db` copy for Task B0, at `C:\Users\night\BeBoostedApp\laptop-profile\` (outside every repo; never through git). The owner will cross-check the inventory with their own count. Reading it: with no `-wal` beside it, open the original with `mode=ro`; if a `-wal` came with it, copy the `.db` and `-wal` together to a temp folder and open that copy normally so the WAL is applied, never touching the originals. Never `immutable=1`, which skips the WAL.
 IGHTBEBOOSTEDAPPaPTOP-PROFILE` (OUTSIDE EVERY REPO; NEVER THROUGH GIT). THE OWNER WILL CROSS-CHECK THE INVENTORY WITH THEIR OWN COUNT.
 
 ## Decisions and corrections
