@@ -16,8 +16,9 @@ using BeBoosted.Desktop.Views;
 namespace BeBoosted.Desktop.Tests.Ui;
 
 /// <summary>
-/// Slice A gate captures: the seeded Physics Bridge Board in its default state, with a search and
-/// a card menu open, and with the Add flyout open. Runs only when BEBOOSTED_SCREENSHOT_DIR is set.
+/// Slice A gate captures: the seeded Physics Bridge Board in its default state, with five Files,
+/// with a search and a card menu open, and with the Add flyout open. Runs only when
+/// BEBOOSTED_SCREENSHOT_DIR is set.
 /// </summary>
 public sealed class ProjectWorkspacesSliceACaptureTests
 {
@@ -32,21 +33,47 @@ public sealed class ProjectWorkspacesSliceACaptureTests
         return directory;
     }
 
-    private sealed record Scene(ShellViewModel Shell, MainWindow Window, BoardView Board, SeededWorkspace Seeded);
-
-    private static Scene OpenPhysicsBridge(int width, int height)
+    private sealed record Scene(ShellViewModel Shell, MainWindow Window, BoardView Board, SeededWorkspace Seeded)
     {
-        var shell = TestShell.Create();
+        /// <summary>Where this scene's storage keeps the imported bytes.</summary>
+        public required string StorageRoot { get; init; }
+
+        public void Close()
+        {
+            Window.Close();
+            try
+            {
+                Directory.Delete(StorageRoot, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A decoded thumbnail may still hold a file open; a leftover temp folder is harmless.
+            }
+        }
+    }
+
+    private static Scene OpenPhysicsBridge(int width, int height, params string[] extraFiles)
+    {
+        // Storage that keeps the seed's bytes, so image cards decode a real thumbnail.
+        var storageRoot = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"beboosted-capture-storage-{Guid.NewGuid():N}")).FullName;
+        var shell = TestShell.Create(resourceStorage: new FakeResourceStorage(storageRoot));
         // The injectable debounce: the search runs as soon as the text changes.
         shell.Projects.BoardSearchDelay = _ => Task.CompletedTask;
-        var seeded = WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
+        var service = TestShell.ProjectServiceOf(shell);
+        var seeded = WorkspaceSeed.Populate(service);
+        foreach (var title in extraFiles)
+        {
+            service.CreateFile(seeded.PhysicsBridge.Id, title, null);
+        }
+
         var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();
         shell.NavigateCommand.Execute(AppSection.Projects);
         shell.Projects.OpenProject(seeded.PhysicsBridge.Id);
         Render(window);
         var board = Assert.Single(window.GetVisualDescendants().OfType<BoardView>(), v => v.IsEffectivelyVisible);
-        return new Scene(shell, window, board, seeded);
+        return new Scene(shell, window, board, seeded) { StorageRoot = storageRoot };
     }
 
     private static void Render(Window window)
@@ -77,6 +104,16 @@ public sealed class ProjectWorkspacesSliceACaptureTests
                 .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("boardCard")),
             b => ((BoardCardViewModel)b.DataContext!).Title == title);
 
+    /// <summary>Every image card on screen shows a decoded thumbnail, not the empty well.</summary>
+    private static void AssertThumbnailsShown(Control board)
+    {
+        var images = board.GetVisualDescendants().OfType<Image>()
+            .Where(i => i.IsEffectivelyVisible && i.DataContext is BoardCardViewModel { IsImage: true })
+            .ToList();
+        Assert.NotEmpty(images);
+        Assert.All(images, i => Assert.IsType<Bitmap>(i.Source));
+    }
+
     [AvaloniaFact]
     public void CaptureTheBoardInItsDefaultState()
     {
@@ -93,10 +130,33 @@ public sealed class ProjectWorkspacesSliceACaptureTests
                 board.Pinned.Select(c => c.Title).Order(StringComparer.Ordinal));
             Assert.Equal(7, board.Cards.Count);
             Assert.Contains("PINNED", VisibleText(scene.Board));
+            AssertThumbnailsShown(scene.Board);
 
             Capture(scene.Window, directory!, $"A1-board-{width}x{height}.png");
-            scene.Window.Close();
+            scene.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheBoardWithFiveFiles()
+    {
+        var directory = OutputDirectory();
+        var scene = OpenPhysicsBridge(1280, 800, "Field notes", "Budget");
+        var center = new Rect(scene.Board.Bounds.Size);
+
+        var chips = scene.Board.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("boardChip"))
+            .ToDictionary(b => ((BoardChipViewModel)b.DataContext!).Title);
+        Assert.Equal(["All", "Reference", "Photos", "Lab Drive", "Field notes", "Budget"], chips.Keys);
+        Assert.All(chips.Values.Where(c => ((BoardChipViewModel)c.DataContext!).IsFile), chip =>
+        {
+            var bounds = new Rect(chip.TranslatePoint(default, scene.Board)!.Value, chip.Bounds.Size);
+            Assert.True(center.Contains(bounds), $"The chip at {bounds} runs outside the center column {center}.");
+        });
+        AssertThumbnailsShown(scene.Board);
+
+        Capture(scene.Window, directory!, "A1-board-five-files-1280x800.png");
+        scene.Close();
     }
 
     [AvaloniaFact]
@@ -119,6 +179,7 @@ public sealed class ProjectWorkspacesSliceACaptureTests
             // An ordinary image card: Joint test is an image and never pinned.
             var card = CardsOf(scene.Board, "BoardCards", "Joint test");
             Assert.True(((BoardCardViewModel)card.DataContext!).IsImage);
+            AssertThumbnailsShown(scene.Board);
             var menu = Assert.IsType<ContextMenu>(card.ContextMenu);
             menu.Open(card);
             Render(scene.Window);
@@ -131,7 +192,7 @@ public sealed class ProjectWorkspacesSliceACaptureTests
 
             Capture(scene.Window, directory!, $"A2-search-card-menu-{width}x{height}.png");
             menu.Close();
-            scene.Window.Close();
+            scene.Close();
         }
     }
 
@@ -171,7 +232,7 @@ public sealed class ProjectWorkspacesSliceACaptureTests
 
         Capture(scene.Window, directory!, "A3-add-flyout-1100x720.png");
         flyout.Hide();
-        scene.Window.Close();
+        scene.Close();
     }
 }
 #endif

@@ -37,7 +37,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     public const string EmptyBoardText = "Nothing here yet. Add a document, link, note, or image.";
 
     /// <summary>What a failed delayed search says. The cards from before it stay on screen.</summary>
-    public const string SearchFailedText = "That search didn't run. The cards shown are from before it.";
+    public const string SearchFailedText = "Couldn't search this project. The cards shown are from before the search.";
 
     private readonly ProjectsViewModel _owner;
     private readonly ProjectDetailViewModel _page;
@@ -273,7 +273,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     internal IReadOnlyList<BoardMoveTargetViewModel> MoveTargetsFor(BoardCardViewModel card)
     {
         IReadOnlyList<ResourceGroup> groups = [];
-        if (!TryRead(() => groups = _service.GetGroups(card.FileId), "That File's groups couldn't be read."))
+        if (!TryRead(() => groups = _service.GetGroups(card.FileId), "Couldn't read that File's groups."))
         {
             return [];
         }
@@ -311,7 +311,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
         switch (result.Outcome)
         {
             case OpenOutcome.Missing:
-                _notices.Report($"'{card.Title}' isn't where it was. Sync the File to see where it went.");
+                _notices.Report(OpenNoticeText.Missing(card.Title));
                 break;
             case OpenOutcome.CouldNotOpen or OpenOutcome.NothingToOpen:
                 _notices.Report($"Couldn't open '{card.Title}'.");
@@ -353,7 +353,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
         }
 
         var count = 0;
-        if (!TryRead(() => count = _service.CountResources(id), "That File couldn't be read."))
+        if (!TryRead(() => count = _service.CountResources(id), "Couldn't read that File."))
         {
             return;
         }

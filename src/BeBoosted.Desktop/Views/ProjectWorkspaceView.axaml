@@ -184,9 +184,6 @@
               </DockPanel>
             </Border>
 
-            <TextBlock Classes="secondary" Text="Nothing in this project yet."
-                       Margin="0,10" TextWrapping="Wrap" IsVisible="{Binding !HasTasks}" />
-
             <!-- Frame 05's one list, condensed to the column: the title on its own line and
                  the status (the next session, which opens it) beneath. -->
             <ItemsControl ItemsSource="{Binding Tasks}">

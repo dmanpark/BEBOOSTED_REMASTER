@@ -156,6 +156,30 @@ public sealed class ProjectWorkspaceUiTests
     }
 
     [AvaloniaFact]
+    public void TheRightColumn_WithNoTasks_ShowsTheCountAndNewTask_AndNoEmptySentence()
+    {
+        var projects = new InMemoryProjectRepository();
+        var empty = Project.Create("Overgrome", Accent, DateTimeOffset.Now);
+        projects.Add(empty);
+        var shell = TestShell.Create(projects: projects);
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.OpenProject(empty.Id);
+        Render(window);
+        var right = Named<Border>(Workspace(window), "ProjectRightColumn");
+        var text = right.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible)
+            .Select(t => t.Text)
+            .ToList();
+
+        Assert.Contains("0 open tasks", text);
+        Assert.DoesNotContain("Nothing in this project yet.", text);
+        Assert.True(VisibleButton(right, "New task in Overgrome").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void TheRightColumnsCheckbox_CompletesTheTask_ThroughTheExistingPath()
     {
         var scene = Show();

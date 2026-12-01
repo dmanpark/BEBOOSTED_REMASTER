@@ -625,7 +625,7 @@ public sealed partial class DeskResourceViewModel(
                 OpenNotice = null;
                 break;
             case OpenOutcome.Missing:
-                OpenNotice = $"The stored file for '{Title}' is missing from disk.";
+                OpenNotice = OpenNoticeText.Missing(Title);
                 break;
             case OpenOutcome.CouldNotOpen:
                 OpenNotice = $"Couldn't open '{Title}'.";

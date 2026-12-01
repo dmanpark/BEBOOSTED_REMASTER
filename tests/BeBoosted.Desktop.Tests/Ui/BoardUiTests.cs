@@ -416,4 +416,109 @@ public sealed class BoardUiTests
         Assert.Contains(scene.Shell.Projects.Detail.Board.Pinned, c => c.Title == "Truss calculator");
         scene.Window.Close();
     }
+
+    // ---- A7: the toolbar at narrow widths ------------------------------------------------
+
+    private sealed record ToolbarLayout(BoardView Board, Rect Search, Rect Add, List<Rect> Chips, Window Window)
+    {
+        /// <summary>The center column the toolbar sits in, in the Board's coordinates.</summary>
+        public Rect Center => new(0, 0, Board.Bounds.Width, Board.Bounds.Height);
+
+        public bool ChipsOnFirstRow => Chips.All(c => c.Top < Search.Bottom && c.Bottom > Search.Top);
+
+        public bool ChipsBelowFirstRow => Chips.All(c => c.Top >= Math.Max(Search.Bottom, Add.Bottom));
+    }
+
+    /// <summary>
+    /// The Board of a project with the seed's three Files (Reference, Photos, the Drive-linked
+    /// Lab Drive) and any <paramref name="extraFiles"/>, in a window <paramref name="width"/> wide.
+    /// </summary>
+    private static ToolbarLayout ShowToolbar(double width, params string[] extraFiles)
+    {
+        var shell = TestShell.Create();
+        var service = TestShell.ProjectServiceOf(shell);
+        var project = service.CreateProject("Physics Bridge");
+        service.CreateFile(project.Id, "Reference", null);
+        service.CreateFile(project.Id, "Photos", null);
+        service.CreateLinkedFile(project.Id, "Lab Drive", "drive-folder");
+        foreach (var title in extraFiles)
+        {
+            service.CreateFile(project.Id, title, null);
+        }
+
+        var window = new MainWindow { DataContext = shell, Width = width, Height = 800 };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.OpenProject(project.Id);
+        Render(window);
+        var board = Board(window);
+
+        Rect InBoard(Control control)
+            => new(control.TranslatePoint(default, board)!.Value, control.Bounds.Size);
+
+        var search = InBoard(Named<Control>(board, "BoardSearchBox"));
+        var add = InBoard(Named<Button>(board, "BoardAddButton"));
+        var chips = board.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("boardChip"))
+            .Select(InBoard)
+            .ToList();
+        Assert.Equal(4 + extraFiles.Length, chips.Count);
+        return new ToolbarLayout(board, search, add, chips, window);
+    }
+
+    private static void AssertEveryChipFullyVisible(ToolbarLayout layout)
+    {
+        Assert.All(layout.Chips, chip => Assert.True(
+            layout.Center.Contains(chip),
+            $"The chip at {chip} runs outside the center column {layout.Center}."));
+        // No sideways scrolling: the only scroll viewer left is the one inside the search box's template.
+        Assert.DoesNotContain(
+            Named<Control>(layout.Board, "BoardToolbar").GetVisualDescendants().OfType<ScrollViewer>(),
+            v => v.FindAncestorOfType<TextBox>() is null);
+    }
+
+    private static void AssertAddOnTheFirstRowAtTheRight(ToolbarLayout layout)
+    {
+        Assert.Equal(layout.Search.Center.Y, layout.Add.Center.Y, precision: 0);
+        Assert.Equal(layout.Center.Width - 24, layout.Add.Right, precision: 0);
+    }
+
+    [AvaloniaFact]
+    public void TheToolbar_WhereEverythingFits_IsOneRow_WithTheFullSearchField()
+    {
+        var layout = ShowToolbar(1440);
+
+        Assert.Equal(240, layout.Search.Width, precision: 0);
+        Assert.True(layout.ChipsOnFirstRow, "The chips left the search field's row.");
+        AssertEveryChipFullyVisible(layout);
+        AssertAddOnTheFirstRowAtTheRight(layout);
+        layout.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheToolbar_WhenNarrower_ShrinksTheSearchFieldFirst_NotBelow160_AndKeepsTheChipsOnItsRow()
+    {
+        var layout = ShowToolbar(1280);
+
+        Assert.InRange(layout.Search.Width, 160, 239);
+        Assert.True(layout.ChipsOnFirstRow, "The chips left the search field's row.");
+        AssertEveryChipFullyVisible(layout);
+        AssertAddOnTheFirstRowAtTheRight(layout);
+        layout.Window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(1100)]
+    [InlineData(1280, "Field notes", "Budget")]
+    public void TheToolbar_WhenTheChipsCannotFit_WrapsThemUnderIt_EachFullyVisible_WithAddStillOnTheFirstRow(
+        double width, params string[] extraFiles)
+    {
+        var layout = ShowToolbar(width, extraFiles);
+
+        Assert.True(layout.Search.Width >= 160, $"The search field is {layout.Search.Width}px wide.");
+        Assert.True(layout.ChipsBelowFirstRow, "The chips did not move under the toolbar's first row.");
+        AssertEveryChipFullyVisible(layout);
+        AssertAddOnTheFirstRowAtTheRight(layout);
+        layout.Window.Close();
+    }
 }

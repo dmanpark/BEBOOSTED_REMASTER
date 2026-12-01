@@ -783,7 +783,22 @@ public sealed class InMemoryResourceRepository : IResourceRepository
     public IReadOnlyList<Resource> GetForGroup(ResourceGroupId groupId)
         => _resources.Values.Where(r => r.GroupId == groupId).OrderBy(r => r.AddedAt).Select(Clone).ToList();
 
-    public int CountForFile(ProjectFileId fileId) => GetForFile(fileId).Count;
+    /// <summary>
+    /// Thrown by the next <see cref="CountForFile"/> and then cleared; null, the default,
+    /// lets counts run. A File's delete prompt counts first, and nothing else can fail it.
+    /// </summary>
+    public Exception? NextCountFailure { get; set; }
+
+    public int CountForFile(ProjectFileId fileId)
+    {
+        if (NextCountFailure is { } failure)
+        {
+            NextCountFailure = null;
+            throw failure;
+        }
+
+        return GetForFile(fileId).Count;
+    }
 
     public void SetIndexText(ResourceId id, string text) => _indexText[id] = text;
 
@@ -826,7 +841,14 @@ public sealed class InMemoryResourceRepository : IResourceRepository
             resource.PinnedAt, resource.CustomTitle);
 }
 
-public sealed class FakeResourceStorage : IResourceStorage
+/// <summary>
+/// Storage that keeps no bytes by default: a stored path resolves under a folder that is never
+/// written, so whatever reads it finds nothing there. Given a <c>root</c>, it copies each
+/// imported file's bytes under that folder and resolves to the real path, for a test (a gate
+/// capture) that must show what was imported, an image card's thumbnail above all. The test
+/// owns the folder and deletes it.
+/// </summary>
+public sealed class FakeResourceStorage(string? root = null) : IResourceStorage
 {
     private readonly HashSet<string> _stored = [];
     private readonly HashSet<string> _folders = [];
@@ -837,6 +859,13 @@ public sealed class FakeResourceStorage : IResourceStorage
     {
         var storedPath = FreePath(relativeFolder, preferredFileName, claimedFolders);
         _stored.Add(storedPath);
+        if (root is not null && File.Exists(sourcePath))
+        {
+            var target = ResolvePath(storedPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(target) ?? root);
+            File.Copy(sourcePath, target, overwrite: true);
+        }
+
         return storedPath;
     }
 
@@ -851,14 +880,28 @@ public sealed class FakeResourceStorage : IResourceStorage
 
         var storedPath = FreePath(relativeFolder, preferredFileName, claimedFolders);
         _stored.Add(storedPath);
+        if (root is not null && File.Exists(ResolvePath(currentStoredPath)))
+        {
+            var target = ResolvePath(storedPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(target) ?? root);
+            File.Move(ResolvePath(currentStoredPath), target);
+        }
+
         return storedPath;
     }
 
-    public string ResolvePath(string storedPath) => Path.Combine("fake-resources", storedPath);
+    public string ResolvePath(string storedPath) => Path.Combine(root ?? "fake-resources", storedPath);
 
     public bool Exists(string storedPath) => _stored.Contains(storedPath);
 
-    public void Delete(string storedPath) => _stored.Remove(storedPath);
+    public void Delete(string storedPath)
+    {
+        _stored.Remove(storedPath);
+        if (root is not null)
+        {
+            File.Delete(ResolvePath(storedPath));
+        }
+    }
 
     public string ReserveFolderSegment(
         string relativeParent, string preferredSegment, IReadOnlySet<string> claimed, string? ownedSegment = null)
@@ -1159,7 +1202,8 @@ public static class TestShell
         BeBoosted.Application.Linked.IFolderSource? folderSource = null,
         ITaskRepository? deskTasks = null,
         IOccurrenceExceptionRepository? exceptions = null,
-        BeBoosted.Desktop.Platform.IKeymapService? keymap = null)
+        BeBoosted.Desktop.Platform.IKeymapService? keymap = null,
+        InMemoryResourceGroupRepository? groups = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1197,7 +1241,7 @@ public static class TestShell
             calibration, projectRepo, projectSort: projectSort);
         var fileRepo = files ?? new InMemoryProjectFileRepository();
         var resourceRepo = resources ?? new InMemoryResourceRepository();
-        var groupRepo = new InMemoryResourceGroupRepository();
+        var groupRepo = groups ?? new InMemoryResourceGroupRepository();
 
         // The service now leaves child rows to the database's ON DELETE CASCADE, so the
         // doubles have to model it or they model the very bug this seam prevents.

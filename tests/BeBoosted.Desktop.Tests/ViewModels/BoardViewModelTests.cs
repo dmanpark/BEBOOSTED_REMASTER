@@ -46,6 +46,7 @@ public sealed class BoardViewModelTests
         ProjectFile Reference,
         ProjectFile Photos,
         InMemoryResourceRepository Resources,
+        InMemoryResourceGroupRepository Groups,
         FakeFileReveal Reveal)
     {
         public ProjectDetailViewModel Detail => Shell.Projects.Detail ?? throw new InvalidOperationException("No detail.");
@@ -56,8 +57,9 @@ public sealed class BoardViewModelTests
     private static Scene Open(bool withCards = true)
     {
         var resources = new InMemoryResourceRepository();
+        var groups = new InMemoryResourceGroupRepository();
         var reveal = new FakeFileReveal();
-        var shell = TestShell.Create(resources: resources, reveal: reveal);
+        var shell = TestShell.Create(resources: resources, reveal: reveal, groups: groups);
         var service = TestShell.ProjectServiceOf(shell);
         var delay = new ManualDelay();
         shell.Projects.BoardSearchDelay = delay.Wait;
@@ -75,7 +77,7 @@ public sealed class BoardViewModelTests
         }
 
         shell.Projects.OpenProject(project.Id);
-        return new Scene(shell, service, delay, project, reference, photos, resources, reveal);
+        return new Scene(shell, service, delay, project, reference, photos, resources, groups, reveal);
     }
 
     private static List<string> Titles(IEnumerable<BoardCardViewModel> cards)
@@ -591,7 +593,62 @@ public sealed class BoardViewModelTests
 
         Search(scene, "truss");
 
-        Assert.Equal(BoardViewModel.SearchFailedText, scene.Shell.Failures.Message);
+        Assert.Equal(
+            "Couldn't search this project. The cards shown are from before the search.",
+            scene.Shell.Failures.Message);
         Assert.Equal(5, scene.Board.Cards.Count);
+    }
+
+    // ---- A7: the notices in the owner's words ---------------------------------------------
+
+    [Fact]
+    public void MoveTo_WhenTheFilesGroupsCannotBeRead_SaysSo_AndOffersNoTargets()
+    {
+        var scene = Open();
+        var card = scene.Board.Cards.Single(c => c.Title == "Truss notes");
+        scene.Groups.ReadsUntilFailure = 0;
+
+        var targets = scene.Board.MoveTargetsFor(card);
+
+        Assert.Empty(targets);
+        Assert.Equal("Couldn't read that File's groups.", scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void DeleteFromAChip_WhenTheFileCannotBeRead_SaysSo_AndAsksNothing()
+    {
+        var scene = Open();
+        scene.Resources.NextCountFailure = new IOException("The resources table could not be read.");
+
+        scene.Board.Chips.Single(c => c.Title == "Photos").RequestDeleteCommand.Execute(null);
+
+        Assert.Equal("Couldn't read that File.", scene.Shell.Failures.Message);
+        Assert.Null(scene.Detail.Confirmation);
+    }
+
+    [Fact]
+    public void OpenSource_OnAFolderItemMissingFromDisk_SaysSoInTheFileSurfacesWords()
+    {
+        var scene = Open();
+        // The folder exists (a linked File needs one); the item it listed has since gone.
+        var root = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"beboosted-board-folder-{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            var folder = scene.Service.CreateLinkedFile(scene.Project.Id, "Lab folder", LinkedSourceKind.Folder, root);
+            scene.Resources.Add(
+                ResourceOpenPathTests.FolderItem(folder.Id, "analysis", Path.Combine(root, "analysis.pdf")));
+            scene.Detail.Refresh();
+            var card = scene.Board.Cards.Single(c => c.Title == "analysis");
+
+            card.OpenSourceCommand.Execute(null);
+
+            Assert.Equal("The stored file for 'analysis' is missing from disk.", scene.Shell.Failures.Message);
+            Assert.Empty(scene.Reveal.Opened);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 }
