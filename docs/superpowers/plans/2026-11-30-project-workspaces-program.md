@@ -126,9 +126,9 @@ Resource RenameCard(ResourceId id, string title); // ordinary → RenameResource
 
 Header (52px, thin rule beneath): a 3px vertical bar in `AccentBrush` beside the title, the name, "Ask BeBoosted about this project" as today, overflow with Rename and Delete (moved from where Frame 05 has them). Left rail 220px: `Board`, selected. Right column 280px: `THIS PROJECT` with the task rows and upcoming sessions Frame 05 renders today, condensed, same view models. The File shelf is gone from this page; its actions move to the Board's chips (A6). Area chip, status and target date arrive in Slice B.
 
-- [ ] **Step 1: Failing UI tests:** opening a project shows the three columns; the accent bar takes the project's color; the right column lists the project's open tasks with the existing checkbox and completes one through the existing path; Rename and Delete still work from the overflow.
-- [ ] **Step 2: Implement.** Keep `ProjectDetailViewModel`'s public surface where other code uses it (`Refresh`, `Tasks`, `Files`, `Project`).
-- [ ] **Step 3:** Suites green. Commit: `feat: project page shell with section rail`.
+- [x] **Step 1: Failing UI tests:** opening a project shows the three columns; the accent bar takes the project's color; the right column lists the project's open tasks with the existing checkbox and completes one through the existing path; Rename and Delete still work from the overflow.
+- [x] **Step 2: Implement.** Keep `ProjectDetailViewModel`'s public surface where other code uses it (`Refresh`, `Tasks`, `Files`, `Project`).
+- [x] **Step 3:** Suites green. Commit: `feat: project page shell with section rail`.
 
 ### Task A5: The Board view
 
