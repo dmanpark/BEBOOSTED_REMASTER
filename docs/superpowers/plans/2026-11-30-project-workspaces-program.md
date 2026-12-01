@@ -153,9 +153,9 @@ Toolbar: search field (200ms debounce after the last key), File chips (`All` plu
 
 Card context menu: `Rename` (flyout; for a linked card, the hint from the Copy table), `Pin` / `Unpin`, `Move to…` (this slice: groups of the card's own File via `MoveResourceToGroup`, as Frame 06 offers today), `Open source` (linked cards only, through `ResourceOpener`), `Remove` (existing rules and confirmation). File chip context menu: `Open File` (Frame 06), `Rename`, `Delete` (existing File actions and confirmations). `Add`: with an ordinary File's chip selected, the existing add actions for that File; with `All`, the "Add to which File?" flyout (A3 frame): ordinary Files as radio rows with the last-used File preselected (remembered per project for the app session), linked Files disabled with their sentence, `New File…`, then `Document` `Link` `Note` `Image`. With a linked File's chip selected, `Add` is disabled.
 
-- [ ] **Step 1: Failing tests:** `Open source` hidden on ordinary cards; Pin moves a card into the pinned row and Unpin back, each with one reload; Rename on a linked card writes the custom title and the card shows it; the Add flyout preselects the last-used File and never offers a linked File; Add disabled on a linked chip.
-- [ ] **Step 2: Implement.**
-- [ ] **Step 3:** Suites green. Commit: `feat: card and File menus and the Add chooser`.
+- [x] **Step 1: Failing tests:** `Open source` hidden on ordinary cards; Pin moves a card into the pinned row and Unpin back, each with one reload; Rename on a linked card writes the custom title and the card shows it; the Add flyout preselects the last-used File and never offers a linked File; Add disabled on a linked chip.
+- [x] **Step 2: Implement.**
+- [x] **Step 3:** Suites green. Commit: `feat: card and File menus and the Add chooser`.
 
 ### Slice A gate
 
