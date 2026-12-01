@@ -138,7 +138,7 @@ public sealed class LinkedFileGuardTests : IDisposable
         var forged = Resource.Rehydrate(
             ResourceId.New(), seed.File.Id, ResourceKind.Document, "Forged", null, null, "forged.txt",
             elsewhere, _f.Now, ResourceIndexState.Pending, _f.Now, null,
-            new DriveItem("drive-2", "text/plain", _f.Now, "forged.txt"));
+            new DriveItem("drive-2", "text/plain", _f.Now, "forged.txt"), null, null);
         _f.Resources.Add(forged);
 
         var moved = _f.Reconciler().Reconcile();

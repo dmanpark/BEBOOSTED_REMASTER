@@ -372,6 +372,20 @@ public sealed class ProjectServiceTests : IDisposable
     }
 
     [Fact]
+    public void SearchInProject_FindsACardByItsCustomTitle()
+    {
+        var project = _service.CreateProject("College Admissions");
+        var file = _service.CreateFile(project.Id, "Essay Research", null);
+        var link = _service.AddLink(file.Id, "Site", "https://example.com");
+        link.SetCustomTitle("Zephyr bookmark", _clock.Now);
+        _resources.Update(link);
+
+        var matches = _resources.SearchInProject(project.Id, "zephyr");
+
+        Assert.Equal(link.Id, Assert.Single(matches).Id);
+    }
+
+    [Fact]
     public void DeleteProject_CascadesFilesAndResources_AndUnlinksTasks()
     {
         var project = _service.CreateProject("DECA");

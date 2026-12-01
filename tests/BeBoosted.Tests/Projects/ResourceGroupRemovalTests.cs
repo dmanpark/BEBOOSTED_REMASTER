@@ -303,7 +303,7 @@ public sealed class ResourceGroupRemovalTests
             resourceRepo.Add(Resource.Rehydrate(
                 LateMember, fileId, ResourceKind.Note, "Late arrival", null,
                 "filed while the delete was in flight", null, null, now,
-                ResourceIndexState.Pending, now, groupId, null));
+                ResourceIndexState.Pending, now, groupId, null, null, null));
             mutation(
                 new SqliteProjectRepository(connection, transaction),
                 new SqliteProjectFileRepository(connection, transaction),

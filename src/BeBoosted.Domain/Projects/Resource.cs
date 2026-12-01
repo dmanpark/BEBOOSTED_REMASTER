@@ -36,7 +36,9 @@ public sealed class Resource
         DateTimeOffset modifiedAt,
         ResourceGroupId? groupId,
         DriveItem? drive,
-        FolderItem? folder)
+        FolderItem? folder,
+        DateTimeOffset? pinnedAt,
+        string? customTitle)
     {
         if (drive is not null && folder is not null)
         {
@@ -57,6 +59,8 @@ public sealed class Resource
         GroupId = groupId;
         Drive = drive;
         Folder = folder;
+        PinnedAt = pinnedAt;
+        CustomTitle = customTitle;
     }
 
     public ResourceId Id { get; }
@@ -97,10 +101,22 @@ public sealed class Resource
     /// </summary>
     public FolderItem? Folder { get; private set; }
 
+    /// <summary>When the card was pinned to the top of its Board, or null when it is not pinned.</summary>
+    public DateTimeOffset? PinnedAt { get; private set; }
+
+    /// <summary>
+    /// The user's own name for the card. Sync and refresh never touch it, so a linked card
+    /// keeps its name when the source file is renamed. Null when there is none.
+    /// </summary>
+    public string? CustomTitle { get; private set; }
+
+    /// <summary>What the card shows: the custom title when set, otherwise the source title.</summary>
+    public string DisplayTitle => CustomTitle ?? Title;
+
     public static Resource CreateLink(ProjectFileId fileId, string title, string url, DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
-            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, null, null, null);
+            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, null, null, null, null, null);
 
     public static Resource CreateFromDrive(
         ProjectFileId fileId,
@@ -111,7 +127,7 @@ public sealed class Resource
         DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
-            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, groupId, drive, null);
+            ValidateUrl(url), null, null, null, now, ResourceIndexState.Pending, now, groupId, drive, null, null, null);
 
     /// <summary>A Link resource mirroring an item in a linked File's local folder; its Url is the absolute path.</summary>
     public static Resource CreateFromFolder(
@@ -124,12 +140,12 @@ public sealed class Resource
         => new(
             ResourceId.New(), fileId, ResourceKind.Link, ValidateTitle(title),
             ValidateLocalPath(absolutePath), null, null, null, now, ResourceIndexState.Pending, now, groupId, null,
-            ValidateFolderItem(folder));
+            ValidateFolderItem(folder), null, null);
 
     public static Resource CreateNote(ProjectFileId fileId, string title, string content, DateTimeOffset now)
         => new(
             ResourceId.New(), fileId, ResourceKind.Note, ValidateTitle(title),
-            null, content ?? string.Empty, null, null, now, ResourceIndexState.Pending, now, null, null, null);
+            null, content ?? string.Empty, null, null, now, ResourceIndexState.Pending, now, null, null, null, null, null);
 
     public static Resource CreateStored(
         ProjectFileId fileId,
@@ -146,7 +162,7 @@ public sealed class Resource
 
         return new Resource(
             ResourceId.New(), fileId, kind, ValidateTitle(title),
-            null, null, originalFileName, storedPath, now, ResourceIndexState.Pending, now, null, null, null);
+            null, null, originalFileName, storedPath, now, ResourceIndexState.Pending, now, null, null, null, null, null);
     }
 
     public static Resource Rehydrate(
@@ -166,10 +182,14 @@ public sealed class Resource
         // most exposed to, and one no test near the mapper would catch.
         ResourceGroupId? groupId,
         // Not defaulted either, for the same reason as groupId.
-        DriveItem? drive)
+        DriveItem? drive,
+        // Nor are the last two, for the same reason: a mapper that forgets them compiles and
+        // silently unpins the card or drops the user's name for it.
+        DateTimeOffset? pinnedAt,
+        string? customTitle)
         => Rehydrate(
             id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt,
-            groupId, drive, folder: null);
+            groupId, drive, folder: null, pinnedAt, customTitle);
 
     public static Resource Rehydrate(
         ResourceId id,
@@ -183,13 +203,15 @@ public sealed class Resource
         DateTimeOffset addedAt,
         ResourceIndexState indexState,
         DateTimeOffset modifiedAt,
-        // None of the last three is defaulted, for the reason given on the overload above.
+        // None of the last five is defaulted, for the reason given on the overload above.
         ResourceGroupId? groupId,
         DriveItem? drive,
-        FolderItem? folder)
+        FolderItem? folder,
+        DateTimeOffset? pinnedAt,
+        string? customTitle)
         => new(
             id, fileId, kind, title, url, content, originalFileName, storedPath, addedAt, indexState, modifiedAt,
-            groupId, drive, folder);
+            groupId, drive, folder, pinnedAt, customTitle);
 
     /// <summary>Refreshes a Drive-mirrored resource in place, keeping its id.</summary>
     public void UpdateFromDrive(string title, string url, DriveItem drive, ResourceGroupId? groupId, DateTimeOffset now)
@@ -279,6 +301,27 @@ public sealed class Resource
     public void MoveToGroup(ResourceGroupId? groupId, DateTimeOffset now)
     {
         GroupId = groupId;
+        Touch(now);
+    }
+
+    /// <summary>Pins the card to the top of its Board.</summary>
+    public void Pin(DateTimeOffset now)
+    {
+        PinnedAt = now;
+        Touch(now);
+    }
+
+    public void Unpin(DateTimeOffset now)
+    {
+        PinnedAt = null;
+        Touch(now);
+    }
+
+    /// <summary>Names the card. Blank or null clears the name, so the source title shows again.</summary>
+    public void SetCustomTitle(string? title, DateTimeOffset now)
+    {
+        var trimmed = title?.Trim();
+        CustomTitle = string.IsNullOrEmpty(trimmed) ? null : trimmed;
         Touch(now);
     }
 

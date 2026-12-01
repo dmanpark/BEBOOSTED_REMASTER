@@ -807,7 +807,8 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => Resource.Rehydrate(
             resource.Id, resource.FileId, resource.Kind, resource.Title, resource.Url,
             resource.Content, resource.OriginalFileName, resource.StoredPath, resource.AddedAt,
-            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive, resource.Folder);
+            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive, resource.Folder,
+            resource.PinnedAt, resource.CustomTitle);
 }
 
 public sealed class FakeResourceStorage : IResourceStorage

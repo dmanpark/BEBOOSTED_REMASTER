@@ -297,7 +297,7 @@ public sealed class SqliteResourceRepository : IResourceRepository
     private const string Columns =
         "id, file_id, kind, title, url, content, original_file_name, stored_path, added_at, index_state, " +
         "modified_at, group_id, drive_file_id, drive_mime_type, drive_modified_time, drive_path, " +
-        "folder_item_path, folder_modified_time";
+        "folder_item_path, folder_modified_time, pinned_at, custom_title";
 
     public SqliteResourceRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
@@ -323,7 +323,7 @@ public sealed class SqliteResourceRepository : IResourceRepository
             VALUES ($id, $fileId, $kind, $title, $url, $content, $originalFileName, $storedPath,
                     $addedAt, $indexState, $modifiedAt, $groupId,
                     $driveFileId, $driveMimeType, $driveModifiedTime, $drivePath,
-                    $folderItemPath, $folderModifiedTime);
+                    $folderItemPath, $folderModifiedTime, $pinnedAt, $customTitle);
             """;
         Bind(command, resource);
         command.ExecuteNonQuery();
@@ -340,7 +340,8 @@ public sealed class SqliteResourceRepository : IResourceRepository
                 index_state = $indexState, modified_at = $modifiedAt, group_id = $groupId,
                 drive_file_id = $driveFileId, drive_mime_type = $driveMimeType,
                 drive_modified_time = $driveModifiedTime, drive_path = $drivePath,
-                folder_item_path = $folderItemPath, folder_modified_time = $folderModifiedTime
+                folder_item_path = $folderItemPath, folder_modified_time = $folderModifiedTime,
+                pinned_at = $pinnedAt, custom_title = $customTitle
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$id", resource.Id.ToString());
@@ -353,6 +354,7 @@ public sealed class SqliteResourceRepository : IResourceRepository
         command.Parameters.AddWithValue("$modifiedAt", resource.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$groupId", (object?)resource.GroupId?.ToString() ?? DBNull.Value);
         BindDrive(command, resource);
+        BindCard(command, resource);
         // index_text stays out of this statement on purpose. Moving a resource between
         // groups is not a content change, so the text the indexer already extracted has
         // to survive the write — only SetIndexText may touch it.
@@ -425,11 +427,12 @@ public sealed class SqliteResourceRepository : IResourceRepository
             SELECT r.id, r.file_id, r.kind, r.title, r.url, r.content, r.original_file_name,
                    r.stored_path, r.added_at, r.index_state, r.modified_at, r.group_id,
                    r.drive_file_id, r.drive_mime_type, r.drive_modified_time, r.drive_path,
-                   r.folder_item_path, r.folder_modified_time
+                   r.folder_item_path, r.folder_modified_time, r.pinned_at, r.custom_title
             FROM resources r
             JOIN project_files f ON f.id = r.file_id
             WHERE f.project_id = $projectId
-              AND (r.index_text LIKE $query COLLATE NOCASE OR r.title LIKE $query COLLATE NOCASE)
+              AND (r.index_text LIKE $query COLLATE NOCASE OR r.title LIKE $query COLLATE NOCASE
+                   OR r.custom_title LIKE $query COLLATE NOCASE)
             ORDER BY r.added_at;
             """;
         command.Parameters.AddWithValue("$projectId", projectId.ToString());
@@ -459,6 +462,14 @@ public sealed class SqliteResourceRepository : IResourceRepository
         command.Parameters.AddWithValue("$modifiedAt", resource.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$groupId", (object?)resource.GroupId?.ToString() ?? DBNull.Value);
         BindDrive(command, resource);
+        BindCard(command, resource);
+    }
+
+    private static void BindCard(SqliteCommand command, Resource resource)
+    {
+        command.Parameters.AddWithValue(
+            "$pinnedAt", (object?)resource.PinnedAt?.ToString("O", CultureInfo.InvariantCulture) ?? DBNull.Value);
+        command.Parameters.AddWithValue("$customTitle", (object?)resource.CustomTitle ?? DBNull.Value);
     }
 
     private static void BindDrive(SqliteCommand command, Resource resource)
@@ -497,7 +508,9 @@ public sealed class SqliteResourceRepository : IResourceRepository
                 ? null
                 : new FolderItem(
                     reader.GetString(16),
-                    DateTimeOffset.Parse(reader.GetString(17), CultureInfo.InvariantCulture)));
+                    DateTimeOffset.Parse(reader.GetString(17), CultureInfo.InvariantCulture)),
+            reader.IsDBNull(18) ? null : DateTimeOffset.Parse(reader.GetString(18), CultureInfo.InvariantCulture),
+            reader.IsDBNull(19) ? null : reader.GetString(19));
 }
 
 /// <summary>

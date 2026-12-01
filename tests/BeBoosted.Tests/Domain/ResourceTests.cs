@@ -46,4 +46,68 @@ public sealed class ResourceTests
 
         Assert.Null(link.StoredPath);
     }
+
+    private static readonly DriveItem DriveSource = new("fileA", "application/pdf", Now, "Track/Ideas");
+
+    [Fact]
+    public void Pin_SetsPinnedAtAndUnpinClearsIt()
+    {
+        var resource = StoredDocument();
+
+        resource.Pin(Now.AddMinutes(1));
+        Assert.Equal(Now.AddMinutes(1), resource.PinnedAt);
+        Assert.Equal(Now.AddMinutes(1), resource.ModifiedAt);
+
+        resource.Unpin(Now.AddMinutes(2));
+        Assert.Null(resource.PinnedAt);
+        Assert.Equal(Now.AddMinutes(2), resource.ModifiedAt);
+    }
+
+    [Fact]
+    public void SetCustomTitle_TrimsAndBlankClears_AndDisplayTitleFallsBackToTitle()
+    {
+        var resource = StoredDocument();
+        Assert.Equal("Transcript", resource.DisplayTitle);
+
+        resource.SetCustomTitle("  Final copy  ", Now.AddMinutes(1));
+        Assert.Equal("Final copy", resource.CustomTitle);
+        Assert.Equal("Final copy", resource.DisplayTitle);
+        Assert.Equal("Transcript", resource.Title);
+
+        resource.SetCustomTitle("   ", Now.AddMinutes(2));
+        Assert.Null(resource.CustomTitle);
+        Assert.Equal("Transcript", resource.DisplayTitle);
+    }
+
+    [Fact]
+    public void UpdateFromDrive_KeepsThePinAndTheCustomTitle()
+    {
+        var resource = Resource.CreateFromDrive(ProjectFileId.New(), "Old", "https://old", DriveSource, null, Now);
+        resource.Pin(Now.AddMinutes(1));
+        resource.SetCustomTitle("Mine", Now.AddMinutes(1));
+
+        resource.UpdateFromDrive("New", "https://new", DriveSource, null, Now.AddMinutes(2));
+
+        Assert.Equal("New", resource.Title);
+        Assert.Equal(Now.AddMinutes(1), resource.PinnedAt);
+        Assert.Equal("Mine", resource.CustomTitle);
+        Assert.Equal("Mine", resource.DisplayTitle);
+    }
+
+    [Fact]
+    public void UpdateFromFolder_KeepsThePinAndTheCustomTitle()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Courses");
+        var item = new FolderItem("notes.md", Now);
+        var resource = Resource.CreateFromFolder(
+            ProjectFileId.New(), "Old", Path.Combine(root, "notes.md"), item, null, Now);
+        resource.Pin(Now.AddMinutes(1));
+        resource.SetCustomTitle("Mine", Now.AddMinutes(1));
+
+        resource.UpdateFromFolder("New", Path.Combine(root, "notes.md"), item, null, Now.AddMinutes(2));
+
+        Assert.Equal("New", resource.Title);
+        Assert.Equal(Now.AddMinutes(1), resource.PinnedAt);
+        Assert.Equal("Mine", resource.CustomTitle);
+    }
 }

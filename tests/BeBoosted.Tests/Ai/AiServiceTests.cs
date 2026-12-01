@@ -565,7 +565,7 @@ public sealed class AiServiceTests : IDisposable
         var link = _projectService.AddLink(_file.Id, "Venue page", "https://example.com/venue");
         var textedLink = Resource.Rehydrate(
             link.Id, link.FileId, ResourceKind.Link, link.Title, link.Url, GalaContent, null, null,
-            link.AddedAt, link.IndexState, link.ModifiedAt, null, null);
+            link.AddedAt, link.IndexState, link.ModifiedAt, null, null, null, null);
 
         await Assert.ThrowsAsync<ArgumentException>(() => AskAboutVenue(textedLink));
 

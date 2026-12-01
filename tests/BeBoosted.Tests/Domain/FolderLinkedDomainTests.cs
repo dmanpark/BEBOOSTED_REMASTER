@@ -264,7 +264,7 @@ public sealed class FolderLinkedDomainTests
     {
         var resource = Resource.Rehydrate(
             ResourceId.New(), ProjectFileId.New(), ResourceKind.Link, "notes", NotesPath, null, null, null,
-            Now, ResourceIndexState.Indexed, Now, null, drive: null, folder: Item);
+            Now, ResourceIndexState.Indexed, Now, null, drive: null, folder: Item, pinnedAt: null, customTitle: null);
 
         Assert.Equal(Item, resource.Folder);
         Assert.Null(resource.Drive);
@@ -275,7 +275,7 @@ public sealed class FolderLinkedDomainTests
         => Assert.Throws<DomainException>(() => Resource.Rehydrate(
             ResourceId.New(), ProjectFileId.New(), ResourceKind.Link, "notes", NotesPath, null, null, null,
             Now, ResourceIndexState.Indexed, Now, null,
-            new DriveItem("fid", "text/plain", null, null), Item));
+            new DriveItem("fid", "text/plain", null, null), Item, null, null));
 
     [Fact]
     public void CreateForFolder_CarriesTheRelativePathAndAnUnclaimedSegment()

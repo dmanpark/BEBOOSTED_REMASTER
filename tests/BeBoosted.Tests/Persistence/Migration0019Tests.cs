@@ -41,7 +41,7 @@ public sealed class Migration0019Tests : IDisposable
         var driveResourceBefore = Row("resources", DriveResourceId);
         var plainResourceBefore = Row("resources", PlainResourceId);
 
-        _runner.Apply(EmbeddedMigrations.Load());
+        _runner.Apply(EmbeddedMigrations.Load().Where(migration => migration.Version <= 19).ToList());
 
         Assert.Equal(1L, Scalar<long>("SELECT COUNT(*) FROM schema_migrations WHERE version = 19;"));
         Assert.Equal(["link_kind", "folder_root"], Columns("project_files")[^2..]);

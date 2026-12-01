@@ -509,7 +509,7 @@ public sealed class FolderSyncServiceTests : IDisposable
         var forged = Resource.Rehydrate(
             ResourceId.New(), _fileId, ResourceKind.Document, "Forged", null, null, "forged.txt",
             elsewhere, _f.Now, ResourceIndexState.Pending, _f.Now, null, null,
-            new FolderItem("forged.txt", _f.Now));
+            new FolderItem("forged.txt", _f.Now), null, null);
         _f.Resources.Add(forged);
         var before = _f.Resources.GetForFile(_fileId).Select(r => (r.Id, r.StoredPath, r.GroupId)).ToList();
 
