@@ -159,7 +159,7 @@ Card context menu: `Rename` (flyout; for a linked card, the hint from the Copy t
 
 ### Slice A gate
 
-- [ ] `dotnet format BeBoosted.slnx --verify-no-changes`; `dotnet build BeBoosted.slnx -warnaserror`; each test project on its own; disposable-profile launch logs migration 21 and exits 0; captures of A1, A2, A3 states from the seeded profile at 1440×960 and 1280×800 into `docs/implementation/screenshots/PW-A/`, compared against the frames and the mockups README. Record in `docs/superpowers/plans/2026-11-30-project-workspaces-program-verification.md` under "Slice A".
+- [x] `dotnet format BeBoosted.slnx --verify-no-changes`; `dotnet build BeBoosted.slnx -warnaserror`; each test project on its own; disposable-profile launch logs migration 21 and exits 0; captures of A1, A2, A3 states from the seeded profile at 1440×960 and 1280×800 into `docs/implementation/screenshots/PW-A/`, compared against the frames and the mockups README. Record in `docs/superpowers/plans/2026-11-30-project-workspaces-program-verification.md` under "Slice A".
 
 ---
 

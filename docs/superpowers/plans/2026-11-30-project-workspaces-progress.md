@@ -11,7 +11,7 @@ Read this file first when resuming.
 
 ## Where things stand
 
-- **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`), A5 (`1320e34`), A6 (`72a91b3`) done. Next: the Slice A gate.** After A6: BeBoosted.Tests 1589 passed; Desktop.Tests 2247 passed, 25 skipped.
+- **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`), A5 (`1320e34`), A6 (`72a91b3`) done. Slice A gate green (captures `d8361e4`). Next: Slice B, Task B0 (stop for the owner).** At the gate: BeBoosted.Tests 1589 passed; Desktop.Tests 2247 passed, 25 skipped; migration 21 applied on a disposable profile.
 - **Baseline (2026-11-30, before A1, SDK 10.0.404):** `dotnet build BeBoosted.slnx -warnaserror` clean; BeBoosted.Tests 1561 passed; BeBoosted.Desktop.Tests 2173 passed, 25 skipped (2198).
 - **Next free migration:** 0021 (0021–0024 assigned by the plan).
 - **Waiting on the owner:** the laptop `beboosted.db` copy for Task B0 (not needed until Slice B).
