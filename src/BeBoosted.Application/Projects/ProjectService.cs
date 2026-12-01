@@ -743,9 +743,10 @@ public sealed class ProjectService(
             return new BoardView([], []);
         }
 
-        var searching = !string.IsNullOrWhiteSpace(query);
+        var term = query?.Trim() ?? string.Empty;
+        var searching = term.Length > 0;
         var found = searching
-            ? resources.SearchInProject(projectId, query!.Trim())
+            ? resources.SearchInProject(projectId, term)
             : projectFiles.Keys.SelectMany(resources.GetForFile).ToList();
         var cards = found
             .Where(r => projectFiles.ContainsKey(r.FileId) && (fileId is null || r.FileId == fileId))
