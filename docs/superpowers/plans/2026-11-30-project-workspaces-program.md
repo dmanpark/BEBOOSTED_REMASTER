@@ -83,9 +83,9 @@ ALTER TABLE resources ADD COLUMN custom_title TEXT NULL;
 
 **Interfaces:** `Resource.PinnedAt`, `Resource.CustomTitle`, `Pin(now)`, `Unpin(now)`, `SetCustomTitle(string? title, now)` (blank clears), `DisplayTitle => CustomTitle ?? Title`. `UpdateFromDrive` and `UpdateFromFolder` leave both fields alone. `SearchInProject` adds `OR r.custom_title LIKE $query COLLATE NOCASE`.
 
-- [ ] **Step 1: Failing tests:** migration from 20 → 21 keeps every resource row and adds two NULL columns; `UpdateFromDrive` and `UpdateFromFolder` keep `PinnedAt` and `CustomTitle`; repository round-trips both; `SearchInProject` finds a card by its custom title only.
-- [ ] **Step 2: Implement**, including every `Rehydrate` call site.
-- [ ] **Step 3:** Suites green. Commit: `feat: migration 0021 card pins and custom titles`.
+- [x] **Step 1: Failing tests:** migration from 20 → 21 keeps every resource row and adds two NULL columns; `UpdateFromDrive` and `UpdateFromFolder` keep `PinnedAt` and `CustomTitle`; repository round-trips both; `SearchInProject` finds a card by its custom title only.
+- [x] **Step 2: Implement**, including every `Rehydrate` call site.
+- [x] **Step 3:** Suites green. Commit: `feat: migration 0021 card pins and custom titles`.
 
 ### Task A3: The board query and card mutations
 
