@@ -113,9 +113,9 @@ Resource RenameCard(ResourceId id, string title); // ordinary → RenameResource
 
 `GetBoard` with a non-blank query returns everything in `Cards` and an empty `Pinned`. Otherwise pinned cards in pin order, then the rest newest first. `Title` is `DisplayTitle`. `NotePreview` is the first two non-empty lines. `Extension` is the upper-case extension of `OriginalFileName` for documents.
 
-- [ ] **Step 1: Failing tests:** ordering (pins by `PinnedAt`, rest by `AddedAt` descending); File filter; query filter across title, custom title and note text, ignoring the pinned split; `RenameCard` on a linked card sets `CustomTitle` and leaves `Title`, then survives a simulated `UpdateFromDrive`; blank clears it; `RenameCard` on an ordinary card renames `Title` as today.
-- [ ] **Step 2: Implement.** Pin and rename go through `resources.Update`; no reconcile, no provenance invalidation (identity and bytes are unchanged).
-- [ ] **Step 3:** Suites green. Commit: `feat: board query, pins and card renames`.
+- [x] **Step 1: Failing tests:** ordering (pins by `PinnedAt`, rest by `AddedAt` descending); File filter; query filter across title, custom title and note text, ignoring the pinned split; `RenameCard` on a linked card sets `CustomTitle` and leaves `Title`, then survives a simulated `UpdateFromDrive`; blank clears it; `RenameCard` on an ordinary card renames `Title` as today.
+- [x] **Step 2: Implement.** Pin and rename go through `resources.Update`; no reconcile, no provenance invalidation (identity and bytes are unchanged).
+- [x] **Step 3:** Suites green. Commit: `feat: board query, pins and card renames`.
 
 ### Task A4: The project page shell
 
