@@ -174,10 +174,10 @@ Spec sections: "Projects index", "Moving a File between projects", "Moving cards
 **Files:**
 - Create: `tools/inventory.sql`, `docs/superpowers/plans/2026-11-30-project-workspaces-file-inventory.md`
 
-- [ ] **Step 1:** The owner copies the laptop's `beboosted.db` (app closed) to a folder outside the repo and gives the path. Never open it read-write: run `tools/inventory.sql` through the sqlite3 CLI with `file:<path>?mode=ro`, or Python's `sqlite3.connect("file:<path>?mode=ro", uri=True)`, whichever this machine has.
-- [ ] **Step 2:** `inventory.sql` lists every project, its Files (title, linked kind, group count) and each File's card count by kind, plus each group's card count. Write the result as a table into the inventory doc with an empty "Owner: whole / split" column.
-- [ ] **Step 3: STOP.** Ask the owner to mark each File. Do not start B1 until the inventory doc has every File marked and the owner says go. Then extend the seeder's Slice B sample so one seeded broad project mirrors a real "split" File's shape (counts and kinds, never real titles).
-- [ ] **Step 4:** Commit: `docs: project workspaces File inventory`.
+- [x] **Step 1:** The owner copies the laptop's `beboosted.db` (app closed) to a folder outside the repo and gives the path. Never open it read-write: run `tools/inventory.sql` through the sqlite3 CLI with `file:<path>?mode=ro`, or Python's `sqlite3.connect("file:<path>?mode=ro", uri=True)`, whichever this machine has.
+- [x] **Step 2:** `inventory.sql` lists every project, its Files (title, linked kind, group count) and each File's card count by kind, plus each group's card count. Write the result as a table into the inventory doc with an empty "Owner: whole / split" column.
+- [x] **Step 3: STOP.** Ask the owner to mark each File. Do not start B1 until the inventory doc has every File marked and the owner says go. Then extend the seeder's Slice B sample so one seeded broad project mirrors a real "split" File's shape (counts and kinds, never real titles).
+- [x] **Step 4:** Commit: `docs: project workspaces File inventory`.
 
 ### Task B1: Migration 0022, areas and project status
 
