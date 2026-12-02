@@ -71,7 +71,8 @@ public sealed class ProjectServiceBoardTests : IDisposable
             new SimpleLocalIndexer(_resources, storage, _clock), new SqliteTaskRepository(_database.Factory),
             new SqliteCalendarBlockRepository(_database.Factory),
             new SqliteOccurrenceCompletionRepository(_database.Factory),
-            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, groups);
+            new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, groups,
+            new SqliteAreaRepository(_database.Factory));
         _project = _service.CreateProject("Physics Bridge");
         _file = _service.CreateFile(_project.Id, "Reference", null);
     }

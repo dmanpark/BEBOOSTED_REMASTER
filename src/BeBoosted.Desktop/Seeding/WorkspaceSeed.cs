@@ -7,13 +7,22 @@ using BeBoosted.Domain.Projects;
 namespace BeBoosted.Desktop.Seeding;
 
 /// <summary>What <see cref="WorkspaceSeed.Populate"/> created, for callers that open or assert on it.</summary>
+/// <remarks>
+/// <see cref="ScienceNotes"/> is the synthetic broad project: one mixed File,
+/// <see cref="ClassNotes"/>, for Slice B's move captures to split.
+/// </remarks>
 internal sealed record SeededWorkspace(
     Project PhysicsBridge,
     ProjectFile Reference,
     ProjectFile Photos,
     ProjectFile LabDrive,
     Project Overgrome,
-    Project StockBot);
+    Project StockBot,
+    Area School,
+    Area Personal,
+    Project EconReview,
+    Project ScienceNotes,
+    ProjectFile ClassNotes);
 
 /// <summary>
 /// The sample set <c>bb seed</c> writes and gate captures show. It goes through
@@ -25,6 +34,12 @@ internal static class WorkspaceSeed
 {
     /// <summary>The Drive folder id the "Lab Drive" File names. No sync ever runs against it.</summary>
     public const string LabDriveFolderId = "bb-seed-lab-drive";
+
+    /// <summary>
+    /// Physics Bridge's target date, the spec's "Dec 12". Fixed rather than read from a clock,
+    /// as every other value in the sample is, so captures and <c>bb seed</c> show the same date.
+    /// </summary>
+    public static readonly DateOnly PhysicsBridgeTarget = new(2026, 12, 12);
 
     public static SeededWorkspace Populate(ProjectService projects)
     {
@@ -69,8 +84,24 @@ internal static class WorkspaceSeed
 
             var overgrome = projects.CreateProject("Overgrome");
             var stockBot = projects.CreateProject("Stock Bot");
+            var econ = projects.CreateProject("Econ Unit 4 Review");
 
-            return new SeededWorkspace(bridge, reference, photos, labDrive, overgrome, stockBot);
+            // Slice B: areas in the index's order, School first; each project's area and status.
+            var school = projects.CreateArea("School");
+            var personal = projects.CreateArea("Personal");
+            projects.MoveProjectToArea(bridge.Id, school.Id);
+            projects.SetProjectTargetDate(bridge.Id, PhysicsBridgeTarget);
+            projects.MoveProjectToArea(econ.Id, school.Id);
+            projects.SetProjectStatus(econ.Id, ProjectStatus.Done);
+            projects.MoveProjectToArea(overgrome.Id, personal.Id);
+            projects.MoveProjectToArea(stockBot.Id, personal.Id);
+            projects.SetProjectStatus(stockBot.Id, ProjectStatus.Paused);
+
+            var (scienceNotes, classNotes) = PopulateBroadProject(projects, source);
+
+            return new SeededWorkspace(
+                bridge, reference, photos, labDrive, overgrome, stockBot,
+                school, personal, econ, scienceNotes, classNotes);
         }
         finally
         {
@@ -83,6 +114,38 @@ internal static class WorkspaceSeed
                 // The imports copied the bytes; a leftover temp source folder is harmless.
             }
         }
+    }
+
+    /// <summary>
+    /// A fictional broad project with no area: one File mixing two subjects' material, in a
+    /// group per subject plus loose cards, so a move can split it.
+    /// </summary>
+    private static (Project Project, ProjectFile File) PopulateBroadProject(ProjectService projects, string source)
+    {
+        var project = projects.CreateProject("Science Notes");
+        var file = projects.CreateFile(project.Id, "Class Notes", "Chemistry and biology, mixed.");
+        var chemistry = projects.CreateGroup(file.Id, "Chemistry");
+        var biology = projects.CreateGroup(file.Id, "Biology");
+
+        var titration = projects.ImportFile(
+            file.Id, ResourceKind.Document,
+            Write(source, "titration_lab.pdf", SamplePdf.WithLine("Titration lab")), "Titration lab");
+        var molarMass = projects.AddNote(
+            file.Id, "Molar mass reminders", "Sum the atomic masses.\nKeep units in g/mol.");
+        var cells = projects.ImportFile(
+            file.Id, ResourceKind.Document,
+            Write(source, "cell_structure.docx", SampleDocx.WithParagraph("Cell structure")), "Cell structure");
+        var folding = projects.AddLink(file.Id, "Protein folding", "https://biology.example/folding");
+        projects.ImportFile(
+            file.Id, ResourceKind.Document,
+            Write(source, "course_syllabus.pdf", SamplePdf.WithLine("Course syllabus")), "Course syllabus");
+        projects.AddLink(file.Id, "Periodic table", "https://chemistry.example/periodic-table");
+
+        projects.MoveResourceToGroup(titration.Id, chemistry.Id);
+        projects.MoveResourceToGroup(molarMass.Id, chemistry.Id);
+        projects.MoveResourceToGroup(cells.Id, biology.Id);
+        projects.MoveResourceToGroup(folding.Id, biology.Id);
+        return (project, file);
     }
 
     private static string Write(string folder, string fileName, byte[] bytes)

@@ -455,7 +455,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
         Navigation = null;
         var editor = new WholeTaskEditorViewModel(
-            this, BuildProjectOptions(), task, _calendar.GetSessionsForTask(taskId));
+            this, BuildProjectOptions(task.ProjectId), task, _calendar.GetSessionsForTask(taskId));
         ActiveTaskEditor = editor;
         return editor;
     }
@@ -1005,11 +1005,18 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         editor?.RequestRemoveCommand.Execute(null);
     }
 
-    private List<ProjectOptionViewModel> BuildProjectOptions()
+    /// <summary>
+    /// The task editor's project picker: Active projects, then Paused, each by name. A Done
+    /// project is listed (last) only when <paramref name="current"/> is the task's own
+    /// project, so opening that task keeps it where it is.
+    /// </summary>
+    private List<ProjectOptionViewModel> BuildProjectOptions(ProjectId? current = null)
     {
         var options = new List<ProjectOptionViewModel> { new(null, "No project", null) };
         options.AddRange(_projects.GetAll()
-            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Where(p => p.Status != ProjectStatus.Done || p.Id == current)
+            .OrderBy(p => p.Status)
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(p => new ProjectOptionViewModel(p.Id, p.Name, p.AccentColor)));
         return options;
     }

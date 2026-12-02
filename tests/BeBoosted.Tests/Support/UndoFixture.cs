@@ -122,7 +122,7 @@ public sealed class UndoFixture : IDisposable
             Projects, new SqliteProjectFileRepository(Factory), resources, storage,
             new SqliteProjectMutations(Factory), new SimpleLocalIndexer(resources, storage, World),
             World.Tasks, World.Blocks, World.Completions, World.Exceptions, World,
-            new SqliteResourceGroupRepository(Factory));
+            new SqliteResourceGroupRepository(Factory), new SqliteAreaRepository(Factory));
     }
 
     /// <summary>Rank rows for both tasks in today's period and this week's, and one comparison of them.</summary>

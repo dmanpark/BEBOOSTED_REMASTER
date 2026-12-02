@@ -568,6 +568,67 @@ public sealed class ShellProjectSortTests
         Assert.Equal("DECA protected this week", first.Why?.Priority);
     }
 
+    // ---- Paused and Done projects (Slice B) ----
+
+    private static void SetStatus(Scene scene, Project project, ProjectStatus status)
+    {
+        TestShell.ProjectServiceOf(scene.Shell).SetProjectStatus(project.Id, status);
+        scene.Shell.Calendar.NotifyTasksMutated();
+    }
+
+    [Theory]
+    [InlineData(ProjectStatus.Paused)]
+    [InlineData(ProjectStatus.Done)]
+    public void APausedOrDoneProject_NeverMakesACandidate_EvenWithOpenTasks(ProjectStatus status)
+    {
+        var scene = Create();
+        Assert.True(scene.Shell.StartProjectSortCommand.CanExecute(null));
+
+        SetStatus(scene, scene.Thesis, status);
+
+        Assert.False(scene.Shell.StartProjectSortCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void ANewSort_AsksOnlyAboutActiveProjects()
+    {
+        var scene = Create();
+        AddLab(scene);
+        SetStatus(scene, scene.Thesis, ProjectStatus.Paused);
+
+        var sort = Open(scene);
+        var shown = new HashSet<string?>();
+        while (!sort.IsFinished)
+        {
+            shown.Add(sort.LeftCard?.Title);
+            shown.Add(sort.RightCard?.Title);
+            sort.ChooseLeftCommand.Execute(null);
+        }
+
+        Assert.Equal(["DECA", "Lab"], shown.OrderBy(title => title, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void PausingAndFinishingRankedProjects_KeepsTheWeeksExistingRanks()
+    {
+        var store = new InMemoryProjectPrioritizationRepository();
+        var scene = Create(ranks: store);
+        Complete(scene, "DECA");
+        var week = PlanningPeriod.ForWeek(Today);
+        var before = store.GetRanks(week.Key).ToList();
+        var saves = store.SaveCount;
+
+        SetStatus(scene, scene.Thesis, ProjectStatus.Paused);
+        SetStatus(scene, scene.Deca, ProjectStatus.Done);
+
+        Assert.Equal(before, store.GetRanks(week.Key));
+        Assert.Equal(saves, store.SaveCount);
+        var tiers = new ProjectSortService(store, scene.Clock).GetTierLookup(week);
+        Assert.Equal(PlanningTier.ProtectNow, tiers[scene.Deca.Id]);
+        Assert.True(tiers.ContainsKey(scene.Thesis.Id));
+        Assert.Equal("Re-sort projects", scene.Shell.Calendar.ProjectSortActionText);
+    }
+
     // ---- A re-sort from scratch ----
 
     /// <summary>A third project with an open task, so a sort asks more than one question.</summary>

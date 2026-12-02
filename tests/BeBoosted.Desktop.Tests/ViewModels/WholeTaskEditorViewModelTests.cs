@@ -223,6 +223,68 @@ public sealed class WholeTaskEditorViewModelTests
         Assert.Null(editor.EstimateMarginNote);
     }
 
+    // ---- The project picker and project status (Slice B) ----
+
+    private static Project AddProject(Context context, string name, ProjectStatus status)
+    {
+        var project = Project.Create(name, ProjectPalette.ColorFor(0), context.Clock.Now);
+        project.SetStatus(status, context.Clock.Now);
+        context.Projects.Add(project);
+        return project;
+    }
+
+    /// <summary>Stock Bot (Paused), Overgrome and Physics Bridge (Active), Econ Unit 4 Review (Done).</summary>
+    private static Project AddStatusProjects(Context context)
+    {
+        AddProject(context, "Stock Bot", ProjectStatus.Paused);
+        AddProject(context, "Physics Bridge", ProjectStatus.Active);
+        var econ = AddProject(context, "Econ Unit 4 Review", ProjectStatus.Done);
+        AddProject(context, "Overgrome", ProjectStatus.Active);
+        return econ;
+    }
+
+    [Fact]
+    public void TheProjectPicker_ListsActiveProjects_ThenPaused_AndNoDoneOnes_ForANewTask()
+    {
+        var context = Create();
+        AddStatusProjects(context);
+
+        var editor = context.Calendar.OpenNewWholeTaskEditor(Date, null, null, scheduled: false);
+
+        Assert.Equal(
+            ["No project", "Overgrome", "Physics Bridge", "Stock Bot"],
+            editor.ProjectOptions.Select(o => o.Name));
+    }
+
+    [Fact]
+    public void TheProjectPicker_LeavesOutADoneProject_TheTaskIsNotIn()
+    {
+        var context = Create();
+        AddStatusProjects(context);
+        var other = context.Projects.GetAll().Single(p => p.Name == "Overgrome");
+        var task = AddTask(context, "Sketch the map", other.Id);
+
+        var editor = Open(context, task);
+
+        Assert.DoesNotContain(editor.ProjectOptions, o => o.Name == "Econ Unit 4 Review");
+        Assert.Equal("Overgrome", editor.SelectedProject?.Name);
+    }
+
+    [Fact]
+    public void TheProjectPicker_KeepsADoneProject_ForATaskAlreadyInIt()
+    {
+        var context = Create();
+        var econ = AddStatusProjects(context);
+        var task = AddTask(context, "Review elasticity", econ.Id);
+
+        var editor = Open(context, task);
+
+        Assert.Equal(
+            ["No project", "Overgrome", "Physics Bridge", "Stock Bot", "Econ Unit 4 Review"],
+            editor.ProjectOptions.Select(o => o.Name));
+        Assert.Equal(econ.Id, editor.SelectedProject?.Id);
+    }
+
     [Fact]
     public void OpenWholeTaskEditor_ListsEverySession_Ordered_WithPositions()
     {

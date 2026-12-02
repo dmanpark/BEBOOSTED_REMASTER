@@ -23,6 +23,7 @@ public sealed class ProjectService(
     IOccurrenceExceptionRepository exceptions,
     IClock clock,
     IResourceGroupRepository groups,
+    IAreaRepository areas,
     IProvenanceInvalidator? provenanceInvalidator = null,
     ResourceLayoutReconciler? reconciler = null,
     IAppDataPaths? dataPaths = null)
@@ -59,6 +60,105 @@ public sealed class ProjectService(
         reconciler?.ReconcileProject(id);
         return project;
     }
+
+    // ---- Areas, and a project's area, status and target date ----
+
+    /// <summary>Every area in the index's order.</summary>
+    public IReadOnlyList<Area> GetAreas() => areas.GetAll();
+
+    /// <summary>A new area goes after the last one.</summary>
+    public Area CreateArea(string name)
+    {
+        var existing = areas.GetAll();
+        var order = existing.Count == 0 ? 0 : existing.Max(a => a.SortOrder) + 1;
+        var area = Area.Create(name, order, clock.Now);
+        areas.Add(area);
+        return area;
+    }
+
+    public Area RenameArea(AreaId id, string name)
+    {
+        var area = RequireArea(id);
+        area.Rename(name, clock.Now);
+        areas.Update(area);
+        return area;
+    }
+
+    /// <summary>Swaps the area with the one before it; the first area stays where it is.</summary>
+    public void MoveAreaUp(AreaId id) => ShiftArea(id, -1);
+
+    /// <summary>Swaps the area with the one after it; the last area stays where it is.</summary>
+    public void MoveAreaDown(AreaId id) => ShiftArea(id, +1);
+
+    /// <summary>
+    /// Renumbers every area by its position after the swap, so the order is dense whatever
+    /// it was before, and writes only the areas whose number changed, in one unit.
+    /// </summary>
+    private void ShiftArea(AreaId id, int offset)
+    {
+        var ordered = areas.GetAll().ToList();
+        var index = ordered.FindIndex(a => a.Id == id);
+        if (index < 0)
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+
+        var target = index + offset;
+        if (target < 0 || target >= ordered.Count)
+        {
+            return;
+        }
+
+        (ordered[index], ordered[target]) = (ordered[target], ordered[index]);
+        var now = clock.Now;
+        var changed = new List<Area>();
+        for (var position = 0; position < ordered.Count; position++)
+        {
+            if (ordered[position].SortOrder != position)
+            {
+                ordered[position].Reorder(position, now);
+                changed.Add(ordered[position]);
+            }
+        }
+
+        areas.SaveOrder(changed);
+    }
+
+    /// <summary>
+    /// Deletes the area only. Its projects fall to "No area" through the foreign key's
+    /// ON DELETE SET NULL; nothing else about them changes.
+    /// </summary>
+    public void DeleteArea(AreaId id) => areas.Delete(RequireArea(id).Id);
+
+    public void MoveProjectToArea(ProjectId id, AreaId? areaId)
+    {
+        var project = Require(id);
+        if (areaId is { } target)
+        {
+            RequireArea(target);
+        }
+
+        project.MoveToArea(areaId, clock.Now);
+        projects.Update(project);
+    }
+
+    /// <summary>Changes the status only: a project marked Done keeps its tasks and sessions as they are.</summary>
+    public void SetProjectStatus(ProjectId id, ProjectStatus status)
+    {
+        var project = Require(id);
+        project.SetStatus(status, clock.Now);
+        projects.Update(project);
+    }
+
+    public void SetProjectTargetDate(ProjectId id, DateOnly? targetDate)
+    {
+        var project = Require(id);
+        project.SetTargetDate(targetDate, clock.Now);
+        projects.Update(project);
+    }
+
+    private Area RequireArea(AreaId id)
+        => areas.GetById(id) ?? throw new DomainException("That area no longer exists.");
 
     /// <summary>Every other Project's claimed segment, so a reservation can never collide with one.</summary>
     private HashSet<string> SiblingProjectSegments(ProjectId? exclude)

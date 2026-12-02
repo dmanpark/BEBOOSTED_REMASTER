@@ -45,4 +45,27 @@ public sealed class AreaTests
         Assert.Equal("School", area.Name);
         Assert.Equal(Now, area.ModifiedAt);
     }
+
+    [Fact]
+    public void Reorder_RecordsTheOrder_AndTouchesTheArea()
+    {
+        var area = Area.Create("School", 0, Now);
+
+        area.Reorder(2, Now.AddMinutes(5));
+
+        Assert.Equal(2, area.SortOrder);
+        Assert.Equal(Now.AddMinutes(5), area.ModifiedAt);
+    }
+
+    [Fact]
+    public void Reorder_RejectsANegativeOrder_AndKeepsTheOldOne()
+    {
+        var area = Area.Create("School", 1, Now);
+
+        var error = Assert.Throws<DomainException>(() => area.Reorder(-1, Now.AddMinutes(5)));
+
+        Assert.Equal("Area order cannot be negative.", error.Message);
+        Assert.Equal(1, area.SortOrder);
+        Assert.Equal(Now, area.ModifiedAt);
+    }
 }

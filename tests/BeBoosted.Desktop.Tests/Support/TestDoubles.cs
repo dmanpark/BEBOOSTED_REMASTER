@@ -601,6 +601,71 @@ public sealed class InMemoryProjectRepository : IProjectRepository
 
     public IReadOnlyList<Project> GetAll()
         => _projects.Values.OrderBy(p => p.CreatedAt).Select(Clone).ToList();
+
+    /// <summary>
+    /// projects.area_id ON DELETE SET NULL: the area goes, the row keeps everything else,
+    /// its modified time included, since the database changes nothing else either.
+    /// </summary>
+    internal void ClearArea(AreaId areaId)
+    {
+        foreach (var project in _projects.Values.Where(p => p.AreaId == areaId).ToList())
+        {
+            _projects[project.Id] = Project.Rehydrate(
+                project.Id, project.Name, project.AccentColor,
+                project.CreatedAt, project.ModifiedAt, project.FolderSegment,
+                null, project.Status, project.TargetDate);
+        }
+    }
+}
+
+public sealed class InMemoryAreaRepository : IAreaRepository
+{
+    private readonly Dictionary<AreaId, Area> _areas = [];
+
+    /// <summary>Mirrors projects.area_id ON DELETE SET NULL.</summary>
+    public InMemoryProjectRepository? Projects { get; set; }
+
+    public void Add(Area area) => _areas[area.Id] = Clone(area);
+
+    public void Update(Area area)
+    {
+        if (!_areas.ContainsKey(area.Id))
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+
+        _areas[area.Id] = Clone(area);
+    }
+
+    /// <summary>All or nothing, as the SQLite transaction is: a missing area writes none of them.</summary>
+    public void SaveOrder(IReadOnlyList<Area> areas)
+    {
+        if (areas.Any(area => !_areas.ContainsKey(area.Id)))
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+
+        foreach (var area in areas)
+        {
+            _areas[area.Id] = Clone(area);
+        }
+    }
+
+    public void Delete(AreaId id)
+    {
+        Projects?.ClearArea(id);
+        _areas.Remove(id);
+    }
+
+    public Area? GetById(AreaId id)
+        => _areas.GetValueOrDefault(id) is { } area ? Clone(area) : null;
+
+    public IReadOnlyList<Area> GetAll()
+        => _areas.Values.OrderBy(a => a.SortOrder).ThenBy(a => a.CreatedAt).Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static Area Clone(Area area)
+        => Area.Rehydrate(area.Id, area.Name, area.SortOrder, area.CreatedAt, area.ModifiedAt);
 }
 
 public sealed class InMemoryProjectFileRepository : IProjectFileRepository
@@ -1204,7 +1269,8 @@ public static class TestShell
         ITaskRepository? deskTasks = null,
         IOccurrenceExceptionRepository? exceptions = null,
         BeBoosted.Desktop.Platform.IKeymapService? keymap = null,
-        InMemoryResourceGroupRepository? groups = null)
+        InMemoryResourceGroupRepository? groups = null,
+        InMemoryAreaRepository? areas = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1243,6 +1309,7 @@ public static class TestShell
         var fileRepo = files ?? new InMemoryProjectFileRepository();
         var resourceRepo = resources ?? new InMemoryResourceRepository();
         var groupRepo = groups ?? new InMemoryResourceGroupRepository();
+        var areaRepo = areas ?? new InMemoryAreaRepository();
 
         // The service now leaves child rows to the database's ON DELETE CASCADE, so the
         // doubles have to model it or they model the very bug this seam prevents.
@@ -1250,6 +1317,7 @@ public static class TestShell
         fileRepo.Resources = resourceRepo;
         fileRepo.Groups = groupRepo;
         groupRepo.Resources = resourceRepo;
+        areaRepo.Projects = projectRepo;
         var storage = resourceStorage ?? new FakeResourceStorage();
         var aiPermissions = new AiPermissionSettings(settingsStore);
         var provider = aiProvider ?? new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(resourceRepo, projectRepo);
@@ -1261,7 +1329,8 @@ public static class TestShell
             projectMutations
                 ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
-            completionRepository, exceptionStore, clock, groupRepo, aiService, dataPaths: new FakeAppDataPaths());
+            completionRepository, exceptionStore, clock, groupRepo, areaRepo, aiService,
+            dataPaths: new FakeAppDataPaths());
         // One shared sink: every guarded view model reports into it, and it is the same
         // instance the shell exposes as Failures — so a test can assert on the message a
         // guard produced no matter which surface routed the failed mutation.

@@ -19,7 +19,7 @@ public sealed class Area
 
     public string Name { get; private set; }
 
-    public int SortOrder { get; }
+    public int SortOrder { get; private set; }
 
     public DateTimeOffset CreatedAt { get; }
 
@@ -35,6 +35,13 @@ public sealed class Area
     public void Rename(string name, DateTimeOffset now)
     {
         Name = ValidateName(name);
+        ModifiedAt = now;
+    }
+
+    /// <summary>Places the area in the index's order. The order is never negative.</summary>
+    public void Reorder(int sortOrder, DateTimeOffset now)
+    {
+        SortOrder = sortOrder < 0 ? throw new DomainException("Area order cannot be negative.") : sortOrder;
         ModifiedAt = now;
     }
 

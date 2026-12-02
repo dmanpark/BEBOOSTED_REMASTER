@@ -2,6 +2,7 @@
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
 using BeBoosted.Infrastructure;
 using BeBoosted.Infrastructure.Persistence;
@@ -39,7 +40,9 @@ public sealed class WorkspaceSeedTests
                 var projects = provider.GetRequiredService<IProjectRepository>();
                 var files = provider.GetRequiredService<IProjectFileRepository>();
                 var resources = provider.GetRequiredService<IResourceRepository>();
-                AssertTheSample(seeded, projects, files, resources);
+                var areas = provider.GetRequiredService<IAreaRepository>();
+                var groups = provider.GetRequiredService<IResourceGroupRepository>();
+                AssertTheSample(seeded, projects, files, resources, areas, groups);
 
                 foreach (var file in new[] { seeded.Reference, seeded.Photos })
                 {
@@ -82,25 +85,34 @@ public sealed class WorkspaceSeedTests
         var projects = new InMemoryProjectRepository();
         var files = new InMemoryProjectFileRepository();
         var resources = new InMemoryResourceRepository();
-        var shell = TestShell.Create(projects: projects, files: files, resources: resources);
+        var areas = new InMemoryAreaRepository();
+        var groups = new InMemoryResourceGroupRepository();
+        var shell = TestShell.Create(
+            projects: projects, files: files, resources: resources, areas: areas, groups: groups);
 
         var seeded = WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
 
-        AssertTheSample(seeded, projects, files, resources);
+        AssertTheSample(seeded, projects, files, resources, areas, groups);
     }
 
     private static void AssertTheSample(
         SeededWorkspace seeded,
         IProjectRepository projects,
         IProjectFileRepository files,
-        IResourceRepository resources)
+        IResourceRepository resources,
+        IAreaRepository areas,
+        IResourceGroupRepository groups)
     {
         Assert.Equal(
-            ["Overgrome", "Physics Bridge", "Stock Bot"],
+            ["Econ Unit 4 Review", "Overgrome", "Physics Bridge", "Science Notes", "Stock Bot"],
             projects.GetAll().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal("Physics Bridge", seeded.PhysicsBridge.Name);
         Assert.Empty(files.GetForProject(seeded.Overgrome.Id));
         Assert.Empty(files.GetForProject(seeded.StockBot.Id));
+        Assert.Empty(files.GetForProject(seeded.EconReview.Id));
+
+        AssertTheAreasAndStatuses(seeded, projects, areas);
+        AssertTheBroadProject(seeded, files, resources, groups);
 
         Assert.Equal(
             ["Lab Drive", "Photos", "Reference"],
@@ -138,6 +150,69 @@ public sealed class WorkspaceSeedTests
         var pinned = photos.Concat(reference).Where(r => r.PinnedAt is not null)
             .OrderBy(r => r.PinnedAt).Select(r => r.Title);
         Assert.Equal(["Final truss design", "Spec sheet v2"], pinned);
+    }
+
+    /// <summary>
+    /// Slice B: School first, then Personal; each sample project in its area with its status.
+    /// Physics Bridge's target is the fixed 12 December 2026.
+    /// </summary>
+    private static void AssertTheAreasAndStatuses(
+        SeededWorkspace seeded, IProjectRepository projects, IAreaRepository areas)
+    {
+        Assert.Equal(["School", "Personal"], areas.GetAll().Select(a => a.Name));
+        Assert.Equal(seeded.School.Id, areas.GetAll()[0].Id);
+        Assert.Equal(seeded.Personal.Id, areas.GetAll()[1].Id);
+
+        var byName = projects.GetAll().ToDictionary(p => p.Name);
+        Assert.Equal(
+            (seeded.School.Id, ProjectStatus.Active, new DateOnly(2026, 12, 12)),
+            (byName["Physics Bridge"].AreaId, byName["Physics Bridge"].Status, byName["Physics Bridge"].TargetDate));
+        Assert.Equal(
+            (seeded.School.Id, ProjectStatus.Done, (DateOnly?)null),
+            (byName["Econ Unit 4 Review"].AreaId, byName["Econ Unit 4 Review"].Status, byName["Econ Unit 4 Review"].TargetDate));
+        Assert.Equal(
+            (seeded.Personal.Id, ProjectStatus.Active),
+            (byName["Overgrome"].AreaId, byName["Overgrome"].Status));
+        Assert.Equal(
+            (seeded.Personal.Id, ProjectStatus.Paused),
+            (byName["Stock Bot"].AreaId, byName["Stock Bot"].Status));
+        Assert.Equal(
+            ((AreaId?)null, ProjectStatus.Active),
+            (byName["Science Notes"].AreaId, byName["Science Notes"].Status));
+    }
+
+    /// <summary>
+    /// The synthetic broad project Slice B's move captures split: one mixed File, its
+    /// documents, a note and links spread over two groups and loose cards.
+    /// </summary>
+    private static void AssertTheBroadProject(
+        SeededWorkspace seeded, IProjectFileRepository files, IResourceRepository resources,
+        IResourceGroupRepository groups)
+    {
+        var file = Assert.Single(files.GetForProject(seeded.ScienceNotes.Id));
+        Assert.Equal("Class Notes", file.Title);
+        Assert.Equal(seeded.ClassNotes.Id, file.Id);
+
+        var groupTitles = groups.GetForFile(file.Id).ToDictionary(g => g.Id, g => g.Title);
+        Assert.Equal(["Biology", "Chemistry"], groupTitles.Values.Order(StringComparer.Ordinal));
+
+        var cards = resources.GetForFile(file.Id)
+            .Select(r => (
+                r.Title,
+                r.Kind,
+                Group: r.GroupId is { } id ? groupTitles[id] : string.Empty))
+            .OrderBy(c => c.Title, StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(
+            [
+                ("Cell structure", ResourceKind.Document, "Biology"),
+                ("Course syllabus", ResourceKind.Document, string.Empty),
+                ("Molar mass reminders", ResourceKind.Note, "Chemistry"),
+                ("Periodic table", ResourceKind.Link, string.Empty),
+                ("Protein folding", ResourceKind.Link, "Biology"),
+                ("Titration lab", ResourceKind.Document, "Chemistry"),
+            ],
+            cards);
     }
 }
 #endif

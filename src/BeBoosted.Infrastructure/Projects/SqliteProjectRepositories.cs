@@ -193,6 +193,29 @@ public sealed class SqliteAreaRepository : IAreaRepository
         }
     }
 
+    public void SaveOrder(IReadOnlyList<Area> areas)
+    {
+        using var connection = _connectionFactory.Open();
+        using var transaction = connection.BeginTransaction();
+        foreach (var area in areas)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                "UPDATE areas SET sort_order = $sortOrder, modified_at = $modifiedAt WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", area.Id.ToString());
+            command.Parameters.AddWithValue("$sortOrder", area.SortOrder);
+            command.Parameters.AddWithValue(
+                "$modifiedAt", area.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
+            if (command.ExecuteNonQuery() == 0)
+            {
+                throw new DomainException("That area no longer exists.");
+            }
+        }
+
+        transaction.Commit();
+    }
+
     public void Delete(AreaId id)
     {
         using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);

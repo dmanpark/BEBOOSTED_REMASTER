@@ -23,6 +23,12 @@ public interface IAreaRepository
 
     void Update(Area area);
 
+    /// <summary>
+    /// Writes each area's sort order and modified time in one unit: all of them, or, when
+    /// one no longer exists, none.
+    /// </summary>
+    void SaveOrder(IReadOnlyList<Area> areas);
+
     /// <summary>Removes the area row only; the database clears its projects' area with ON DELETE SET NULL.</summary>
     void Delete(AreaId id);
 

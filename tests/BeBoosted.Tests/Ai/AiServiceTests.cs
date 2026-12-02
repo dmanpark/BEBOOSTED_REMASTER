@@ -73,7 +73,7 @@ public sealed class AiServiceTests : IDisposable
             _tasks, new SqliteCalendarBlockRepository(_database.Factory),
             new SqliteOccurrenceCompletionRepository(_database.Factory),
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
-            _groups, _service);
+            _groups, new SqliteAreaRepository(_database.Factory), _service);
 
         _project = _projectService.CreateProject("College Admissions");
         _file = _projectService.CreateFile(_project.Id, "Metric Proof", null);

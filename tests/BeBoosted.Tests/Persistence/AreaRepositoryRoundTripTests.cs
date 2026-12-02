@@ -51,6 +51,39 @@ public sealed class AreaRepositoryRoundTripTests : IDisposable
     }
 
     [Fact]
+    public void SaveOrder_WritesEveryAreasOrder()
+    {
+        var school = Area.Create("School", 0, Now);
+        var home = Area.Create("Home", 1, Now);
+        _areas.Add(school);
+        _areas.Add(home);
+
+        school.Reorder(1, Now.AddMinutes(3));
+        home.Reorder(0, Now.AddMinutes(3));
+        _areas.SaveOrder([school, home]);
+
+        Assert.Equal([home.Id, school.Id], _areas.GetAll().Select(a => a.Id));
+        Assert.Equal(Now.AddMinutes(3), _areas.GetById(school.Id)!.ModifiedAt);
+    }
+
+    [Fact]
+    public void SaveOrder_WithAMissingArea_WritesNothing()
+    {
+        var school = Area.Create("School", 0, Now);
+        var home = Area.Create("Home", 1, Now);
+        _areas.Add(school);
+        _areas.Add(home);
+
+        home.Reorder(0, Now.AddMinutes(3));
+        var ghost = Area.Create("Ghost", 1, Now);
+        var error = Assert.Throws<DomainException>(() => _areas.SaveOrder([home, ghost]));
+
+        Assert.Equal("That area no longer exists.", error.Message);
+        Assert.Equal(1, _areas.GetById(home.Id)!.SortOrder);
+        Assert.Equal(Now, _areas.GetById(home.Id)!.ModifiedAt);
+    }
+
+    [Fact]
     public void Project_RoundTripsAreaStatusAndTargetDate()
     {
         var area = Area.Create("School", 0, Now);

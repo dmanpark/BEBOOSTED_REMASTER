@@ -6,6 +6,7 @@ using BeBoosted.Application.Settings;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Serilog;
@@ -603,8 +604,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// Projects with at least one open task, in the project list's order. A task without a
-    /// project never forms a candidate.
+    /// Active projects with at least one open task, in the project list's order. A task
+    /// without a project never forms a candidate, and neither does a Paused or Done project:
+    /// they are left out of new sorts, while ranks the week already holds stay as they are.
     /// </summary>
     private List<ProjectId> LiveProjectIds()
     {
@@ -612,8 +614,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             .Select(task => task.ProjectId)
             .OfType<ProjectId>()
             .ToHashSet();
-        return [.. _desk.Projects.GetAll().Select(p => p.Id).Where(withOpenTasks.Contains)];
+        return [.. SortableProjects().Select(p => p.Id).Where(withOpenTasks.Contains)];
     }
+
+    /// <summary>The projects a new weekly sort may ask about: the Active ones.</summary>
+    private IEnumerable<Project> SortableProjects()
+        => _desk.Projects.GetAll().Where(project => project.Status == ProjectStatus.Active);
 
     /// <summary>
     /// Each live project with its card's counts: open tasks, and the week's approved local
@@ -652,7 +658,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
         return
         [
-            .. _desk.Projects.GetAll()
+            .. SortableProjects()
                 .Where(project => openCounts.ContainsKey(project.Id))
                 .Select(project => new ProjectSortCandidate(
                     project, openCounts[project.Id], scheduled.GetValueOrDefault(project.Id))),
