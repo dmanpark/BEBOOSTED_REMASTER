@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
@@ -81,6 +82,104 @@ public partial class ProjectWorkspaceView : UserControl
     {
         Vm?.RequestDeleteCommand.Execute(null);
         ProjectsView.CloseFlyout(sender);
+    }
+
+    // ---- the header's area chip, status button and target date ---------------------------
+
+    /// <summary>The chip's flyout always opens on the list of areas, never on a half-typed new one.</summary>
+    private void OnAreaFlyoutOpening(object? sender, EventArgs e)
+    {
+        if (sender is Flyout { Content: Panel panel })
+        {
+            ShowAreaPart(panel, naming: false);
+        }
+    }
+
+    /// <summary>
+    /// An area or No area moves the project and closes the flyout; New area… swaps the list for
+    /// the name prompt in the same flyout, the way the overflow swaps in its rename field.
+    /// </summary>
+    private void OnAreaOptionClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } detail || sender is not Control { DataContext: AreaOptionViewModel option } control)
+        {
+            return;
+        }
+
+        if (!option.IsNewArea)
+        {
+            ProjectsView.CloseFlyout(sender);
+            detail.MoveToArea(option);
+            return;
+        }
+
+        if (control.FindAncestorOfType<FlyoutPresenter>()?.GetVisualDescendants().OfType<Panel>()
+                .FirstOrDefault(p => p.Children.Any(c => c.Name == "NewAreaForm")) is not { } panel)
+        {
+            return;
+        }
+
+        detail.NewAreaName = string.Empty;
+        ShowAreaPart(panel, naming: true);
+        if (panel.Children.OfType<StackPanel>().SelectMany(part => part.Children).OfType<TextBox>().FirstOrDefault()
+            is { } field)
+        {
+            Dispatcher.UIThread.Post(() => field.Focus());
+        }
+    }
+
+    private static void ShowAreaPart(Panel panel, bool naming)
+    {
+        foreach (var part in panel.Children)
+        {
+            part.IsVisible = part.Name == (naming ? "NewAreaForm" : "AreaChoices");
+        }
+    }
+
+    /// <summary>A refused name keeps the prompt open with what was typed; the notice says why.</summary>
+    private void OnCreateAreaClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.TryCreateAreaHere() == true)
+        {
+            ProjectsView.CloseFlyout(sender);
+        }
+    }
+
+    /// <summary>Closes the menu first: Click comes before Command, and the change rebuilds the header.</summary>
+    private void OnStatusOptionClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } detail && sender is Control { DataContext: ProjectStatusOptionViewModel option })
+        {
+            ProjectsView.CloseFlyout(sender);
+            detail.SetStatus(option.Status);
+        }
+    }
+
+    /// <summary>The picker opens on the target date, or on today when there is none.</summary>
+    private void OnTargetDateFlyoutOpening(object? sender, EventArgs e)
+    {
+        if (Vm is { } detail && sender is Flyout { Content: Control content }
+            && content.GetLogicalDescendants().OfType<DatePickerPresenter>().FirstOrDefault() is { } picker)
+        {
+            picker.Date = detail.PickerDate;
+        }
+    }
+
+    private void OnTargetDateConfirmed(object? sender, EventArgs e)
+    {
+        if (Vm is { } detail && sender is DatePickerPresenter picker)
+        {
+            ProjectsView.CloseFlyout(sender);
+            detail.SetTargetDate(DateOnly.FromDateTime(picker.Date.Date));
+        }
+    }
+
+    private void OnTargetDateDismissed(object? sender, EventArgs e) => ProjectsView.CloseFlyout(sender);
+
+    private void OnClearTargetDateClick(object? sender, RoutedEventArgs e)
+    {
+        ProjectsView.CloseFlyout(sender);
+        Vm?.ClearTargetDateCommand.Execute(null);
     }
 
     // ---- the right column's checkboxes -------------------------------------------------

@@ -69,6 +69,12 @@ public partial class ProjectsView : UserControl
         {
             RebindSurfacePrompts();
         }
+
+        // The index's own prompt (deleting an area) is raised from an area header's menu.
+        if (e.PropertyName == nameof(ProjectsViewModel.Confirmation) && Vm?.Confirmation is not null)
+        {
+            PostFocus(FocusOpenPrompt);
+        }
     }
 
     /// <summary>The open Project and File surfaces are replaced as the user navigates.</summary>
@@ -120,7 +126,7 @@ public partial class ProjectsView : UserControl
         => this.GetVisualDescendants()
             .OfType<Button>()
             .FirstOrDefault(button => button.IsEffectivelyVisible
-                && button.Name is "FilePromptConfirmButton" or "ProjectPromptConfirmButton")
+                && button.Name is "FilePromptConfirmButton" or "ProjectPromptConfirmButton" or "IndexPromptConfirmButton")
             ?.Focus() == true;
 
     /// <summary>
@@ -143,6 +149,44 @@ public partial class ProjectsView : UserControl
         };
         LayoutUpdated += onLayout;
     });
+
+    // ---- the index's area headers -------------------------------------------------------
+
+    /// <summary>Points the Done row's chevron right while collapsed and down while open.</summary>
+    public static readonly Avalonia.Data.Converters.IValueConverter ChevronAngle =
+        new Avalonia.Data.Converters.FuncValueConverter<bool, double>(open => open ? 90 : 0);
+
+    /// <summary>
+    /// An area's header keeps the menu its markup gives it; "No area" and the Done row's
+    /// groups have none. The markup's menu is kept on the side so a container reused for an
+    /// area gets it back.
+    /// </summary>
+    private void OnAreaHeaderDataContextChanged(object? sender, EventArgs e)
+    {
+        if (sender is not Border header)
+        {
+            return;
+        }
+
+        header.Tag ??= header.ContextFlyout;
+        header.ContextFlyout = header.DataContext is ProjectGroupViewModel { HasMenu: true }
+            ? header.Tag as FlyoutBase
+            : null;
+    }
+
+    /// <summary>The rename field takes focus, its name selected, as it opens in place of the header.</summary>
+    private void OnAreaRenameFormPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty && e.NewValue is true
+            && sender is Panel form && form.Children.OfType<TextBox>().FirstOrDefault() is { } field)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                field.Focus();
+                field.SelectAll();
+            });
+        }
+    }
 
     private void OnBreadcrumbProjectsClick(object? sender, RoutedEventArgs e)
         => Vm?.CloseDetailCommand.Execute(null);

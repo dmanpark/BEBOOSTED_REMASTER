@@ -124,9 +124,121 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     /// <summary>A resource by id, wherever it is filed; null when it is gone.</summary>
     internal Resource? FindResource(ResourceId resourceId) => _resources.GetById(resourceId);
 
+    /// <summary>Every project's card, in the order the index shows them: the groups, then Done.</summary>
     public ObservableCollection<ProjectCardViewModel> Projects { get; } = [];
 
     public bool HasProjects => Projects.Count > 0;
+
+    /// <summary>
+    /// The index's groups (spec "Projects index"): every area in its order, then "No area" when
+    /// it holds anything. Active and Paused projects only; Done ones gather in <see cref="DoneGroups"/>.
+    /// </summary>
+    public ObservableCollection<ProjectGroupViewModel> Groups { get; } = [];
+
+    /// <summary>The Done projects, grouped by area the same way, behind the one collapsed row.</summary>
+    public ObservableCollection<ProjectGroupViewModel> DoneGroups { get; } = [];
+
+    public int DoneCount { get; private set; }
+
+    public bool HasDone => DoneCount > 0;
+
+    /// <summary>The Done row, as the Copy table words it.</summary>
+    public string DoneRowText => $"Done · {DoneCount}";
+
+    /// <summary>The Done row starts collapsed, and stays as the user left it across reloads.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDoneProjects))]
+    public partial bool IsDoneExpanded { get; set; }
+
+    public bool ShowDoneProjects => HasDone && IsDoneExpanded;
+
+    [RelayCommand]
+    private void ToggleDone() => IsDoneExpanded = !IsDoneExpanded;
+
+    /// <summary>The New project flyout's Area field: No area, every area, then New area….</summary>
+    public ObservableCollection<AreaOptionViewModel> NewProjectAreaOptions { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNewAreaChosen))]
+    public partial AreaOptionViewModel? NewProjectArea { get; set; }
+
+    /// <summary>The name of the area New project creates when its Area field is New area….</summary>
+    [ObservableProperty]
+    public partial string NewProjectAreaName { get; set; } = string.Empty;
+
+    public bool IsNewAreaChosen => NewProjectArea?.IsNewArea == true;
+
+    /// <summary>The index's open two-step confirmation (deleting an area), or null.</summary>
+    [ObservableProperty]
+    public partial ConfirmationPrompt? Confirmation { get; private set; }
+
+    private Action? _pendingConfirmedAction;
+
+    [RelayCommand]
+    private void ConfirmPrompt()
+    {
+        var pending = _pendingConfirmedAction;
+        Confirmation = null;
+        _pendingConfirmedAction = null;
+        pending?.Invoke();
+    }
+
+    [RelayCommand]
+    private void KeepPrompt()
+    {
+        Confirmation = null;
+        _pendingConfirmedAction = null;
+    }
+
+    /// <summary>The project as stored now, for a page that holds an older snapshot; null when gone.</summary>
+    internal Project? FindProject(ProjectId id) => _projects.GetById(id);
+
+    /// <summary>
+    /// An area or project-status change from the index or a project's header. One guard, one
+    /// announcement: the shell's chain comes back through <see cref="RefreshActive"/>, which
+    /// refreshes the open page and rebuilds this index exactly once.
+    /// </summary>
+    internal bool MutateProjects(Action mutation) => TryMutate(mutation, refresh: NotifyTasksMutated);
+
+    internal bool TryRenameArea(AreaId id, string name) => MutateProjects(() => _service.RenameArea(id, name));
+
+    internal void MoveAreaUp(AreaId id) => MutateProjects(() => _service.MoveAreaUp(id));
+
+    internal void MoveAreaDown(AreaId id) => MutateProjects(() => _service.MoveAreaDown(id));
+
+    /// <summary>
+    /// Deleting an area asks first. It deletes the area only: its projects fall to No area
+    /// and keep everything else.
+    /// </summary>
+    internal void RequestDeleteArea(AreaId id, string name)
+    {
+        // Every project in the area, Done ones included: they all fall to No area.
+        var projectCount = _projects.GetAll().Count(p => p.AreaId == id);
+        var scope = projectCount switch
+        {
+            0 => "It has no projects",
+            1 => "Its 1 project moves to No area",
+            _ => $"Its {projectCount} projects move to No area",
+        };
+        Confirmation = new ConfirmationPrompt(
+            $"Delete the area '{name}'? {scope}. Nothing else is deleted.",
+            "Delete area",
+            IsTaskDeletion: false);
+        _pendingConfirmedAction = () => MutateProjects(() => _service.DeleteArea(id));
+    }
+
+    /// <summary>
+    /// A target date in mono, as the index card and the project header show it: "DEC 12", with
+    /// the year only when it is not this year's.
+    /// </summary>
+    public static string FormatTargetDate(DateOnly date, DateOnly today)
+        => (date.Year == today.Year
+                ? date.ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)
+                : date.ToString("MMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture))
+            .ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+
+    /// <summary>The areas a picker offers, in the index's order. Read fresh each time.</summary>
+    internal IReadOnlyList<Area> GetAreas() => _service.GetAreas();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsListVisible))]
@@ -148,20 +260,98 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     [ObservableProperty]
     public partial string NewProjectName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Rebuilds the index: areas in their order with "No area" last; within a group Active
+    /// before Paused, each in the order the projects were made; Done projects in their own
+    /// groups behind the Done row. Every area gets a group, empty or not, so its header's menu
+    /// stays reachable; "No area" appears only when it holds something.
+    /// </summary>
     public void ReloadList()
     {
+        var today = _clock.Today;
+        var areas = _service.GetAreas();
+        var cards = _projects.GetAll()
+            .Select(project =>
+            {
+                var (open, _) = _service.GetProjectTasks(project.Id);
+                var fileCount = _files.GetForProject(project.Id).Count;
+                return new ProjectCardViewModel(this, project, open.Count, fileCount, today);
+            })
+            .ToList();
+
+        // A project whose area is gone from the list (deleted elsewhere since) reads as No area.
+        var known = areas.Select(a => a.Id).ToHashSet();
+        AreaId? AreaOf(ProjectCardViewModel card)
+            => card.Project.AreaId is { } id && known.Contains(id) ? id : null;
+
+        Groups.Clear();
+        DoneGroups.Clear();
         Projects.Clear();
-        foreach (var project in _projects.GetAll())
+        for (var index = 0; index < areas.Count; index++)
         {
-            var (open, _) = _service.GetProjectTasks(project.Id);
-            var fileCount = _files.GetForProject(project.Id).Count;
-            Projects.Add(new ProjectCardViewModel(this, project, open.Count, fileCount));
+            var area = areas[index];
+            var members = cards
+                .Where(c => AreaOf(c) == area.Id && c.Project.Status != ProjectStatus.Done)
+                .OrderBy(c => c.Project.Status)
+                .ToList();
+            Groups.Add(new ProjectGroupViewModel(
+                this, area, members, canMoveUp: index > 0, canMoveDown: index < areas.Count - 1));
         }
 
+        var loose = cards
+            .Where(c => AreaOf(c) is null && c.Project.Status != ProjectStatus.Done)
+            .OrderBy(c => c.Project.Status)
+            .ToList();
+        if (loose.Count > 0)
+        {
+            Groups.Add(new ProjectGroupViewModel(this, area: null, loose, canMoveUp: false, canMoveDown: false));
+        }
+
+        foreach (var area in areas.Select(a => (Area?)a).Append(null))
+        {
+            var done = cards.Where(c => AreaOf(c) == area?.Id && c.Project.Status == ProjectStatus.Done).ToList();
+            if (done.Count > 0)
+            {
+                DoneGroups.Add(new ProjectGroupViewModel(
+                    this, area, done, canMoveUp: false, canMoveDown: false, inDoneRow: true));
+            }
+        }
+
+        foreach (var card in Groups.Concat(DoneGroups).SelectMany(g => g.Cards))
+        {
+            Projects.Add(card);
+        }
+
+        DoneCount = DoneGroups.Sum(g => g.Cards.Count);
+        ReloadAreaOptions(areas);
+
         OnPropertyChanged(nameof(HasProjects));
+        OnPropertyChanged(nameof(DoneCount));
+        OnPropertyChanged(nameof(HasDone));
+        OnPropertyChanged(nameof(DoneRowText));
+        OnPropertyChanged(nameof(ShowDoneProjects));
     }
 
-    /// <summary>Returns true when created (the view closes its flyout).</summary>
+    /// <summary>Rebuilds the Area field's choices, keeping the one chosen when it still exists.</summary>
+    private void ReloadAreaOptions(IReadOnlyList<Area> areas)
+    {
+        var chosen = NewProjectArea;
+        NewProjectAreaOptions.Clear();
+        NewProjectAreaOptions.Add(AreaOptionViewModel.NoArea(isCurrent: false));
+        foreach (var area in areas)
+        {
+            NewProjectAreaOptions.Add(AreaOptionViewModel.For(area, isCurrent: false));
+        }
+
+        NewProjectAreaOptions.Add(AreaOptionViewModel.NewArea());
+        NewProjectArea = NewProjectAreaOptions.FirstOrDefault(o => chosen is not null && o.Matches(chosen))
+            ?? NewProjectAreaOptions[0];
+    }
+
+    /// <summary>
+    /// Returns true when created (the view closes its flyout). With New area… chosen the area is
+    /// made first, so a refused area name (the DomainException's own sentence) creates nothing.
+    /// </summary>
     public bool TryCreateProject()
     {
         if (string.IsNullOrWhiteSpace(NewProjectName))
@@ -169,8 +359,25 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
             return false;
         }
 
+        var choice = NewProjectArea;
         ProjectId? createdId = null;
-        if (!TryMutate(() => createdId = _service.CreateProject(NewProjectName).Id, refresh: ReloadList))
+        if (!TryMutate(
+                () =>
+                {
+                    AreaId? areaId = choice switch
+                    {
+                        { IsNewArea: true } => _service.CreateArea(NewProjectAreaName).Id,
+                        { AreaId: { } id } => id,
+                        _ => null,
+                    };
+                    var created = _service.CreateProject(NewProjectName);
+                    createdId = created.Id;
+                    if (areaId is { } target)
+                    {
+                        _service.MoveProjectToArea(created.Id, target);
+                    }
+                },
+                refresh: ReloadList))
         {
             // A refused name or a folder that could not be claimed: the typed text
             // stays, the same as a refused File or group title elsewhere on this surface.
@@ -178,7 +385,13 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         }
 
         NewProjectName = string.Empty;
-        OpenProject(createdId!.Value);
+        NewProjectAreaName = string.Empty;
+        NewProjectArea = NewProjectAreaOptions.FirstOrDefault();
+        if (createdId is { } id)
+        {
+            OpenProject(id);
+        }
+
         return true;
     }
 
@@ -321,13 +534,25 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 }
 
 public sealed partial class ProjectCardViewModel(
-    ProjectsViewModel owner, Project project, int openTaskCount, int fileCount) : ViewModelBase
+    ProjectsViewModel owner, Project project, int openTaskCount, int fileCount, DateOnly today) : ViewModelBase
 {
     public Project Project { get; } = project;
 
     public string Name => Project.Name;
 
     public IBrush AccentBrush => ProjectsViewModel.BrushFor(Project.AccentColor);
+
+    /// <summary>Paused projects sit after the Active ones, drawn at reduced opacity and tagged.</summary>
+    public bool IsPaused => Project.Status == ProjectStatus.Paused;
+
+    /// <summary>Paused and Done cards both recede; only Paused carries the tag.</summary>
+    public bool IsDimmed => Project.Status != ProjectStatus.Active;
+
+    public bool HasTargetDate => Project.TargetDate is not null;
+
+    /// <summary>The target date in mono when set (<see cref="ProjectsViewModel.FormatTargetDate"/>).</summary>
+    public string? TargetDateText
+        => Project.TargetDate is { } date ? ProjectsViewModel.FormatTargetDate(date, today) : null;
 
     public string MetaText
     {
@@ -341,4 +566,174 @@ public sealed partial class ProjectCardViewModel(
 
     [RelayCommand]
     private void Open() => owner.OpenProject(Project.Id);
+}
+
+/// <summary>
+/// One group on the index: an area, or "No area". The header is mono uppercase with a count;
+/// an area's header carries a context menu (Rename, Move up, Move down, Delete). "No area" is not
+/// an area and has none.
+/// </summary>
+public sealed partial class ProjectGroupViewModel(
+    ProjectsViewModel owner,
+    Area? area,
+    IReadOnlyList<ProjectCardViewModel> cards,
+    bool canMoveUp,
+    bool canMoveDown,
+    bool inDoneRow = false) : ViewModelBase
+{
+    /// <summary>The group with no area, as the Copy table words it.</summary>
+    public const string NoAreaTitle = "No area";
+
+    public AreaId? AreaId => area?.Id;
+
+    /// <summary>Whether this is an area (with a menu) rather than "No area".</summary>
+    public bool IsArea => area is not null;
+
+    /// <summary>Only an area's own group offers its menu; the Done row's copy of it does not.</summary>
+    public bool HasMenu => area is not null && !inDoneRow;
+
+    public string Title => area?.Name ?? NoAreaTitle;
+
+    /// <summary>The header shows the title in mono uppercase: <c>SCHOOL</c>.</summary>
+    public string HeaderText => Title.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+
+    public IReadOnlyList<ProjectCardViewModel> Cards { get; } = cards;
+
+    public bool HasCards => Cards.Count > 0;
+
+    public string CountText => Cards.Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
+
+    public string AccessibleName => $"{Title}, {Cards.Count} project{(Cards.Count == 1 ? string.Empty : "s")}";
+
+    public bool CanMoveUp { get; } = canMoveUp;
+
+    public bool CanMoveDown { get; } = canMoveDown;
+
+    /// <summary>True while the header shows its rename field in place of the title.</summary>
+    [ObservableProperty]
+    public partial bool IsRenaming { get; private set; }
+
+    [ObservableProperty]
+    public partial string RenameName { get; set; } = string.Empty;
+
+    /// <summary>Seeds the field with the current name and shows it.</summary>
+    [RelayCommand]
+    private void BeginRename()
+    {
+        if (area is null)
+        {
+            return;
+        }
+
+        RenameName = area.Name;
+        IsRenaming = true;
+    }
+
+    [RelayCommand]
+    private void CancelRename() => IsRenaming = false;
+
+    [RelayCommand]
+    private void CommitRename() => TryCommitRename();
+
+    /// <summary>
+    /// Saves the name. A blank one is refused by the area itself, and its sentence reaches the
+    /// notice bar unchanged; the field stays open with what was typed.
+    /// </summary>
+    public bool TryCommitRename()
+    {
+        if (area is null || !owner.TryRenameArea(area.Id, RenameName))
+        {
+            return false;
+        }
+
+        IsRenaming = false;
+        return true;
+    }
+
+    [RelayCommand]
+    private void MoveUp()
+    {
+        if (area is not null)
+        {
+            owner.MoveAreaUp(area.Id);
+        }
+    }
+
+    [RelayCommand]
+    private void MoveDown()
+    {
+        if (area is not null)
+        {
+            owner.MoveAreaDown(area.Id);
+        }
+    }
+
+    [RelayCommand]
+    private void RequestDelete()
+    {
+        if (area is not null)
+        {
+            owner.RequestDeleteArea(area.Id, area.Name);
+        }
+    }
+}
+
+/// <summary>
+/// One choice where a project's area is picked: an area, "No area", or "New area…", which asks
+/// for a name and creates the area.
+/// </summary>
+public sealed class AreaOptionViewModel
+{
+    /// <summary>The choice that creates an area.</summary>
+    public const string NewAreaLabel = "New area…";
+
+    private AreaOptionViewModel(AreaId? areaId, string name, bool isNewArea, bool isCurrent)
+    {
+        AreaId = areaId;
+        Name = name;
+        IsNewArea = isNewArea;
+        IsCurrent = isCurrent;
+    }
+
+    public AreaId? AreaId { get; }
+
+    public string Name { get; }
+
+    public bool IsNewArea { get; }
+
+    /// <summary>The project's area now, ticked in the header's list.</summary>
+    public bool IsCurrent { get; }
+
+    public string AccessibleName => $"Move to area {Name}";
+
+    public static AreaOptionViewModel For(Area area, bool isCurrent) => new(area.Id, area.Name, false, isCurrent);
+
+    public static AreaOptionViewModel NoArea(bool isCurrent) => new(null, ProjectGroupViewModel.NoAreaTitle, false, isCurrent);
+
+    public static AreaOptionViewModel NewArea() => new(null, NewAreaLabel, true, false);
+
+    /// <summary>The same choice across a rebuild of the list.</summary>
+    public bool Matches(AreaOptionViewModel other) => other.IsNewArea == IsNewArea && other.AreaId == AreaId;
+
+    public override string ToString() => Name;
+}
+
+/// <summary>One entry of the header's status menu: <c>Active</c> · <c>Paused</c> · <c>Done</c>.</summary>
+public sealed class ProjectStatusOptionViewModel(ProjectStatus status, bool isCurrent)
+{
+    public ProjectStatus Status { get; } = status;
+
+    public string Label => LabelFor(Status);
+
+    public bool IsCurrent { get; } = isCurrent;
+
+    public string AccessibleName => $"Set status {Label}";
+
+    /// <summary>The Copy table's words for each status.</summary>
+    public static string LabelFor(ProjectStatus status) => status switch
+    {
+        ProjectStatus.Paused => "Paused",
+        ProjectStatus.Done => "Done",
+        _ => "Active",
+    };
 }

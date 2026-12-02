@@ -121,6 +121,131 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     public IBrush AccentBrush => ProjectsViewModel.BrushFor(Project.AccentColor);
 
+    // ---- the header's area chip, status button and target date (Slice B) ----------------
+
+    /// <summary>What the area chip offers: every area, No area, then New area….</summary>
+    public ObservableCollection<AreaOptionViewModel> AreaOptions { get; } = [];
+
+    /// <summary>The project's area, or "No area".</summary>
+    [ObservableProperty]
+    public partial string AreaChipText { get; private set; } = ProjectGroupViewModel.NoAreaTitle;
+
+    public string AreaChipName => $"Area: {AreaChipText}";
+
+    /// <summary>The status button's word: Active, Paused or Done.</summary>
+    public string StatusText => ProjectStatusOptionViewModel.LabelFor(Project.Status);
+
+    public string StatusName => $"Status: {StatusText}";
+
+    /// <summary>The status menu, in the Copy table's order.</summary>
+    public IReadOnlyList<ProjectStatusOptionViewModel> StatusOptions
+        => [.. Enum.GetValues<ProjectStatus>().Select(s => new ProjectStatusOptionViewModel(s, s == Project.Status))];
+
+    public bool HasTargetDate => Project.TargetDate is not null;
+
+    /// <summary>The target date in mono, as the index card shows it; null when unset.</summary>
+    public string? TargetDateText
+        => Project.TargetDate is { } date ? ProjectsViewModel.FormatTargetDate(date, _clock.Today) : null;
+
+    public string TargetDateName => TargetDateText is { } text ? $"Target date {text}" : "Set the target date";
+
+    /// <summary>The date the picker opens on: the target date, or today when there is none.</summary>
+    public DateTimeOffset PickerDate
+        => new((Project.TargetDate ?? _clock.Today).ToDateTime(TimeOnly.MinValue));
+
+    /// <summary>The name typed into the area chip's New area… prompt.</summary>
+    [ObservableProperty]
+    public partial string NewAreaName { get; set; } = string.Empty;
+
+    /// <summary>Choosing the status the project already has changes nothing and announces nothing.</summary>
+    public void SetStatus(ProjectStatus status)
+    {
+        if (status == Project.Status)
+        {
+            return;
+        }
+
+        _owner.MutateProjects(() => _service.SetProjectStatus(Project.Id, status));
+    }
+
+    /// <summary>Moves the project to the chosen area, or out of every area for No area.</summary>
+    public void MoveToArea(AreaOptionViewModel option)
+    {
+        if (option.IsNewArea || option.AreaId == Project.AreaId)
+        {
+            return;
+        }
+
+        _owner.MutateProjects(() => _service.MoveProjectToArea(Project.Id, option.AreaId));
+    }
+
+    /// <summary>
+    /// New area… from the chip: creates the area and moves the project into it, as one change.
+    /// A blank name is the area's to refuse, and its sentence reaches the notice bar unchanged.
+    /// </summary>
+    public bool TryCreateAreaHere()
+    {
+        var created = _owner.MutateProjects(() =>
+        {
+            var area = _service.CreateArea(NewAreaName);
+            _service.MoveProjectToArea(Project.Id, area.Id);
+        });
+        if (created)
+        {
+            NewAreaName = string.Empty;
+        }
+
+        return created;
+    }
+
+    /// <summary>Sets the target date, or clears it with null.</summary>
+    public void SetTargetDate(DateOnly? date)
+    {
+        if (date == Project.TargetDate)
+        {
+            return;
+        }
+
+        _owner.MutateProjects(() => _service.SetProjectTargetDate(Project.Id, date));
+    }
+
+    [RelayCommand]
+    private void ClearTargetDate() => SetTargetDate(null);
+
+    /// <summary>
+    /// Takes the stored project afresh (its area, status and date are changed from here and
+    /// from the index) and rebuilds the chip's choices.
+    /// </summary>
+    private void RefreshHeader()
+    {
+        if (_owner.FindProject(Project.Id) is { } fresh)
+        {
+            Project = fresh;
+        }
+
+        var areas = _owner.GetAreas();
+        AreaOptions.Clear();
+        foreach (var area in areas)
+        {
+            AreaOptions.Add(AreaOptionViewModel.For(area, area.Id == Project.AreaId));
+        }
+
+        var current = areas.FirstOrDefault(a => a.Id == Project.AreaId);
+        AreaOptions.Add(AreaOptionViewModel.NoArea(current is null));
+        AreaOptions.Add(AreaOptionViewModel.NewArea());
+        AreaChipText = current?.Name ?? ProjectGroupViewModel.NoAreaTitle;
+
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(AreaChipName));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusName));
+        OnPropertyChanged(nameof(StatusOptions));
+        OnPropertyChanged(nameof(HasTargetDate));
+        OnPropertyChanged(nameof(TargetDateText));
+        OnPropertyChanged(nameof(TargetDateName));
+        OnPropertyChanged(nameof(PickerDate));
+    }
+
     /// <summary>
     /// Every task in this project, exactly once. A task's sessions are folded into its
     /// row as a status rather than appearing as rows of their own - which is what used
@@ -253,6 +378,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     public void Refresh()
     {
+        RefreshHeader();
         var (open, recent) = _service.GetProjectTasks(Project.Id);
         _openTaskCount = open.Count;
         var sessionsByTask = _service.GetScheduledBlocks(Project.Id)

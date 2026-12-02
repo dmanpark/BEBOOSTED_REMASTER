@@ -115,9 +115,127 @@
           <!-- The project's accent: a 3px bar beside the title, not a rule under the header. -->
           <Border DockPanel.Dock="Left" x:Name="ProjectAccentBar" Width="3" Height="24" Margin="14,0,10,0"
                   Background="{Binding AccentBrush}" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding Name}" FontSize="{StaticResource TextSizeSectionTitle}"
-                     FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
-                     Margin="0,0,16,0" TextTrimming="CharacterEllipsis" />
+          <!-- Left-aligned with the area chip, status and target date docked after the title,
+               so they sit beside a short name and a long one trims instead of pushing them out. -->
+          <DockPanel HorizontalAlignment="Left">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10"
+                        Margin="0,0,16,0" VerticalAlignment="Center">
+              <!-- The area chip: every area, No area, or New area…, which asks for a name. -->
+              <Button x:Name="AreaChip" Height="26" Padding="10,0"
+                      CornerRadius="{StaticResource RadiusSmall}"
+                      AutomationProperties.Name="{Binding AreaChipName}">
+                <TextBlock Text="{Binding AreaChipText}" FontSize="{StaticResource TextSizeSmall}" />
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                          Opening="OnAreaFlyoutOpening">
+                    <Panel>
+                      <ItemsControl x:Name="AreaChoices" ItemsSource="{Binding AreaOptions}" Width="200" Margin="2">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <StackPanel Spacing="6" />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:AreaOptionViewModel">
+                            <Button Click="OnAreaOptionClick"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                    AutomationProperties.Name="{Binding AccessibleName}">
+                              <DockPanel>
+                                <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
+                                      Width="9" Height="9" StrokeThickness="1.8"
+                                      IsVisible="{Binding IsCurrent}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Name}" />
+                              </DockPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <StackPanel x:Name="NewAreaForm" Width="240" Spacing="10" Margin="4" IsVisible="False">
+                        <TextBlock Text="New area" FontWeight="SemiBold" />
+                        <TextBox Text="{Binding NewAreaName}" PlaceholderText="Area name"
+                                 AutomationProperties.Name="New area name" />
+                        <Button Classes="primary" Content="Create" HorizontalAlignment="Right"
+                                Click="OnCreateAreaClick"
+                                AutomationProperties.Name="Create area" />
+                      </StackPanel>
+                    </Panel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Border Width="1" Margin="0,4" Background="{StaticResource BrushRuleDefault}" />
+              <!-- The status button: quiet, `Active ▾`, never a filled pill. -->
+              <Button x:Name="StatusButton" Height="26" Padding="10,0"
+                      AutomationProperties.Name="{Binding StatusName}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource TextSizeSmall}"
+                             VerticalAlignment="Center" />
+                  <Path Classes="icon" Data="{StaticResource IconChevronRight}" Width="8" Height="8"
+                        StrokeThickness="1.5" Stroke="{StaticResource BrushGraphite}"
+                        VerticalAlignment="Center" RenderTransformOrigin="50%,50%">
+                    <Path.RenderTransform>
+                      <RotateTransform Angle="90" />
+                    </Path.RenderTransform>
+                  </Path>
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                    <ItemsControl ItemsSource="{Binding StatusOptions}" Width="160" Margin="2">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="6" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProjectStatusOptionViewModel">
+                          <Button Click="OnStatusOptionClick"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                  AutomationProperties.Name="{Binding AccessibleName}">
+                            <DockPanel>
+                              <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
+                                    Width="9" Height="9" StrokeThickness="1.8"
+                                    IsVisible="{Binding IsCurrent}" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Label}" />
+                            </DockPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Border Width="1" Margin="0,4" Background="{StaticResource BrushRuleDefault}" />
+              <!-- The target date in mono, or a quiet `Target date` when there is none. Either
+                   opens the app's date picker, with Clear beside it once a date is set. -->
+              <Button x:Name="TargetDateButton" Classes="link" VerticalAlignment="Center"
+                      AutomationProperties.Name="{Binding TargetDateName}">
+                <Panel>
+                  <TextBlock Classes="mono" Text="{Binding TargetDateText}"
+                             FontSize="{StaticResource TextSizeSmall}" LetterSpacing="0.8"
+                             IsVisible="{Binding HasTargetDate}" />
+                  <TextBlock Classes="metaLabel" Text="Target date"
+                             IsVisible="{Binding !HasTargetDate}" />
+                </Panel>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                          Opening="OnTargetDateFlyoutOpening">
+                    <StackPanel Spacing="8" Margin="2">
+                      <DatePickerPresenter x:Name="TargetDatePicker" Width="296"
+                                           Confirmed="OnTargetDateConfirmed"
+                                           Dismissed="OnTargetDateDismissed" />
+                      <Button Classes="link" HorizontalAlignment="Left" Click="OnClearTargetDateClick"
+                              IsVisible="{Binding HasTargetDate}"
+                              AutomationProperties.Name="Clear the target date">
+                        <TextBlock Classes="metaLabel" Text="Clear" />
+                      </Button>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </StackPanel>
+            <TextBlock Text="{Binding Name}" FontSize="{StaticResource TextSizeSectionTitle}"
+                       FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
+                       Margin="0,0,16,0" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
         </DockPanel>
       </DockPanel>
     </Border>

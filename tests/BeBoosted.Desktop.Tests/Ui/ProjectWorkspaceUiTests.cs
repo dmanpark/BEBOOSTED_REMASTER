@@ -308,4 +308,276 @@ public sealed class ProjectWorkspaceUiTests
         Assert.Null(scene.Shell.Projects.Detail);
         scene.Window.Close();
     }
+#if DEBUG
+    // ---- the header's area chip, status button and target date (Slice B, Task B3) --------
+
+    private sealed record SeededScene(
+        MainWindow Window,
+        ShellViewModel Shell,
+        BeBoosted.Desktop.Seeding.SeededWorkspace Seeded,
+        InMemoryProjectRepository Projects,
+        InMemoryAreaRepository Areas)
+    {
+        public int Announcements { get; set; }
+
+        public int IndexReloads { get; set; }
+
+        public int DetailRefreshes { get; set; }
+
+        public ProjectDetailViewModel Detail => Shell.Projects.Detail!;
+    }
+
+    /// <summary>The <c>bb seed</c> sample with one of its projects open.</summary>
+    private static SeededScene ShowSeeded(Func<BeBoosted.Desktop.Seeding.SeededWorkspace, ProjectId> open)
+    {
+        var projects = new InMemoryProjectRepository();
+        var areas = new InMemoryAreaRepository();
+        var shell = TestShell.Create(projects: projects, areas: areas);
+        var seeded = BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
+        shell.Projects.ReloadList();
+        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.OpenProject(open(seeded));
+        Render(window);
+
+        var scene = new SeededScene(window, shell, seeded, projects, areas);
+        shell.Calendar.DataChanged += () => scene.Announcements++;
+        shell.Projects.Groups.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                scene.IndexReloads++;
+            }
+        };
+        scene.Detail.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ProjectDetailViewModel.HasTasks))
+            {
+                scene.DetailRefreshes++;
+            }
+        };
+        return scene;
+    }
+
+    private static Border Header(Window window) => Named<Border>(Workspace(window), "ProjectHeader");
+
+    private static void AssertOneChange(SeededScene scene)
+    {
+        Assert.Equal(1, scene.Announcements);
+        Assert.Equal(1, scene.IndexReloads);
+        Assert.Equal(1, scene.DetailRefreshes);
+    }
+
+    [AvaloniaFact]
+    public void TheHeader_ShowsTheAreaChip_TheQuietStatusButton_AndTheTargetDateInMono()
+    {
+        var scene = ShowSeeded(s => s.PhysicsBridge.Id);
+        var header = Header(scene.Window);
+
+        var chip = VisibleButton(header, "Area: School");
+        Assert.Contains(chip.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "School");
+        var status = VisibleButton(header, "Status: Active");
+        Assert.Contains(status.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Active");
+        Assert.DoesNotContain("primary", status.Classes);
+        var date = Assert.Single(
+            header.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "DEC 12");
+        Assert.Contains("Mono", date.FontFamily.Name, StringComparison.OrdinalIgnoreCase);
+
+        // Beside the title, before the header's own actions.
+        var title = Assert.Single(header.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Physics Bridge");
+        var ask = VisibleButton(header, "Ask BeBoosted about this project");
+        var titleX = title.TranslatePoint(default, header)!.Value.X;
+        var chipX = chip.TranslatePoint(default, header)!.Value.X;
+        var statusX = status.TranslatePoint(default, header)!.Value.X;
+        var dateX = date.TranslatePoint(default, header)!.Value.X;
+        var askX = ask.TranslatePoint(default, header)!.Value.X;
+        Assert.True(titleX < chipX && chipX < statusX && statusX < dateX && dateX < askX,
+            $"title {titleX}, chip {chipX}, status {statusX}, date {dateX}, ask {askX}");
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void AProjectWithNoAreaOrTargetDate_ShowsNoAreaAndAQuietTargetDateButton()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+        var header = Header(scene.Window);
+
+        Assert.Contains(VisibleButton(header, "Area: No area").GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "No area");
+        var set = VisibleButton(header, "Set the target date");
+        var label = Assert.Single(set.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Target date");
+        Assert.Contains("Mono", label.FontFamily.Name, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("link", set.Classes);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheStatusButton_OffersActivePausedDone_AndSetsTheStatus_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = ShowSeeded(s => s.PhysicsBridge.Id);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Status: Active"));
+        var options = scene.Window.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && b.DataContext is ProjectStatusOptionViewModel)
+            .Select(b => ((ProjectStatusOptionViewModel)b.DataContext!).Label)
+            .ToList();
+        Assert.Equal(["Active", "Paused", "Done"], options);
+        Click(scene.Window, VisibleButton(scene.Window, "Set status Paused"));
+
+        Assert.Equal(ProjectStatus.Paused, scene.Projects.GetById(scene.Seeded.PhysicsBridge.Id)!.Status);
+        AssertOneChange(scene);
+        Assert.Contains(
+            VisibleButton(Header(scene.Window), "Status: Paused").GetVisualDescendants().OfType<TextBlock>(),
+            t => t.Text == "Paused");
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void MarkingAProjectDone_FromTheHeader_SendsItToTheDoneRowOnTheIndex()
+    {
+        var scene = ShowSeeded(s => s.PhysicsBridge.Id);
+
+        scene.Detail.SetStatus(ProjectStatus.Done);
+
+        AssertOneChange(scene);
+        var index = scene.Shell.Projects;
+        Assert.DoesNotContain(index.Groups.SelectMany(g => g.Cards), c => c.Name == "Physics Bridge");
+        Assert.Equal("Done · 2", index.DoneRowText);
+        Assert.Equal(
+            ["Econ Unit 4 Review", "Physics Bridge"],
+            index.DoneGroups.Single(g => g.Title == "School").Cards.Select(c => c.Name).Order(StringComparer.Ordinal));
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ChoosingTheSameStatus_ChangesNothing()
+    {
+        var scene = ShowSeeded(s => s.PhysicsBridge.Id);
+
+        scene.Detail.SetStatus(ProjectStatus.Active);
+
+        Assert.Equal(0, scene.Announcements);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheAreaChip_OffersTheAreasNoAreaAndNewArea_AndMovesTheProject_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = ShowSeeded(s => s.PhysicsBridge.Id);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Area: School"));
+        var options = scene.Window.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && b.DataContext is AreaOptionViewModel)
+            .Select(b => ((AreaOptionViewModel)b.DataContext!).Name)
+            .ToList();
+        Assert.Equal(["School", "Personal", "No area", "New area…"], options);
+        Click(scene.Window, VisibleButton(scene.Window, "Move to area Personal"));
+
+        Assert.Equal(scene.Seeded.Personal.Id, scene.Projects.GetById(scene.Seeded.PhysicsBridge.Id)!.AreaId);
+        AssertOneChange(scene);
+        Assert.True(VisibleButton(Header(scene.Window), "Area: Personal").IsEffectivelyVisible);
+        Assert.Contains(
+            scene.Shell.Projects.Groups.Single(g => g.Title == "Personal").Cards, c => c.Name == "Physics Bridge");
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ChoosingNoArea_FromTheChip_TakesTheProjectOutOfItsArea()
+    {
+        var scene = ShowSeeded(s => s.PhysicsBridge.Id);
+
+        scene.Detail.MoveToArea(scene.Detail.AreaOptions.Single(o => o.Name == "No area"));
+
+        Assert.Null(scene.Projects.GetById(scene.Seeded.PhysicsBridge.Id)!.AreaId);
+        AssertOneChange(scene);
+        Assert.Equal("No area", scene.Detail.AreaChipText);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void NewArea_FromTheChip_AsksForAName_CreatesTheArea_AndMovesTheProjectThere()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Area: No area"));
+        Click(scene.Window, VisibleButton(scene.Window, "Move to area New area…"));
+        var field = Assert.Single(
+            scene.Window.GetVisualDescendants().OfType<TextBox>(),
+            t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "New area name");
+        field.Text = "Lab";
+        Click(scene.Window, VisibleButton(scene.Window, "Create area"));
+
+        var lab = Assert.Single(scene.Areas.GetAll(), a => a.Name == "Lab");
+        Assert.Equal(lab.Id, scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.AreaId);
+        AssertOneChange(scene);
+        Assert.Equal("Lab", scene.Detail.AreaChipText);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void NewArea_FromTheChip_WithNoName_IsRefused_WithTheDomainMessage()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+
+        scene.Detail.NewAreaName = "  ";
+        Assert.False(scene.Detail.TryCreateAreaHere());
+
+        Assert.Equal("An area needs a name.", scene.Shell.Failures.Message);
+        Assert.Equal(2, scene.Areas.GetAll().Count);
+        Assert.Null(scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.AreaId);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void MovingToAnAreaThatWasDeletedMeanwhile_IsRefused_WithTheDomainMessage()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+        var personal = scene.Detail.AreaOptions.Single(o => o.Name == "Personal");
+        TestShell.ProjectServiceOf(scene.Shell).DeleteArea(scene.Seeded.Personal.Id);
+
+        scene.Detail.MoveToArea(personal);
+
+        Assert.Equal("That area no longer exists.", scene.Shell.Failures.Message);
+        Assert.Null(scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.AreaId);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheTargetDate_OpensTheAppsDatePicker_AndSetsAndClearsTheDate()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Set the target date"));
+        var picker = Assert.Single(scene.Window.GetVisualDescendants().OfType<DatePickerPresenter>(), p => p.IsEffectivelyVisible);
+        Assert.Equal(new DateTime(2026, 8, 11), picker.Date.Date);
+
+        // The picker's own accept button sets the date.
+        picker.Date = new DateTimeOffset(new DateTime(2026, 9, 4));
+        Render(scene.Window);
+        Click(scene.Window, Assert.Single(picker.GetVisualDescendants().OfType<Button>(), b => b.Name == "PART_AcceptButton"));
+        Assert.Equal(new DateOnly(2026, 9, 4), scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.TargetDate);
+        AssertOneChange(scene);
+        var header = Header(scene.Window);
+        Assert.Contains(VisibleButton(header, "Target date SEP 4").GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "SEP 4");
+        Assert.Contains(
+            scene.Shell.Projects.Groups.SelectMany(g => g.Cards), c => c.Name == "Science Notes" && c.TargetDateText == "SEP 4");
+
+        scene.Detail.ClearTargetDateCommand.Execute(null);
+        Render(scene.Window);
+        Assert.Null(scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.TargetDate);
+        Assert.True(VisibleButton(Header(scene.Window), "Set the target date").IsEffectivelyVisible);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ATargetDateInAnotherYear_ShowsItsYear()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+
+        scene.Detail.SetTargetDate(new DateOnly(2027, 1, 15));
+
+        Assert.Equal("JAN 15, 2027", scene.Detail.TargetDateText);
+        scene.Window.Close();
+    }
+#endif
 }
