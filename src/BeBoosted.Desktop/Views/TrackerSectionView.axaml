@@ -1,0 +1,191 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.TrackerSectionView"
+             x:DataType="vm:TrackerSectionViewModel">
+
+  <!-- A Tracker in the project page's center (spec "Sections", Tracker view; frame C1, the
+       approved no-rings variant): the title with a mono TRACKER, the status chips and Show
+       dropped; then one row per item with its status glyph, name, number under the section's
+       label, LAST WORKED and CARDS; an inline Add item row at the foot. Rows drag to reorder.
+       Nothing here measures progress: no rings, bars, percentages or done-counts. -->
+
+  <UserControl.Resources>
+    <!-- The In progress glyph's filled left half, inside the 18px circle. -->
+    <StreamGeometry x:Key="TrackerHalfDisc">M9,2.25 A6.75,6.75 0 0 0 9,15.75 Z</StreamGeometry>
+    <!-- The Dropped glyph's bar across the circle. -->
+    <StreamGeometry x:Key="TrackerDroppedBar">M5.5,9 L12.5,9</StreamGeometry>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <!-- A status chip: the Board's File chip values (Button.boardChip), lime when chosen. -->
+    <Style Selector="Button.trackerChip">
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderEmphasis}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusButton}" />
+    </Style>
+    <Style Selector="Button.trackerChip.selected">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- The status glyph's button: the glyph is the whole control. -->
+    <Style Selector="Button.statusGlyph">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.statusGlyph:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+
+    <!-- A Dropped item recedes, its name struck through, as a finished task does on this page. -->
+    <Style Selector="Border.trackerRow.dropped">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <Style Selector="Border.trackerRow.dropped TextBlock.itemTitle">
+      <Setter Property="TextDecorations" Value="Strikethrough" />
+    </Style>
+    <!-- The row a dragged item would take the place of. -->
+    <Style Selector="Border.trackerRow.dropTarget">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+
+    <Style Selector="TextBox.addItem">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0,6" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="24,22,24,0">
+    <!-- ================= Header ================= -->
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <ItemsControl ItemsSource="{Binding Chips}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" Spacing="8" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:TrackerFilterChipViewModel">
+              <Button Classes="trackerChip" Classes.selected="{Binding IsSelected}"
+                      Command="{Binding SelectCommand}" Content="{Binding Label}"
+                      AutomationProperties.Name="{Binding SelectName}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Border Width="1" Margin="4,6" Background="{StaticResource BrushRuleDefault}" />
+        <Button x:Name="ShowDroppedButton" Classes="link" Command="{Binding ToggleDroppedCommand}"
+                AutomationProperties.Name="Show dropped">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                  StrokeThickness="1.8" VerticalAlignment="Center" IsVisible="{Binding ShowDropped}" />
+            <TextBlock Classes="secondary" Text="Show dropped" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock x:Name="TrackerTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeSectionTitle}"
+                   FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" MaxWidth="320" />
+        <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" VerticalAlignment="Center" Margin="0,4,0,0" />
+      </StackPanel>
+    </DockPanel>
+
+    <!-- ================= Column headings ================= -->
+    <Border DockPanel.Dock="Top" BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
+            Padding="0,0,0,8">
+      <Grid ColumnDefinitions="44,*,90,24,120,70">
+        <TextBlock Grid.Column="1" Classes="metaLabel" Text="NAME" />
+        <TextBlock Grid.Column="2" Classes="metaLabel" Text="{Binding NumberHeader}" HorizontalAlignment="Right" />
+        <TextBlock Grid.Column="4" Classes="metaLabel" Text="LAST WORKED" />
+        <TextBlock Grid.Column="5" Classes="metaLabel" Text="CARDS" HorizontalAlignment="Right" />
+      </Grid>
+    </Border>
+
+    <!-- ================= Items ================= -->
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="0,0,0,28">
+        <ItemsControl x:Name="TrackerRows" ItemsSource="{Binding Rows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:TrackerRowViewModel">
+              <Border x:Name="TrackerRow" Classes="trackerRow" Classes.dropped="{Binding IsDropped}"
+                      Background="Transparent" Padding="0,9"
+                      BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
+                      DragDrop.AllowDrop="True"
+                      PointerPressed="OnRowPointerPressed" PointerMoved="OnRowPointerMoved"
+                      PointerReleased="OnRowPointerReleased" PointerCaptureLost="OnRowPointerCaptureLost">
+                <Grid ColumnDefinitions="44,*,90,24,120,70">
+                  <!-- The status glyph: C1's empty circle, half-filled circle and lime check.
+                       A click moves it on; a Dropped item's glyph is set from its panel. -->
+                  <Button x:Name="StatusGlyph" Classes="statusGlyph" HorizontalAlignment="Left"
+                          Command="{Binding CycleStatusCommand}" IsEnabled="{Binding CanCycle}"
+                          AutomationProperties.Name="{Binding GlyphName}" ToolTip.Tip="{Binding StatusLabel}">
+                    <Panel Width="18" Height="18">
+                      <Ellipse Width="18" Height="18" StrokeThickness="1.5"
+                               Stroke="{StaticResource BrushBorderStrong}" IsVisible="{Binding IsPlanned}" />
+                      <Panel IsVisible="{Binding IsInProgress}">
+                        <Ellipse Width="18" Height="18" StrokeThickness="1.5" Stroke="{StaticResource BrushGraphite}" />
+                        <Path Data="{StaticResource TrackerHalfDisc}" Fill="{StaticResource BrushGraphite}" />
+                      </Panel>
+                      <Panel IsVisible="{Binding IsDone}">
+                        <Ellipse Width="18" Height="18" StrokeThickness="1.5"
+                                 Fill="{StaticResource BrushHighlighterLime}" Stroke="{StaticResource BrushGraphite}" />
+                        <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                              StrokeThickness="1.8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Panel>
+                      <Panel IsVisible="{Binding IsDropped}">
+                        <Ellipse Width="18" Height="18" StrokeThickness="1.5" Stroke="{StaticResource BrushBorderStrong}" />
+                        <Path Data="{StaticResource TrackerDroppedBar}" StrokeThickness="1.5"
+                              Stroke="{StaticResource BrushPencilGray}" />
+                      </Panel>
+                    </Panel>
+                  </Button>
+                  <!-- The name opens the item (its panel arrives in C4). -->
+                  <Button Grid.Column="1" Classes="link" HorizontalAlignment="Left"
+                          Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding OpenName}">
+                    <TextBlock Classes="itemTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
+                               TextTrimming="CharacterEllipsis" />
+                  </Button>
+                  <TextBlock Grid.Column="2" Classes="mono" Text="{Binding NumberText}"
+                             FontSize="{StaticResource TextSizeBody}"
+                             HorizontalAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="4" Classes="mono" Text="{Binding LastWorkedText}"
+                             Classes.secondary="{Binding !HasLastWorked}"
+                             FontSize="{StaticResource TextSizeSmall}" LetterSpacing="0.8"
+                             VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="5" Classes="mono" Text="{Binding CardsText}"
+                             FontSize="{StaticResource TextSizeBody}"
+                             HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- The inline Add item row: type a name, Enter adds it at the end as Planned. -->
+        <DockPanel Margin="0,8,0,0">
+          <Panel DockPanel.Dock="Left" Width="44">
+            <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                  StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}"
+                  HorizontalAlignment="Left" Margin="7,0,0,0" VerticalAlignment="Center" />
+          </Panel>
+          <TextBox x:Name="AddItemField" Classes="addItem" Text="{Binding NewItemTitle}"
+                   PlaceholderText="Add item" AutomationProperties.Name="Add item"
+                   KeyDown="OnAddItemKeyDown" />
+        </DockPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

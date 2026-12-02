@@ -1534,6 +1534,8 @@ public static class TestShell
                 projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo),
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();
+        var sectionService = new SectionService(
+            projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock);
         var shell = new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo,
@@ -1544,7 +1546,7 @@ public static class TestShell
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
                 calendarService, opener, aiService, clock, failureNotice,
-                driveServices),
+                driveServices, sectionService),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
                 new ReversibleTestProtector(), failureNotice, TestDrive.Settings(settingsStore)),
@@ -1565,10 +1567,7 @@ public static class TestShell
         ProjectServices.AddOrUpdate(shell, projectService);
         WorkspaceServices.AddOrUpdate(
             shell,
-            Tuple.Create(
-                new SectionService(
-                    projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock),
-                calendarService));
+            Tuple.Create(sectionService, calendarService));
         return shell;
     }
 

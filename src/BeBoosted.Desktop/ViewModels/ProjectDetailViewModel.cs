@@ -4,6 +4,7 @@ using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Services;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -78,6 +79,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     private readonly Application.Calendar.CalendarService _calendar;
     private readonly Application.Abstractions.IClock _clock;
     private readonly DriveServices _drive;
+    private readonly SectionService _sections;
 
     public ProjectDetailViewModel(
         ProjectsViewModel owner,
@@ -87,17 +89,20 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         Application.Calendar.CalendarService calendar,
         Application.Abstractions.IClock clock,
         INoticeSink notices,
-        DriveServices drive)
+        DriveServices drive,
+        SectionService sections)
         : base(notices)
     {
         _owner = owner;
         _service = service;
+        _sections = sections;
         _files = files;
         _calendar = calendar;
         _clock = clock;
         _drive = drive;
         Project = project;
-        SelectedRailEntry = RailEntries[0];
+        RailEntries.Add(_boardEntry);
+        SelectedRailEntry = _boardEntry;
         Board = new BoardViewModel(
             owner, this, service, clock, project.Id, project.AccentColor, owner.BoardSearchDelay, notices);
         Refresh();
@@ -108,14 +113,28 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     public Project Project { get; private set; }
 
+    private readonly ProjectRailEntryViewModel _boardEntry = ProjectRailEntryViewModel.Board();
+
     /// <summary>
-    /// The section rail's entries. Before sections exist (Slice C) the Board is the only one.
+    /// The section rail's entries: the Board first, then the project's sections in their order.
+    /// Only Trackers are listed in Slice C, the one kind with a view; Slice D adds the others.
+    /// Entries keep their instances across refreshes, so the rail's selection survives a write.
     /// </summary>
-    public IReadOnlyList<ProjectRailEntryViewModel> RailEntries { get; } = [ProjectRailEntryViewModel.Board()];
+    public ObservableCollection<ProjectRailEntryViewModel> RailEntries { get; } = [];
 
     /// <summary>The entry the center shows. Opening a project always lands on the Board.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBoardSelected))]
     public partial ProjectRailEntryViewModel? SelectedRailEntry { get; set; }
+
+    /// <summary>The Tracker the center shows, or null while the Board is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTrackerSelected))]
+    public partial TrackerSectionViewModel? Tracker { get; private set; }
+
+    public bool IsBoardSelected => SelectedRailEntry is null || SelectedRailEntry.IsBoard;
+
+    public bool IsTrackerSelected => Tracker is not null;
 
     public string Name => Project.Name;
 
@@ -373,6 +392,210 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         _pendingConfirmedAction = null;
     }
 
+    // ---- sections: the rail, + Section, and the rail's menu (Slice C) ---------------------
+
+    /// <summary>The kinds + Section offers, one line each in the Copy table's words. Only Tracker in Slice C.</summary>
+    public IReadOnlyList<string> NewSectionKinds { get; } = ["Tracker · Named items with a status"];
+
+    /// <summary>The name typed into + Section.</summary>
+    [ObservableProperty]
+    public partial string NewSectionName { get; set; } = string.Empty;
+
+    /// <summary>The Tracker's number label typed into + Section ("Qty", "HP"); optional.</summary>
+    [ObservableProperty]
+    public partial string NewSectionLabel { get; set; } = string.Empty;
+
+    /// <summary>+ Section opens clean.</summary>
+    public void BeginNewSection()
+    {
+        NewSectionName = string.Empty;
+        NewSectionLabel = string.Empty;
+    }
+
+    /// <summary>
+    /// Creates a Tracker at the end of the rail and shows it. A refused name keeps what was typed
+    /// and the flyout open; the notice says why.
+    /// </summary>
+    public bool TryCreateSection()
+    {
+        ProjectSectionId? created = null;
+        if (!TryMutate(
+                () => created = _sections.CreateSection(
+                    Project.Id, SectionKind.Tracker, NewSectionName, NewSectionLabel).Id,
+                refresh: _owner.NotifyTasksMutated))
+        {
+            return false;
+        }
+
+        BeginNewSection();
+        if (RailEntries.FirstOrDefault(entry => entry.SectionId == created) is { } shown)
+        {
+            SelectedRailEntry = shown;
+        }
+
+        return true;
+    }
+
+    internal bool RenameSection(ProjectRailEntryViewModel entry, string title)
+        => entry.SectionId is { } id
+            && TryMutate(() => _sections.RenameSection(id, title), refresh: _owner.NotifyTasksMutated);
+
+    internal bool SetSectionLabel(ProjectRailEntryViewModel entry, string label)
+        => entry.SectionId is { } id
+            && TryMutate(() => _sections.SetSectionNumberLabel(id, label), refresh: _owner.NotifyTasksMutated);
+
+    /// <summary>The Copy table's delete sentence, with the singular for one item.</summary>
+    internal static string DeleteSectionText(string title, int items)
+        => items == 1
+            ? $"Delete \"{title}\"? Its 1 item goes with it. Tasks linked to them stay, unlinked. Board cards stay."
+            : string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"Delete \"{title}\"? Its {items} items go with it. Tasks linked to them stay, unlinked. Board cards stay.");
+
+    /// <summary>The confirmation card's button for a section delete.</summary>
+    public const string DeleteSectionConfirmLabel = "Delete section";
+
+    /// <summary>
+    /// Deleting a section asks first, on this page's confirmation card, counting the items that
+    /// go with it. Confirming deletes the section; the database takes its items and unlinks
+    /// their tasks, and no Board card is touched.
+    /// </summary>
+    internal void RequestDeleteSection(ProjectRailEntryViewModel entry)
+    {
+        if (entry.SectionId is not { } id)
+        {
+            return;
+        }
+
+        var items = 0;
+        if (!TryRead(() => items = _sections.GetItems(id).Count, TrackerSectionViewModel.ReadFailedText))
+        {
+            return;
+        }
+
+        Ask(
+            new ConfirmationPrompt(DeleteSectionText(entry.Title, items), DeleteSectionConfirmLabel, IsTaskDeletion: false),
+            () => TryMutate(() => _sections.DeleteSection(id), refresh: _owner.NotifyTasksMutated));
+    }
+
+    /// <summary>Whether dropping one rail entry on another would move a section. The Board never moves and never takes a drop.</summary>
+    public bool CanMoveSection(ProjectRailEntryViewModel moved, ProjectRailEntryViewModel target)
+        => moved.IsSection && target.IsSection && moved.SectionId != target.SectionId;
+
+    /// <summary>
+    /// Moves a section to the place of the section it was dropped on, in the project's full order:
+    /// upward it goes before that section, downward after it.
+    /// </summary>
+    public bool MoveSection(ProjectRailEntryViewModel moved, ProjectRailEntryViewModel target)
+    {
+        if (!CanMoveSection(moved, target) || moved.SectionId is not { } id || target.SectionId is not { } onto)
+        {
+            return false;
+        }
+
+        return TryMutate(
+            () =>
+            {
+                var ordered = _sections.GetSections(Project.Id);
+                var index = ordered.ToList().FindIndex(section => section.Id == onto);
+                if (index < 0)
+                {
+                    throw new DomainException("That section no longer exists.");
+                }
+
+                _sections.MoveSection(id, index);
+            },
+            refresh: _owner.NotifyTasksMutated);
+    }
+
+    /// <summary>A rail selection shows the Board, or builds the selected Tracker's view.</summary>
+    partial void OnSelectedRailEntryChanged(ProjectRailEntryViewModel? value)
+    {
+        // The rail's list moving its entries can push a passing selection back here; the
+        // refresh puts the real one back when it is done.
+        if (_refreshingRail)
+        {
+            return;
+        }
+
+        if (value?.Section is { Kind: SectionKind.Tracker } section)
+        {
+            if (Tracker?.SectionId != section.Id)
+            {
+                Tracker = new TrackerSectionViewModel(section, _sections, _clock, _notices, _owner.NotifyTasksMutated);
+            }
+        }
+        else
+        {
+            Tracker = null;
+        }
+    }
+
+    /// <summary>
+    /// Brings the rail up to the stored sections, keeping each entry's instance: gone ones leave,
+    /// new ones arrive, the rest are updated and put in order behind the Board. A selected
+    /// section that is gone falls back to the Board; a selected Tracker reloads once.
+    /// </summary>
+    private void RefreshSections()
+    {
+        var sections = _sections.GetSections(Project.Id).Where(s => s.Kind == SectionKind.Tracker).ToList();
+        var ids = sections.Select(s => s.Id).ToHashSet();
+        var selected = SelectedRailEntry;
+        if (selected is { SectionId: { } selectedId } && !ids.Contains(selectedId))
+        {
+            SelectedRailEntry = _boardEntry;
+        }
+
+        selected = SelectedRailEntry;
+        _refreshingRail = true;
+        try
+        {
+            SyncRail(sections, ids);
+        }
+        finally
+        {
+            _refreshingRail = false;
+        }
+
+        if (!ReferenceEquals(SelectedRailEntry, selected))
+        {
+            SelectedRailEntry = selected;
+        }
+
+        if (Tracker is { } tracker && sections.FirstOrDefault(s => s.Id == tracker.SectionId) is { } fresh)
+        {
+            tracker.Reload(fresh);
+        }
+    }
+
+    private bool _refreshingRail;
+
+    private void SyncRail(List<ProjectSection> sections, HashSet<ProjectSectionId> ids)
+    {
+        foreach (var gone in RailEntries.Where(e => e.SectionId is { } id && !ids.Contains(id)).ToList())
+        {
+            RailEntries.Remove(gone);
+        }
+
+        for (var position = 0; position < sections.Count; position++)
+        {
+            var section = sections[position];
+            var existing = RailEntries.FirstOrDefault(e => e.SectionId == section.Id);
+            if (existing is null)
+            {
+                RailEntries.Insert(position + 1, ProjectRailEntryViewModel.For(this, section));
+                continue;
+            }
+
+            existing.Update(section);
+            var at = RailEntries.IndexOf(existing);
+            if (at != position + 1)
+            {
+                RailEntries.Move(at, position + 1);
+            }
+        }
+    }
+
     public void Refresh()
     {
         RefreshHeader();
@@ -436,6 +659,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         }
 
         Board.Refresh(files);
+        RefreshSections();
 
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(TaskCountText));
@@ -894,14 +1118,69 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     public void OpenFile(Domain.ProjectFileId id) => _owner.OpenFile(id);
 }
 
-/// <summary>One entry in the project page's section rail.</summary>
-public sealed class ProjectRailEntryViewModel
+/// <summary>
+/// One entry in the project page's section rail: the Board, or a section with its kind glyph.
+/// A section's entry carries its own Rename and Edit labels fields and its Delete.
+/// </summary>
+public sealed partial class ProjectRailEntryViewModel : ViewModelBase
 {
-    private ProjectRailEntryViewModel(string title) => Title = title;
+    private readonly ProjectDetailViewModel? _owner;
 
-    public string Title { get; }
+    private ProjectRailEntryViewModel(ProjectDetailViewModel? owner, ProjectSection? section, string title)
+    {
+        _owner = owner;
+        Section = section;
+        Title = title;
+    }
 
-    public static ProjectRailEntryViewModel Board() => new("Board");
+    /// <summary>The section this entry stands for; null for the Board.</summary>
+    public ProjectSection? Section { get; private set; }
+
+    public ProjectSectionId? SectionId => Section?.Id;
+
+    [ObservableProperty]
+    public partial string Title { get; private set; }
+
+    public bool IsBoard => Section is null;
+
+    public bool IsSection => Section is not null;
+
+    public bool IsTracker => Section?.Kind == SectionKind.Tracker;
+
+    /// <summary>The section's number label, or empty.</summary>
+    public string NumberLabel => Section?.NumberLabel ?? string.Empty;
+
+    /// <summary>The Rename field.</summary>
+    [ObservableProperty]
+    public partial string RenameTitle { get; set; } = string.Empty;
+
+    /// <summary>The Edit labels field.</summary>
+    [ObservableProperty]
+    public partial string LabelText { get; set; } = string.Empty;
+
+    public static ProjectRailEntryViewModel Board() => new(null, null, "Board");
+
+    internal static ProjectRailEntryViewModel For(ProjectDetailViewModel owner, ProjectSection section)
+        => new(owner, section, section.Title);
+
+    /// <summary>Takes the stored section afresh, keeping this instance (and the rail's selection).</summary>
+    internal void Update(ProjectSection section)
+    {
+        Section = section;
+        Title = section.Title;
+        OnPropertyChanged(nameof(NumberLabel));
+    }
+
+    public void BeginRename() => RenameTitle = Title;
+
+    public void BeginEditLabels() => LabelText = NumberLabel;
+
+    public bool TryCommitRename() => _owner?.RenameSection(this, RenameTitle) == true;
+
+    public bool TryCommitLabels() => _owner?.SetSectionLabel(this, LabelText) == true;
+
+    [RelayCommand]
+    private void RequestDelete() => _owner?.RequestDeleteSection(this);
 }
 
 /// <param name="onSetDone">

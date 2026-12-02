@@ -26,6 +26,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     private readonly Application.Ai.AiService _ai;
     private readonly Application.Abstractions.IClock _clock;
     private readonly DriveServices _drive;
+    private readonly SectionService _sections;
 
     public ProjectsViewModel(
         ProjectService service,
@@ -37,9 +38,11 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         Application.Ai.AiService ai,
         Application.Abstractions.IClock clock,
         INoticeSink notices,
-        DriveServices drive)
+        DriveServices drive,
+        SectionService sections)
         : base(notices)
     {
+        _sections = sections;
         _service = service;
         _projects = projects;
         _files = files;
@@ -393,7 +396,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         if (_projects.GetById(id) is { } project)
         {
             Detail = new ProjectDetailViewModel(
-                this, project, _service, _files, _calendar, _clock, _notices, _drive);
+                this, project, _service, _files, _calendar, _clock, _notices, _drive, _sections);
         }
     }
 

@@ -9,7 +9,17 @@
        the selected entry in the center, and a 280px right column with this project's tasks.
        Before sections exist the center is always the Board. -->
 
+  <UserControl.Resources>
+    <!-- A Tracker's kind glyph in the rail: a circle beside two rows. -->
+    <StreamGeometry x:Key="RailIconTracker">M4.5,4.5 A2,2 0 1 1 4.5,4.49 Z M8.5,4.5 L14,4.5 M2.5,10.5 L6.5,10.5 M8.5,10.5 L14,10.5</StreamGeometry>
+  </UserControl.Resources>
+
   <UserControl.Styles>
+    <!-- The rail entry a dragged section would take the place of. -->
+    <Style Selector="DockPanel.railEntry.dropTarget">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+
     <!-- A finished task stays where it is and recedes, rather than moving to a
          section of its own — the project's history stays legible in one list. The
          class is named for the row rather than the state: a bare `Border.done` would
@@ -276,25 +286,125 @@
     <Grid ColumnDefinitions="220,*,280">
 
       <!-- ================= Section rail ================= -->
+      <!-- The Board first, then the sections in order, each with its kind glyph; + Section at the
+           foot. A section's menu offers Rename, Edit labels and Delete; sections drag to reorder
+           (the Board stays first and never moves). -->
       <Border x:Name="SectionRail" Grid.Column="0" Width="220"
               BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,1,0">
-        <!-- AlwaysSelected: a Ctrl+click on the selected entry must not leave the center with
-             nothing to show. -->
-        <ListBox ItemsSource="{Binding RailEntries}" SelectionMode="AlwaysSelected"
-                 SelectedItem="{Binding SelectedRailEntry, Mode=TwoWay}"
-                 Background="Transparent" Padding="0" Margin="12,16"
-                 AutomationProperties.Name="Sections">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:ProjectRailEntryViewModel">
-              <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
-                         FontWeight="Medium" Margin="4,2" />
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+        <DockPanel>
+          <Button x:Name="AddSectionButton" DockPanel.Dock="Bottom" Classes="link"
+                  HorizontalAlignment="Left" Margin="18,8,16,18"
+                  AutomationProperties.Name="Add a section">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                    StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}" VerticalAlignment="Center" />
+              <TextBlock Classes="secondary" Text="Section" FontSize="{StaticResource TextSizeBodyLarge}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewSectionOpening">
+                <StackPanel x:Name="NewSectionForm" Width="280" Spacing="10" Margin="4">
+                  <TextBlock Text="New section" FontWeight="SemiBold" />
+                  <!-- The kinds, one line each. Only Tracker in Slice C; it is the one chosen. -->
+                  <ItemsControl ItemsSource="{Binding NewSectionKinds}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="x:String">
+                        <Border Background="{StaticResource BrushLimeWash}" Padding="10,7"
+                                CornerRadius="{StaticResource RadiusSmall}">
+                          <DockPanel>
+                            <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
+                                  Width="9" Height="9" StrokeThickness="1.8" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                          </DockPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <StackPanel Spacing="6">
+                    <TextBlock Classes="metaLabel" Text="Section name" />
+                    <TextBox x:Name="NewSectionNameField" Text="{Binding NewSectionName}"
+                             AutomationProperties.Name="Section name" KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <StackPanel Spacing="6">
+                    <TextBlock Classes="metaLabel" Text="Number label" />
+                    <TextBox Text="{Binding NewSectionLabel}" AutomationProperties.Name="Number label"
+                             KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Cancel" Click="OnCancelNewSectionClick"
+                            AutomationProperties.Name="Cancel new section" />
+                    <Button Classes="primary" Content="Create" Click="OnCreateSectionClick"
+                            AutomationProperties.Name="Create section" />
+                  </StackPanel>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+
+          <!-- AlwaysSelected: a Ctrl+click on the selected entry must not leave the center with
+               nothing to show. -->
+          <ListBox x:Name="SectionRailList" ItemsSource="{Binding RailEntries}" SelectionMode="AlwaysSelected"
+                   SelectedItem="{Binding SelectedRailEntry, Mode=TwoWay}"
+                   Background="Transparent" Padding="0" Margin="12,16"
+                   AutomationProperties.Name="Sections">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ProjectRailEntryViewModel">
+                <DockPanel x:Name="RailEntry" Classes="railEntry" Background="Transparent"
+                           DragDrop.AllowDrop="True"
+                           PointerPressed="OnRailEntryPointerPressed"
+                           ContextRequested="OnRailEntryContextRequested">
+                  <DockPanel.ContextMenu>
+                    <ContextMenu Opening="OnRailMenuOpening">
+                      <MenuItem Header="Rename" Click="OnRailRenameClick"
+                                AutomationProperties.Name="{Binding Title, StringFormat='Rename section {0}'}" />
+                      <MenuItem Header="Edit labels" Click="OnRailEditLabelsClick"
+                                AutomationProperties.Name="{Binding Title, StringFormat='Edit the labels of {0}'}" />
+                      <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
+                                AutomationProperties.Name="{Binding Title, StringFormat='Delete section {0}'}" />
+                    </ContextMenu>
+                  </DockPanel.ContextMenu>
+                  <FlyoutBase.AttachedFlyout>
+                    <Flyout Placement="RightEdgeAlignedTop" ShowMode="Standard">
+                      <Panel>
+                        <StackPanel x:Name="SectionRenameForm" Width="264" Spacing="10" Margin="4">
+                          <TextBlock Text="Rename section" FontWeight="SemiBold" />
+                          <TextBox Text="{Binding RenameTitle}" AutomationProperties.Name="Section name"
+                                   KeyDown="OnSectionRenameKeyDown" />
+                          <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
+                                  Click="OnSectionRenameSaveClick" AutomationProperties.Name="Save section name" />
+                        </StackPanel>
+                        <StackPanel x:Name="SectionLabelsForm" Width="264" Spacing="10" Margin="4" IsVisible="False">
+                          <TextBlock Text="Edit labels" FontWeight="SemiBold" />
+                          <StackPanel Spacing="6">
+                            <TextBlock Classes="metaLabel" Text="Number label" />
+                            <TextBox Text="{Binding LabelText}" AutomationProperties.Name="Number label"
+                                     KeyDown="OnSectionLabelsKeyDown" />
+                          </StackPanel>
+                          <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
+                                  Click="OnSectionLabelsSaveClick" AutomationProperties.Name="Save number label" />
+                        </StackPanel>
+                      </Panel>
+                    </Flyout>
+                  </FlyoutBase.AttachedFlyout>
+                  <!-- The kind glyph: a Tracker's, a status circle beside rows. -->
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconTracker}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsTracker}" />
+                  <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
+                             FontWeight="Medium" Margin="4,2" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
       </Border>
 
       <!-- ================= Center ================= -->
-      <views:BoardView x:Name="ProjectCenter" Grid.Column="1" />
+      <!-- The selected entry: the Board, or a Tracker. -->
+      <views:BoardView x:Name="ProjectCenter" Grid.Column="1" IsVisible="{Binding IsBoardSelected}" />
+      <Panel Grid.Column="1" IsVisible="{Binding IsTrackerSelected}">
+        <views:TrackerSectionView x:Name="TrackerCenter" DataContext="{Binding Tracker}" />
+      </Panel>
 
       <!-- ================= Right column ================= -->
       <Border x:Name="ProjectRightColumn" Grid.Column="2" Width="280"
