@@ -249,8 +249,8 @@ Validate every id first; refuse the whole batch on a linked source card, a linke
 
 File chip menu gains `Move File to…` with the B2 picker and confirmation (and the attachments line from Slice D on). Cards gain selection (Ctrl+click toggles, Shift+click extends, Escape clears); with a selection, the selection bar replaces the toolbar's right side; `Move to…` cascades per the B3 frame (this project's Files, `Another project…` → project → its Files and `New File…`). Notices per the Copy table, including the documents-waiting count.
 
-- [ ] **Step 1: Failing tests** for selection rules, the cascade's contents (Done projects absent, Paused tagged), the confirmation copy, and the waiting-count notice.
-- [ ] **Step 2: Implement.** Commit: `feat: move Files and cards from the Board`.
+- [x] **Step 1: Failing tests** for selection rules, the cascade's contents (Done projects absent, Paused tagged), the confirmation copy, and the waiting-count notice.
+- [x] **Step 2: Implement.** Commit: `feat: move Files and cards from the Board`.
 
 ### Slice B gate
 
