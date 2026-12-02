@@ -1,9 +1,13 @@
 #if DEBUG
+using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Projects;
+using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Infrastructure;
 using BeBoosted.Infrastructure.Persistence;
 using BeBoosted.Infrastructure.Storage;
@@ -34,15 +38,21 @@ public sealed class WorkspaceSeedTests
             {
                 provider.GetRequiredService<MigrationRunner>().Apply(EmbeddedMigrations.Load());
                 var service = provider.GetRequiredService<ProjectService>();
+                var sections = provider.GetRequiredService<SectionService>();
 
-                var seeded = WorkspaceSeed.Populate(service);
+                var seeded = WorkspaceSeed.Populate(
+                    service, sections, provider.GetRequiredService<CalendarService>());
 
                 var projects = provider.GetRequiredService<IProjectRepository>();
                 var files = provider.GetRequiredService<IProjectFileRepository>();
                 var resources = provider.GetRequiredService<IResourceRepository>();
                 var areas = provider.GetRequiredService<IAreaRepository>();
                 var groups = provider.GetRequiredService<IResourceGroupRepository>();
-                AssertTheSample(seeded, projects, files, resources, areas, groups, DateOnly.FromDateTime(DateTime.Today));
+                var today = DateOnly.FromDateTime(seeded.PhysicsBridge.CreatedAt.Date);
+                AssertTheSample(seeded, projects, files, resources, areas, groups, today);
+                AssertTheSections(
+                    seeded, sections, provider.GetRequiredService<ITaskRepository>(),
+                    provider.GetRequiredService<ISessionOutcomeLedger>(), today);
 
                 foreach (var file in new[] { seeded.Reference, seeded.Photos })
                 {
@@ -87,12 +97,16 @@ public sealed class WorkspaceSeedTests
         var resources = new InMemoryResourceRepository();
         var areas = new InMemoryAreaRepository();
         var groups = new InMemoryResourceGroupRepository();
+        var tasks = new InMemoryTaskRepository();
+        var ledger = new InMemorySessionOutcomeLedger();
         var shell = TestShell.Create(
-            projects: projects, files: files, resources: resources, areas: areas, groups: groups);
+            projects: projects, files: files, resources: resources, areas: areas, groups: groups,
+            tasks: tasks, outcomeLedger: ledger);
 
-        var seeded = WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
+        var seeded = TestShell.SeedWorkspaces(shell);
 
         AssertTheSample(seeded, projects, files, resources, areas, groups, TestShell.DesignDate);
+        AssertTheSections(seeded, TestShell.SectionServiceOf(shell), tasks, ledger, TestShell.DesignDate);
     }
 
     private static void AssertTheSample(
@@ -151,6 +165,69 @@ public sealed class WorkspaceSeedTests
         var pinned = photos.Concat(reference).Where(r => r.PinnedAt is not null)
             .OrderBy(r => r.PinnedAt).Select(r => r.Title);
         Assert.Equal(["Final truss design", "Spec sheet v2"], pinned);
+    }
+
+    /// <summary>
+    /// Slice C: Physics Bridge's Tracker "Materials" (Qty), Overgrome's Trackers "Areas" and
+    /// "Mobs" (HP), six tasks with three linked to items, and Done outcomes across the two weeks
+    /// before the seed clock's today, plus one Didn't happen that evidence leaves out.
+    /// </summary>
+    private static void AssertTheSections(
+        SeededWorkspace seeded, SectionService sections, ITaskRepository tasks, ISessionOutcomeLedger ledger,
+        DateOnly today)
+    {
+        Assert.Equal(
+            [("Materials", SectionKind.Tracker, "Qty")],
+            sections.GetSections(seeded.PhysicsBridge.Id).Select(s => (s.Title, s.Kind, s.NumberLabel)));
+        Assert.Equal(
+            [("Areas", SectionKind.Tracker, (string?)null), ("Mobs", SectionKind.Tracker, "HP")],
+            sections.GetSections(seeded.Overgrome.Id).Select(s => (s.Title, s.Kind, s.NumberLabel)));
+        Assert.Equal(seeded.Materials.Id, sections.GetSections(seeded.PhysicsBridge.Id)[0].Id);
+
+        Assert.Equal(
+            [
+                ("Balsa strips", ItemStatus.InProgress, (double?)24),
+                ("Wood glue", ItemStatus.Done, 1),
+                ("Gusset plates", ItemStatus.InProgress, 16),
+                ("Pins", ItemStatus.Planned, 40),
+            ],
+            sections.GetItems(seeded.Materials.Id).Select(i => (i.Title, i.Status, i.Number)));
+        Assert.Equal(
+            ["Fungal Caves", "Spore Fields", "Hollow Stump"],
+            sections.GetItems(seeded.Areas.Id).Select(i => i.Title));
+        Assert.Equal(
+            [
+                ("Spore Crawler", ItemStatus.InProgress, (double?)40),
+                ("Mycelium Knight", ItemStatus.Planned, 220),
+                ("Puffcap", ItemStatus.Done, 12),
+            ],
+            sections.GetItems(seeded.Mobs.Id).Select(i => (i.Title, i.Status, i.Number)));
+
+        var all = tasks.GetAll();
+        Assert.Equal(6, all.Count);
+        var itemTitles = new[] { seeded.Materials, seeded.Areas, seeded.Mobs }
+            .SelectMany(section => sections.GetItems(section.Id))
+            .ToDictionary(item => item.Id, item => item.Title);
+        Assert.Equal(
+            [
+                ("Cut balsa strips", "Balsa strips"),
+                ("Glue the gussets", "Gusset plates"),
+                ("Sketch the Spore Crawler", "Spore Crawler"),
+            ],
+            all.Where(t => t.SectionItemId is not null)
+                .Select(t => (t.Title, itemTitles[t.SectionItemId!.Value]))
+                .OrderBy(pair => pair.Title, StringComparer.Ordinal));
+
+        var balsa = sections.GetItems(seeded.Materials.Id)[0];
+        var evidence = sections.GetEvidence(balsa.Id);
+        Assert.Equal((3, 195, (DateOnly?)today.AddDays(-3)), (evidence.Sessions, evidence.Minutes, evidence.LastWorked));
+        var crawler = sections.GetItems(seeded.Mobs.Id)[0];
+        Assert.Equal(today.AddDays(-2), sections.GetLastWorked(seeded.Mobs.Id)[crawler.Id]);
+
+        var rows = ledger.GetBetween(today.AddDays(-14), today.AddDays(-1));
+        Assert.Equal(10, rows.Count(r => r.Outcome == BlockOutcome.Done));
+        Assert.Equal(1, rows.Count(r => r.Outcome == BlockOutcome.DidntHappen));
+        Assert.Equal(11, all.Sum(t => ledger.GetForTask(t.Id).Count));
     }
 
     /// <summary>

@@ -226,6 +226,54 @@ public sealed class SectionsRoundTripTests : IDisposable
         Assert.Null(_tasks.GetById(task.Id)!.SectionItemId);
     }
 
+    [Fact]
+    public void SaveOrder_WritesEverySectionsAndItemsOrderAndModifiedTime()
+    {
+        var first = AddSection("Parts", 0);
+        var second = AddSection("Mobs", 1);
+        var a = AddItem(first, "Copper wire", 0);
+        var b = AddItem(first, "Steel wire", 1);
+        first.Reorder(1, Now.AddMinutes(3));
+        second.Reorder(0, Now.AddMinutes(3));
+        a.Reorder(1, Now.AddMinutes(3));
+        b.Reorder(0, Now.AddMinutes(3));
+
+        _sections.SaveOrder([first, second]);
+        _items.SaveOrder([a, b]);
+
+        Assert.Equal([second.Id, first.Id], _sections.GetForProject(_f.Project.Id).Select(s => s.Id));
+        Assert.Equal([b.Id, a.Id], _items.GetForSection(first.Id).Select(i => i.Id));
+        Assert.Equal(Now.AddMinutes(3), _sections.GetById(first.Id)!.ModifiedAt);
+        Assert.Equal(Now.AddMinutes(3), _items.GetById(a.Id)!.ModifiedAt);
+    }
+
+    [Fact]
+    public void SaveOrder_WithASectionThatNoLongerExists_WritesNone()
+    {
+        var kept = AddSection("Parts", 0);
+        kept.Reorder(5, Now.AddMinutes(3));
+        var ghost = ProjectSection.Create(_f.Project.Id, SectionKind.Tracker, "Ghost", null, 0, Now);
+
+        var error = Assert.Throws<DomainException>(() => _sections.SaveOrder([kept, ghost]));
+
+        Assert.Equal("That section no longer exists.", error.Message);
+        Assert.Equal((0, Now), (_sections.GetById(kept.Id)!.SortOrder, _sections.GetById(kept.Id)!.ModifiedAt));
+    }
+
+    [Fact]
+    public void SaveOrder_WithAnItemThatNoLongerExists_WritesNone()
+    {
+        var section = AddSection();
+        var kept = AddItem(section, "Copper wire", 0);
+        kept.Reorder(5, Now.AddMinutes(3));
+        var ghost = SectionItem.Create(section.Id, "Ghost", 0, Now);
+
+        var error = Assert.Throws<DomainException>(() => _items.SaveOrder([kept, ghost]));
+
+        Assert.Equal("That item no longer exists.", error.Message);
+        Assert.Equal((0, Now), (_items.GetById(kept.Id)!.SortOrder, _items.GetById(kept.Id)!.ModifiedAt));
+    }
+
     private string? Column(string table, string column, string id)
     {
         using var connection = _f.Database.Factory.Open();

@@ -46,6 +46,12 @@ public interface IProjectSectionRepository
 
     void Update(ProjectSection section);
 
+    /// <summary>
+    /// Writes each section's sort order and modified time in one unit: all of them, or, when
+    /// one no longer exists, none.
+    /// </summary>
+    void SaveOrder(IReadOnlyList<ProjectSection> sections);
+
     void Delete(ProjectSectionId id);
 
     ProjectSection? GetById(ProjectSectionId id);
@@ -63,6 +69,12 @@ public interface ISectionItemRepository
     void Add(SectionItem item);
 
     void Update(SectionItem item);
+
+    /// <summary>
+    /// Writes each item's sort order and modified time in one unit: all of them, or, when
+    /// one no longer exists, none.
+    /// </summary>
+    void SaveOrder(IReadOnlyList<SectionItem> items);
 
     void Delete(SectionItemId id);
 

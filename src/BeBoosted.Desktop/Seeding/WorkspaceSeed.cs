@@ -1,8 +1,12 @@
 #if DEBUG
 using System.IO.Compression;
 using System.Text;
+using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Projects;
+using BeBoosted.Domain;
+using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 
 namespace BeBoosted.Desktop.Seeding;
 
@@ -22,13 +26,18 @@ internal sealed record SeededWorkspace(
     Area Personal,
     Project EconReview,
     Project ScienceNotes,
-    ProjectFile ClassNotes);
+    ProjectFile ClassNotes,
+    ProjectSection Materials,
+    ProjectSection Areas,
+    ProjectSection Mobs);
 
 /// <summary>
-/// The sample set <c>bb seed</c> writes and gate captures show. It goes through
-/// <see cref="ProjectService"/> only, never SQL: stored documents and images are small
+/// The sample set <c>bb seed</c> writes and gate captures show. It goes through the
+/// Application services only (<see cref="ProjectService"/>, <see cref="SectionService"/> and
+/// <see cref="CalendarService"/>), never SQL: stored documents and images are small
 /// generated files imported the way a user's pick is, so storage and the reconciler own
-/// their paths. The set grows with each slice.
+/// their paths, and session outcomes are recorded the way the Calendar records them. The set
+/// grows with each slice.
 /// </summary>
 internal static class WorkspaceSeed
 {
@@ -41,7 +50,7 @@ internal static class WorkspaceSeed
     /// </summary>
     public const int PhysicsBridgeTargetDays = 11;
 
-    public static SeededWorkspace Populate(ProjectService projects)
+    public static SeededWorkspace Populate(ProjectService projects, SectionService sections, CalendarService calendar)
     {
         var source = Directory.CreateDirectory(
             Path.Combine(Path.GetTempPath(), $"beboosted-seed-source-{Guid.NewGuid():N}")).FullName;
@@ -101,9 +110,15 @@ internal static class WorkspaceSeed
 
             var (scienceNotes, classNotes) = PopulateBroadProject(projects, source);
 
+            // Slice C: Trackers and their items, then tasks with sessions resolved over the
+            // two weeks before the seed clock's today.
+            var today = DateOnly.FromDateTime(bridge.CreatedAt.Date);
+            var (materials, areas, mobs) = PopulateTrackers(sections, bridge, overgrome);
+            PopulateTasks(sections, calendar, today, bridge, overgrome, stockBot, materials, mobs);
+
             return new SeededWorkspace(
                 bridge, reference, photos, labDrive, overgrome, stockBot,
-                school, personal, econ, scienceNotes, classNotes);
+                school, personal, econ, scienceNotes, classNotes, materials, areas, mobs);
         }
         finally
         {
@@ -115,6 +130,102 @@ internal static class WorkspaceSeed
             {
                 // The imports copied the bytes; a leftover temp source folder is harmless.
             }
+        }
+    }
+
+    /// <summary>Physics Bridge's "Materials" (Qty), and Overgrome's "Areas" and "Mobs" (HP), with their items.</summary>
+    private static (ProjectSection Materials, ProjectSection Areas, ProjectSection Mobs) PopulateTrackers(
+        SectionService sections, Project bridge, Project overgrome)
+    {
+        var materials = sections.CreateSection(bridge.Id, SectionKind.Tracker, "Materials", "Qty");
+        AddItem(sections, materials, "Balsa strips", ItemStatus.InProgress, 24, "1/8 in square, 36 in long.");
+        AddItem(sections, materials, "Wood glue", ItemStatus.Done, 1, "PVA, the yellow kind.");
+        AddItem(sections, materials, "Gusset plates", ItemStatus.InProgress, 16, null);
+        AddItem(sections, materials, "Pins", ItemStatus.Planned, 40, null);
+
+        var areas = sections.CreateSection(overgrome.Id, SectionKind.Tracker, "Areas", null);
+        AddItem(sections, areas, "Fungal Caves", ItemStatus.InProgress, null, "The opening area. Low light, glowing caps.");
+        AddItem(sections, areas, "Spore Fields", ItemStatus.Planned, null, null);
+        AddItem(sections, areas, "Hollow Stump", ItemStatus.Planned, null, null);
+
+        var mobs = sections.CreateSection(overgrome.Id, SectionKind.Tracker, "Mobs", "HP");
+        AddItem(sections, mobs, "Spore Crawler", ItemStatus.InProgress, 40, "Slow; bursts into spores when hit.");
+        AddItem(sections, mobs, "Mycelium Knight", ItemStatus.Planned, 220, null);
+        AddItem(sections, mobs, "Puffcap", ItemStatus.Done, 12, null);
+        return (materials, areas, mobs);
+    }
+
+    private static void AddItem(
+        SectionService sections, ProjectSection section, string title, ItemStatus status, double? number, string? spec)
+    {
+        var item = sections.CreateItem(section.Id, title);
+        if (status != ItemStatus.Planned)
+        {
+            sections.SetItemStatus(item.Id, status);
+        }
+
+        if (number is not null)
+        {
+            sections.SetItemNumber(item.Id, number);
+        }
+
+        if (spec is not null)
+        {
+            sections.SetItemSpec(item.Id, spec);
+        }
+    }
+
+    /// <summary>
+    /// Six tasks, three linked to items, each with one-off sessions over the two weeks before
+    /// <paramref name="today"/>, resolved through the Calendar's own outcome path. One session of
+    /// "Cut balsa strips" didn't happen, so its item's evidence (3 sessions) leaves one out.
+    /// </summary>
+    private static void PopulateTasks(
+        SectionService sections, CalendarService calendar, DateOnly today, Project bridge, Project overgrome,
+        Project stockBot, ProjectSection materials, ProjectSection mobs)
+    {
+        var materialItems = sections.GetItems(materials.Id);
+        var mobItems = sections.GetItems(mobs.Id);
+
+        AddTask(
+            sections, calendar, today, bridge, "Cut balsa strips", Item(materialItems, "Balsa strips"), new TimeOnly(15, 0),
+            (12, 60, BlockOutcome.Done), (8, 90, BlockOutcome.Done), (5, 30, BlockOutcome.DidntHappen),
+            (3, 45, BlockOutcome.Done));
+        AddTask(
+            sections, calendar, today, bridge, "Glue the gussets", Item(materialItems, "Gusset plates"), new TimeOnly(17, 0),
+            (6, 60, BlockOutcome.Done), (1, 30, BlockOutcome.Done));
+        AddTask(
+            sections, calendar, today, bridge, "Write the lab report intro", null, new TimeOnly(10, 0),
+            (4, 45, BlockOutcome.Done));
+        AddTask(
+            sections, calendar, today, overgrome, "Sketch the Spore Crawler", Item(mobItems, "Spore Crawler"), new TimeOnly(19, 0),
+            (10, 60, BlockOutcome.Done), (2, 90, BlockOutcome.Done));
+        AddTask(
+            sections, calendar, today, overgrome, "Draft the opening cutscene", null, new TimeOnly(13, 0),
+            (7, 120, BlockOutcome.Done));
+        AddTask(
+            sections, calendar, today, stockBot, "Backtest the RSI rule", null, new TimeOnly(20, 0),
+            (9, 60, BlockOutcome.Done));
+    }
+
+    private static SectionItemId Item(IReadOnlyList<SectionItem> items, string title)
+        => items.First(item => item.Title == title).Id;
+
+    private static void AddTask(
+        SectionService sections, CalendarService calendar, DateOnly today, Project project, string title,
+        SectionItemId? itemId, TimeOnly start, params (int DaysAgo, int Minutes, BlockOutcome Outcome)[] sessions)
+    {
+        var task = calendar.CreateTask(new TaskDetailsRequest(title, project.Id, null, null));
+        if (itemId is { } linked)
+        {
+            sections.LinkTaskToItem(task.Id, linked);
+        }
+
+        foreach (var (daysAgo, minutes, outcome) in sessions)
+        {
+            var session = calendar.AddSession(
+                task.Id, new TaskScheduleRequest(today.AddDays(-daysAgo), start, start.AddMinutes(minutes), null));
+            calendar.RecordOutcome(session.Id, outcome);
         }
     }
 

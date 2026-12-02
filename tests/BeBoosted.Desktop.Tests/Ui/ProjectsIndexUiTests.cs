@@ -46,7 +46,7 @@ public sealed class ProjectsIndexUiTests
         var areas = new InMemoryAreaRepository();
         var shell = TestShell.Create(projects: projects, areas: areas);
         var service = TestShell.ProjectServiceOf(shell);
-        var seeded = WorkspaceSeed.Populate(service);
+        var seeded = TestShell.SeedWorkspaces(shell);
         arrange?.Invoke(service, seeded);
         shell.Projects.ReloadList();
 
@@ -211,7 +211,7 @@ public sealed class ProjectsIndexUiTests
         var scene = Show();
 
         var bridge = Card(scene.Window, "Physics Bridge");
-        Assert.Contains("0 open tasks · 3 Files", VisibleTexts(bridge));
+        Assert.Contains("3 open tasks · 3 Files", VisibleTexts(bridge));
         var date = Assert.Single(bridge.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "TARGET AUG 22");
         Assert.Contains("Mono", date.FontFamily.Name, StringComparison.OrdinalIgnoreCase);
         Assert.True(date.FontSize >= 11);

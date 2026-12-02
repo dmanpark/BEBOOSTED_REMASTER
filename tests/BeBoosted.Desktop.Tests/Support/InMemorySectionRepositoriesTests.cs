@@ -100,6 +100,35 @@ public sealed class InMemorySectionRepositoriesTests
     }
 
     [Fact]
+    public void SaveOrder_WritesTheOrder_OrWithAMissingRowWritesNone()
+    {
+        var first = AddSection("Parts", 0);
+        var item = AddItem(first, "Copper wire", 0);
+        first.Reorder(2, Now.AddMinutes(1));
+        item.Reorder(2, Now.AddMinutes(1));
+        _sections.SaveOrder([first]);
+        _items.SaveOrder([item]);
+        Assert.Equal(2, _sections.GetById(first.Id)!.SortOrder);
+        Assert.Equal(2, _items.GetById(item.Id)!.SortOrder);
+
+        first.Reorder(4, Now.AddMinutes(2));
+        item.Reorder(4, Now.AddMinutes(2));
+        var ghostSection = ProjectSection.Create(_bridge.Id, SectionKind.Tracker, "Ghost", null, 0, Now);
+        var ghostItem = SectionItem.Create(first.Id, "Ghost", 0, Now);
+
+        Assert.Equal(
+            "That section no longer exists.",
+            Assert.Throws<DomainException>(() => _sections.SaveOrder([first, ghostSection])).Message);
+        Assert.Equal(
+            "That item no longer exists.",
+            Assert.Throws<DomainException>(() => _items.SaveOrder([item, ghostItem])).Message);
+        Assert.Equal(2, _sections.GetById(first.Id)!.SortOrder);
+        Assert.Equal(2, _items.GetById(item.Id)!.SortOrder);
+        Assert.Null(_sections.GetById(ghostSection.Id));
+        Assert.Null(_items.GetById(ghostItem.Id));
+    }
+
+    [Fact]
     public void DeletingAnItem_UnlinksItsTasks_AndKeepsEverythingElse()
     {
         var section = AddSection();

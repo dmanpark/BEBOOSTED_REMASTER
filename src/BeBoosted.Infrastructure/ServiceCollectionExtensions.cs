@@ -65,6 +65,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ResourceLayoutStartup>();
         services.AddSingleton<IResourceIndexer, SimpleLocalIndexer>();
         services.AddSingleton<ProjectService>();
+        services.AddSingleton<SectionService>();
         services.AddSingleton<CaptureModelSettings>();
         services.AddSingleton<ISecretProtector>(_ => OperatingSystem.IsWindows()
             ? new DpapiSecretProtector()

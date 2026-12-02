@@ -103,7 +103,7 @@ public sealed class BoardUiTests
     public void TheSeededPhysicsBridge_ShowsTwoPinnedCards_AndTheRestInTheGrid()
     {
         var shell = TestShell.Create();
-        var seeded = BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
+        var seeded = TestShell.SeedWorkspaces(shell);
         var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
         window.Show();
         shell.NavigateCommand.Execute(AppSection.Projects);

@@ -711,6 +711,19 @@ public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
         _sections[section.Id] = Clone(section);
     }
 
+    public void SaveOrder(IReadOnlyList<ProjectSection> sections)
+    {
+        if (sections.Any(section => !_sections.ContainsKey(section.Id)))
+        {
+            throw new DomainException("That section no longer exists.");
+        }
+
+        foreach (var section in sections)
+        {
+            _sections[section.Id] = Clone(section);
+        }
+    }
+
     public void Delete(ProjectSectionId id)
     {
         Items?.DeleteForSection(id);
@@ -758,6 +771,19 @@ public sealed class InMemorySectionItemRepository : ISectionItemRepository
         }
 
         _items[item.Id] = Clone(item);
+    }
+
+    public void SaveOrder(IReadOnlyList<SectionItem> items)
+    {
+        if (items.Any(item => !_items.ContainsKey(item.Id)))
+        {
+            throw new DomainException("That item no longer exists.");
+        }
+
+        foreach (var item in items)
+        {
+            _items[item.Id] = Clone(item);
+        }
     }
 
     public void Delete(SectionItemId id)
@@ -1300,6 +1326,31 @@ public static class TestShell
             ? service
             : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ShellViewModel, Tuple<SectionService, CalendarService>>
+        WorkspaceServices = new();
+
+    /// <summary>The <see cref="SectionService"/> a shell from <see cref="Create"/> was built with.</summary>
+    public static SectionService SectionServiceOf(ShellViewModel shell)
+        => WorkspaceServices.TryGetValue(shell, out var services)
+            ? services.Item1
+            : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
+
+    /// <summary>The <see cref="CalendarService"/> a shell from <see cref="Create"/> was built with.</summary>
+    public static CalendarService CalendarServiceOf(ShellViewModel shell)
+        => WorkspaceServices.TryGetValue(shell, out var services)
+            ? services.Item2
+            : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
+
+#if DEBUG
+    /// <summary>
+    /// Writes the <c>bb seed</c> sample set through the services this shell was built with, so
+    /// captures and view-model tests see what <c>bb seed</c> writes.
+    /// </summary>
+    internal static BeBoosted.Desktop.Seeding.SeededWorkspace SeedWorkspaces(ShellViewModel shell)
+        => BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(
+            ProjectServiceOf(shell), SectionServiceOf(shell), CalendarServiceOf(shell));
+#endif
+
     /// <summary>
     /// A CalendarService over in-memory doubles with its own completion store. Pass
     /// <paramref name="exceptions"/> to choose the exception store it writes to; the coverage of
@@ -1512,6 +1563,12 @@ public static class TestShell
                 projectService, opener),
             coverage);
         ProjectServices.AddOrUpdate(shell, projectService);
+        WorkspaceServices.AddOrUpdate(
+            shell,
+            Tuple.Create(
+                new SectionService(
+                    projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock),
+                calendarService));
         return shell;
     }
 

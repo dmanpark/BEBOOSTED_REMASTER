@@ -47,6 +47,11 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
         }
     }
 
+    public void SaveOrder(IReadOnlyList<ProjectSection> sections)
+        => SectionOrder.Write(
+            _connectionFactory, "project_sections", "That section no longer exists.",
+            sections.Select(s => (s.Id.ToString(), s.SortOrder, s.ModifiedAt)));
+
     public void Delete(ProjectSectionId id)
     {
         using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
@@ -147,6 +152,11 @@ public sealed class SqliteSectionItemRepository : ISectionItemRepository
         }
     }
 
+    public void SaveOrder(IReadOnlyList<SectionItem> items)
+        => SectionOrder.Write(
+            _connectionFactory, "section_items", "That item no longer exists.",
+            items.Select(i => (i.Id.ToString(), i.SortOrder, i.ModifiedAt)));
+
     public void Delete(SectionItemId id)
     {
         using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
@@ -211,4 +221,37 @@ public sealed class SqliteSectionItemRepository : ISectionItemRepository
             reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(9), CultureInfo.InvariantCulture));
+}
+
+/// <summary>
+/// Writes rows' sort order and modified time in one transaction: every row, or, when one no
+/// longer exists, none.
+/// </summary>
+internal static class SectionOrder
+{
+    public static void Write(
+        SqliteConnectionFactory connectionFactory,
+        string table,
+        string missing,
+        IEnumerable<(string Id, int SortOrder, DateTimeOffset ModifiedAt)> rows)
+    {
+        using var connection = connectionFactory.Open();
+        using var transaction = connection.BeginTransaction();
+        foreach (var (id, sortOrder, modifiedAt) in rows)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                $"UPDATE {table} SET sort_order = $sortOrder, modified_at = $modifiedAt WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$sortOrder", sortOrder);
+            command.Parameters.AddWithValue("$modifiedAt", modifiedAt.ToString("O", CultureInfo.InvariantCulture));
+            if (command.ExecuteNonQuery() == 0)
+            {
+                throw new DomainException(missing);
+            }
+        }
+
+        transaction.Commit();
+    }
 }

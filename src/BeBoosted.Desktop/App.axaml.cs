@@ -81,7 +81,10 @@ public partial class App : Avalonia.Application
             {
                 try
                 {
-                    Seeding.WorkspaceSeed.Populate(_services.GetRequiredService<ProjectService>());
+                    Seeding.WorkspaceSeed.Populate(
+                        _services.GetRequiredService<ProjectService>(),
+                        _services.GetRequiredService<SectionService>(),
+                        _services.GetRequiredService<CalendarService>());
                     Log.Information("Seeded the sample workspaces into {Folder}", seedFolder);
                 }
                 catch (Exception exception)

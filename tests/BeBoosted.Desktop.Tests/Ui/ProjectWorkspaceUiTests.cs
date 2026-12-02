@@ -333,7 +333,7 @@ public sealed class ProjectWorkspaceUiTests
         var projects = new InMemoryProjectRepository();
         var areas = new InMemoryAreaRepository();
         var shell = TestShell.Create(projects: projects, areas: areas);
-        var seeded = BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
+        var seeded = TestShell.SeedWorkspaces(shell);
         shell.Projects.ReloadList();
         var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
         window.Show();
