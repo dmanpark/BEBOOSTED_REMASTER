@@ -219,8 +219,8 @@ ALTER TABLE projects ADD COLUMN target_date TEXT NULL;
 
 Index per the B1 frame and spec: area groups with mono headers and counts, `No area` last, Paused dimmed with `PAUSED`, Done gathered in the collapsed `Done · {n}` row; `New project` gains an Area field; area header context menu. Project header gains the area chip, the quiet `Active ▾` status button, and the mono target date.
 
-- [ ] **Step 1: Failing tests** for grouping, ordering, the Done row's count and expansion, and status changes from the header (one reload each).
-- [ ] **Step 2: Implement.** Commit: `feat: projects index by area and project status`.
+- [x] **Step 1: Failing tests** for grouping, ordering, the Done row's count and expansion, and status changes from the header (one reload each).
+- [x] **Step 2: Implement.** Commit: `feat: projects index by area and project status`.
 
 ### Task B4: `MoveFile`
 
