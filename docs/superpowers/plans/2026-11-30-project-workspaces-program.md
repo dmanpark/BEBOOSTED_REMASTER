@@ -308,8 +308,8 @@ ALTER TABLE tasks ADD COLUMN section_item_id TEXT NULL REFERENCES section_items 
 
 CRUD and reorder for sections and items; `LinkTaskToItem` / `UnlinkTask` (same-project rule); `GetEvidence(itemId)` from `session_outcomes` (Done outcomes of linked tasks: count, summed `planned_minutes`, latest `occurrence_date`) and per linked task (sessions done of planned); `LastWorked` per item for the Tracker column.
 
-- [ ] **Step 1: Failing tests** including: evidence ignores Needs-more-time and Didn't-happen rows; deleting a section unlinks tasks and never touches resources.
-- [ ] **Step 2: Implement.** Commit: `feat: sections, items and item evidence`.
+- [x] **Step 1: Failing tests** including: evidence ignores Needs-more-time and Didn't-happen rows; deleting a section unlinks tasks and never touches resources.
+- [x] **Step 2: Implement.** Commit: `feat: sections, items and item evidence`.
 
 ### Task C3: Rail sections and the Tracker view
 
