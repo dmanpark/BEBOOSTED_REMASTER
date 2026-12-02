@@ -72,7 +72,7 @@ Head at the gate: `6dcb7cd` (captures); code through `e8969c3` (B6 fix round 2).
 
 ### Findings (none blocks the gate)
 
-1. Copy outside the Copy table, waiting for the owner: `THIS PROJECT`, `Move`, `Couldn't read your projects.`, `Moved {n} cards to {File} in {Project}. {w} documents are in use and will move the next time BeBoosted starts.`, singulars ("1 cards", "1 documents"), `Choose at least one card to move.`, the reused `Resources can only move to groups in the same File.`, and the target-date flyout's `Clear`.
+1. Copy outside the Copy table: resolved after the gate (owner rulings, 2026-12-01; `847efe5`, reviewed clean). Approved as built: `THIS PROJECT`, `Move`, `Couldn't read your projects.`, the card-move waiting notice. Changed: singular counts everywhere (`1 card`, `1 document`, `1 project`; `1 document is in use…`), `Select at least one card to move.`, the card-move group guard `That group isn't in the File you're moving to.` (Frame 06's message unchanged), and the target-date link `Remove` (accessible name `Remove target date`). All in the spec's Copy table. After: BeBoosted.Tests 1673 passed; Desktop.Tests 2337 passed, 35 skipped.
 2. The B3 frame's `THIS PROJECT` section isn't shown in a capture (the seed's broad project has one File).
 3. Deferred to after the program (owner): moving a linked File mid-sync can leave empty group folders under the old project; `Move File to…` is disabled while that File syncs.
 

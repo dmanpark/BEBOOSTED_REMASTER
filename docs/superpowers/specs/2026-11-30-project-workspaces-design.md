@@ -265,6 +265,14 @@ All four are additive. No backfill beyond defaults.
 | Completion offer, Sequence | `Check off "{step}"` |
 | Selection bar | `{n} selected` · `Move to…` · `Clear` |
 | Move to…, other project | `Another project…` |
+| Move to…, this project's Files heading | `THIS PROJECT` |
+| Move File confirmation button | `Move` (beside `Keep`) |
+| Move picker, read failed | `Couldn't read your projects.` |
+| Move cards, documents waiting | `Moved {n} cards to {File} in {Project}. {w} documents are in use and will move the next time BeBoosted starts.` |
+| Move cards, empty selection (guard) | `Select at least one card to move.` |
+| Move cards, group outside the target File (guard) | `That group isn't in the File you're moving to.` (Frame 06's existing `Resources can only move to groups in the same File.` stays where it already appears) |
+| Counts in any notice or confirmation | singular for one: `1 card`, `1 document`, `1 project` (FileDetailViewModel's `count == 1` pattern); the waiting sentence becomes `1 document is in use and will move the next time BeBoosted starts.` |
+| Target-date picker, remove link | `Remove`, accessible name `Remove target date` (like the whole-task editor's `Remove` link) |
 | Move cards, done | `Moved {n} cards to {File} in {Project}.` |
 | Move cards, refused | `"{card}" is synced from {Drive / a folder}, so it can't move. Nothing was moved.` |
 | Delete section | `Delete "{Section}"? Its {n} items go with it. Tasks linked to them stay, unlinked. Board cards stay.` |
