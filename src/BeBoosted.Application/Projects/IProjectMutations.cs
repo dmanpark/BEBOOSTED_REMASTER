@@ -6,15 +6,22 @@ namespace BeBoosted.Application.Projects;
 /// Runs a project mutation as one atomic unit: everything commits, or an exception
 /// rolls the whole mutation back and rethrows. Implementations provide repositories
 /// bound to that single unit of work, so deleting a project can remove its Files,
-/// resources, groups, and task links together or not at all.
+/// resources, groups, and task links together or not at all, and creating a project in a
+/// new area can write the area and the project together.
 /// </summary>
 public interface IProjectMutations
 {
     /// <summary>
-    /// Groups come last so the four repositories that were here first keep their original
-    /// positions, and every existing call site reads unchanged.
+    /// Every repository the unit binds. Areas come last, after groups, so the repositories
+    /// that were here first keep their positions.
     /// </summary>
     void Execute(
         Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-            IResourceGroupRepository> mutation);
+            IResourceGroupRepository, IAreaRepository> mutation);
+
+    /// <summary>Convenience overload for mutations that never touch areas.</summary>
+    void Execute(
+        Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
+            IResourceGroupRepository> mutation)
+        => Execute((projects, files, resources, tasks, groups, _) => mutation(projects, files, resources, tasks, groups));
 }

@@ -159,14 +159,27 @@ public sealed class SqliteAreaRepository : IAreaRepository
 {
     private const string Columns = "id, name, sort_order, created_at, modified_at";
 
-    private readonly SqliteConnectionFactory _connectionFactory;
+    private readonly SqliteConnectionFactory? _connectionFactory;
+    private readonly SqliteConnection? _sharedConnection;
+    private readonly SqliteTransaction? _transaction;
 
     public SqliteAreaRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
 
+    /// <summary>Binds every operation to one shared connection and transaction.</summary>
+    internal SqliteAreaRepository(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        _sharedConnection = connection;
+        _transaction = transaction;
+    }
+
+    private SqliteSession OpenSession() => _sharedConnection is not null
+        ? new SqliteSession(_sharedConnection, _transaction, ownsConnection: false)
+        : new SqliteSession(_connectionFactory!.Open(), null, ownsConnection: true);
+
     public void Add(Area area)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
             $"""
@@ -179,7 +192,7 @@ public sealed class SqliteAreaRepository : IAreaRepository
 
     public void Update(Area area)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
             """
@@ -195,12 +208,30 @@ public sealed class SqliteAreaRepository : IAreaRepository
 
     public void SaveOrder(IReadOnlyList<Area> areas)
     {
-        using var connection = _connectionFactory.Open();
+        // Inside a unit of work, the unit's transaction already holds these writes together.
+        if (_sharedConnection is not null)
+        {
+            using var session = OpenSession();
+            WriteOrder(areas, session.CreateCommand);
+            return;
+        }
+
+        using var connection = _connectionFactory!.Open();
         using var transaction = connection.BeginTransaction();
+        WriteOrder(areas, () =>
+        {
+            var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            return command;
+        });
+        transaction.Commit();
+    }
+
+    private static void WriteOrder(IReadOnlyList<Area> areas, Func<SqliteCommand> createCommand)
+    {
         foreach (var area in areas)
         {
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
+            using var command = createCommand();
             command.CommandText =
                 "UPDATE areas SET sort_order = $sortOrder, modified_at = $modifiedAt WHERE id = $id;";
             command.Parameters.AddWithValue("$id", area.Id.ToString());
@@ -212,13 +243,11 @@ public sealed class SqliteAreaRepository : IAreaRepository
                 throw new DomainException("That area no longer exists.");
             }
         }
-
-        transaction.Commit();
     }
 
     public void Delete(AreaId id)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText = "DELETE FROM areas WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id.ToString());
@@ -227,7 +256,7 @@ public sealed class SqliteAreaRepository : IAreaRepository
 
     public Area? GetById(AreaId id)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText = $"SELECT {Columns} FROM areas WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id.ToString());
@@ -237,7 +266,7 @@ public sealed class SqliteAreaRepository : IAreaRepository
 
     public IReadOnlyList<Area> GetAll()
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText = $"SELECT {Columns} FROM areas ORDER BY sort_order, created_at;";
         using var reader = command.ExecuteReader();

@@ -42,7 +42,7 @@ public sealed class WorkspaceSeedTests
                 var resources = provider.GetRequiredService<IResourceRepository>();
                 var areas = provider.GetRequiredService<IAreaRepository>();
                 var groups = provider.GetRequiredService<IResourceGroupRepository>();
-                AssertTheSample(seeded, projects, files, resources, areas, groups);
+                AssertTheSample(seeded, projects, files, resources, areas, groups, DateOnly.FromDateTime(DateTime.Today));
 
                 foreach (var file in new[] { seeded.Reference, seeded.Photos })
                 {
@@ -92,7 +92,7 @@ public sealed class WorkspaceSeedTests
 
         var seeded = WorkspaceSeed.Populate(TestShell.ProjectServiceOf(shell));
 
-        AssertTheSample(seeded, projects, files, resources, areas, groups);
+        AssertTheSample(seeded, projects, files, resources, areas, groups, TestShell.DesignDate);
     }
 
     private static void AssertTheSample(
@@ -101,7 +101,8 @@ public sealed class WorkspaceSeedTests
         IProjectFileRepository files,
         IResourceRepository resources,
         IAreaRepository areas,
-        IResourceGroupRepository groups)
+        IResourceGroupRepository groups,
+        DateOnly today)
     {
         Assert.Equal(
             ["Econ Unit 4 Review", "Overgrome", "Physics Bridge", "Science Notes", "Stock Bot"],
@@ -111,7 +112,7 @@ public sealed class WorkspaceSeedTests
         Assert.Empty(files.GetForProject(seeded.StockBot.Id));
         Assert.Empty(files.GetForProject(seeded.EconReview.Id));
 
-        AssertTheAreasAndStatuses(seeded, projects, areas);
+        AssertTheAreasAndStatuses(seeded, projects, areas, today);
         AssertTheBroadProject(seeded, files, resources, groups);
 
         Assert.Equal(
@@ -154,10 +155,10 @@ public sealed class WorkspaceSeedTests
 
     /// <summary>
     /// Slice B: School first, then Personal; each sample project in its area with its status.
-    /// Physics Bridge's target is the fixed 12 December 2026.
+    /// Physics Bridge's target is the seed clock's today plus 11 days.
     /// </summary>
     private static void AssertTheAreasAndStatuses(
-        SeededWorkspace seeded, IProjectRepository projects, IAreaRepository areas)
+        SeededWorkspace seeded, IProjectRepository projects, IAreaRepository areas, DateOnly today)
     {
         Assert.Equal(["School", "Personal"], areas.GetAll().Select(a => a.Name));
         Assert.Equal(seeded.School.Id, areas.GetAll()[0].Id);
@@ -165,7 +166,7 @@ public sealed class WorkspaceSeedTests
 
         var byName = projects.GetAll().ToDictionary(p => p.Name);
         Assert.Equal(
-            (seeded.School.Id, ProjectStatus.Active, new DateOnly(2026, 12, 12)),
+            (seeded.School.Id, ProjectStatus.Active, today.AddDays(11)),
             (byName["Physics Bridge"].AreaId, byName["Physics Bridge"].Status, byName["Physics Bridge"].TargetDate));
         Assert.Equal(
             (seeded.School.Id, ProjectStatus.Done, (DateOnly?)null),

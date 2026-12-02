@@ -225,5 +225,80 @@ public sealed class ProjectServiceAreaTests : IDisposable
             Assert.Throws<DomainException>(() => _service.SetProjectTargetDate(missing, null)).Message);
     }
 
+    // ---- creating a project in an area, and a new area, as one unit (B3 review) ----
+
+    [Fact]
+    public void CreateProject_InAnArea_IsFiledThere()
+    {
+        var school = _service.CreateArea("School");
+
+        var created = _service.CreateProject("Chem Lab", school.Id);
+
+        Assert.Equal(school.Id, _f.Projects.GetById(created.Id)!.AreaId);
+    }
+
+    [Fact]
+    public void CreateProject_InAnArea_WhenTheUnitFails_SavesNoProject()
+    {
+        var school = _service.CreateArea("School");
+        var failing = _f.CreateService(mutations: new FailAfterMutation(_f.Database.Factory));
+
+        Assert.Throws<InvalidOperationException>(() => failing.CreateProject("Chem Lab", school.Id));
+
+        Assert.DoesNotContain(_f.Projects.GetAll(), p => p.Name == "Chem Lab");
+    }
+
+    [Fact]
+    public void CreateProjectInNewArea_WritesTheAreaAndTheProjectInIt()
+    {
+        var created = _service.CreateProjectInNewArea("Chem Lab", " Labs ");
+
+        var labs = Assert.Single(_areas.GetAll());
+        Assert.Equal("Labs", labs.Name);
+        Assert.Equal(labs.Id, _f.Projects.GetById(created.Id)!.AreaId);
+    }
+
+    [Fact]
+    public void CreateProjectInNewArea_WhenTheProjectWriteFails_LeavesNoAreaBehind()
+    {
+        var failing = _f.CreateService(mutations: new FailAfterMutation(_f.Database.Factory));
+
+        Assert.Throws<InvalidOperationException>(() => failing.CreateProjectInNewArea("Chem Lab", "Labs"));
+
+        Assert.Empty(_areas.GetAll());
+        Assert.DoesNotContain(_f.Projects.GetAll(), p => p.Name == "Chem Lab");
+    }
+
+    [Fact]
+    public void CreateProjectInNewArea_WithABlankAreaName_WritesNothing()
+    {
+        Assert.Equal(
+            "An area needs a name.",
+            Assert.Throws<DomainException>(() => _service.CreateProjectInNewArea("Chem Lab", "  ")).Message);
+
+        Assert.Empty(_areas.GetAll());
+        Assert.DoesNotContain(_f.Projects.GetAll(), p => p.Name == "Chem Lab");
+    }
+
+    [Fact]
+    public void MoveProjectToNewArea_CreatesTheAreaAndMovesTheProject()
+    {
+        var area = _service.MoveProjectToNewArea(_f.Project.Id, "Labs");
+
+        Assert.Equal("Labs", Assert.Single(_areas.GetAll()).Name);
+        Assert.Equal(area.Id, _f.Projects.GetById(_f.Project.Id)!.AreaId);
+    }
+
+    [Fact]
+    public void MoveProjectToNewArea_WhenTheMoveFails_LeavesNoAreaBehind()
+    {
+        var failing = _f.CreateService(mutations: new FailAfterMutation(_f.Database.Factory));
+
+        Assert.Throws<InvalidOperationException>(() => failing.MoveProjectToNewArea(_f.Project.Id, "Labs"));
+
+        Assert.Empty(_areas.GetAll());
+        Assert.Null(_f.Projects.GetById(_f.Project.Id)!.AreaId);
+    }
+
     public void Dispose() => _f.Dispose();
 }

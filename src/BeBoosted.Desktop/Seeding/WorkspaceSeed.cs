@@ -36,10 +36,10 @@ internal static class WorkspaceSeed
     public const string LabDriveFolderId = "bb-seed-lab-drive";
 
     /// <summary>
-    /// Physics Bridge's target date, the spec's "Dec 12". Fixed rather than read from a clock,
-    /// as every other value in the sample is, so captures and <c>bb seed</c> show the same date.
+    /// How far ahead of the seed clock's today Physics Bridge's target date sits, so a fresh
+    /// <c>bb seed</c> always shows an upcoming date. Captures stay stable because their clock is fixed.
     /// </summary>
-    public static readonly DateOnly PhysicsBridgeTarget = new(2026, 12, 12);
+    public const int PhysicsBridgeTargetDays = 11;
 
     public static SeededWorkspace Populate(ProjectService projects)
     {
@@ -90,7 +90,9 @@ internal static class WorkspaceSeed
             var school = projects.CreateArea("School");
             var personal = projects.CreateArea("Personal");
             projects.MoveProjectToArea(bridge.Id, school.Id);
-            projects.SetProjectTargetDate(bridge.Id, PhysicsBridgeTarget);
+            // The project was made at the seed clock's now, so its creation date is that clock's today.
+            projects.SetProjectTargetDate(
+                bridge.Id, DateOnly.FromDateTime(bridge.CreatedAt.Date).AddDays(PhysicsBridgeTargetDays));
             projects.MoveProjectToArea(econ.Id, school.Id);
             projects.SetProjectStatus(econ.Id, ProjectStatus.Done);
             projects.MoveProjectToArea(overgrome.Id, personal.Id);

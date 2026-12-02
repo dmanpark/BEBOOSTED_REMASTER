@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
@@ -137,11 +138,38 @@ public partial class ProjectWorkspaceView : UserControl
     }
 
     /// <summary>A refused name keeps the prompt open with what was typed; the notice says why.</summary>
-    private void OnCreateAreaClick(object? sender, RoutedEventArgs e)
+    private void OnCreateAreaClick(object? sender, RoutedEventArgs e) => CreateAreaFrom(sender);
+
+    /// <summary>Enter in the name field does what Create does.</summary>
+    private void OnNewAreaNameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CreateAreaFrom(sender);
+        }
+    }
+
+    private void CreateAreaFrom(object? sender)
     {
         if (Vm?.TryCreateAreaHere() == true)
         {
             ProjectsView.CloseFlyout(sender);
+        }
+    }
+
+    /// <summary>Cancel goes back to the list of areas, with nothing created.</summary>
+    private void OnCancelNewAreaClick(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.FindAncestorOfType<FlyoutPresenter>()?.GetVisualDescendants().OfType<Panel>()
+                .FirstOrDefault(p => p.Children.Any(c => c.Name == "NewAreaForm")) is { } panel)
+        {
+            if (Vm is { } detail)
+            {
+                detail.NewAreaName = string.Empty;
+            }
+
+            ShowAreaPart(panel, naming: false);
         }
     }
 

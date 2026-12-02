@@ -30,6 +30,14 @@ public sealed class ProjectService(
 {
     public Project CreateProject(string name)
     {
+        var project = NewProject(name);
+        projects.Add(project);
+        return project;
+    }
+
+    /// <summary>A validated project with its accent and its claimed folder segment, not yet written.</summary>
+    private Project NewProject(string name)
+    {
         var accent = ProjectPalette.ColorFor(projects.GetAll().Count);
         var project = Project.Create(name, accent, clock.Now);
 
@@ -37,8 +45,6 @@ public sealed class ProjectService(
         var claimed = SiblingProjectSegments(exclude: null);
         var reserved = storage.ReserveFolderSegment(string.Empty, preferred, claimed);
         project.RelocateTo(reserved, clock.Now);
-
-        projects.Add(project);
         return project;
     }
 
@@ -69,9 +75,7 @@ public sealed class ProjectService(
     /// <summary>A new area goes after the last one.</summary>
     public Area CreateArea(string name)
     {
-        var existing = areas.GetAll();
-        var order = existing.Count == 0 ? 0 : existing.Max(a => a.SortOrder) + 1;
-        var area = Area.Create(name, order, clock.Now);
+        var area = NewArea(name);
         areas.Add(area);
         return area;
     }
@@ -129,6 +133,68 @@ public sealed class ProjectService(
     /// ON DELETE SET NULL; nothing else about them changes.
     /// </summary>
     public void DeleteArea(AreaId id) => areas.Delete(RequireArea(id).Id);
+
+    /// <summary>
+    /// A new project filed straight into an area: the project row is written with its area,
+    /// inside one unit, so it is never saved without it. With no area it is the plain
+    /// <see cref="CreateProject(string)"/>.
+    /// </summary>
+    public Project CreateProject(string name, AreaId? areaId)
+    {
+        if (areaId is not { } target)
+        {
+            return CreateProject(name);
+        }
+
+        RequireArea(target);
+        var project = NewProject(name);
+        project.MoveToArea(areaId, clock.Now);
+        mutations.Execute((projectRepo, _, _, _, _, _) => projectRepo.Add(project));
+        return project;
+    }
+
+    /// <summary>
+    /// New project with "New area…": the area and the project in it are written as one unit,
+    /// so a failure leaves neither, and a retry cannot make a second area. A blank area name
+    /// is refused before anything is written.
+    /// </summary>
+    public Project CreateProjectInNewArea(string name, string areaName)
+    {
+        var area = NewArea(areaName);
+        var project = NewProject(name);
+        project.MoveToArea(area.Id, clock.Now);
+        mutations.Execute((projectRepo, _, _, _, _, areaRepo) =>
+        {
+            areaRepo.Add(area);
+            projectRepo.Add(project);
+        });
+        return project;
+    }
+
+    /// <summary>
+    /// "New area…" from a project's header: creates the area and moves the project into it as
+    /// one unit, so a failed move leaves no area behind.
+    /// </summary>
+    public Area MoveProjectToNewArea(ProjectId id, string areaName)
+    {
+        var area = NewArea(areaName);
+        var project = Require(id);
+        project.MoveToArea(area.Id, clock.Now);
+        mutations.Execute((projectRepo, _, _, _, _, areaRepo) =>
+        {
+            areaRepo.Add(area);
+            projectRepo.Update(project);
+        });
+        return area;
+    }
+
+    /// <summary>A validated area placed after the last one, not yet written.</summary>
+    private Area NewArea(string name)
+    {
+        var existing = areas.GetAll();
+        var order = existing.Count == 0 ? 0 : existing.Max(a => a.SortOrder) + 1;
+        return Area.Create(name, order, clock.Now);
+    }
 
     public void MoveProjectToArea(ProjectId id, AreaId? areaId)
     {

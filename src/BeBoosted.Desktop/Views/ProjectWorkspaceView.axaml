@@ -152,11 +152,19 @@
                       </ItemsControl>
                       <StackPanel x:Name="NewAreaForm" Width="240" Spacing="10" Margin="4" IsVisible="False">
                         <TextBlock Text="New area" FontWeight="SemiBold" />
-                        <TextBox Text="{Binding NewAreaName}" PlaceholderText="Area name"
-                                 AutomationProperties.Name="New area name" />
-                        <Button Classes="primary" Content="Create" HorizontalAlignment="Right"
-                                Click="OnCreateAreaClick"
-                                AutomationProperties.Name="Create area" />
+                        <StackPanel Spacing="6">
+                          <TextBlock Classes="metaLabel" Text="Area name" />
+                          <TextBox Text="{Binding NewAreaName}"
+                                   AutomationProperties.Name="New area name"
+                                   KeyDown="OnNewAreaNameKeyDown" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                          <Button Content="Cancel" Click="OnCancelNewAreaClick"
+                                  AutomationProperties.Name="Cancel new area" />
+                          <Button Classes="primary" Content="Create"
+                                  Click="OnCreateAreaClick"
+                                  AutomationProperties.Name="Create area" />
+                        </StackPanel>
                       </StackPanel>
                     </Panel>
                   </Flyout>
@@ -207,6 +215,7 @@
               <!-- The target date in mono, or a quiet `Target date` when there is none. Either
                    opens the app's date picker, with Clear beside it once a date is set. -->
               <Button x:Name="TargetDateButton" Classes="link" VerticalAlignment="Center"
+                      ToolTip.Tip="Target date"
                       AutomationProperties.Name="{Binding TargetDateName}">
                 <Panel>
                   <TextBlock Classes="mono" Text="{Binding TargetDateText}"

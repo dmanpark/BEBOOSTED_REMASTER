@@ -214,28 +214,27 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     {
         // Every project in the area, Done ones included: they all fall to No area.
         var projectCount = _projects.GetAll().Count(p => p.AreaId == id);
-        var scope = projectCount switch
-        {
-            0 => "It has no projects",
-            1 => "Its 1 project moves to No area",
-            _ => $"Its {projectCount} projects move to No area",
-        };
         Confirmation = new ConfirmationPrompt(
-            $"Delete the area '{name}'? {scope}. Nothing else is deleted.",
+            projectCount switch
+            {
+                0 => $"Delete '{name}'? It's empty, so nothing else goes with it.",
+                1 => $"Delete '{name}'? Its 1 project moves to No area. Nothing else is deleted.",
+                _ => $"Delete '{name}'? Its {projectCount} projects move to No area. Nothing else is deleted.",
+            },
             "Delete area",
             IsTaskDeletion: false);
         _pendingConfirmedAction = () => MutateProjects(() => _service.DeleteArea(id));
     }
 
     /// <summary>
-    /// A target date in mono, as the index card and the project header show it: "DEC 12", with
-    /// the year only when it is not this year's.
+    /// A target date in mono, as the project header shows it: "DEC 12", with the year only when
+    /// it is not this year's. Invariant month names, as the Board's dates use.
     /// </summary>
     public static string FormatTargetDate(DateOnly date, DateOnly today)
         => (date.Year == today.Year
-                ? date.ToString("MMM d", System.Globalization.CultureInfo.CurrentCulture)
-                : date.ToString("MMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture))
-            .ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+                ? date.ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)
+                : date.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture))
+            .ToUpperInvariant();
 
     /// <summary>The areas a picker offers, in the index's order. Read fresh each time.</summary>
     internal IReadOnlyList<Area> GetAreas() => _service.GetAreas();
@@ -349,8 +348,8 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// Returns true when created (the view closes its flyout). With New area… chosen the area is
-    /// made first, so a refused area name (the DomainException's own sentence) creates nothing.
+    /// Returns true when created (the view closes its flyout). A refused area name (the
+    /// DomainException's own sentence) creates nothing.
     /// </summary>
     public bool TryCreateProject()
     {
@@ -359,25 +358,19 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
             return false;
         }
 
+        // One unit each way: the project is written with its area, and with New area… the area
+        // and the project are written together, so a failure leaves nothing and a retry
+        // cannot make a second area or a second project. One announcement on success, which
+        // rebuilds this index through RefreshActive.
         var choice = NewProjectArea;
         ProjectId? createdId = null;
         if (!TryMutate(
-                () =>
+                () => createdId = (choice switch
                 {
-                    AreaId? areaId = choice switch
-                    {
-                        { IsNewArea: true } => _service.CreateArea(NewProjectAreaName).Id,
-                        { AreaId: { } id } => id,
-                        _ => null,
-                    };
-                    var created = _service.CreateProject(NewProjectName);
-                    createdId = created.Id;
-                    if (areaId is { } target)
-                    {
-                        _service.MoveProjectToArea(created.Id, target);
-                    }
-                },
-                refresh: ReloadList))
+                    { IsNewArea: true } => _service.CreateProjectInNewArea(NewProjectName, NewProjectAreaName),
+                    _ => _service.CreateProject(NewProjectName, choice?.AreaId),
+                }).Id,
+                refresh: NotifyTasksMutated))
         {
             // A refused name or a folder that could not be claimed: the typed text
             // stays, the same as a refused File or group title elsewhere on this surface.
@@ -550,9 +543,9 @@ public sealed partial class ProjectCardViewModel(
 
     public bool HasTargetDate => Project.TargetDate is not null;
 
-    /// <summary>The target date in mono when set (<see cref="ProjectsViewModel.FormatTargetDate"/>).</summary>
+    /// <summary>The target date in mono when set: <c>TARGET DEC 12</c>.</summary>
     public string? TargetDateText
-        => Project.TargetDate is { } date ? ProjectsViewModel.FormatTargetDate(date, today) : null;
+        => Project.TargetDate is { } date ? $"TARGET {ProjectsViewModel.FormatTargetDate(date, today)}" : null;
 
     public string MetaText
     {

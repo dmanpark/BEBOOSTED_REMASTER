@@ -257,7 +257,7 @@ public sealed class ResourceGroupMembershipTests : IDisposable
         _fixture.Assign(resource.Id, group.Id);
 
         Assert.Throws<InvalidOperationException>(() =>
-            _fixture.Mutations.Execute((_, _, resources, _, groups) =>
+            _fixture.Mutations.Execute((_, _, resources, _, groups, _) =>
             {
                 resources.Delete(resource.Id);
                 groups.Delete(group.Id);

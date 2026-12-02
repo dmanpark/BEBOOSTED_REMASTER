@@ -212,7 +212,7 @@ public sealed class ProjectsIndexUiTests
 
         var bridge = Card(scene.Window, "Physics Bridge");
         Assert.Contains("0 open tasks · 3 Files", VisibleTexts(bridge));
-        var date = Assert.Single(bridge.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "DEC 12");
+        var date = Assert.Single(bridge.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "TARGET AUG 22");
         Assert.Contains("Mono", date.FontFamily.Name, StringComparison.OrdinalIgnoreCase);
         Assert.True(date.FontSize >= 11);
 
@@ -320,7 +320,7 @@ public sealed class ProjectsIndexUiTests
         Assert.NotNull(scene.Areas.GetById(scene.Seeded.School.Id));
         // The count includes the Done project: it falls to No area too.
         Assert.Equal(
-            "Delete the area 'School'? Its 2 projects move to No area. Nothing else is deleted.",
+            "Delete 'School'? Its 2 projects move to No area. Nothing else is deleted.",
             scene.Index.Confirmation?.Message);
         Click(scene.Window, VisibleButton(Index(scene.Window), "Confirm: Delete area"));
 
@@ -416,6 +416,159 @@ public sealed class ProjectsIndexUiTests
         Assert.Equal(2, scene.Areas.GetAll().Count);
         Assert.Equal("Chem Lab", scene.Index.NewProjectName);
         scene.Window.Close();
+    }
+    // ---- B3 review round ------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void DeletingAnAreaWithOneProject_SaysSoInTheSingular()
+    {
+        var scene = Show((service, seeded) => service.MoveProjectToArea(seeded.StockBot.Id, null));
+
+        Group(scene, "Personal").RequestDeleteCommand.Execute(null);
+
+        Assert.Equal(
+            "Delete 'Personal'? Its 1 project moves to No area. Nothing else is deleted.",
+            scene.Index.Confirmation?.Message);
+        Assert.Equal("Delete area", scene.Index.Confirmation?.ConfirmLabel);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void DeletingAnEmptyArea_SaysNothingElseGoesWithIt()
+    {
+        var scene = Show((service, _) => service.CreateArea("Labs"));
+
+        Group(scene, "Labs").RequestDeleteCommand.Execute(null);
+
+        Assert.Equal("Delete 'Labs'? It's empty, so nothing else goes with it.", scene.Index.Confirmation?.Message);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void CreatingAProject_AnnouncesOnce_AndReloadsTheIndexOnce()
+    {
+        var scene = Show();
+
+        scene.Index.NewProjectName = "Chem Lab";
+        Assert.True(scene.Index.TryCreateProject());
+
+        Assert.Equal(1, scene.Announcements);
+        Assert.Equal(1, scene.Reloads);
+        scene.Window.Close();
+    }
+
+    [Fact]
+    public void TheTargetDate_ReadsTheSameInAnyCulture()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("fr-FR");
+
+            Assert.Equal("DEC 12", ProjectsViewModel.FormatTargetDate(new DateOnly(2026, 12, 12), new DateOnly(2026, 8, 11)));
+            Assert.Equal("JAN 15, 2027", ProjectsViewModel.FormatTargetDate(new DateOnly(2027, 1, 15), new DateOnly(2026, 8, 11)));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
+
+    /// <summary>A unit of work that refuses while <see cref="Fail"/> is set, else runs the real one.</summary>
+    private sealed class SwitchableMutations(IProjectMutations inner) : IProjectMutations
+    {
+        public bool Fail { get; set; }
+
+        public void Execute(
+            Action<IProjectRepository, IProjectFileRepository, IResourceRepository, BeBoosted.Application.Tasks.ITaskRepository,
+                IResourceGroupRepository, IAreaRepository> mutation)
+        {
+            if (Fail)
+            {
+                throw new BeBoosted.Domain.DomainException("The database is busy.");
+            }
+
+            inner.Execute(mutation);
+        }
+    }
+
+    private sealed record FailingScene(
+        ShellViewModel Shell, SwitchableMutations Mutations, InMemoryProjectRepository Projects, InMemoryAreaRepository Areas);
+
+    private static FailingScene ShowWithSwitchableWrites()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var projects = new InMemoryProjectRepository();
+        var files = new InMemoryProjectFileRepository();
+        var resources = new InMemoryResourceRepository();
+        var groups = new InMemoryResourceGroupRepository();
+        var areas = new InMemoryAreaRepository();
+        var mutations = new SwitchableMutations(
+            new InMemoryProjectMutations(projects, files, resources, tasks, groups, areas));
+        var shell = TestShell.Create(
+            tasks: tasks, projects: projects, files: files, resources: resources, groups: groups, areas: areas,
+            projectMutations: mutations);
+        return new FailingScene(shell, mutations, projects, areas);
+    }
+
+    [AvaloniaFact]
+    public void NewProject_WithANewArea_WhenTheWriteFails_LeavesNoArea_AndARetryMakesOneOfEach()
+    {
+        var scene = ShowWithSwitchableWrites();
+        var index = scene.Shell.Projects;
+        index.NewProjectName = "Chem Lab";
+        index.NewProjectArea = index.NewProjectAreaOptions.Single(o => o.IsNewArea);
+        index.NewProjectAreaName = "Labs";
+
+        scene.Mutations.Fail = true;
+        Assert.False(index.TryCreateProject());
+        Assert.Equal("The database is busy.", scene.Shell.Failures.Message);
+        Assert.Empty(scene.Areas.GetAll());
+        Assert.Empty(scene.Projects.GetAll());
+
+        scene.Mutations.Fail = false;
+        Assert.True(index.TryCreateProject());
+        var labs = Assert.Single(scene.Areas.GetAll());
+        Assert.Equal(labs.Id, Assert.Single(scene.Projects.GetAll()).AreaId);
+    }
+
+    [AvaloniaFact]
+    public void NewProject_InAnArea_WhenTheWriteFails_SavesNoProject_AndARetryMakesOne()
+    {
+        var scene = ShowWithSwitchableWrites();
+        var school = TestShell.ProjectServiceOf(scene.Shell).CreateArea("School");
+        var index = scene.Shell.Projects;
+        index.ReloadList();
+        index.NewProjectName = "Chem Lab";
+        index.NewProjectArea = index.NewProjectAreaOptions.Single(o => o.Name == "School");
+
+        scene.Mutations.Fail = true;
+        Assert.False(index.TryCreateProject());
+        Assert.Empty(scene.Projects.GetAll());
+
+        scene.Mutations.Fail = false;
+        Assert.True(index.TryCreateProject());
+        Assert.Equal(school.Id, Assert.Single(scene.Projects.GetAll()).AreaId);
+    }
+
+    [AvaloniaFact]
+    public void NewArea_FromTheChip_WhenTheMoveFails_LeavesNoArea_AndARetryMakesOne()
+    {
+        var scene = ShowWithSwitchableWrites();
+        var project = TestShell.ProjectServiceOf(scene.Shell).CreateProject("Chem Lab");
+        scene.Shell.Projects.OpenProject(project.Id);
+        var detail = scene.Shell.Projects.Detail!;
+        detail.NewAreaName = "Labs";
+
+        scene.Mutations.Fail = true;
+        Assert.False(detail.TryCreateAreaHere());
+        Assert.Empty(scene.Areas.GetAll());
+        Assert.Null(scene.Projects.GetById(project.Id)!.AreaId);
+
+        scene.Mutations.Fail = false;
+        Assert.True(detail.TryCreateAreaHere());
+        var labs = Assert.Single(scene.Areas.GetAll());
+        Assert.Equal(labs.Id, scene.Projects.GetById(project.Id)!.AreaId);
     }
 }
 #endif

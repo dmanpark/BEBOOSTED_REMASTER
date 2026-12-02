@@ -381,7 +381,8 @@ public sealed class ProjectWorkspaceUiTests
         Assert.Contains(status.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Active");
         Assert.DoesNotContain("primary", status.Classes);
         var date = Assert.Single(
-            header.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "DEC 12");
+            header.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "AUG 22");
+        Assert.Equal("Target date", ToolTip.GetTip(VisibleButton(header, "Target date AUG 22")));
         Assert.Contains("Mono", date.FontFamily.Name, StringComparison.OrdinalIgnoreCase);
 
         // Beside the title, before the header's own actions.
@@ -560,7 +561,7 @@ public sealed class ProjectWorkspaceUiTests
         var header = Header(scene.Window);
         Assert.Contains(VisibleButton(header, "Target date SEP 4").GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "SEP 4");
         Assert.Contains(
-            scene.Shell.Projects.Groups.SelectMany(g => g.Cards), c => c.Name == "Science Notes" && c.TargetDateText == "SEP 4");
+            scene.Shell.Projects.Groups.SelectMany(g => g.Cards), c => c.Name == "Science Notes" && c.TargetDateText == "TARGET SEP 4");
 
         scene.Detail.ClearTargetDateCommand.Execute(null);
         Render(scene.Window);
@@ -577,6 +578,47 @@ public sealed class ProjectWorkspaceUiTests
         scene.Detail.SetTargetDate(new DateOnly(2027, 1, 15));
 
         Assert.Equal("JAN 15, 2027", scene.Detail.TargetDateText);
+        scene.Window.Close();
+    }
+    [AvaloniaFact]
+    public void NewArea_FromTheChip_IsTitledAndLabelled_AndCancelGoesBackToTheList()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Area: No area"));
+        Click(scene.Window, VisibleButton(scene.Window, "Move to area New area…"));
+        var texts = scene.Window.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
+        Assert.Contains("New area", texts);
+        Assert.Contains("Area name", texts);
+        Assert.True(VisibleButton(scene.Window, "Create area").IsEffectivelyVisible);
+
+        Click(scene.Window, VisibleButton(scene.Window, "Cancel new area"));
+
+        Assert.Contains(
+            scene.Window.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Move to area Personal");
+        Assert.Equal(2, scene.Areas.GetAll().Count);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void NewArea_FromTheChip_EnterCreates()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Area: No area"));
+        Click(scene.Window, VisibleButton(scene.Window, "Move to area New area…"));
+        var field = Assert.Single(
+            scene.Window.GetVisualDescendants().OfType<TextBox>(),
+            t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "New area name");
+        field.Focus();
+        field.Text = "Lab";
+        scene.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Render(scene.Window);
+
+        var lab = Assert.Single(scene.Areas.GetAll(), a => a.Name == "Lab");
+        Assert.Equal(lab.Id, scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.AreaId);
         scene.Window.Close();
     }
 #endif

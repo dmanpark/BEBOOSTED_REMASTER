@@ -180,16 +180,13 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// New area… from the chip: creates the area and moves the project into it, as one change.
+    /// New area… from the chip: creates the area and moves the project into it as one unit, so a
+    /// failed move leaves no area behind for a retry to duplicate.
     /// A blank name is the area's to refuse, and its sentence reaches the notice bar unchanged.
     /// </summary>
     public bool TryCreateAreaHere()
     {
-        var created = _owner.MutateProjects(() =>
-        {
-            var area = _service.CreateArea(NewAreaName);
-            _service.MoveProjectToArea(Project.Id, area.Id);
-        });
+        var created = _owner.MutateProjects(() => _service.MoveProjectToNewArea(Project.Id, NewAreaName));
         if (created)
         {
             NewAreaName = string.Empty;
