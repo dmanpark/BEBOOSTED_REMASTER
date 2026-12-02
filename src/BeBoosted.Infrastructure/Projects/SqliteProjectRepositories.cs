@@ -311,7 +311,7 @@ public sealed class SqliteProjectFileRepository : IProjectFileRepository
         using var command = session.CreateCommand();
         command.CommandText =
             """
-            UPDATE project_files SET title = $title, description = $description,
+            UPDATE project_files SET project_id = $projectId, title = $title, description = $description,
                 folder_segment = $folderSegment, modified_at = $modifiedAt,
                 drive_folder_id = $driveFolderId, drive_last_synced_at = $driveLastSyncedAt,
                 drive_sync_problem = $driveSyncProblem, drive_problem_at = $driveProblemAt,

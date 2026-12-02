@@ -346,6 +346,92 @@ public sealed class ProjectService(
     }
 
     /// <summary>
+    /// Moves a File, with its groups and documents, into another Project. This is
+    /// <see cref="RenameFile"/> with a different parent, and it keeps the reconciler's two
+    /// invariants rather than adding a mechanism of its own: the File row names where its
+    /// documents should be, and each resource row names where its bytes are.
+    ///
+    /// Returns how many of the File's documents are still outside its new folder — locked by
+    /// another program, or waiting on a reconcile that failed or was deferred. The move has
+    /// succeeded either way; they stay openable where they are and move on a later reconcile.
+    /// </summary>
+    public int MoveFile(ProjectFileId fileId, ProjectId targetProjectId)
+    {
+        // 1. Refuse unsafe shapes before writing anything — before the reservation too,
+        // since reserving creates a directory.
+        var file = files.GetById(fileId)
+            ?? throw new DomainException("That file no longer exists.");
+        var source = Require(file.ProjectId);
+        var target = Require(targetProjectId);
+        if (target.Id == source.Id)
+        {
+            throw new DomainException($"That File is already in {source.Name}.");
+        }
+
+        if (target.Status == ProjectStatus.Done)
+        {
+            throw new DomainException($"{target.Name} is marked Done. Set it to Active or Paused first.");
+        }
+
+        // FolderFor returns segments verbatim, so an unclaimed parent would resolve to the
+        // resources root and the reconciler would flatten documents into it: the hazard
+        // RenameFile and RequireClaimedGroupParent guard. All three must be claimed — the
+        // source too, because until the commit its folder is where the bytes are.
+        if (source.FolderSegment.Length == 0 || file.FolderSegment.Length == 0
+            || target.FolderSegment.Length == 0)
+        {
+            throw new DomainException(
+                "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+        }
+
+        // 2. Reserve the File's folder under the target. No owned segment: nothing under the
+        // target is this File's yet, so a same-named sibling displaces it to " (2)".
+        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
+        var claimed = SiblingFileSegments(target.Id, exclude: null);
+        var reserved = storage.ReserveFolderSegment(target.FolderSegment, preferred, claimed);
+
+        // 3. The commit point. The Project and the segment change together in one row
+        // update; group rows don't change, because a group's segment is relative to its
+        // File's folder, and tasks are untouched because a task's project is its own.
+        var now = clock.Now;
+        mutations.Execute((_, fileRepo, _, _, _) =>
+        {
+            file.MoveTo(target, reserved, now);
+            fileRepo.Update(file);
+        });
+
+        // 4. Bytes follow, best-effort. Through AfterCommit, as RenameGroup does: the File
+        // already belongs to the target, so a throw here could only misreport a move that
+        // happened. Whatever doesn't move is recorded where it actually is and converges on
+        // a later reconcile or launch. A linked File is skipped by the reconciler: its items
+        // hold no bytes.
+        AfterCommit(() => reconciler?.ReconcileProject(target.Id));
+
+        // 5. What didn't move, for the notice. No identity changes, so no provenance
+        // invalidation: every resource id, and so every citation, still resolves.
+        return file.IsLinked ? 0 : CountOutsideFolder(file, ResourceLayout.FolderFor(target, file));
+    }
+
+    /// <summary>
+    /// The File's documents whose recorded path is not under <paramref name="folder"/>. Read
+    /// after the commit, so a failed read reports nothing waiting rather than turning a move
+    /// that succeeded into an error; the documents are recorded where they are either way.
+    /// </summary>
+    private int CountOutsideFolder(ProjectFile file, string folder)
+    {
+        var prefix = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+        try
+        {
+            return resources.GetForFile(file.Id).Count(resource => resource.StoredPath is { } path
+                && !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
     /// Runs one side effect that follows a committed write, and swallows anything it throws.
     /// The write has already landed and nothing here can undo it, so a failure can only do
     /// two things, both worse than the failure itself: skip the side effects after it, and

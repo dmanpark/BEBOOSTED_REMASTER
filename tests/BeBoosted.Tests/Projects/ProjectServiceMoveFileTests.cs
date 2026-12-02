@@ -1,0 +1,505 @@
+using BeBoosted.Application.Ai;
+using BeBoosted.Application.Projects;
+using BeBoosted.Domain;
+using BeBoosted.Domain.Ai;
+using BeBoosted.Domain.Projects;
+using BeBoosted.Infrastructure.Ai;
+using BeBoosted.Infrastructure.Calendar;
+using BeBoosted.Infrastructure.Projects;
+using BeBoosted.Infrastructure.Tasks;
+using BeBoosted.Tests.Support;
+
+namespace BeBoosted.Tests.Projects;
+
+/// <summary>
+/// <see cref="ProjectService.MoveFile"/> over a real database and a real resources
+/// directory: one test per row of the spec's interruption table, plus a name collision at
+/// the target, a File with grouped and loose documents and an empty group, and AI provenance
+/// that still resolves. The move is <see cref="ProjectService.RenameFile"/> with a different
+/// parent, so it is held to the same two invariants the reconciler keeps: the File row names
+/// where its documents should be, and each resource row names where its bytes are.
+/// </summary>
+public sealed class ProjectServiceMoveFileTests : IDisposable
+{
+    private readonly ResourceGroupFixture _f = new();
+
+    public void Dispose() => _f.Dispose();
+
+    /// <summary>
+    /// Delegates everything and records each call. <see cref="Locked"/> stands in for a
+    /// document another program holds open: <see cref="LocalResourceStorage.MoveInto"/>
+    /// answers an <see cref="IOException"/> with null, and so does this, on every platform.
+    /// <see cref="FailReservationOf"/> is a deterministic wall on one folder name, the shape
+    /// that makes the startup backfill skip a row and defer the sweep.
+    /// </summary>
+    private sealed class RecordingStorage(IResourceStorage inner) : IResourceStorage
+    {
+        public List<string> Calls { get; } = [];
+
+        public HashSet<string> Locked { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public string? FailReservationOf { get; set; }
+
+        public string Store(
+            string relativeFolder, string preferredFileName, string sourcePath,
+            IReadOnlySet<string> claimedFolders)
+        {
+            Calls.Add($"Store {relativeFolder}");
+            return inner.Store(relativeFolder, preferredFileName, sourcePath, claimedFolders);
+        }
+
+        public string? MoveInto(
+            string currentStoredPath, string relativeFolder, string preferredFileName,
+            IReadOnlySet<string> claimedFolders)
+        {
+            Calls.Add($"MoveInto {currentStoredPath}");
+            return Locked.Contains(currentStoredPath)
+                ? null
+                : inner.MoveInto(currentStoredPath, relativeFolder, preferredFileName, claimedFolders);
+        }
+
+        public string ReserveFolderSegment(
+            string relativeParent, string preferredSegment, IReadOnlySet<string> claimed, string? ownedSegment = null)
+        {
+            Calls.Add($"Reserve {relativeParent} {preferredSegment}");
+            return string.Equals(preferredSegment, FailReservationOf, StringComparison.Ordinal)
+                ? throw new IOException("the filesystem refused this name")
+                : inner.ReserveFolderSegment(relativeParent, preferredSegment, claimed, ownedSegment);
+        }
+
+        public string ResolvePath(string storedPath)
+        {
+            Calls.Add($"ResolvePath {storedPath}");
+            return inner.ResolvePath(storedPath);
+        }
+
+        public bool Exists(string storedPath)
+        {
+            Calls.Add($"Exists {storedPath}");
+            return inner.Exists(storedPath);
+        }
+
+        public void Delete(string storedPath)
+        {
+            Calls.Add($"Delete {storedPath}");
+            inner.Delete(storedPath);
+        }
+    }
+
+    /// <summary>
+    /// Delegates everything. <see cref="FaultReads"/> makes the reconciler's opening read of
+    /// every recorded path throw, so the whole reconcile throws, as a process dying mid-step
+    /// would leave it. <see cref="FailUpdateOf"/> rejects one resource's row update after its
+    /// bytes have already moved: the crash between a byte move and its record.
+    /// </summary>
+    private sealed class SabotagedResources(IResourceRepository inner) : IResourceRepository
+    {
+        public bool FaultReads { get; set; }
+
+        public ResourceId? FailUpdateOf { get; set; }
+
+        public void Add(Resource resource) => inner.Add(resource);
+
+        public void Update(Resource resource)
+        {
+            if (resource.Id == FailUpdateOf)
+            {
+                throw new InvalidOperationException("the process stopped before the record");
+            }
+
+            inner.Update(resource);
+        }
+
+        public void Delete(ResourceId id) => inner.Delete(id);
+
+        public Resource? GetById(ResourceId id) => inner.GetById(id);
+
+        public IReadOnlyList<Resource> GetForFile(ProjectFileId fileId)
+            => FaultReads
+                ? throw new InvalidOperationException("the process stopped mid-reconcile")
+                : inner.GetForFile(fileId);
+
+        public int CountForFile(ProjectFileId fileId) => inner.CountForFile(fileId);
+
+        public void SetIndexText(ResourceId id, string text) => inner.SetIndexText(id, text);
+
+        public IReadOnlyList<Resource> SearchInProject(ProjectId projectId, string query)
+            => inner.SearchInProject(projectId, query);
+    }
+
+    /// <summary>
+    /// The real service, as <see cref="ResourceGroupFixture.CreateService"/> builds it, except
+    /// that the reconciler's resource repository can be sabotaged on its own. The service's
+    /// own reads and writes stay on the real repository, so a sabotaged reconcile cannot
+    /// also hide the row the move committed.
+    /// </summary>
+    private ProjectService Service(
+        IResourceStorage? storage = null,
+        IResourceRepository? reconcilerResources = null,
+        IProjectMutations? mutations = null,
+        IProvenanceInvalidator? invalidator = null)
+    {
+        var bytes = storage ?? _f.Storage;
+        return new ProjectService(_f.Projects, _f.Files, _f.Resources, bytes,
+            mutations ?? _f.Mutations,
+            new SimpleLocalIndexer(_f.Resources, bytes, _f),
+            new SqliteTaskRepository(_f.Database.Factory),
+            new SqliteCalendarBlockRepository(_f.Database.Factory),
+            new SqliteOccurrenceCompletionRepository(_f.Database.Factory),
+            new SqliteOccurrenceExceptionRepository(_f.Database.Factory), _f, _f.Groups,
+            new SqliteAreaRepository(_f.Database.Factory), invalidator,
+            new ResourceLayoutReconciler(
+                _f.Projects, _f.Files, reconcilerResources ?? _f.Resources, bytes, _f, _f.Groups),
+            dataPaths: _f);
+    }
+
+    /// <summary>The real launch pass: backfill, then the sweep only if nothing was skipped.</summary>
+    private ResourceLayoutStartupResult RunStartup(IResourceStorage? storage = null)
+    {
+        var bytes = storage ?? _f.Storage;
+        return new ResourceLayoutStartup(
+            new FolderIdentityBackfill(_f.Projects, _f.Files, bytes, _f),
+            _f.Reconciler(bytes)).Run();
+    }
+
+    private Project Target(string name = "Art Club") => _f.CreateService().CreateProject(name);
+
+    private Resource Row(ResourceId id) => _f.Resources.GetById(id)!;
+
+    private string Read(Resource resource) => File.ReadAllText(_f.Storage.ResolvePath(resource.StoredPath!));
+
+    /// <summary>Every path under the resources root, so a refusal can be shown to have created nothing.</summary>
+    private List<string> Disk()
+        => [.. Directory.EnumerateFileSystemEntries(_f.ResourcesDirectory, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(_f.ResourcesDirectory, path))
+            .Order(StringComparer.Ordinal)];
+
+    private static string Under(params string[] parts) => Path.Combine(parts);
+
+    // ---- The ordinary move ----
+
+    [Fact]
+    public void AFileWithGroupedAndLooseDocumentsAndAnEmptyGroup_LandsWholeUnderTheTarget()
+    {
+        var notes = _f.Group("Notes");
+        var drafts = _f.Group("Drafts");
+        var filed = _f.Document("vocab.txt", "filed");
+        var loose = _f.Document("syllabus.txt", "loose");
+        _f.Assign(filed.Id, notes.Id);
+        _f.Reconciler().Reconcile();
+        Assert.Equal(Under("Schoolwork", "Spanish", "Notes", "vocab.txt"), Row(filed.Id).StoredPath);
+        var target = Target();
+
+        var waiting = Service().MoveFile(_f.File.Id, target.Id);
+
+        Assert.Equal(0, waiting);
+        var moved = _f.Files.GetById(_f.File.Id)!;
+        Assert.Equal(target.Id, moved.ProjectId);
+        Assert.Equal("Spanish", moved.FolderSegment);
+        Assert.Empty(_f.Files.GetForProject(_f.Project.Id));
+        Assert.Equal(Under("Art Club", "Spanish", "Notes", "vocab.txt"), Row(filed.Id).StoredPath);
+        Assert.Equal(Under("Art Club", "Spanish", "syllabus.txt"), Row(loose.Id).StoredPath);
+        Assert.Equal("filed", Read(Row(filed.Id)));
+        Assert.Equal("loose", Read(Row(loose.Id)));
+
+        // Group rows don't change: a group's segment is relative to its File's folder.
+        Assert.Equal(notes.FolderSegment, _f.Groups.GetById(notes.Id)!.FolderSegment);
+        Assert.Equal(drafts.FolderSegment, _f.Groups.GetById(drafts.Id)!.FolderSegment);
+        Assert.Equal(notes.Id, Row(filed.Id).GroupId);
+
+        // The empty group's directory doesn't exist under the new folder until a member
+        // arrives: the same accepted state as after a File rename.
+        Assert.False(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Art Club", "Spanish", "Drafts")));
+
+        // The emptied source folder is left where it is, as RenameFile leaves its old one.
+        Assert.True(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Schoolwork", "Spanish")));
+    }
+
+    [Fact]
+    public void AFileNamedLikeOneInTheTarget_LandsInANumberedFolder()
+    {
+        var service = Service();
+        var target = Target();
+        var resident = service.CreateFile(target.Id, "Photos", null);
+        var mover = service.CreateFile(_f.Project.Id, "Photos", null);
+        var poster = service.ImportFile(mover.Id, ResourceKind.Document, _f.SourceFile("poster.pdf", "mover's"));
+        var kept = service.ImportFile(resident.Id, ResourceKind.Document, _f.SourceFile("poster.pdf", "resident's"));
+
+        var waiting = service.MoveFile(mover.Id, target.Id);
+
+        Assert.Equal(0, waiting);
+        Assert.Equal("Photos (2)", _f.Files.GetById(mover.Id)!.FolderSegment);
+        Assert.Equal("Photos", _f.Files.GetById(resident.Id)!.FolderSegment);
+        Assert.Equal(Under("Art Club", "Photos (2)", "poster.pdf"), Row(poster.Id).StoredPath);
+        Assert.Equal(Under("Art Club", "Photos", "poster.pdf"), Row(kept.Id).StoredPath);
+        Assert.Equal("mover's", Read(Row(poster.Id)));
+        Assert.Equal("resident's", Read(Row(kept.Id)));
+    }
+
+    [Fact]
+    public void ProvenanceCitingAMovedDocument_StillResolves_AndIsNotFlagged()
+    {
+        var cited = _f.Document("lecture.txt", "cited text");
+        var provenance = new SqliteAiProvenanceRepository(_f.Database.Factory);
+        var record = AiProvenance.Create(AiOperationKind.ProjectAnswer, [cited.Id], _f.Now);
+        provenance.Add(record);
+        var invalidator = new RecordingGroupInvalidator();
+        var target = Target();
+
+        Service(invalidator: invalidator).MoveFile(_f.File.Id, target.Id);
+
+        Assert.Empty(invalidator.Calls);
+        var stored = provenance.GetById(record.Id)!;
+        Assert.False(stored.NeedsReview);
+        var source = Assert.Single(stored.SourceResourceIds);
+        Assert.Equal(cited.Id, source);
+        var resolved = Row(source);
+        Assert.Equal(Under("Art Club", "Spanish", "lecture.txt"), resolved.StoredPath);
+        Assert.Equal("cited text", Read(resolved));
+        Assert.Equal([record.Id], provenance.GetBySourceResource(cited.Id).Select(p => p.Id));
+    }
+
+    // ---- Row 1: refused at step 1, nothing written ----
+
+    private void AssertRefusedWithNothingWritten(ProjectFileId fileId, ProjectId targetId, string message)
+    {
+        var storage = new RecordingStorage(_f.Storage);
+        var rows = DatabaseDump.Of(_f.Database.Factory);
+        var disk = Disk();
+
+        var refusal = Assert.Throws<DomainException>(() => Service(storage).MoveFile(fileId, targetId));
+
+        Assert.Equal(message, refusal.Message);
+        Assert.Equal(rows, DatabaseDump.Of(_f.Database.Factory));
+        Assert.Equal(disk, Disk());
+        Assert.Empty(storage.Calls);
+    }
+
+    [Fact]
+    public void AnUnclaimedFile_IsRefused_AndNothingIsWritten()
+    {
+        var unclaimed = ProjectFile.Create(_f.Project.Id, "Field notes", null, _f.Now);
+        _f.Files.Add(unclaimed);
+        var target = Target();
+
+        AssertRefusedWithNothingWritten(unclaimed.Id, target.Id,
+            "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+    }
+
+    [Fact]
+    public void AFileInAnUnclaimedProject_IsRefused_AndNothingIsWritten()
+    {
+        var source = Project.Create("Debate Team", "#5B8DEF", _f.Now);
+        _f.Projects.Add(source);
+        var file = ProjectFile.Create(source.Id, "Briefs", null, _f.Now);
+        file.RelocateTo("Briefs", _f.Now);
+        _f.Files.Add(file);
+        var target = Target();
+
+        AssertRefusedWithNothingWritten(file.Id, target.Id,
+            "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+    }
+
+    [Fact]
+    public void AnUnclaimedTarget_IsRefused_AndNothingIsWritten()
+    {
+        _f.Document();
+        var target = Project.Create("Robotics", "#5B8DEF", _f.Now);
+        _f.Projects.Add(target);
+
+        AssertRefusedWithNothingWritten(_f.File.Id, target.Id,
+            "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+    }
+
+    [Fact]
+    public void MovingAFileIntoItsOwnProject_IsRefused_AndNothingIsWritten()
+    {
+        _f.Document();
+
+        AssertRefusedWithNothingWritten(_f.File.Id, _f.Project.Id,
+            "That File is already in Schoolwork.");
+    }
+
+    [Fact]
+    public void ADoneTarget_IsRefused_AndNothingIsWritten()
+    {
+        _f.Document();
+        var target = Target();
+        _f.CreateService().SetProjectStatus(target.Id, ProjectStatus.Done);
+
+        AssertRefusedWithNothingWritten(_f.File.Id, target.Id,
+            "Art Club is marked Done. Set it to Active or Paused first.");
+    }
+
+    // ---- Row 2: crash before step 3 commits ----
+
+    [Fact]
+    public void ACrashBeforeTheRowCommits_LeavesOnlyAnEmptyUnclaimedFolderUnderTheTarget()
+    {
+        var document = _f.Document("vocab.txt", "kept");
+        var target = Target();
+        var before = DatabaseDump.Of(_f.Database.Factory);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            Service(mutations: new FailAfterMutation(_f.Database.Factory)).MoveFile(_f.File.Id, target.Id));
+
+        // Nothing committed: the File and its document are exactly where they were.
+        Assert.Equal(before, DatabaseDump.Of(_f.Database.Factory));
+        Assert.Equal(_f.Project.Id, _f.Files.GetById(_f.File.Id)!.ProjectId);
+        Assert.Equal("kept", Read(Row(document.Id)));
+        Assert.Equal(Under("Schoolwork", "Spanish", "vocab.txt"), Row(document.Id).StoredPath);
+
+        // The reservation's empty folder stays under the target, claimed by no row.
+        var reserved = Path.Combine(_f.ResourcesDirectory, "Art Club", "Spanish");
+        Assert.True(Directory.Exists(reserved));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(reserved));
+        Assert.Empty(_f.Files.GetForProject(target.Id));
+
+        // Harmless: a retry reserves past it and the move completes.
+        Assert.Equal(0, Service().MoveFile(_f.File.Id, target.Id));
+        Assert.Equal(Under("Art Club", "Spanish (2)", "vocab.txt"), Row(document.Id).StoredPath);
+        Assert.Equal("kept", Read(Row(document.Id)));
+    }
+
+    // ---- Row 3: crash after step 3, before or during step 4 ----
+
+    [Fact]
+    public void ACrashAfterTheRowCommits_ConvergesOnTheNextStartup()
+    {
+        var first = _f.Document("vocab.txt", "one");
+        var second = _f.Document("verbs.txt", "two");
+        var target = Target();
+        var dying = new SabotagedResources(_f.Resources) { FaultReads = true };
+
+        // The reconcile throws; the move had already committed, so it still succeeds and
+        // reports both documents as waiting.
+        var waiting = Service(reconcilerResources: dying).MoveFile(_f.File.Id, target.Id);
+
+        Assert.Equal(2, waiting);
+        Assert.Equal(target.Id, _f.Files.GetById(_f.File.Id)!.ProjectId);
+        Assert.Equal(Under("Schoolwork", "Spanish", "vocab.txt"), Row(first.Id).StoredPath);
+        Assert.Equal("one", Read(Row(first.Id)));
+        Assert.Equal("two", Read(Row(second.Id)));
+
+        var launch = RunStartup();
+
+        Assert.False(launch.ReconcileDeferred);
+        Assert.Equal(Under("Art Club", "Spanish", "vocab.txt"), Row(first.Id).StoredPath);
+        Assert.Equal(Under("Art Club", "Spanish", "verbs.txt"), Row(second.Id).StoredPath);
+        Assert.Equal("one", Read(Row(first.Id)));
+        Assert.Equal("two", Read(Row(second.Id)));
+    }
+
+    // ---- Row 4: crash between one document's byte move and its row update ----
+
+    [Fact]
+    public void AByteMoveWhoseRecordWasLost_IsAdoptedNextLaunch_NeverIntoASlotAnotherResourceRecords()
+    {
+        // Two documents share a name, so they compete for one slot under the new folder:
+        // whichever goes first records the bare name, and the other must never adopt it.
+        var recorded = _f.Document("scan.pdf", "recorded");
+        var orphan = _f.Document("scan.pdf", "orphan");
+        var target = Target();
+        var crashing = new SabotagedResources(_f.Resources) { FailUpdateOf = orphan.Id };
+
+        var waiting = Service(reconcilerResources: crashing).MoveFile(_f.File.Id, target.Id);
+
+        // Bytes at the new path, row at the old one, which no longer holds anything.
+        Assert.Equal(1, waiting);
+        var stale = Row(orphan.Id);
+        Assert.Equal(orphan.StoredPath, stale.StoredPath);
+        Assert.False(_f.Storage.Exists(stale.StoredPath!));
+        Assert.StartsWith(Under("Art Club", "Spanish") + Path.DirectorySeparatorChar, Row(recorded.Id).StoredPath);
+
+        RunStartup();
+
+        var adopted = Row(orphan.Id);
+        var sibling = Row(recorded.Id);
+        Assert.NotEqual(sibling.StoredPath, adopted.StoredPath);
+        Assert.StartsWith(Under("Art Club", "Spanish") + Path.DirectorySeparatorChar, adopted.StoredPath);
+        Assert.Equal("orphan", Read(adopted));
+        Assert.Equal("recorded", Read(sibling));
+    }
+
+    // ---- Row 5: a document is open in another app ----
+
+    [Fact]
+    public void ALockedDocument_StaysOpenableAtItsOldPath_IsCounted_AndMovesOnALaterLaunch()
+    {
+        var locked = _f.Document("essay.docx", "in use");
+        var free = _f.Document("outline.txt", "free");
+        var target = Target();
+        var storage = new RecordingStorage(_f.Storage);
+        storage.Locked.Add(locked.StoredPath!);
+
+        var waiting = Service(storage).MoveFile(_f.File.Id, target.Id);
+
+        Assert.Equal(1, waiting);
+        Assert.Equal(Under("Schoolwork", "Spanish", "essay.docx"), Row(locked.Id).StoredPath);
+        Assert.True(_f.Storage.Exists(Row(locked.Id).StoredPath!));
+        Assert.Equal("in use", Read(Row(locked.Id)));
+        Assert.Equal(Under("Art Club", "Spanish", "outline.txt"), Row(free.Id).StoredPath);
+
+        // Still locked at the next launch: retried, and still openable where it is.
+        RunStartup(storage);
+        Assert.Equal(Under("Schoolwork", "Spanish", "essay.docx"), Row(locked.Id).StoredPath);
+        Assert.Equal("in use", Read(Row(locked.Id)));
+
+        storage.Locked.Clear();
+        RunStartup(storage);
+        Assert.Equal(Under("Art Club", "Spanish", "essay.docx"), Row(locked.Id).StoredPath);
+        Assert.Equal("in use", Read(Row(locked.Id)));
+    }
+
+    // ---- Row 6: the startup sweep is deferred ----
+
+    [Fact]
+    public void ADeferredStartupSweep_LeavesWaitingDocumentsInPlace_UntilALaterRenameInTheTarget()
+    {
+        var waitingDocument = _f.Document("essay.docx", "in use");
+        var target = Target();
+        var storage = new RecordingStorage(_f.Storage);
+        storage.Locked.Add(waitingDocument.StoredPath!);
+        Assert.Equal(1, Service(storage).MoveFile(_f.File.Id, target.Id));
+        storage.Locked.Clear();
+
+        // A legacy Project the backfill can't claim holds the whole sweep back.
+        var legacy = Project.Create("Chess Club", "#5B8DEF", _f.Now);
+        _f.Projects.Add(legacy);
+        storage.FailReservationOf = "Chess Club";
+
+        var launch = RunStartup(storage);
+
+        Assert.True(launch.ReconcileDeferred);
+        Assert.Equal(Under("Schoolwork", "Spanish", "essay.docx"), Row(waitingDocument.Id).StoredPath);
+        Assert.Equal("in use", Read(Row(waitingDocument.Id)));
+
+        // A later rename in the target reconciles it and catches the document.
+        Service(storage).RenameFile(_f.File.Id, "Spanish");
+        Assert.Equal(Under("Art Club", "Spanish", "essay.docx"), Row(waitingDocument.Id).StoredPath);
+        Assert.Equal("in use", Read(Row(waitingDocument.Id)));
+    }
+
+    // ---- Row 7: a linked File ----
+
+    [Fact]
+    public void ALinkedFile_MovesItsRowWithNoByteOperations()
+    {
+        var linked = _f.CreateService().CreateLinkedFile(
+            _f.Project.Id, "Shared Readings", LinkedSourceKind.Drive, "drive-folder-fictional");
+        var target = Target();
+        var storage = new RecordingStorage(_f.Storage);
+
+        var waiting = Service(storage).MoveFile(linked.Id, target.Id);
+
+        Assert.Equal(0, waiting);
+        var moved = _f.Files.GetById(linked.Id)!;
+        Assert.Equal(target.Id, moved.ProjectId);
+        Assert.Equal("Shared Readings", moved.FolderSegment);
+        Assert.Equal(LinkedSourceKind.Drive, moved.LinkKind);
+
+        // The one storage call is step 2's folder reservation, which every File holds,
+        // linked or not. Nothing reads, moves, stores or deletes a byte.
+        Assert.Equal(["Reserve Art Club Shared Readings"], storage.Calls);
+    }
+}
