@@ -242,11 +242,21 @@ All four are additive. No backfill beyond defaults.
 | Move File, done | `Moved "{File}" to {Project}.` |
 | Move File, documents waiting | `Moved "{File}" to {Project}. {n} documents are in use and will move the next time BeBoosted starts.` |
 | Move File, unclaimed folder | `This project's folder isn't set up yet. Restart BeBoosted, then try again.` |
+| Move File, same project (guard; the picker never lists the File's own project) | `That File is already in {Project}.` |
 | Move File, Done target | `{Project} is marked Done. Set it to Active or Paused first.` |
 | `bb seed`, refused | `Won't clear {path}: it isn't empty and wasn't made by bb seed.` |
 | Status menu | `Active` · `Paused` · `Done` |
 | Done row on the index | `Done · {n}` |
-| No-area group | `No area` |
+| No-area group | `No area` (group header shows it uppercase: `NO AREA`) |
+| Project header, no target date | `Target date` (button; opens the date picker) |
+| Project header, target date | bare mono date, `DEC 12` (year added outside the current year: `JAN 15, 2027`), tooltip `Target date`; never `DUE` |
+| Index card, target date | `TARGET DEC 12` |
+| New project, area field label | `AREA` |
+| New area prompt | title `New area` · field label `Area name` · buttons `Cancel` · `Create` |
+| Delete area, with projects | `Delete '{Area}'? Its {n} projects move to No area. Nothing else is deleted.` (one project: `Its 1 project moves to No area.`) |
+| Delete area, empty | `Delete '{Area}'? It's empty, so nothing else goes with it.` |
+| Area rename, area delete confirmation buttons | `Save` · `Keep` |
+| Area group header | mono uppercase name and count, including zero for an empty area: `SCHOOL 0` |
 | New section kinds | `Tracker · Named items with a status` · `Sequence · Steps in order` · `Log · Dated entries with a result` · `Writing · One long note` |
 | Item evidence | `{n} sessions · {duration} · last {day}` |
 | Item evidence, none | `No finished sessions yet.` |

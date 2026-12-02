@@ -229,8 +229,8 @@ Index per the B1 frame and spec: area groups with mono headers and counts, `No a
 
 Follow the spec's numbered sequence exactly: refuse unsafe shapes; `ReserveFolderSegment` under the target; one `IProjectMutations.Execute` unit updates the File row; `AfterCommit(() => reconciler?.ReconcileProject(target))`; count documents not yet under the new folder and return it for the notice.
 
-- [ ] **Step 1: Failing tests, one per interruption-table row:** refused shapes (unclaimed File, source or target; same project; Done target) write nothing; a crash after the row commit (reconcile throws) converges on the next `ResourceLayoutStartup.Run`; a byte move with no row update is adopted by `FindUnrecordedPlacement`, never into a slot another resource records; a locked document stays at its old path, stays openable, and is counted; a deferred startup sweep leaves documents in place; a linked File moves with zero storage calls. Plus: "Photos" into a project that has "Photos" lands as "Photos (2)"; grouped, loose and an empty group all end correct; a provenance reference still resolves.
-- [ ] **Step 2: Implement.** Commit: `feat: move a File between projects`.
+- [x] **Step 1: Failing tests, one per interruption-table row:** refused shapes (unclaimed File, source or target; same project; Done target) write nothing; a crash after the row commit (reconcile throws) converges on the next `ResourceLayoutStartup.Run`; a byte move with no row update is adopted by `FindUnrecordedPlacement`, never into a slot another resource records; a locked document stays at its old path, stays openable, and is counted; a deferred startup sweep leaves documents in place; a linked File moves with zero storage calls. Plus: "Photos" into a project that has "Photos" lands as "Photos (2)"; grouped, loose and an empty group all end correct; a provenance reference still resolves.
+- [x] **Step 2: Implement.** Commit: `feat: move a File between projects`.
 
 ### Task B5: `MoveResources`
 
