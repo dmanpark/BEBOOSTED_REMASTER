@@ -177,6 +177,32 @@
         </ItemsControl>
       </StackPanel>
     </DataTemplate>
+
+    <!-- One entry of a move menu (the Board's Move to…, Move File to… on a File chip and in
+         Frame 06's header, the selection bar's Move to…): a
+         target, a submenu of further entries, a mono heading or a separator ("-" as the
+         header). Its own entries take the same theme, so the cascade nests as deep as it goes. -->
+    <ControlTheme x:Key="MoveEntry" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}"
+                  x:DataType="vm:BoardMoveTargetViewModel">
+      <Setter Property="Header" Value="{Binding Header}" />
+      <Setter Property="HeaderTemplate">
+        <DataTemplate x:DataType="vm:BoardMoveTargetViewModel">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Classes="metaLabel" Text="{Binding Tag}"
+                       Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasTag}" />
+            <Panel>
+              <TextBlock Classes="metaLabel" Text="{Binding Title}" IsVisible="{Binding IsHeading}" />
+              <TextBlock Text="{Binding Title}" IsVisible="{Binding !IsHeading}" />
+            </Panel>
+          </DockPanel>
+        </DataTemplate>
+      </Setter>
+      <Setter Property="ItemsSource" Value="{Binding Children}" />
+      <Setter Property="Command" Value="{Binding MenuCommand}" />
+      <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding MoveName}" />
+      <Setter Property="ItemContainerTheme" Value="{DynamicResource MoveEntry}" />
+    </ControlTheme>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -465,6 +491,17 @@
               </Button.Flyout>
             </Button>
             <Border Width="1" Margin="4,6" Background="{StaticResource BrushRuleDefault}" />
+            <!-- The Board chip's Move File to…, the same picker and confirmation (spec "Moving a
+                 File between projects", entry points). A move that goes through closes this
+                 File onto its project's Board. -->
+            <Button Height="30" Padding="12,0" Content="Move File to…" IsEnabled="{Binding CanMoveFile}"
+                    AutomationProperties.Name="{Binding Title, StringFormat='Move File {0} to another project'}">
+              <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnMoveFileMenuOpening"
+                            ItemsSource="{Binding MoveFileTargets}"
+                            ItemContainerTheme="{StaticResource MoveEntry}" />
+              </Button.Flyout>
+            </Button>
             <Button Height="30" Padding="12,0" Content="Rename" Click="OnBeginFileRenameClick"
                     AutomationProperties.Name="Rename this File">
               <Button.Flyout>

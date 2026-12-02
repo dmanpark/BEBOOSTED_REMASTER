@@ -47,12 +47,6 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
 
     public const string NewFileLabel = "New File…";
 
-    /// <summary>What a move menu says when the projects could not be read.</summary>
-    public const string ProjectsUnreadableText = "Couldn't read your projects.";
-
-    /// <summary>The confirmation card's button for a File move.</summary>
-    public const string MoveConfirmLabel = "Move";
-
     private readonly ProjectsViewModel _owner;
     private readonly ProjectDetailViewModel _page;
     private readonly ProjectService _service;
@@ -345,7 +339,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
             entries.Add(BoardMoveTargetViewModel.Separator());
         }
 
-        var projects = ProjectPicker(project =>
+        var projects = _owner.ProjectPicker(_projectId, project =>
         {
             var children = _service.GetFiles(project.Id)
                 .Where(file => !file.IsLinked)
@@ -361,61 +355,11 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
 
             children.Add(BoardMoveTargetViewModel.Target(
                 NewFileLabel, $"Move to a new File in {project.Name}", () => BeginMoveToNewFile(ids, project)));
-            return BoardMoveTargetViewModel.Submenu(project.Name, $"Move to {project.Name}", children, TagFor(project));
+            return BoardMoveTargetViewModel.Submenu(project.Name, $"Move to {project.Name}", children, ProjectsViewModel.TagFor(project));
         });
         entries.Add(BoardMoveTargetViewModel.Submenu(AnotherProjectLabel, AnotherProjectLabel, projects));
         return entries;
     }
-
-    /// <summary>
-    /// Every project a move may go to, by area in the index's order with No area last, each
-    /// group under its mono heading and the groups a separator apart. Never this project, and
-    /// never a Done one. Within a group, Active before Paused, each in the order they were made.
-    /// A failed read is said in the notice bar and offers nothing.
-    /// </summary>
-    private List<BoardMoveTargetViewModel> ProjectPicker(Func<Project, BoardMoveTargetViewModel> entryFor)
-    {
-        var entries = new List<BoardMoveTargetViewModel>();
-        var read = TryRead(
-            () =>
-            {
-                var areas = _service.GetAreas();
-                var known = areas.Select(area => area.Id).ToHashSet();
-                var candidates = _service.GetProjects()
-                    .Where(project => project.Id != _projectId && project.Status != ProjectStatus.Done)
-                    .ToList();
-
-                // A project whose area is gone from the list (deleted elsewhere since) reads as No area.
-                AreaId? AreaOf(Project project)
-                    => project.AreaId is { } id && known.Contains(id) ? id : null;
-
-                foreach (var area in areas.Select(a => (Area?)a).Append(null))
-                {
-                    var members = candidates
-                        .Where(project => AreaOf(project) == area?.Id)
-                        .OrderBy(project => project.Status)
-                        .ToList();
-                    if (members.Count == 0)
-                    {
-                        continue;
-                    }
-
-                    if (entries.Count > 0)
-                    {
-                        entries.Add(BoardMoveTargetViewModel.Separator());
-                    }
-
-                    var heading = area?.Name ?? ProjectGroupViewModel.NoAreaTitle;
-                    entries.Add(BoardMoveTargetViewModel.Heading(heading.ToUpper(CultureInfo.CurrentCulture)));
-                    entries.AddRange(members.Select(entryFor));
-                }
-            },
-            ProjectsUnreadableText);
-        return read ? entries : [];
-    }
-
-    private static string TagFor(Project project)
-        => project.Status == ProjectStatus.Paused ? BoardMoveTargetViewModel.PausedTag : string.Empty;
 
     /// <summary>
     /// Moves cards into a File, here or in another project. One reload and one announcement;
@@ -445,14 +389,8 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
 
         var text = string.Create(
             CultureInfo.InvariantCulture, $"Moved {result.Moved} cards to {fileTitle} in {projectName}.");
-        _notices.Report(result.Waiting > 0 ? $"{text} {WaitingText(result.Waiting)}" : text);
+        _notices.Report(result.Waiting > 0 ? $"{text} {ProjectsViewModel.WaitingText(result.Waiting)}" : text);
     }
-
-    /// <summary>The Copy table's tail for documents that could not move yet.</summary>
-    private static string WaitingText(int waiting)
-        => string.Create(
-            CultureInfo.InvariantCulture,
-            $"{waiting} documents are in use and will move the next time BeBoosted starts.");
 
     // ---- New File… at the end of another project's Files ----------------------------------
 
@@ -678,55 +616,24 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     // ---- chips ----------------------------------------------------------------------------
 
     /// <summary>
-    /// Move File to…'s picker: every other project by area, Paused ones tagged, Done ones and
-    /// the File's own project never offered. Choosing one asks first, in the Copy table's words.
+    /// Move File to…'s picker, the one Frame 06's header shows too (see
+    /// <see cref="ProjectsViewModel.MoveFileTargets"/>). Choosing a project asks on this page's
+    /// confirmation card; on confirm the File leaves this Board.
     /// </summary>
     internal IReadOnlyList<BoardMoveTargetViewModel> MoveFileTargetsFor(BoardChipViewModel chip)
-    {
-        if (chip.FileId is not { } fileId)
-        {
-            return [];
-        }
+        => chip.FileId is { } fileId
+            ? _owner.MoveFileTargets(
+                fileId,
+                _projectId,
+                chip.Title,
+                target => _page.Ask(
+                    ProjectsViewModel.MoveFilePrompt(chip.Title, target),
+                    () => _owner.MoveFile(fileId, chip.Title, target)))
+            : [];
 
-        return ProjectPicker(project => BoardMoveTargetViewModel.Target(
-            project.Name,
-            $"Move File {chip.Title} to {project.Name}",
-            () => RequestMoveFile(fileId, chip.Title, project),
-            TagFor(project)));
-    }
-
-    /// <summary>
-    /// A linked File is held back while its sync runs, by the same state its open File's status
-    /// line reads for "Syncing…": what it holds is still arriving.
-    /// </summary>
-    internal bool IsSyncing(BoardChipViewModel chip)
-        => chip.FileId is { } id && _owner.IsFileSyncing(id, chip.LinkKind);
-
-    private void RequestMoveFile(ProjectFileId fileId, string title, Project target)
-        => _page.Ask(
-            new ConfirmationPrompt(
-                $"Move \"{title}\" to {target.Name}? Its documents move with it.",
-                MoveConfirmLabel,
-                IsTaskDeletion: false),
-            () => MoveFile(fileId, title, target));
-
-    /// <summary>
-    /// Moves the File into the project. One reload and one announcement; the File's chip leaves
-    /// this Board (a chip that showed it falls back to All). The notice says how many of its
-    /// documents are still in the old folder, when any are.
-    /// </summary>
-    private void MoveFile(ProjectFileId fileId, string title, Project target)
-    {
-        var waiting = 0;
-        if (!TryMutate(() => waiting = _service.MoveFile(fileId, target.Id), refresh: Announce))
-        {
-            return;
-        }
-
-        var done = $"Moved \"{title}\" to {target.Name}.";
-        _notices.Report(waiting > 0 ? $"{done} {WaitingText(waiting)}" : done);
-    }
-
+    /// <summary>Whether a chip's Move File to… may be chosen: somewhere to go, and not syncing.</summary>
+    internal bool CanMoveFile(BoardChipViewModel chip, int targets)
+        => chip.FileId is { } id && _owner.CanMoveFile(id, chip.LinkKind, targets);
 
     internal bool RenameFile(BoardChipViewModel chip, string title)
         => chip.FileId is { } id
@@ -1021,7 +928,7 @@ public sealed partial class BoardChipViewModel(
             }
         }
 
-        CanMoveFile = MoveFileTargets.Count > 0 && !board.IsSyncing(this);
+        CanMoveFile = board.CanMoveFile(this, MoveFileTargets.Count);
     }
 }
 

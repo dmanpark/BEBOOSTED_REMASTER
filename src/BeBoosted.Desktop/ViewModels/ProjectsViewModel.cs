@@ -432,6 +432,122 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     internal void RememberAddFile(ProjectId projectId, ProjectFileId fileId) => _lastAddFiles[projectId] = fileId;
 
+    // ---- moving a File into another project: the Board's chip and Frame 06's header ----------
+
+    /// <summary>What a move menu says when the projects could not be read.</summary>
+    public const string ProjectsUnreadableText = "Couldn't read your projects.";
+
+    /// <summary>The confirmation card's button for a File move.</summary>
+    public const string MoveConfirmLabel = "Move";
+
+    /// <summary>
+    /// Every project a move may go to, by area in the index's order with No area last, each
+    /// group under its mono heading and the groups a separator apart. Never
+    /// <paramref name="exclude"/> (the project the File or cards are in), and never a Done one.
+    /// Within a group, Active before Paused, each in the order they were made. A failed read is
+    /// said in the notice bar and offers nothing.
+    /// </summary>
+    internal IReadOnlyList<BoardMoveTargetViewModel> ProjectPicker(
+        ProjectId exclude, Func<Project, BoardMoveTargetViewModel> entryFor)
+    {
+        var entries = new List<BoardMoveTargetViewModel>();
+        var read = TryRead(
+            () =>
+            {
+                var areas = _service.GetAreas();
+                var known = areas.Select(area => area.Id).ToHashSet();
+                var candidates = _service.GetProjects()
+                    .Where(project => project.Id != exclude && project.Status != ProjectStatus.Done)
+                    .ToList();
+
+                // A project whose area is gone from the list (deleted elsewhere since) reads as No area.
+                AreaId? AreaOf(Project project)
+                    => project.AreaId is { } id && known.Contains(id) ? id : null;
+
+                foreach (var area in areas.Select(a => (Area?)a).Append(null))
+                {
+                    var members = candidates
+                        .Where(project => AreaOf(project) == area?.Id)
+                        .OrderBy(project => project.Status)
+                        .ToList();
+                    if (members.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    if (entries.Count > 0)
+                    {
+                        entries.Add(BoardMoveTargetViewModel.Separator());
+                    }
+
+                    var heading = area?.Name ?? ProjectGroupViewModel.NoAreaTitle;
+                    entries.Add(BoardMoveTargetViewModel.Heading(
+                        heading.ToUpper(System.Globalization.CultureInfo.CurrentCulture)));
+                    entries.AddRange(members.Select(entryFor));
+                }
+            },
+            ProjectsUnreadableText);
+        return read ? entries : [];
+    }
+
+    /// <summary><c>PAUSED</c> on a Paused project in a picker, as on its index card.</summary>
+    internal static string TagFor(Project project)
+        => project.Status == ProjectStatus.Paused ? BoardMoveTargetViewModel.PausedTag : string.Empty;
+
+    /// <summary>
+    /// Move File to…'s entries, wherever it is offered: every other project, by area, Paused
+    /// ones tagged; never the File's own project, never a Done one. Choosing one calls
+    /// <paramref name="choose"/>, which asks on its own surface's confirmation card.
+    /// </summary>
+    internal IReadOnlyList<BoardMoveTargetViewModel> MoveFileTargets(
+        ProjectFileId fileId, ProjectId ownProject, string title, Action<Project> choose)
+        => ProjectPicker(ownProject, project => BoardMoveTargetViewModel.Target(
+            project.Name,
+            $"Move File {title} to {project.Name}",
+            () => choose(project),
+            TagFor(project)));
+
+    /// <summary>Move File to… may be chosen when there is somewhere to go and the File is not syncing.</summary>
+    internal bool CanMoveFile(ProjectFileId fileId, LinkedSourceKind? kind, int targets)
+        => targets > 0 && !IsFileSyncing(fileId, kind);
+
+    /// <summary>The Copy table's confirmation for a File move.</summary>
+    internal static ConfirmationPrompt MoveFilePrompt(string title, Project target)
+        => new($"Move \"{title}\" to {target.Name}? Its documents move with it.", MoveConfirmLabel, IsTaskDeletion: false);
+
+    /// <summary>The Copy table's tail for documents that could not move yet.</summary>
+    internal static string WaitingText(int waiting)
+        => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{waiting} documents are in use and will move the next time BeBoosted starts.");
+
+    /// <summary>
+    /// Moves a File into another project. A refusal is said in the domain's words and changes
+    /// nothing on screen. On success, <paramref name="leaving"/> runs first (Frame 06 closes
+    /// itself onto the source project's Board), then the one announcement, whose refresh
+    /// rebuilds the Board once; then the notice: done, or how many documents are waiting.
+    /// </summary>
+    internal bool MoveFile(ProjectFileId fileId, string title, Project target, Action? leaving = null)
+    {
+        var waiting = 0;
+        if (!TryMutate(() => waiting = _service.MoveFile(fileId, target.Id)))
+        {
+            return false;
+        }
+
+        leaving?.Invoke();
+        NotifyTasksMutated();
+        var done = $"Moved \"{title}\" to {target.Name}.";
+        _notices.Report(waiting > 0 ? $"{done} {WaitingText(waiting)}" : done);
+        return true;
+    }
+
+    /// <summary>
+    /// Closes the open File without refreshing what is under it, for a caller that announces
+    /// next: the announcement's refresh rebuilds the project page once.
+    /// </summary>
+    internal void LeaveFile() => FileDetail = null;
+
     /// <summary>
     /// Whether a linked File's sync is running now, whoever started it: the same state the open
     /// File's status line reads for "Syncing…". An ordinary File never syncs.

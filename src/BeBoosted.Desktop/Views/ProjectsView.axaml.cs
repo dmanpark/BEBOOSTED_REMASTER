@@ -199,6 +199,9 @@ public partial class ProjectsView : UserControl
         }
     }
 
+    /// <summary>Frame 06's Move File to… reads its projects as its menu opens.</summary>
+    private void OnMoveFileMenuOpening(object? sender, EventArgs e) => Vm?.FileDetail?.PrepareMoveMenu();
+
     // Rename flyouts seed their field on the way open, so the box shows the current
     // name rather than whatever was typed the last time it was used.
     private void OnBeginFileRenameClick(object? sender, RoutedEventArgs e)

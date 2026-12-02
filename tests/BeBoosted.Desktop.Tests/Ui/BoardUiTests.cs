@@ -796,6 +796,33 @@ public sealed class BoardUiTests
         scene.Window.Close();
     }
 
+    [AvaloniaFact]
+    public void Frame06sHeader_OffersMoveFileTo_BesideRenameAndDelete_WithTheProjectPicker()
+    {
+        var scene = ShowMenuScene();
+        TestShell.ProjectServiceOf(scene.Shell).CreateProject("Garden Plan");
+        scene.Shell.Projects.Detail!.Board.Chips.Single(c => c.Title == "Photos").OpenFileCommand.Execute(null);
+        Render(scene.Window);
+        var projects = Assert.Single(scene.Window.GetVisualDescendants().OfType<ProjectsView>(), v => v.IsEffectivelyVisible);
+        var move = Assert.Single(
+            projects.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Move File Photos to another project");
+        var actions = Assert.IsAssignableFrom<Panel>(move.Parent);
+        var names = actions.Children.OfType<Button>().Where(b => b.IsVisible).Select(b => b.Content as string).ToList();
+        Assert.Equal(["Move File to…", "Rename", "Delete"], names.Skip(names.Count - 3));
+
+        Click(scene.Window, move);
+
+        var flyout = Assert.IsType<MenuFlyout>(move.Flyout);
+        Assert.True(flyout.IsOpen);
+        Assert.Equal(
+            ["NO AREA", "Garden Plan"],
+            Assert.IsAssignableFrom<System.Collections.IEnumerable>(flyout.ItemsSource)
+                .OfType<BoardMoveTargetViewModel>().Select(t => t.Title));
+        flyout.Hide();
+        scene.Window.Close();
+    }
+
     /// <summary>The search field, the chips and Add as laid out now, whatever the field holds.</summary>
     private static (Rect Search, List<Rect> Chips, double Minimum) ToolbarNow(Window window)
     {

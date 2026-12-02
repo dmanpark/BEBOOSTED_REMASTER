@@ -779,6 +779,104 @@ public sealed class BoardViewModelTests
         Assert.True(chip.CanMoveFile);
     }
 
+    // ---- Move File to… from Frame 06's header ---------------------------------------------
+
+    private static FileDetailViewModel OpenFrame06(Scene scene, string chipTitle)
+    {
+        scene.Board.Chips.Single(c => c.Title == chipTitle).OpenFileCommand.Execute(null);
+        return scene.Shell.Projects.FileDetail ?? throw new InvalidOperationException("No File open.");
+    }
+
+    [Fact]
+    public void Frame06sMoveFileTo_OffersTheSamePicker_WithoutDoneProjects_OrTheFilesOwnProject()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        var file = OpenFrame06(scene, "Photos");
+
+        file.PrepareMoveMenu();
+
+        Assert.True(file.CanMoveFile);
+        Assert.Equal(
+            ["SCHOOL", "Bird Survey", "-", "PERSONAL", "Choir Tour", "Kite Build PAUSED", "-", "NO AREA", "Garden Plan"],
+            Lines(file.MoveFileTargets));
+    }
+
+    [Fact]
+    public void Frame06sMoveFileTo_AsksInTheCopysWords_ThenClosesTheFile_OnTheSourceBoard_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var file = OpenFrame06(scene, "Photos");
+        var counts = new Counts(scene);
+
+        file.PrepareMoveMenu();
+        Entry(file.MoveFileTargets, "Choir Tour").MoveCommand.Execute(null);
+
+        Assert.Equal("Move \"Photos\" to Choir Tour? Its documents move with it.", file.Confirmation?.Message);
+        Assert.Equal("Move", file.Confirmation?.ConfirmLabel);
+
+        file.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(others.ChoirTour.Id, scene.Service.GetFile(scene.Photos.Id)!.ProjectId);
+        Assert.Null(scene.Shell.Projects.FileDetail);
+        Assert.True(scene.Shell.Projects.IsDetailVisible);
+        Assert.Equal(scene.Project.Id, scene.Detail.Project.Id);
+        Assert.Equal(["All", "Reference"], scene.Board.Chips.Select(c => c.Title));
+        Assert.Equal(
+            "Moved \"Photos\" to Choir Tour. 2 documents are in use and will move the next time BeBoosted starts.",
+            scene.Shell.Failures.Message);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void Frame06sMoveFileTo_WhenRefused_KeepsTheFileOpen_WithTheRefusal()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var file = OpenFrame06(scene, "Photos");
+        file.PrepareMoveMenu();
+        Entry(file.MoveFileTargets, "Bird Survey").MoveCommand.Execute(null);
+        scene.Service.SetProjectStatus(others.BirdSurvey.Id, ProjectStatus.Done);
+
+        file.ConfirmPromptCommand.Execute(null);
+
+        Assert.Same(file, scene.Shell.Projects.FileDetail);
+        Assert.Equal("Bird Survey is marked Done. Set it to Active or Paused first.", scene.Shell.Failures.Message);
+        Assert.Equal(scene.Project.Id, scene.Service.GetFile(scene.Photos.Id)!.ProjectId);
+    }
+
+    [Fact]
+    public async Task Frame06sMoveFileTo_IsDisabled_WhileTheFileIsSyncing()
+    {
+        var drive = new TestDriveHost();
+        drive.Connection.ProtectedRefreshToken = "x";
+        drive.Client.SetItem(FakeDriveClient.Folder("folder123", "Lab Drive"));
+        drive.Client.SetChildren("folder123", FakeDriveClient.Doc("d1", "Load test results"));
+        var shell = TestShell.Create(drive: drive);
+        var service = TestShell.ProjectServiceOf(shell);
+        var project = service.CreateProject("Physics Bridge");
+        service.CreateLinkedFile(project.Id, "Lab Drive", "folder123");
+        service.CreateProject("Garden Plan");
+        shell.Projects.OpenProject(project.Id);
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        drive.Client.ListGate = gate;
+        shell.Projects.Detail!.Board.Chips.Single(c => c.Title == "Lab Drive").OpenFileCommand.Execute(null);
+        var file = shell.Projects.FileDetail!;
+        var sync = file.SyncOnOpenAsync();
+
+        file.PrepareMoveMenu();
+        Assert.False(file.CanMoveFile);
+
+        drive.Client.ListGate = null;
+        gate.SetResult();
+        await sync.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        file.PrepareMoveMenu();
+
+        Assert.True(file.CanMoveFile);
+    }
+
     // ---- selection ------------------------------------------------------------------------
 
     private static BoardCardViewModel Card(Scene scene, string title)

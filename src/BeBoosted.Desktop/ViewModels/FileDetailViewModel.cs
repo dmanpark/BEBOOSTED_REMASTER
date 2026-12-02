@@ -50,6 +50,9 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         File = file;
         Refresh();
         DriveStatus = ComputeDriveStatus();
+
+        // The header's button reads whether it may be pressed now; its menu reads again on opening.
+        PrepareMoveMenu();
     }
 
     /// <summary>
@@ -569,6 +572,39 @@ public sealed partial class FileDetailViewModel : ViewModelBase
             OnPropertyChanged(nameof(Title));
             _owner.Detail?.Refresh(); // the card behind this surface carries the title too
         });
+    }
+
+    /// <summary>A sync starting or ending holds Move File to… back or lets it go.</summary>
+    partial void OnIsSyncingChanged(bool value)
+        => CanMoveFile = _owner.CanMoveFile(File.Id, File.LinkKind, MoveFileTargets.Count);
+
+    /// <summary>The header's Move File to…: the Board chip's picker, read when its menu opens.</summary>
+    public ObservableCollection<BoardMoveTargetViewModel> MoveFileTargets { get; } = [];
+
+    /// <summary>False while this File syncs, or when there is nowhere to move it.</summary>
+    [ObservableProperty]
+    public partial bool CanMoveFile { get; private set; }
+
+    /// <summary>
+    /// Fills Move File to… with the projects the File may go to. Choosing one asks on this
+    /// surface's confirmation card. A move that goes through closes this File onto its source
+    /// project's Board, where it no longer appears; a refused one leaves it open.
+    /// </summary>
+    public void PrepareMoveMenu()
+    {
+        MoveFileTargets.Clear();
+        var title = Title;
+        var fileId = File.Id;
+        foreach (var target in _owner.MoveFileTargets(fileId, Project.Id, title, project =>
+                 {
+                     Confirmation = ProjectsViewModel.MoveFilePrompt(title, project);
+                     _pendingConfirmedAction = () => _owner.MoveFile(fileId, title, project, leaving: _owner.LeaveFile);
+                 }))
+        {
+            MoveFileTargets.Add(target);
+        }
+
+        CanMoveFile = _owner.CanMoveFile(fileId, File.LinkKind, MoveFileTargets.Count);
     }
 
     /// <summary>The open two-step delete confirmation, or null when nothing is pending.</summary>

@@ -16,31 +16,6 @@
   <UserControl.Resources>
     <StreamGeometry x:Key="BoardIconSearch">M7 1.5 A5.5 5.5 0 1 1 7 12.5 A5.5 5.5 0 1 1 7 1.5 Z M11 11 L15 15</StreamGeometry>
     <StreamGeometry x:Key="BoardIconPin">M5 1.5 L11 1.5 M6.5 1.5 L6 7 L3.5 9.5 L12.5 9.5 L10 7 L9.5 1.5 M8 9.5 L8 15</StreamGeometry>
-
-    <!-- One entry of a move menu (Move to…, Move File to…, the selection bar's Move to…): a
-         target, a submenu of further entries, a mono heading or a separator ("-" as the
-         header). Its own entries take the same theme, so the cascade nests as deep as it goes. -->
-    <ControlTheme x:Key="BoardMoveEntry" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}"
-                  x:DataType="vm:BoardMoveTargetViewModel">
-      <Setter Property="Header" Value="{Binding Header}" />
-      <Setter Property="HeaderTemplate">
-        <DataTemplate x:DataType="vm:BoardMoveTargetViewModel">
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Right" Classes="metaLabel" Text="{Binding Tag}"
-                       Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasTag}" />
-            <Panel>
-              <TextBlock Classes="metaLabel" Text="{Binding Title}" IsVisible="{Binding IsHeading}" />
-              <TextBlock Text="{Binding Title}" IsVisible="{Binding !IsHeading}" />
-            </Panel>
-          </DockPanel>
-        </DataTemplate>
-      </Setter>
-      <Setter Property="ItemsSource" Value="{Binding Children}" />
-      <Setter Property="Command" Value="{Binding MenuCommand}" />
-      <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
-      <Setter Property="AutomationProperties.Name" Value="{Binding MoveName}" />
-      <Setter Property="ItemContainerTheme" Value="{DynamicResource BoardMoveEntry}" />
-    </ControlTheme>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -119,7 +94,7 @@
             <MenuItem Header="{Binding PinLabel}" Command="{Binding TogglePinCommand}"
                       AutomationProperties.Name="{Binding PinName}" />
             <MenuItem Header="Move to…" IsVisible="{Binding CanMove}" IsEnabled="{Binding HasMoveTargets}"
-                      ItemsSource="{Binding MoveTargets}" ItemContainerTheme="{StaticResource BoardMoveEntry}" />
+                      ItemsSource="{Binding MoveTargets}" ItemContainerTheme="{DynamicResource MoveEntry}" />
             <MenuItem Header="Open source" IsVisible="{Binding CanOpenSource}"
                       Command="{Binding OpenSourceCommand}"
                       AutomationProperties.Name="{Binding Title, StringFormat='Open the source of {0}'}" />
@@ -386,7 +361,7 @@
             <Button.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnSelectionMoveOpening"
                           ItemsSource="{Binding Board.SelectionMoveTargets}"
-                          ItemContainerTheme="{StaticResource BoardMoveEntry}" />
+                          ItemContainerTheme="{DynamicResource MoveEntry}" />
             </Button.Flyout>
           </Button>
           <Button Classes="link" Content="Clear" VerticalAlignment="Center"
@@ -431,7 +406,7 @@
                             AutomationProperties.Name="{Binding Title, StringFormat='Rename File {0}'}" />
                   <MenuItem Header="Move File to…" IsEnabled="{Binding CanMoveFile}"
                             ItemsSource="{Binding MoveFileTargets}"
-                            ItemContainerTheme="{StaticResource BoardMoveEntry}"
+                            ItemContainerTheme="{DynamicResource MoveEntry}"
                             AutomationProperties.Name="{Binding Title, StringFormat='Move File {0} to another project'}" />
                   <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
                             AutomationProperties.Name="{Binding Title, StringFormat='Delete File {0}'}" />
