@@ -51,7 +51,9 @@ public sealed record TaskDetailsRequest(
 /// Calendar and task-schedule use cases: the unified Task editor's persistence path,
 /// direct scheduling, movement, outcomes, and per-occurrence completion.
 /// <paramref name="projects"/> is read only by a restore, to tell a project deleted since; a
-/// service without it knows of no project that is gone.
+/// service without it knows of no project that is gone. <paramref name="sectionItems"/> likewise
+/// tells a restore of a task that its linked item was deleted since, so the task comes back
+/// unlinked (the link is a foreign key); the DI container always supplies it.
 /// </summary>
 public sealed class CalendarService(
     ICalendarBlockRepository blocks,
@@ -61,7 +63,8 @@ public sealed class CalendarService(
     IClock clock,
     ISessionNoteRepository notes,
     IOccurrenceExceptionRepository exceptions,
-    IProjectRepository? projects = null)
+    IProjectRepository? projects = null,
+    ISectionItemRepository? sectionItems = null)
 {
     // Read only through this field; inside a mutation, exceptions are written through the
     // transaction's own repository, never through this one.
@@ -529,7 +532,7 @@ public sealed class CalendarService(
                 throw Stale(deleted.Title);
             }
 
-            taskRepo.Add(deleted.Task.ToTask(Kept(deleted.Task.ProjectId, gone)));
+            taskRepo.Add(deleted.Task.ToTask(Kept(deleted.Task.ProjectId, gone), ItemGone(deleted.Task.SectionItemId)));
             PutBack(deleted.Sessions, gone, blockRepo, completionRepo, ledger, noteRepo, exceptionRepo);
         });
     }
@@ -632,6 +635,13 @@ public sealed class CalendarService(
     /// transaction, because the transaction's unit of work has no project repository; every
     /// write in the app comes from its one UI thread, so no project is deleted in between.
     /// </summary>
+    /// <summary>
+    /// Whether a task's linked item was deleted since the snapshot. Read before the transaction,
+    /// for the reason <see cref="GoneProjects"/> is: the unit of work has no item repository.
+    /// </summary>
+    private bool ItemGone(SectionItemId? itemId)
+        => itemId is { } id && sectionItems is not null && sectionItems.GetById(id) is null;
+
     private HashSet<ProjectId> GoneProjects(IEnumerable<ProjectId?> ids)
     {
         var gone = new HashSet<ProjectId>();
@@ -2219,7 +2229,7 @@ public sealed class CalendarService(
 
             if (recorded.TaskBefore is { } taskBefore)
             {
-                taskRepo.Update(taskBefore.ToTask(Kept(taskBefore.ProjectId, gone)));
+                taskRepo.Update(taskBefore.ToTask(Kept(taskBefore.ProjectId, gone), ItemGone(taskBefore.SectionItemId)));
             }
 
             if (remainderDraft is { } draft)
