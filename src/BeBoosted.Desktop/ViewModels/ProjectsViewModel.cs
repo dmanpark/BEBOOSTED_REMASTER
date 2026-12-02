@@ -433,6 +433,17 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     internal void RememberAddFile(ProjectId projectId, ProjectFileId fileId) => _lastAddFiles[projectId] = fileId;
 
     /// <summary>
+    /// Whether a linked File's sync is running now, whoever started it: the same state the open
+    /// File's status line reads for "Syncing…". An ordinary File never syncs.
+    /// </summary>
+    internal bool IsFileSyncing(ProjectFileId fileId, LinkedSourceKind? kind) => kind switch
+    {
+        LinkedSourceKind.Drive => _drive.Sync.IsSyncing(fileId),
+        LinkedSourceKind.Folder => _drive.FolderSync.IsSyncing(fileId),
+        _ => false,
+    };
+
+    /// <summary>
     /// A Board card's Open source, through the one opener: a resource that may only be shown in
     /// its folder (a mirrored item whose type is never opened) is shown there instead.
     /// </summary>

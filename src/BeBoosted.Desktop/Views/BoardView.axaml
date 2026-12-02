@@ -16,6 +16,31 @@
   <UserControl.Resources>
     <StreamGeometry x:Key="BoardIconSearch">M7 1.5 A5.5 5.5 0 1 1 7 12.5 A5.5 5.5 0 1 1 7 1.5 Z M11 11 L15 15</StreamGeometry>
     <StreamGeometry x:Key="BoardIconPin">M5 1.5 L11 1.5 M6.5 1.5 L6 7 L3.5 9.5 L12.5 9.5 L10 7 L9.5 1.5 M8 9.5 L8 15</StreamGeometry>
+
+    <!-- One entry of a move menu (Move to…, Move File to…, the selection bar's Move to…): a
+         target, a submenu of further entries, a mono heading or a separator ("-" as the
+         header). Its own entries take the same theme, so the cascade nests as deep as it goes. -->
+    <ControlTheme x:Key="BoardMoveEntry" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}"
+                  x:DataType="vm:BoardMoveTargetViewModel">
+      <Setter Property="Header" Value="{Binding Header}" />
+      <Setter Property="HeaderTemplate">
+        <DataTemplate x:DataType="vm:BoardMoveTargetViewModel">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Classes="metaLabel" Text="{Binding Tag}"
+                       Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasTag}" />
+            <Panel>
+              <TextBlock Classes="metaLabel" Text="{Binding Title}" IsVisible="{Binding IsHeading}" />
+              <TextBlock Text="{Binding Title}" IsVisible="{Binding !IsHeading}" />
+            </Panel>
+          </DockPanel>
+        </DataTemplate>
+      </Setter>
+      <Setter Property="ItemsSource" Value="{Binding Children}" />
+      <Setter Property="Command" Value="{Binding MenuCommand}" />
+      <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding MoveName}" />
+      <Setter Property="ItemContainerTheme" Value="{DynamicResource BoardMoveEntry}" />
+    </ControlTheme>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -85,6 +110,7 @@
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:BoardCardViewModel" x:DataType="vm:BoardCardViewModel">
       <Button Classes="folio boardCard" Command="{Binding OpenCommand}"
+              ContextRequested="OnMenuOwnerContextRequested"
               AutomationProperties.Name="{Binding OpenName}">
         <Button.ContextMenu>
           <ContextMenu Opening="OnCardMenuOpening">
@@ -93,16 +119,7 @@
             <MenuItem Header="{Binding PinLabel}" Command="{Binding TogglePinCommand}"
                       AutomationProperties.Name="{Binding PinName}" />
             <MenuItem Header="Move to…" IsVisible="{Binding CanMove}" IsEnabled="{Binding HasMoveTargets}"
-                      ItemsSource="{Binding MoveTargets}">
-              <MenuItem.ItemContainerTheme>
-                <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}"
-                              x:DataType="vm:BoardMoveTargetViewModel">
-                  <Setter Property="Header" Value="{Binding Title}" />
-                  <Setter Property="Command" Value="{Binding MoveCommand}" />
-                  <Setter Property="AutomationProperties.Name" Value="{Binding MoveName}" />
-                </ControlTheme>
-              </MenuItem.ItemContainerTheme>
-            </MenuItem>
+                      ItemsSource="{Binding MoveTargets}" ItemContainerTheme="{StaticResource BoardMoveEntry}" />
             <MenuItem Header="Open source" IsVisible="{Binding CanOpenSource}"
                       Command="{Binding OpenSourceCommand}"
                       AutomationProperties.Name="{Binding Title, StringFormat='Open the source of {0}'}" />
@@ -139,6 +156,14 @@
                   Padding="12,9,12,10" ClipToBounds="True">
             <DockPanel>
               <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                <Border DockPanel.Dock="Right" Classes="cardCheck" Width="16" Height="16" Margin="6,0,0,0"
+                        VerticalAlignment="Center" IsVisible="{Binding IsSelected}"
+                        Background="{StaticResource BrushHighlighterLime}"
+                        BorderBrush="{StaticResource BrushGraphite}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusSmall}">
+                  <Path Classes="icon" Data="{StaticResource IconCheck}" Width="10" Height="10"
+                        Stretch="Uniform" StrokeThickness="1.6" Stroke="{StaticResource BrushGraphite}" />
+                </Border>
                 <Button DockPanel.Dock="Right" Classes="icon cardPin" Classes.pinned="{Binding IsPinned}"
                         Margin="0,-4,-6,-4" VerticalAlignment="Center"
                         Command="{Binding TogglePinCommand}"
@@ -182,6 +207,11 @@
               </Panel>
             </DockPanel>
           </Border>
+          <!-- selected (Ctrl+click, Shift+click): the frame's lime outline over the folio -->
+          <Border Classes="cardOutline" Margin="0,11,0,0" IsHitTestVisible="False"
+                  IsVisible="{Binding IsSelected}"
+                  BorderBrush="{StaticResource BrushHighlighterLime}" BorderThickness="2"
+                  CornerRadius="{StaticResource RadiusControl}" />
         </Panel>
       </Button>
     </DataTemplate>
@@ -194,143 +224,176 @@
          search field fills the first row up to Add. Add stays right-aligned on the first row.
          No sideways scrolling, no cut-off chip, no cut-off placeholder. -->
     <controls:BoardToolbarPanel x:Name="BoardToolbar" DockPanel.Dock="Top" Margin="24,18,24,0">
-      <!-- Add (spec "Add"): with a File's chip selected, adds go to that File; with All, the
-           flyout first asks which File, the last one used preselected. Disabled while a
-           linked File's chip is selected. New File… is where a new File, or one linked to a
-           Drive folder or a folder on this computer, is made. -->
-      <Button x:Name="BoardAddButton" Classes="primary" Height="30"
-              IsEnabled="{Binding Board.IsAddEnabled}"
-              AutomationProperties.Name="Add to this project">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <Path Classes="icon" Data="{StaticResource IconPlus}" Width="11" Height="11"
-                StrokeThickness="1.6" />
-          <TextBlock Text="Add" FontWeight="SemiBold" />
-        </StackPanel>
-        <Button.Flyout>
-          <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard" Opening="OnAddFlyoutOpening">
-            <Panel Width="300" Margin="4">
-              <!-- The actions, under the question when All is selected. -->
-              <StackPanel Spacing="10" IsVisible="{Binding Board.IsAtActions}">
-                <StackPanel Spacing="8" IsVisible="{Binding Board.AsksWhichFile}">
-                  <TextBlock Text="Add to which File?" FontWeight="SemiBold" />
-                  <ItemsControl ItemsSource="{Binding Board.AddTargets}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <StackPanel Spacing="4" />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:BoardAddTargetViewModel">
-                        <StackPanel Spacing="2">
-                          <RadioButton GroupName="BoardAddTarget" IsChecked="{Binding IsChosen}"
-                                       IsEnabled="{Binding IsEnabled}"
-                                       AutomationProperties.Name="{Binding ChooseName}">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                              <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
-                              <Border BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1"
-                                      CornerRadius="{StaticResource RadiusSmall}" Padding="4,0"
-                                      VerticalAlignment="Center" IsVisible="{Binding IsLinked}">
-                                <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}"
-                                           AutomationProperties.Name="{Binding LinkBadgeName}" />
-                              </Border>
-                            </StackPanel>
-                          </RadioButton>
-                          <TextBlock Classes="secondary" Text="{Binding LinkedSentence}" Margin="28,0,0,0"
-                                     FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
-                                     IsVisible="{Binding IsLinked}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                  <Button Classes="link" HorizontalAlignment="Left" Command="{Binding Board.ShowNewFileCommand}"
-                          AutomationProperties.Name="New File…">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Path Classes="icon" Data="{StaticResource IconPlus}" Width="10" Height="10"
-                            StrokeThickness="1.5" VerticalAlignment="Center" />
-                      <TextBlock Text="New File…" />
-                    </StackPanel>
-                  </Button>
-                  <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
-                </StackPanel>
-                <UniformGrid Columns="4" IsEnabled="{Binding Board.CanAddToFile}">
-                  <Button Classes="addAction" Content="Document" Margin="0,0,4,0" Click="OnAddDocumentClick"
-                          AutomationProperties.Name="Add a document" />
-                  <Button Classes="addAction" Content="Link" Margin="2,0" Command="{Binding Board.ShowLinkFormCommand}"
-                          AutomationProperties.Name="Add a link" />
-                  <Button Classes="addAction" Content="Note" Margin="2,0" Command="{Binding Board.ShowNoteFormCommand}"
-                          AutomationProperties.Name="Add a note" />
-                  <Button Classes="addAction" Content="Image" Margin="4,0,0,0" Click="OnAddImageClick"
-                          AutomationProperties.Name="Add an image" />
-                </UniformGrid>
-              </StackPanel>
-
-              <!-- Link -->
-              <StackPanel Spacing="10" IsVisible="{Binding Board.IsAddingLink}">
-                <TextBlock Text="Add link" FontWeight="SemiBold" />
-                <TextBox Text="{Binding Board.NewLinkUrl}" PlaceholderText="https://…"
-                         AutomationProperties.Name="Link URL" />
-                <TextBox Text="{Binding Board.NewLinkTitle}" PlaceholderText="Title (optional)"
-                         AutomationProperties.Name="Link title" />
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                  <Button Content="Back" Command="{Binding Board.BackToActionsCommand}" />
-                  <Button Classes="primary" Content="Add" Click="OnAddLinkClick"
-                          AutomationProperties.Name="Add the link" />
-                </StackPanel>
-              </StackPanel>
-
-              <!-- Note -->
-              <StackPanel Spacing="10" IsVisible="{Binding Board.IsAddingNote}">
-                <TextBlock Text="Add note" FontWeight="SemiBold" />
-                <TextBox Text="{Binding Board.NewNoteTitle}" PlaceholderText="Title"
-                         AutomationProperties.Name="Note title" />
-                <TextBox Text="{Binding Board.NewNoteContent}" PlaceholderText="Write your note…"
-                         AcceptsReturn="True" MinHeight="88" TextWrapping="Wrap"
-                         AutomationProperties.Name="Note content" />
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                  <Button Content="Back" Command="{Binding Board.BackToActionsCommand}" />
-                  <Button Classes="primary" Content="Add" Click="OnAddNoteClick"
-                          AutomationProperties.Name="Add the note" />
-                </StackPanel>
-              </StackPanel>
-
-              <!-- New File…: a new File, or one linked to a Drive folder or a folder here. -->
-              <StackPanel Spacing="10" IsVisible="{Binding Board.IsCreatingFile}">
-                <TextBlock Text="New File" FontWeight="SemiBold" />
-                <TextBox Text="{Binding NewFileTitle}" PlaceholderText="Title"
-                         AutomationProperties.Name="File title" />
-                <TextBox Text="{Binding NewFileDescription}" PlaceholderText="Description (optional)"
-                         AutomationProperties.Name="File description" />
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                  <Button Content="Back" Command="{Binding Board.BackToActionsCommand}" />
-                  <Button Classes="primary" Content="Create" Click="OnCreateFileClick" />
-                </StackPanel>
-                <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
-                <TextBlock Text="Link a Google Drive folder" FontWeight="SemiBold" />
-                <StackPanel Spacing="8" IsVisible="{Binding !IsDriveConnected}">
-                  <TextBlock Classes="secondary" Text="Connect Google Drive in Settings first."
-                             TextWrapping="Wrap" />
-                  <Button Classes="link" HorizontalAlignment="Left" Content="Open Settings"
-                          Command="{Binding OpenDriveSettingsCommand}"
-                          AutomationProperties.Name="Open Settings to connect Google Drive" />
-                </StackPanel>
-                <TextBox Text="{Binding NewDriveFolderLink}" PlaceholderText="Paste a folder link"
-                         AutomationProperties.Name="Google Drive folder link" />
-                <TextBlock Classes="secondary" Text="{Binding DriveLinkError}" TextWrapping="Wrap"
-                           IsVisible="{Binding DriveLinkError, Converter={x:Static ObjectConverters.IsNotNull}}"
-                           AutomationProperties.Name="Google Drive link problem" />
-                <Button Classes="primary" Content="Link folder" HorizontalAlignment="Right"
-                        IsEnabled="{Binding !IsLinkingDrive}" Click="OnLinkDriveFolderClick"
-                        AutomationProperties.Name="Link the Google Drive folder" />
-                <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
-                <!-- The picker is the view's; the view model takes the path it returns. -->
-                <Button Content="Link a folder on this computer" HorizontalAlignment="Left"
-                        Click="OnLinkLocalFolderClick"
-                        AutomationProperties.Name="Link a folder on this computer" />
-              </StackPanel>
-            </Panel>
+      <!-- The toolbar's right side: Add, or, while cards are selected, the selection bar
+           (spec "Selecting"): `{n} selected` · `Move to…` · `Clear`. Move to… cascades through
+           this project's Files and Another project…; New File… there asks for the name in the
+           flyout attached here. -->
+      <Panel x:Name="BoardToolbarEnd">
+        <FlyoutBase.AttachedFlyout>
+          <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard" Closed="OnMoveNewFileClosed">
+            <StackPanel Width="264" Spacing="10" Margin="4">
+              <TextBlock Text="New File" FontWeight="SemiBold" />
+              <TextBox Text="{Binding Board.MoveNewFileTitle}" PlaceholderText="Title"
+                       AutomationProperties.Name="File title" />
+              <Button Classes="primary" Content="Create" HorizontalAlignment="Right"
+                      Click="OnMoveToNewFileClick" AutomationProperties.Name="Create the File and move the cards" />
+            </StackPanel>
           </Flyout>
-        </Button.Flyout>
-      </Button>
+        </FlyoutBase.AttachedFlyout>
+        <!-- Add (spec "Add"): with a File's chip selected, adds go to that File; with All, the
+             flyout first asks which File, the last one used preselected. Disabled while a
+             linked File's chip is selected. New File… is where a new File, or one linked to a
+             Drive folder or a folder on this computer, is made. -->
+        <Button x:Name="BoardAddButton" Classes="primary" Height="30"
+                IsEnabled="{Binding Board.IsAddEnabled}" IsVisible="{Binding !Board.HasSelection}"
+                AutomationProperties.Name="Add to this project">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Classes="icon" Data="{StaticResource IconPlus}" Width="11" Height="11"
+                  StrokeThickness="1.6" />
+            <TextBlock Text="Add" FontWeight="SemiBold" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard" Opening="OnAddFlyoutOpening">
+              <Panel Width="300" Margin="4">
+                <!-- The actions, under the question when All is selected. -->
+                <StackPanel Spacing="10" IsVisible="{Binding Board.IsAtActions}">
+                  <StackPanel Spacing="8" IsVisible="{Binding Board.AsksWhichFile}">
+                    <TextBlock Text="Add to which File?" FontWeight="SemiBold" />
+                    <ItemsControl ItemsSource="{Binding Board.AddTargets}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="4" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:BoardAddTargetViewModel">
+                          <StackPanel Spacing="2">
+                            <RadioButton GroupName="BoardAddTarget" IsChecked="{Binding IsChosen}"
+                                         IsEnabled="{Binding IsEnabled}"
+                                         AutomationProperties.Name="{Binding ChooseName}">
+                              <StackPanel Orientation="Horizontal" Spacing="7">
+                                <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                                <Border BorderBrush="{StaticResource BrushBorderStrong}" BorderThickness="1"
+                                        CornerRadius="{StaticResource RadiusSmall}" Padding="4,0"
+                                        VerticalAlignment="Center" IsVisible="{Binding IsLinked}">
+                                  <TextBlock Classes="metaLabel" Text="{Binding LinkBadge}"
+                                             AutomationProperties.Name="{Binding LinkBadgeName}" />
+                                </Border>
+                              </StackPanel>
+                            </RadioButton>
+                            <TextBlock Classes="secondary" Text="{Binding LinkedSentence}" Margin="28,0,0,0"
+                                       FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap"
+                                       IsVisible="{Binding IsLinked}" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Classes="link" HorizontalAlignment="Left" Command="{Binding Board.ShowNewFileCommand}"
+                            AutomationProperties.Name="New File…">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Path Classes="icon" Data="{StaticResource IconPlus}" Width="10" Height="10"
+                              StrokeThickness="1.5" VerticalAlignment="Center" />
+                        <TextBlock Text="New File…" />
+                      </StackPanel>
+                    </Button>
+                    <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                  </StackPanel>
+                  <UniformGrid Columns="4" IsEnabled="{Binding Board.CanAddToFile}">
+                    <Button Classes="addAction" Content="Document" Margin="0,0,4,0" Click="OnAddDocumentClick"
+                            AutomationProperties.Name="Add a document" />
+                    <Button Classes="addAction" Content="Link" Margin="2,0" Command="{Binding Board.ShowLinkFormCommand}"
+                            AutomationProperties.Name="Add a link" />
+                    <Button Classes="addAction" Content="Note" Margin="2,0" Command="{Binding Board.ShowNoteFormCommand}"
+                            AutomationProperties.Name="Add a note" />
+                    <Button Classes="addAction" Content="Image" Margin="4,0,0,0" Click="OnAddImageClick"
+                            AutomationProperties.Name="Add an image" />
+                  </UniformGrid>
+                </StackPanel>
+
+                <!-- Link -->
+                <StackPanel Spacing="10" IsVisible="{Binding Board.IsAddingLink}">
+                  <TextBlock Text="Add link" FontWeight="SemiBold" />
+                  <TextBox Text="{Binding Board.NewLinkUrl}" PlaceholderText="https://…"
+                           AutomationProperties.Name="Link URL" />
+                  <TextBox Text="{Binding Board.NewLinkTitle}" PlaceholderText="Title (optional)"
+                           AutomationProperties.Name="Link title" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Back" Command="{Binding Board.BackToActionsCommand}" />
+                    <Button Classes="primary" Content="Add" Click="OnAddLinkClick"
+                            AutomationProperties.Name="Add the link" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- Note -->
+                <StackPanel Spacing="10" IsVisible="{Binding Board.IsAddingNote}">
+                  <TextBlock Text="Add note" FontWeight="SemiBold" />
+                  <TextBox Text="{Binding Board.NewNoteTitle}" PlaceholderText="Title"
+                           AutomationProperties.Name="Note title" />
+                  <TextBox Text="{Binding Board.NewNoteContent}" PlaceholderText="Write your note…"
+                           AcceptsReturn="True" MinHeight="88" TextWrapping="Wrap"
+                           AutomationProperties.Name="Note content" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Back" Command="{Binding Board.BackToActionsCommand}" />
+                    <Button Classes="primary" Content="Add" Click="OnAddNoteClick"
+                            AutomationProperties.Name="Add the note" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- New File…: a new File, or one linked to a Drive folder or a folder here. -->
+                <StackPanel Spacing="10" IsVisible="{Binding Board.IsCreatingFile}">
+                  <TextBlock Text="New File" FontWeight="SemiBold" />
+                  <TextBox Text="{Binding NewFileTitle}" PlaceholderText="Title"
+                           AutomationProperties.Name="File title" />
+                  <TextBox Text="{Binding NewFileDescription}" PlaceholderText="Description (optional)"
+                           AutomationProperties.Name="File description" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Back" Command="{Binding Board.BackToActionsCommand}" />
+                    <Button Classes="primary" Content="Create" Click="OnCreateFileClick" />
+                  </StackPanel>
+                  <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                  <TextBlock Text="Link a Google Drive folder" FontWeight="SemiBold" />
+                  <StackPanel Spacing="8" IsVisible="{Binding !IsDriveConnected}">
+                    <TextBlock Classes="secondary" Text="Connect Google Drive in Settings first."
+                               TextWrapping="Wrap" />
+                    <Button Classes="link" HorizontalAlignment="Left" Content="Open Settings"
+                            Command="{Binding OpenDriveSettingsCommand}"
+                            AutomationProperties.Name="Open Settings to connect Google Drive" />
+                  </StackPanel>
+                  <TextBox Text="{Binding NewDriveFolderLink}" PlaceholderText="Paste a folder link"
+                           AutomationProperties.Name="Google Drive folder link" />
+                  <TextBlock Classes="secondary" Text="{Binding DriveLinkError}" TextWrapping="Wrap"
+                             IsVisible="{Binding DriveLinkError, Converter={x:Static ObjectConverters.IsNotNull}}"
+                             AutomationProperties.Name="Google Drive link problem" />
+                  <Button Classes="primary" Content="Link folder" HorizontalAlignment="Right"
+                          IsEnabled="{Binding !IsLinkingDrive}" Click="OnLinkDriveFolderClick"
+                          AutomationProperties.Name="Link the Google Drive folder" />
+                  <Rectangle Height="1" Fill="{StaticResource BrushRuleMedium}" />
+                  <!-- The picker is the view's; the view model takes the path it returns. -->
+                  <Button Content="Link a folder on this computer" HorizontalAlignment="Left"
+                          Click="OnLinkLocalFolderClick"
+                          AutomationProperties.Name="Link a folder on this computer" />
+                </StackPanel>
+              </Panel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <StackPanel x:Name="BoardSelectionBar" Orientation="Horizontal" Spacing="12"
+                    IsVisible="{Binding Board.HasSelection}">
+          <TextBlock Classes="metaLabel" Text="{Binding Board.SelectionText}" VerticalAlignment="Center" />
+          <Button Classes="primary" Height="30" AutomationProperties.Name="Move the selected cards">
+            <TextBlock Text="Move to…" FontWeight="SemiBold" />
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnSelectionMoveOpening"
+                          ItemsSource="{Binding Board.SelectionMoveTargets}"
+                          ItemContainerTheme="{StaticResource BoardMoveEntry}" />
+            </Button.Flyout>
+          </Button>
+          <Button Classes="link" Content="Clear" VerticalAlignment="Center"
+                  Command="{Binding Board.ClearSelectionCommand}"
+                  AutomationProperties.Name="Clear the selection" />
+        </StackPanel>
+      </Panel>
 
       <Panel x:Name="BoardSearchBox">
         <TextBox x:Name="BoardSearch" Text="{Binding Board.SearchText}" Height="30"
@@ -358,7 +421,7 @@
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:BoardChipViewModel">
             <Button Classes="boardChip" Classes.selected="{Binding IsSelected}"
-                    Command="{Binding SelectCommand}"
+                    Command="{Binding SelectCommand}" ContextRequested="OnMenuOwnerContextRequested"
                     AutomationProperties.Name="{Binding SelectName}">
               <Button.ContextMenu>
                 <ContextMenu Opening="OnChipMenuOpening">
@@ -366,6 +429,10 @@
                             AutomationProperties.Name="{Binding Title, StringFormat='Open File {0}'}" />
                   <MenuItem Header="Rename" Click="OnChipRenameClick"
                             AutomationProperties.Name="{Binding Title, StringFormat='Rename File {0}'}" />
+                  <MenuItem Header="Move File to…" IsEnabled="{Binding CanMoveFile}"
+                            ItemsSource="{Binding MoveFileTargets}"
+                            ItemContainerTheme="{StaticResource BoardMoveEntry}"
+                            AutomationProperties.Name="{Binding Title, StringFormat='Move File {0} to another project'}" />
                   <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
                             AutomationProperties.Name="{Binding Title, StringFormat='Delete File {0}'}" />
                 </ContextMenu>

@@ -356,6 +356,12 @@ public sealed class ProjectService(
 
     public ProjectFile? GetFile(ProjectFileId id) => files.GetById(id);
 
+    /// <summary>Every project, in the order they were made: what a move's project picker reads.</summary>
+    public IReadOnlyList<Project> GetProjects() => projects.GetAll();
+
+    /// <summary>A project's Files: what a move's picker offers once a project is chosen.</summary>
+    public IReadOnlyList<ProjectFile> GetFiles(ProjectId projectId) => files.GetForProject(projectId);
+
     /// <summary>
     /// Refuses a content edit on a File that mirrors a Drive folder or a folder on this
     /// computer, in the words of its kind. Runs before any side effect. Only the public content

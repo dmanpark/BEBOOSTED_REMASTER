@@ -39,6 +39,20 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     /// <summary>What a failed delayed search says. The cards from before it stay on screen.</summary>
     public const string SearchFailedText = "Couldn't search this project. The cards shown are from before the search.";
 
+    /// <summary>The heading over this project's Files in a move menu.</summary>
+    public const string ThisProjectHeading = "THIS PROJECT";
+
+    /// <summary>The Copy table's entry that opens the project picker.</summary>
+    public const string AnotherProjectLabel = "Another project…";
+
+    public const string NewFileLabel = "New File…";
+
+    /// <summary>What a move menu says when the projects could not be read.</summary>
+    public const string ProjectsUnreadableText = "Couldn't read your projects.";
+
+    /// <summary>The confirmation card's button for a File move.</summary>
+    public const string MoveConfirmLabel = "Move";
+
     private readonly ProjectsViewModel _owner;
     private readonly ProjectDetailViewModel _page;
     private readonly ProjectService _service;
@@ -217,6 +231,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
             Cards.Add(ToViewModel(card));
         }
 
+        KeepVisibleSelection();
         OnPropertyChanged(nameof(IsSearching));
         OnPropertyChanged(nameof(HasPinned));
         OnPropertyChanged(nameof(IsEmpty));
@@ -269,7 +284,10 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     internal bool RenameCard(BoardCardViewModel card, string title)
         => TryMutate(() => _service.RenameCard(card.Id, title), refresh: Announce);
 
-    /// <summary>Move to…'s targets: the other groups of the card's File, and the File itself when the card is in a group.</summary>
+    /// <summary>
+    /// A card's Move to…: the other groups of its File, and the File itself when the card is in
+    /// a group, then the cascade every move offers (see <see cref="CascadeFor"/>).
+    /// </summary>
     internal IReadOnlyList<BoardMoveTargetViewModel> MoveTargetsFor(BoardCardViewModel card)
     {
         IReadOnlyList<ResourceGroup> groups = [];
@@ -280,18 +298,337 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
 
         var targets = groups
             .Where(group => group.Id != card.Card.GroupId)
-            .Select(group => new BoardMoveTargetViewModel(this, card, group.Id, group.Title))
+            .Select(group => BoardMoveTargetViewModel.Target(
+                group.Title, $"Move {card.Title} to {group.Title}", () => MoveCard(card, group.Id)))
             .ToList();
         if (card.Card.GroupId is not null)
         {
-            targets.Add(new BoardMoveTargetViewModel(this, card, null, "loose in this File"));
+            targets.Add(BoardMoveTargetViewModel.Target(
+                "loose in this File", $"Move {card.Title} to loose in this File", () => MoveCard(card, null)));
         }
 
+        var cascade = CascadeFor([card.Id], [card.FileId]);
+        if (targets.Count > 0 && cascade.Count > 0)
+        {
+            targets.Add(BoardMoveTargetViewModel.Separator());
+        }
+
+        targets.AddRange(cascade);
         return targets;
     }
 
     internal bool MoveCard(BoardCardViewModel card, ResourceGroupId? groupId)
         => TryMutate(() => _service.MoveResourceToGroup(card.Id, groupId), refresh: Announce);
+
+    /// <summary>
+    /// What every card move offers after a single card's groups (spec "Moving cards"): this
+    /// project's other ordinary Files under <c>THIS PROJECT</c>, then <c>Another project…</c>,
+    /// which lists the projects by area (Done ones absent, Paused ones tagged) and under each
+    /// its ordinary Files, with <c>New File…</c> at the end. A linked File is never offered:
+    /// its source owns what is in it. The File the cards are all in already is left out.
+    /// </summary>
+    private List<BoardMoveTargetViewModel> CascadeFor(
+        IReadOnlyList<ResourceId> ids, IReadOnlyCollection<ProjectFileId> sourceFiles)
+    {
+        var entries = new List<BoardMoveTargetViewModel>();
+        var projectName = _page.Name;
+        var here = _files
+            .Where(file => !file.IsLinked && !(sourceFiles.Count == 1 && sourceFiles.Contains(file.Id)))
+            .ToList();
+        if (here.Count > 0)
+        {
+            entries.Add(BoardMoveTargetViewModel.Heading(ThisProjectHeading));
+            entries.AddRange(here.Select(file => BoardMoveTargetViewModel.Target(
+                file.Title,
+                $"Move to {file.Title}",
+                () => MoveCards(ids, file.Id, file.Title, projectName))));
+            entries.Add(BoardMoveTargetViewModel.Separator());
+        }
+
+        var projects = ProjectPicker(project =>
+        {
+            var children = _service.GetFiles(project.Id)
+                .Where(file => !file.IsLinked)
+                .Select(file => BoardMoveTargetViewModel.Target(
+                    file.Title,
+                    $"Move to {file.Title} in {project.Name}",
+                    () => MoveCards(ids, file.Id, file.Title, project.Name)))
+                .ToList();
+            if (children.Count > 0)
+            {
+                children.Add(BoardMoveTargetViewModel.Separator());
+            }
+
+            children.Add(BoardMoveTargetViewModel.Target(
+                NewFileLabel, $"Move to a new File in {project.Name}", () => BeginMoveToNewFile(ids, project)));
+            return BoardMoveTargetViewModel.Submenu(project.Name, $"Move to {project.Name}", children, TagFor(project));
+        });
+        entries.Add(BoardMoveTargetViewModel.Submenu(AnotherProjectLabel, AnotherProjectLabel, projects));
+        return entries;
+    }
+
+    /// <summary>
+    /// Every project a move may go to, by area in the index's order with No area last, each
+    /// group under its mono heading and the groups a separator apart. Never this project, and
+    /// never a Done one. Within a group, Active before Paused, each in the order they were made.
+    /// A failed read is said in the notice bar and offers nothing.
+    /// </summary>
+    private List<BoardMoveTargetViewModel> ProjectPicker(Func<Project, BoardMoveTargetViewModel> entryFor)
+    {
+        var entries = new List<BoardMoveTargetViewModel>();
+        var read = TryRead(
+            () =>
+            {
+                var areas = _service.GetAreas();
+                var known = areas.Select(area => area.Id).ToHashSet();
+                var candidates = _service.GetProjects()
+                    .Where(project => project.Id != _projectId && project.Status != ProjectStatus.Done)
+                    .ToList();
+
+                // A project whose area is gone from the list (deleted elsewhere since) reads as No area.
+                AreaId? AreaOf(Project project)
+                    => project.AreaId is { } id && known.Contains(id) ? id : null;
+
+                foreach (var area in areas.Select(a => (Area?)a).Append(null))
+                {
+                    var members = candidates
+                        .Where(project => AreaOf(project) == area?.Id)
+                        .OrderBy(project => project.Status)
+                        .ToList();
+                    if (members.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    if (entries.Count > 0)
+                    {
+                        entries.Add(BoardMoveTargetViewModel.Separator());
+                    }
+
+                    var heading = area?.Name ?? ProjectGroupViewModel.NoAreaTitle;
+                    entries.Add(BoardMoveTargetViewModel.Heading(heading.ToUpper(CultureInfo.CurrentCulture)));
+                    entries.AddRange(members.Select(entryFor));
+                }
+            },
+            ProjectsUnreadableText);
+        return read ? entries : [];
+    }
+
+    private static string TagFor(Project project)
+        => project.Status == ProjectStatus.Paused ? BoardMoveTargetViewModel.PausedTag : string.Empty;
+
+    /// <summary>
+    /// Moves cards into a File, here or in another project. One reload and one announcement;
+    /// then the notice says where they went and how many documents are still on their way. A
+    /// refusal (a synced card, a linked File) is the domain's own sentence and moves nothing.
+    /// </summary>
+    internal bool MoveCards(IReadOnlyList<ResourceId> ids, ProjectFileId fileId, string fileTitle, string projectName)
+    {
+        CardMoveResult? result = null;
+        if (!TryMutate(() => result = _service.MoveResources(ids, fileId, null), refresh: Announce))
+        {
+            return false;
+        }
+
+        ReportCardMove(result, fileTitle, projectName);
+        return true;
+    }
+
+    /// <summary>A move that went through ends the selection and says where the cards went.</summary>
+    private void ReportCardMove(CardMoveResult? result, string fileTitle, string projectName)
+    {
+        ClearSelection();
+        if (result is null)
+        {
+            return;
+        }
+
+        var text = string.Create(
+            CultureInfo.InvariantCulture, $"Moved {result.Moved} cards to {fileTitle} in {projectName}.");
+        _notices.Report(result.Waiting > 0 ? $"{text} {WaitingText(result.Waiting)}" : text);
+    }
+
+    /// <summary>The Copy table's tail for documents that could not move yet.</summary>
+    private static string WaitingText(int waiting)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{waiting} documents are in use and will move the next time BeBoosted starts.");
+
+    // ---- New File… at the end of another project's Files ----------------------------------
+
+    private (IReadOnlyList<ResourceId> Ids, ProjectId ProjectId, string ProjectName)? _newFileMove;
+
+    /// <summary>True while the view asks for the new File's name; set by choosing <c>New File…</c>.</summary>
+    [ObservableProperty]
+    public partial bool IsNamingMoveFile { get; private set; }
+
+    [ObservableProperty]
+    public partial string MoveNewFileTitle { get; set; } = string.Empty;
+
+    private void BeginMoveToNewFile(IReadOnlyList<ResourceId> ids, Project project)
+    {
+        _newFileMove = (ids, project.Id, project.Name);
+        MoveNewFileTitle = string.Empty;
+        IsNamingMoveFile = true;
+    }
+
+    /// <summary>
+    /// Makes the File in the chosen project and moves the cards into it, as one guarded action:
+    /// one reload, one announcement. If the move is refused, the File just made is deleted
+    /// again, so a refusal leaves nothing behind and trying again makes no second File.
+    /// Returns true when the cards moved (the view closes its flyout).
+    /// </summary>
+    public bool TryMoveToNewFile()
+    {
+        if (_newFileMove is not { } move || string.IsNullOrWhiteSpace(MoveNewFileTitle))
+        {
+            return false;
+        }
+
+        var title = MoveNewFileTitle;
+        CardMoveResult? result = null;
+        string? createdTitle = null;
+        var moved = TryMutate(
+            () =>
+            {
+                var created = _service.CreateFile(move.ProjectId, title, null);
+                createdTitle = created.Title;
+                try
+                {
+                    result = _service.MoveResources(move.Ids, created.Id, null);
+                }
+                catch (Exception)
+                {
+                    _service.DeleteFile(created.Id);
+                    throw;
+                }
+            },
+            refresh: Announce);
+        if (!moved)
+        {
+            return false;
+        }
+
+        CancelMoveToNewFile();
+        ReportCardMove(result, createdTitle ?? title, move.ProjectName);
+        return true;
+    }
+
+    /// <summary>The naming flyout closed without moving.</summary>
+    public void CancelMoveToNewFile()
+    {
+        _newFileMove = null;
+        IsNamingMoveFile = false;
+    }
+
+    // ---- selection ------------------------------------------------------------------------
+
+    private readonly HashSet<ResourceId> _selected = [];
+
+    /// <summary>Where a Shift+click range starts: the card last Ctrl+clicked.</summary>
+    private ResourceId? _anchor;
+
+    public bool HasSelection => _selected.Count > 0;
+
+    /// <summary>The selection bar's count, in the Copy table's words: <c>{n} selected</c>.</summary>
+    public string SelectionText => string.Create(CultureInfo.InvariantCulture, $"{_selected.Count} selected");
+
+    /// <summary>The selection bar's Move to…, filled as its menu opens.</summary>
+    public ObservableCollection<BoardMoveTargetViewModel> SelectionMoveTargets { get; } = [];
+
+    /// <summary>The Board's visible order: the pinned row, then the grid.</summary>
+    private IEnumerable<BoardCardViewModel> Visible => Pinned.Concat(Cards);
+
+    /// <summary>Ctrl+click: in or out of the selection. The card becomes the range's anchor.</summary>
+    public void ToggleSelection(BoardCardViewModel card)
+    {
+        if (!_selected.Add(card.Id))
+        {
+            _selected.Remove(card.Id);
+        }
+
+        _anchor = card.Id;
+        ShowSelection();
+    }
+
+    /// <summary>
+    /// Shift+click: every card from the anchor to this one, in the Board's visible order, joins
+    /// the selection. With no anchor on screen it selects this card and anchors there.
+    /// </summary>
+    public void ExtendSelection(BoardCardViewModel card)
+    {
+        var visible = Visible.ToList();
+        var from = _anchor is { } anchor ? visible.FindIndex(c => c.Id == anchor) : -1;
+        var to = visible.FindIndex(c => c.Id == card.Id);
+        if (from < 0 || to < 0)
+        {
+            _selected.Add(card.Id);
+            _anchor = card.Id;
+        }
+        else
+        {
+            for (var i = Math.Min(from, to); i <= Math.Max(from, to); i++)
+            {
+                _selected.Add(visible[i].Id);
+            }
+        }
+
+        ShowSelection();
+    }
+
+    /// <summary>The bar's Clear, and Escape.</summary>
+    [RelayCommand]
+    private void ClearSelection()
+    {
+        _selected.Clear();
+        _anchor = null;
+        ShowSelection();
+    }
+
+    /// <summary>Fills the selection bar's Move to…: the cascade, for every selected card in visible order.</summary>
+    public void PrepareSelectionMenu()
+    {
+        var cards = Visible.Where(card => _selected.Contains(card.Id)).ToList();
+        SelectionMoveTargets.Clear();
+        if (cards.Count == 0)
+        {
+            return;
+        }
+
+        var ids = cards.Select(card => card.Id).ToList();
+        var files = cards.Select(card => card.FileId).Distinct().ToList();
+        foreach (var entry in CascadeFor(ids, files))
+        {
+            SelectionMoveTargets.Add(entry);
+        }
+    }
+
+    /// <summary>
+    /// After a reload, keeps only the selected cards still on screen: a card a search or a
+    /// chip has hidden is not moved by a bar that cannot show it.
+    /// </summary>
+    private void KeepVisibleSelection()
+    {
+        var visible = Visible.Select(card => card.Id).ToHashSet();
+        _selected.IntersectWith(visible);
+        if (_anchor is { } anchor && !visible.Contains(anchor))
+        {
+            _anchor = null;
+        }
+
+        ShowSelection();
+    }
+
+    private void ShowSelection()
+    {
+        foreach (var card in Visible)
+        {
+            card.IsSelected = _selected.Contains(card.Id);
+        }
+
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(SelectionText));
+    }
 
     /// <summary>
     /// Opens a linked card where it lives: a Drive item in the browser, a folder item on this
@@ -339,6 +676,57 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     }
 
     // ---- chips ----------------------------------------------------------------------------
+
+    /// <summary>
+    /// Move File to…'s picker: every other project by area, Paused ones tagged, Done ones and
+    /// the File's own project never offered. Choosing one asks first, in the Copy table's words.
+    /// </summary>
+    internal IReadOnlyList<BoardMoveTargetViewModel> MoveFileTargetsFor(BoardChipViewModel chip)
+    {
+        if (chip.FileId is not { } fileId)
+        {
+            return [];
+        }
+
+        return ProjectPicker(project => BoardMoveTargetViewModel.Target(
+            project.Name,
+            $"Move File {chip.Title} to {project.Name}",
+            () => RequestMoveFile(fileId, chip.Title, project),
+            TagFor(project)));
+    }
+
+    /// <summary>
+    /// A linked File is held back while its sync runs, by the same state its open File's status
+    /// line reads for "Syncing…": what it holds is still arriving.
+    /// </summary>
+    internal bool IsSyncing(BoardChipViewModel chip)
+        => chip.FileId is { } id && _owner.IsFileSyncing(id, chip.LinkKind);
+
+    private void RequestMoveFile(ProjectFileId fileId, string title, Project target)
+        => _page.Ask(
+            new ConfirmationPrompt(
+                $"Move \"{title}\" to {target.Name}? Its documents move with it.",
+                MoveConfirmLabel,
+                IsTaskDeletion: false),
+            () => MoveFile(fileId, title, target));
+
+    /// <summary>
+    /// Moves the File into the project. One reload and one announcement; the File's chip leaves
+    /// this Board (a chip that showed it falls back to All). The notice says how many of its
+    /// documents are still in the old folder, when any are.
+    /// </summary>
+    private void MoveFile(ProjectFileId fileId, string title, Project target)
+    {
+        var waiting = 0;
+        if (!TryMutate(() => waiting = _service.MoveFile(fileId, target.Id), refresh: Announce))
+        {
+            return;
+        }
+
+        var done = $"Moved \"{title}\" to {target.Name}.";
+        _notices.Report(waiting > 0 ? $"{done} {WaitingText(waiting)}" : done);
+    }
+
 
     internal bool RenameFile(BoardChipViewModel chip, string title)
         => chip.FileId is { } id
@@ -613,6 +1001,28 @@ public sealed partial class BoardChipViewModel(
 
     [RelayCommand]
     private void RequestDelete() => board.RequestDeleteFile(this);
+
+    /// <summary>Move File to…'s projects, read when the menu opens.</summary>
+    public ObservableCollection<BoardMoveTargetViewModel> MoveFileTargets { get; } = [];
+
+    /// <summary>Move File to… is offered while the File is not syncing and there is somewhere to go.</summary>
+    [ObservableProperty]
+    public partial bool CanMoveFile { get; private set; }
+
+    /// <summary>Fills what the menu offers that needs a read: Move File to…'s projects.</summary>
+    public void PrepareMenu()
+    {
+        MoveFileTargets.Clear();
+        if (IsFile)
+        {
+            foreach (var target in board.MoveFileTargetsFor(this))
+            {
+                MoveFileTargets.Add(target);
+            }
+        }
+
+        CanMoveFile = MoveFileTargets.Count > 0 && !board.IsSyncing(this);
+    }
 }
 
 /// <summary>

@@ -298,12 +298,12 @@ public sealed class BoardUiTests
     }
 
     [AvaloniaFact]
-    public void AFileChipsMenu_OffersOpenFileRenameAndDelete()
+    public void AFileChipsMenu_OffersOpenFileRenameMoveFileToAndDelete()
     {
         var scene = ShowMenuScene();
 
         Assert.Equal(
-            ["Open File", "Rename", "Delete"],
+            ["Open File", "Rename", "Move File to…", "Delete"],
             OpenMenu(scene.Window, ButtonNamed(scene.Board, "Show cards in Reference")));
         scene.Window.Close();
     }
@@ -625,5 +625,227 @@ public sealed class BoardUiTests
         AssertEveryChipFullyVisible(layout);
         AssertAddOnTheFirstRowAtTheRight(layout);
         layout.Window.Close();
+    }
+
+    // ---- B6: selecting cards, and the search field's one minimum ---------------------------
+
+    private static void ClickWith(Window window, Control control, RawInputModifiers modifiers)
+    {
+        var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(centre, MouseButton.Left, modifiers);
+        window.MouseUp(centre, MouseButton.Left, modifiers);
+        Render(window);
+    }
+
+    private static bool LooksSelected(BoardView board, Button card)
+    {
+        Assert.True(board.TryFindResource("BrushHighlighterLime", out var lime));
+        var outline = Assert.Single(card.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("cardOutline"));
+        var check = Assert.Single(card.GetVisualDescendants().OfType<Control>(), c => c.Classes.Contains("cardCheck"));
+        Assert.Equal(lime, outline.BorderBrush);
+        var outlined = outline.IsEffectivelyVisible;
+        Assert.Equal(outlined, check.IsEffectivelyVisible);
+        return outlined;
+    }
+
+    private static bool ShowsText(BoardView board, string text)
+        => board.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == text);
+
+    [AvaloniaFact]
+    public void CtrlClickSelects_ShiftClickExtends_EscapeClears_AndTheBarStandsInForAdd()
+    {
+        var scene = ShowMenuScene();
+        var board = scene.Board;
+        var order = CardsIn(Named<ItemsControl>(board, "BoardCards")).Select(TitleOf).ToList();
+        Assert.Equal(3, order.Count);
+        Assert.True(ButtonNamed(board, "Add to this project").IsEffectivelyVisible);
+
+        ClickWith(scene.Window, CardNamed(board, order[0]), RawInputModifiers.Control);
+
+        Assert.False(scene.Shell.Projects.IsFileVisible);
+        Assert.True(LooksSelected(board, CardNamed(board, order[0])));
+        Assert.False(LooksSelected(board, CardNamed(board, order[1])));
+        Assert.True(ShowsText(board, "1 selected"));
+        Assert.DoesNotContain(
+            board.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Add to this project");
+        Assert.True(ButtonNamed(board, "Move the selected cards").IsEffectivelyVisible);
+        Assert.True(ButtonNamed(board, "Clear the selection").IsEffectivelyVisible);
+
+        // Shift+click from the anchor to the third card in the grid's order takes all three.
+        ClickWith(scene.Window, CardNamed(board, order[2]), RawInputModifiers.Shift);
+
+        Assert.False(scene.Shell.Projects.IsFileVisible);
+        Assert.True(ShowsText(board, "3 selected"));
+        Assert.All(CardsIn(Named<ItemsControl>(board, "BoardCards")), c => Assert.True(LooksSelected(board, c)));
+
+        // Ctrl+click again takes one out.
+        ClickWith(scene.Window, CardNamed(board, "Truss notes"), RawInputModifiers.Control);
+        Assert.True(ShowsText(board, "2 selected"));
+        Assert.False(LooksSelected(board, CardNamed(board, "Truss notes")));
+
+        scene.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Render(scene.Window);
+
+        Assert.False(scene.Shell.Projects.Detail!.Board.HasSelection);
+        Assert.All(CardsIn(Named<ItemsControl>(board, "BoardCards")), c => Assert.False(LooksSelected(board, c)));
+        Assert.True(ButtonNamed(board, "Add to this project").IsEffectivelyVisible);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheSelectionBarsMoveTo_OpensTheCascade_WithThisProjectsFiles_AndAnotherProject()
+    {
+        var scene = ShowMenuScene();
+        var board = scene.Board;
+        ClickWith(scene.Window, CardNamed(board, "Truss notes"), RawInputModifiers.Control);
+        var move = ButtonNamed(board, "Move the selected cards");
+
+        Click(scene.Window, move);
+
+        var flyout = Assert.IsType<MenuFlyout>(move.Flyout);
+        Assert.True(flyout.IsOpen);
+        var items = Assert.IsAssignableFrom<System.Collections.IEnumerable>(flyout.ItemsSource).OfType<BoardMoveTargetViewModel>().ToList();
+        Assert.Equal(["THIS PROJECT", "Photos", string.Empty, "Another project…"], items.Select(i => i.IsSeparator ? string.Empty : i.Title));
+        flyout.Hide();
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void MoveFileTo_OpensTheProjectPicker_WithAreaHeadings_AndPausedTagged()
+    {
+        var scene = ShowMenuScene();
+        var service = TestShell.ProjectServiceOf(scene.Shell);
+        var personal = service.CreateArea("Personal");
+        var kite = service.CreateProject("Kite Build", personal.Id);
+        service.SetProjectStatus(kite.Id, ProjectStatus.Paused);
+        service.CreateProject("Choir Tour", personal.Id);
+        var chip = ButtonNamed(scene.Board, "Show cards in Photos");
+        var menu = Assert.IsType<ContextMenu>(chip.ContextMenu);
+
+        // Asked for as the owner asks (a context request), so the menu reads its picker as it opens.
+        chip.RaiseEvent(new ContextRequestedEventArgs());
+        Render(scene.Window);
+        Assert.True(menu.IsOpen);
+        var move = Assert.Single(menu.Items.OfType<MenuItem>(), m => (m.Header as string) == "Move File to…");
+        Assert.True(move.IsEffectivelyEnabled);
+
+        move.IsSubMenuOpen = true;
+        Render(scene.Window);
+
+        var entries = Enumerable.Range(0, move.ItemCount)
+            .Select(i => Assert.IsType<MenuItem>(move.ContainerFromIndex(i)))
+            .ToList();
+        var texts = entries.Select(e => string.Join(
+            " ",
+            e.GetVisualDescendants().OfType<TextBlock>()
+                .Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text))
+                .OrderBy(t => t.TranslatePoint(default, e)!.Value.X)
+                .Select(t => t.Text)))
+            .ToList();
+        Assert.Equal(["PERSONAL", "Choir Tour", "Kite Build PAUSED"], texts);
+        Assert.False(entries[0].IsEffectivelyEnabled);
+        Assert.True(entries[1].IsEffectivelyEnabled);
+        menu.Close();
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ACardsMenu_AskedForByTheOwner_ReadsItsMoveTargets_AndOffersMoveTo()
+    {
+        var scene = ShowMenuScene();
+        var card = CardNamed(scene.Board, "Truss notes");
+        var menu = Assert.IsType<ContextMenu>(card.ContextMenu);
+
+        card.RaiseEvent(new ContextRequestedEventArgs());
+        Render(scene.Window);
+
+        Assert.True(menu.IsOpen);
+        var move = Assert.Single(menu.Items.OfType<MenuItem>(), m => (m.Header as string) == "Move to…");
+        Assert.True(move.IsEffectivelyEnabled);
+        Assert.Equal(
+            ["THIS PROJECT", "Photos", string.Empty, "Another project…"],
+            ((BoardCardViewModel)card.DataContext!).MoveTargets.Select(t => t.IsSeparator ? string.Empty : t.Title));
+        menu.Close();
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void NewFileInAMoveMenu_AsksForTheFilesName_ByTheSelectionBar()
+    {
+        var scene = ShowMenuScene();
+        TestShell.ProjectServiceOf(scene.Shell).CreateProject("Garden Plan");
+        var board = scene.Shell.Projects.Detail!.Board;
+        ClickWith(scene.Window, CardNamed(scene.Board, "Truss notes"), RawInputModifiers.Control);
+        board.PrepareSelectionMenu();
+        var garden = Assert.Single(
+            Assert.Single(board.SelectionMoveTargets, t => t.Title == "Another project…").Children,
+            t => t.Title == "Garden Plan");
+
+        Assert.Single(garden.Children, t => t.Title == "New File…").MoveCommand.Execute(null);
+        Render(scene.Window);
+
+        var flyout = Assert.IsType<Flyout>(
+            Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(Named<Panel>(scene.Board, "BoardToolbarEnd")));
+        Assert.True(flyout.IsOpen);
+        var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+        Assert.Contains(content.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "New File");
+        flyout.Hide();
+        Render(scene.Window);
+        Assert.False(board.IsNamingMoveFile);
+        scene.Window.Close();
+    }
+
+    /// <summary>The search field, the chips and Add as laid out now, whatever the field holds.</summary>
+    private static (Rect Search, List<Rect> Chips, double Minimum) ToolbarNow(Window window)
+    {
+        Render(window);
+        Render(window);
+        var board = Board(window);
+
+        Rect InBoard(Control control)
+            => new(control.TranslatePoint(default, board)!.Value, control.Bounds.Size);
+
+        var chips = board.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("boardChip"))
+            .Select(InBoard)
+            .ToList();
+        return (InBoard(Named<Control>(board, "BoardSearchBox")), chips,
+            Named<BoardToolbarPanel>(board, "BoardToolbar").MinSearchWidth);
+    }
+
+    /// <summary>
+    /// The owner's ruling: the field's minimum is one constant, the measured 174px, and typing
+    /// does not change it. At the narrowest width that keeps the chips on the field's row,
+    /// typing leaves the rows and the field's width exactly as they were.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheSearchFieldsMinimum_IsOneConstant_SoTypingAtTheThresholdRearrangesNothing()
+    {
+        var layout = ShowToolbar(1440);
+        var window = layout.Window;
+        double? narrowest = null;
+        for (var width = 1440.0; width >= 1100; width -= 1)
+        {
+            if (!Relayout(window, width).ChipsOnFirstRow)
+            {
+                break;
+            }
+
+            narrowest = width;
+        }
+
+        Assert.NotNull(narrowest);
+        layout = Relayout(window, narrowest.Value);
+        var before = ToolbarNow(window);
+        Assert.Equal(174, before.Minimum);
+
+        Named<TextBox>(layout.Board, "BoardSearch").Text = "truss load";
+        var typed = ToolbarNow(window);
+
+        Assert.Equal(174, typed.Minimum);
+        Assert.Equal(before.Search, typed.Search);
+        Assert.Equal(before.Chips, typed.Chips);
+        window.Close();
     }
 }

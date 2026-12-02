@@ -716,8 +716,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
-    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox. One
-    /// press closes one thing. A File open on the Desk does not get a step of its own.
+    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox, then a
+    /// selection of cards on the project Board. One press closes one thing. A File open on the
+    /// Desk does not get a step of its own.
     /// </summary>
     [RelayCommand]
     private void EscapePressed()
@@ -768,7 +769,18 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             return;
         }
 
-        IsInboxOpen = false;
+        if (IsInboxOpen)
+        {
+            IsInboxOpen = false;
+            return;
+        }
+
+        // Last, under every surface above: a selection of cards on the project's Board.
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Board.HasSelection: true } detail)
+        {
+            detail.Board.ClearSelectionCommand.Execute(null);
+        }
     }
 
     // ---- Chatbot composer ----

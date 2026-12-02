@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
@@ -33,12 +35,95 @@ public partial class BoardView : UserControl
 
     private static readonly Dictionary<(ResourceId Id, DateTimeOffset ModifiedAt), Bitmap?> Thumbnails = [];
 
+    /// <summary>The Board whose naming request this view listens for.</summary>
+    private BoardViewModel? _board;
+
     public BoardView()
     {
         InitializeComponent();
+
+        // Tunnelling, so a Ctrl+ or Shift+press is taken before the card's button sees it and
+        // never becomes a click that opens the card.
+        AddHandler(PointerPressedEvent, OnSelectingPress, RoutingStrategies.Tunnel);
     }
 
     private ProjectDetailViewModel? Vm => DataContext as ProjectDetailViewModel;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_board is not null)
+        {
+            _board.PropertyChanged -= OnBoardPropertyChanged;
+        }
+
+        _board = Vm?.Board;
+        if (_board is not null)
+        {
+            _board.PropertyChanged += OnBoardPropertyChanged;
+        }
+    }
+
+    // ---- selecting cards ------------------------------------------------------------------
+
+    /// <summary>
+    /// Ctrl+click toggles a card in the selection, Shift+click extends a range to it, and the card
+    /// takes focus. A plain click still opens the card. Escape is the window's: the shell's one
+    /// Escape chain clears the selection once nothing above the Board is open.
+    /// </summary>
+    private void OnSelectingPress(object? sender, PointerPressedEventArgs e)
+    {
+        var modifiers = e.KeyModifiers;
+        var toggle = modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Meta);
+        var extend = modifiers.HasFlag(KeyModifiers.Shift);
+        if ((!toggle && !extend)
+            || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
+            || Vm?.Board is not { } board
+            || (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<Button>()
+                .FirstOrDefault(b => b.Classes.Contains("boardCard")) is not { DataContext: BoardCardViewModel card } button)
+        {
+            return;
+        }
+
+        if (extend)
+        {
+            board.ExtendSelection(card);
+        }
+        else
+        {
+            board.ToggleSelection(card);
+        }
+
+        button.Focus(NavigationMethod.Pointer);
+        e.Handled = true;
+    }
+
+    /// <summary>The selection bar's Move to… is read as its menu opens.</summary>
+    private void OnSelectionMoveOpening(object? sender, EventArgs e) => Vm?.Board.PrepareSelectionMenu();
+
+    /// <summary>New File… in a move menu asks for the File's name in the flyout by the selection bar.</summary>
+    private void OnBoardPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(BoardViewModel.IsNamingMoveFile) && _board is { IsNamingMoveFile: true })
+        {
+            var end = this.FindControl<Panel>("BoardToolbarEnd");
+            if (end is not null)
+            {
+                // Posted, so it opens once the menu has finished closing rather than under it.
+                Dispatcher.UIThread.Post(() => FlyoutBase.ShowAttachedFlyout(end));
+            }
+        }
+    }
+
+    private void OnMoveToNewFileClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.Board.TryMoveToNewFile() == true)
+        {
+            ProjectsView.CloseFlyout(sender);
+        }
+    }
+
+    private void OnMoveNewFileClosed(object? sender, EventArgs e) => Vm?.Board.CancelMoveToNewFile();
 
     // ---- cards ----------------------------------------------------------------------------
 
@@ -90,6 +175,20 @@ public partial class BoardView : UserControl
 
     // ---- card and chip menus --------------------------------------------------------------
 
+    /// <summary>
+    /// A context menu is not in its owner's tree until it opens, so while it is opening it has
+    /// no data of its own and its Opening handler could not tell a card or a chip apart (nor
+    /// All from a File). The owner hands the menu its data as the menu is asked for, before
+    /// it opens.
+    /// </summary>
+    private void OnMenuOwnerContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (sender is Control { ContextMenu: { } menu } owner)
+        {
+            menu.DataContext = owner.DataContext;
+        }
+    }
+
     /// <summary>Move to…'s targets are read as the menu opens, not on every Board reload.</summary>
     private void OnCardMenuOpening(object? sender, CancelEventArgs e)
     {
@@ -99,10 +198,17 @@ public partial class BoardView : UserControl
         }
     }
 
-    /// <summary><c>All</c> has no File to open, rename or delete, so its chip has no menu.</summary>
+    /// <summary>
+    /// <c>All</c> has no File to open, rename, move or delete, so its chip has no menu. A File's
+    /// chip reads Move File to…'s projects, and whether its File is syncing, as the menu opens.
+    /// </summary>
     private void OnChipMenuOpening(object? sender, CancelEventArgs e)
     {
-        if (sender is ContextMenu { DataContext: not BoardChipViewModel { IsFile: true } })
+        if (sender is ContextMenu { DataContext: BoardChipViewModel { IsFile: true } chip })
+        {
+            chip.PrepareMenu();
+        }
+        else if (sender is ContextMenu)
         {
             e.Cancel = true;
         }

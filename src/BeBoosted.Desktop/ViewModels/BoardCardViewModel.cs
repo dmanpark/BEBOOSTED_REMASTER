@@ -89,6 +89,10 @@ public sealed partial class BoardCardViewModel : ViewModelBase
 
     public string OpenName => $"Open {Title}";
 
+    /// <summary>In the Board's selection: Ctrl+click toggles it, Shift+click extends a range to it.</summary>
+    [ObservableProperty]
+    public partial bool IsSelected { get; set; }
+
     [RelayCommand]
     private void Open() => _board.OpenCard(this);
 
@@ -105,7 +109,8 @@ public sealed partial class BoardCardViewModel : ViewModelBase
 
     /// <summary>
     /// Move to… is offered on an ordinary card only: a linked card's place comes from its
-    /// source. In this slice its targets are the groups of the card's own File.
+    /// source. Its targets are the groups of the card's own File, this project's other Files,
+    /// then another project's Files.
     /// </summary>
     public bool CanMove => !IsLinked;
 
@@ -194,16 +199,79 @@ public sealed partial class BoardCardViewModel : ViewModelBase
     }
 }
 
-/// <summary>One of Move to…'s targets: a group of the card's File, or the File itself (loose).</summary>
-public sealed partial class BoardMoveTargetViewModel(
-    BoardViewModel board, BoardCardViewModel card, ResourceGroupId? groupId, string title) : ViewModelBase
+/// <summary>
+/// One entry of a move menu: a target (a group, a File, a project to move a File into, or
+/// <c>New File…</c>), a submenu (<c>Another project…</c>, or one project's Files), a mono
+/// heading (an area, <c>THIS PROJECT</c>) or a separator. Headings and separators are shown
+/// and never chosen. Plain data: the view builds the menu items.
+/// </summary>
+public sealed partial class BoardMoveTargetViewModel : ViewModelBase
 {
-    public ResourceGroupId? GroupId { get; } = groupId;
+    /// <summary>What a Paused project carries in a picker, as its card on the index does.</summary>
+    public const string PausedTag = "PAUSED";
 
-    public string Title { get; } = title;
+    private readonly Action? _move;
 
-    public string MoveName => $"Move {card.Title} to {Title}";
+    private BoardMoveTargetViewModel(
+        string title,
+        string tag,
+        bool isHeading,
+        bool isSeparator,
+        IReadOnlyList<BoardMoveTargetViewModel> children,
+        string moveName,
+        Action? move)
+    {
+        Title = title;
+        Tag = tag;
+        IsHeading = isHeading;
+        IsSeparator = isSeparator;
+        Children = children;
+        MoveName = moveName;
+        _move = move;
+    }
+
+    /// <summary>A target: choosing it moves (or, for a File into a project, asks first).</summary>
+    public static BoardMoveTargetViewModel Target(string title, string moveName, Action move, string tag = "")
+        => new(title, tag, isHeading: false, isSeparator: false, [], moveName, move);
+
+    /// <summary>An entry that opens further entries.</summary>
+    public static BoardMoveTargetViewModel Submenu(
+        string title, string moveName, IReadOnlyList<BoardMoveTargetViewModel> children, string tag = "")
+        => new(title, tag, isHeading: false, isSeparator: false, children, moveName, move: null);
+
+    /// <summary>A mono heading over the entries that follow it.</summary>
+    public static BoardMoveTargetViewModel Heading(string text)
+        => new(text, string.Empty, isHeading: true, isSeparator: false, [], text, move: null);
+
+    public static BoardMoveTargetViewModel Separator()
+        => new(string.Empty, string.Empty, isHeading: false, isSeparator: true, [], string.Empty, move: null);
+
+    public string Title { get; }
+
+    /// <summary><c>PAUSED</c> on a Paused project; empty otherwise.</summary>
+    public string Tag { get; }
+
+    public bool HasTag => Tag.Length > 0;
+
+    public bool IsHeading { get; }
+
+    public bool IsSeparator { get; }
+
+    public IReadOnlyList<BoardMoveTargetViewModel> Children { get; }
+
+    public bool HasChildren => Children.Count > 0;
+
+    /// <summary>A target, or a submenu with something in it. Headings and separators never are.</summary>
+    public bool IsEnabled => !IsHeading && !IsSeparator && (_move is not null || HasChildren);
+
+    /// <summary>What a menu item shows: <c>-</c> makes it a separator; anything else is this entry, templated.</summary>
+    public object Header => IsSeparator ? "-" : this;
+
+    public string MoveName { get; }
+
+    /// <summary>A target's command; null on a submenu, a heading or a separator, which choose nothing.</summary>
+    public IRelayCommand? MenuCommand => _move is null ? null : MoveCommand;
 
     [RelayCommand]
-    private void Move() => board.MoveCard(card, GroupId);
+    private void Move() => _move?.Invoke();
 }

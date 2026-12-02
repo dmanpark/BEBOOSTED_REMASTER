@@ -530,14 +530,16 @@ public sealed class BoardViewModelTests
         var card = scene.Board.Cards.Single(c => c.Title == "Truss notes");
 
         card.PrepareMenu();
-        var target = Assert.Single(card.MoveTargets);
+        var target = card.MoveTargets[0];
         Assert.Equal("Specs", target.Title);
+        Assert.True(card.MoveTargets[1].IsSeparator);
         target.MoveCommand.Execute(null);
 
         Assert.Equal(specs.Id, scene.Resources.GetById(card.Id)!.GroupId);
         var moved = scene.Board.Cards.Single(c => c.Title == "Truss notes");
         moved.PrepareMenu();
-        Assert.Equal(["loose in this File"], moved.MoveTargets.Select(t => t.Title));
+        Assert.Equal("loose in this File", moved.MoveTargets[0].Title);
+        Assert.True(moved.MoveTargets[1].IsSeparator);
     }
 
     [Fact]
@@ -624,6 +626,402 @@ public sealed class BoardViewModelTests
 
         Assert.Equal("Couldn't read that File.", scene.Shell.Failures.Message);
         Assert.Null(scene.Detail.Confirmation);
+    }
+
+    // ---- B6: moving Files and cards from the Board ---------------------------------------
+
+    /// <summary>
+    /// Other projects to move into, all fictional: Physics Bridge (the open one) and Bird
+    /// Survey in School, Choir Tour and the Paused Kite Build in Personal, Garden Plan in no
+    /// area, and Old Essay in School marked Done.
+    /// </summary>
+    private sealed record Elsewhere(Project BirdSurvey, Project ChoirTour, Project KiteBuild, Project GardenPlan, Project OldEssay);
+
+    private static Elsewhere AddOtherProjects(Scene scene)
+    {
+        var school = scene.Service.CreateArea("School");
+        var personal = scene.Service.CreateArea("Personal");
+        scene.Service.MoveProjectToArea(scene.Project.Id, school.Id);
+        var oldEssay = scene.Service.CreateProject("Old Essay", school.Id);
+        scene.Service.SetProjectStatus(oldEssay.Id, ProjectStatus.Done);
+        var kite = scene.Service.CreateProject("Kite Build", personal.Id);
+        scene.Service.SetProjectStatus(kite.Id, ProjectStatus.Paused);
+        var choir = scene.Service.CreateProject("Choir Tour", personal.Id);
+        var bird = scene.Service.CreateProject("Bird Survey", school.Id);
+        var garden = scene.Service.CreateProject("Garden Plan", null);
+        scene.Detail.Refresh();
+        return new Elsewhere(bird, choir, kite, garden, oldEssay);
+    }
+
+    /// <summary>A menu as text, one line per entry: headings as they read, separators as "-", tags after a space.</summary>
+    private static List<string> Lines(IEnumerable<BoardMoveTargetViewModel> nodes)
+        => nodes.Select(n => n.IsSeparator ? "-" : n.HasTag ? $"{n.Title} {n.Tag}" : n.Title).ToList();
+
+    private static BoardMoveTargetViewModel Entry(IEnumerable<BoardMoveTargetViewModel> nodes, string title)
+        => Assert.Single(nodes, n => n.Title == title);
+
+    [Fact]
+    public void MoveFileTo_ListsProjectsByArea_PausedTagged_WithoutDoneProjects_OrTheFilesOwnProject()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        var chip = scene.Board.Chips.Single(c => c.Title == "Photos");
+
+        chip.PrepareMenu();
+
+        Assert.True(chip.CanMoveFile);
+        Assert.Equal(
+            ["SCHOOL", "Bird Survey", "-", "PERSONAL", "Choir Tour", "Kite Build PAUSED", "-", "NO AREA", "Garden Plan"],
+            Lines(chip.MoveFileTargets));
+        Assert.All(chip.MoveFileTargets.Where(n => n.IsHeading || n.IsSeparator), n => Assert.False(n.IsEnabled));
+        Assert.DoesNotContain(chip.MoveFileTargets, n => n.Title is "Physics Bridge" or "Old Essay");
+    }
+
+    [Fact]
+    public void MoveFileTo_AsksInTheCopysWords_AndOnConfirmMovesTheFile_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var lab = scene.Service.CreateFile(scene.Project.Id, "Lab notes", null);
+        scene.Service.AddNote(lab.Id, "Glue cure times", "Two hours.");
+        scene.Detail.Refresh();
+        var chip = scene.Board.Chips.Single(c => c.Title == "Lab notes");
+        chip.SelectCommand.Execute(null);
+        chip = scene.Board.Chips.Single(c => c.Title == "Lab notes");
+        var counts = new Counts(scene);
+
+        chip.PrepareMenu();
+        Entry(chip.MoveFileTargets, "Garden Plan").MoveCommand.Execute(null);
+
+        Assert.Equal("Move \"Lab notes\" to Garden Plan? Its documents move with it.", scene.Detail.Confirmation?.Message);
+        Assert.Equal("Move", scene.Detail.Confirmation?.ConfirmLabel);
+        Assert.Equal(scene.Project.Id, scene.Service.GetFile(lab.Id)!.ProjectId);
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(others.GardenPlan.Id, scene.Service.GetFile(lab.Id)!.ProjectId);
+        Assert.Equal("Moved \"Lab notes\" to Garden Plan.", scene.Shell.Failures.Message);
+        Assert.Equal(["All", "Reference", "Photos"], scene.Board.Chips.Select(c => c.Title));
+        Assert.True(scene.Board.Chips[0].IsSelected);
+        Assert.DoesNotContain(scene.Board.Cards, c => c.Title == "Glue cure times");
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void MoveFileTo_WithDocumentsStillInTheOldFolder_SaysHowManyAreWaiting()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var chip = scene.Board.Chips.Single(c => c.Title == "Photos");
+
+        chip.PrepareMenu();
+        Entry(chip.MoveFileTargets, "Choir Tour").MoveCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(others.ChoirTour.Id, scene.Service.GetFile(scene.Photos.Id)!.ProjectId);
+        Assert.Equal(
+            "Moved \"Photos\" to Choir Tour. 2 documents are in use and will move the next time BeBoosted starts.",
+            scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void MoveFileTo_WhenTheTargetWasMarkedDoneMeanwhile_SaysSoInTheDomainsWords_AndMovesNothing()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var chip = scene.Board.Chips.Single(c => c.Title == "Photos");
+        chip.PrepareMenu();
+        Entry(chip.MoveFileTargets, "Bird Survey").MoveCommand.Execute(null);
+        scene.Service.SetProjectStatus(others.BirdSurvey.Id, ProjectStatus.Done);
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal("Bird Survey is marked Done. Set it to Active or Paused first.", scene.Shell.Failures.Message);
+        Assert.Equal(scene.Project.Id, scene.Service.GetFile(scene.Photos.Id)!.ProjectId);
+    }
+
+    [Fact]
+    public async Task MoveFileTo_IsDisabled_WhileThatFileIsSyncing()
+    {
+        var drive = new TestDriveHost();
+        drive.Connection.ProtectedRefreshToken = "x";
+        drive.Client.SetItem(FakeDriveClient.Folder("folder123", "Lab Drive"));
+        drive.Client.SetChildren("folder123", FakeDriveClient.Doc("d1", "Load test results"));
+        var shell = TestShell.Create(drive: drive);
+        var service = TestShell.ProjectServiceOf(shell);
+        var project = service.CreateProject("Physics Bridge");
+        service.CreateFile(project.Id, "Reference", null);
+        service.CreateLinkedFile(project.Id, "Lab Drive", "folder123");
+        service.CreateProject("Garden Plan");
+        shell.Projects.OpenProject(project.Id);
+        var board = shell.Projects.Detail!.Board;
+
+        // Opening the linked File starts its sync; the gate holds it running.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        drive.Client.ListGate = gate;
+        board.Chips.Single(c => c.Title == "Lab Drive").OpenFileCommand.Execute(null);
+        var sync = shell.Projects.FileDetail!.SyncOnOpenAsync();
+        shell.Projects.CloseFile();
+        var chip = shell.Projects.Detail!.Board.Chips.Single(c => c.Title == "Lab Drive");
+
+        chip.PrepareMenu();
+        Assert.False(chip.CanMoveFile);
+        var other = shell.Projects.Detail.Board.Chips.Single(c => c.Title == "Reference");
+        other.PrepareMenu();
+        Assert.True(other.CanMoveFile);
+
+        drive.Client.ListGate = null;
+        gate.SetResult();
+        await sync.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        chip = shell.Projects.Detail.Board.Chips.Single(c => c.Title == "Lab Drive");
+        chip.PrepareMenu();
+
+        Assert.True(chip.CanMoveFile);
+    }
+
+    // ---- selection ------------------------------------------------------------------------
+
+    private static BoardCardViewModel Card(Scene scene, string title)
+        => scene.Board.Pinned.Concat(scene.Board.Cards).Single(c => c.Title == title);
+
+    /// <summary>The Board's visible order: the pinned row, then the grid.</summary>
+    private static List<string> Visible(Scene scene)
+        => scene.Board.Pinned.Concat(scene.Board.Cards).Select(c => c.Title).ToList();
+
+    private static List<string> Selected(Scene scene)
+        => scene.Board.Pinned.Concat(scene.Board.Cards).Where(c => c.IsSelected).Select(c => c.Title).ToList();
+
+    [Fact]
+    public void CtrlClick_TogglesACard_AndTheBarCountsTheSelection()
+    {
+        var scene = Open();
+        Assert.False(scene.Board.HasSelection);
+
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Board.ToggleSelection(Card(scene, "Joint test"));
+
+        Assert.True(scene.Board.HasSelection);
+        Assert.Equal("2 selected", scene.Board.SelectionText);
+        Assert.Equal(["Joint test", "Truss notes"], Selected(scene).Order());
+
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+
+        Assert.Equal(["Joint test"], Selected(scene));
+        Assert.Equal("1 selected", scene.Board.SelectionText);
+    }
+
+    [Fact]
+    public void ShiftClick_ExtendsARange_InTheBoardsVisibleOrder_PinnedRowFirst()
+    {
+        var scene = Open();
+        scene.Service.PinResource(scene.Board.Cards.Single(c => c.Title == "Spec sheet").Id);
+        scene.Detail.Refresh();
+        var order = Visible(scene);
+        Assert.Equal("Spec sheet", order[0]);
+
+        scene.Board.ToggleSelection(Card(scene, order[0]));
+        scene.Board.ExtendSelection(Card(scene, order[2]));
+
+        Assert.Equal(order.Take(3), Selected(scene));
+
+        // From the same anchor the other way: a range never shrinks what is already selected.
+        scene.Board.ToggleSelection(Card(scene, order[4]));
+        scene.Board.ExtendSelection(Card(scene, order[3]));
+
+        Assert.Equal(order.Take(5), Selected(scene));
+    }
+
+    [Fact]
+    public void ShiftClick_WithNothingSelected_SelectsThatCard()
+    {
+        var scene = Open();
+
+        scene.Board.ExtendSelection(Card(scene, "Joint test"));
+
+        Assert.Equal(["Joint test"], Selected(scene));
+    }
+
+    [Fact]
+    public void Clear_EmptiesTheSelection_AndASelectionSurvivesAReload()
+    {
+        var scene = Open();
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Detail.Refresh();
+
+        Assert.Equal(["Truss notes"], Selected(scene));
+
+        scene.Board.ClearSelectionCommand.Execute(null);
+
+        Assert.False(scene.Board.HasSelection);
+        Assert.Empty(Selected(scene));
+    }
+
+    [Fact]
+    public void Escape_ClosesWhatIsOpenAboveTheBoardFirst_ThenClearsTheSelection()
+    {
+        var scene = Open();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        scene.Shell.Projects.OpenProject(scene.Project.Id);
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Shell.IsInboxOpen = true;
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.False(scene.Shell.IsInboxOpen);
+        Assert.True(scene.Board.HasSelection);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.False(scene.Board.HasSelection);
+    }
+
+    // ---- the cascade ----------------------------------------------------------------------
+
+    [Fact]
+    public void TheSelectionsMoveTo_OffersThisProjectsOtherFiles_ThenAnotherProject_ByArea_ThenItsFiles_AndNewFile()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        scene.Service.CreateGroup(scene.Reference.Id, "Specs");
+        scene.Service.CreateLinkedFile(scene.Project.Id, "Lab Drive", "drive-folder");
+        scene.Service.CreateFile(others.ChoirTour.Id, "Programme", null);
+        scene.Service.CreateFile(others.ChoirTour.Id, "Venues", null);
+        scene.Service.CreateLinkedFile(others.ChoirTour.Id, "Tour Drive", "tour-folder");
+        scene.Detail.Refresh();
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Board.ToggleSelection(Card(scene, "Truss calculator"));
+
+        scene.Board.PrepareSelectionMenu();
+
+        // Several cards: no groups (they are one File's), no linked Files (their source owns them).
+        var menu = scene.Board.SelectionMoveTargets;
+        Assert.Equal(["THIS PROJECT", "Photos", "-", "Another project…"], Lines(menu));
+        var another = Entry(menu, "Another project…");
+        Assert.Equal(
+            ["SCHOOL", "Bird Survey", "-", "PERSONAL", "Choir Tour", "Kite Build PAUSED", "-", "NO AREA", "Garden Plan"],
+            Lines(another.Children));
+        Assert.Equal(["Programme", "Venues", "-", "New File…"], Lines(Entry(another.Children, "Choir Tour").Children));
+        Assert.Equal(["New File…"], Lines(Entry(another.Children, "Garden Plan").Children));
+    }
+
+    [Fact]
+    public void ACardsMoveTo_StartsWithTheGroupsOfItsFile_ThenTheSameCascade()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        scene.Service.CreateGroup(scene.Reference.Id, "Specs");
+        scene.Detail.Refresh();
+        var card = Card(scene, "Truss notes");
+
+        card.PrepareMenu();
+
+        Assert.Equal(["Specs", "-", "THIS PROJECT", "Photos", "-", "Another project…"], Lines(card.MoveTargets));
+    }
+
+    [Fact]
+    public void MovingTheSelection_ToAnotherFileHere_SaysSo_ClearsTheSelection_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = Open();
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Board.ToggleSelection(Card(scene, "Truss calculator"));
+        var counts = new Counts(scene);
+
+        scene.Board.PrepareSelectionMenu();
+        Entry(scene.Board.SelectionMoveTargets, "Photos").MoveCommand.Execute(null);
+
+        Assert.Equal("Moved 2 cards to Photos in Physics Bridge.", scene.Shell.Failures.Message);
+        Assert.All(
+            scene.Board.Cards.Where(c => c.Title is "Truss notes" or "Truss calculator"),
+            c => Assert.Equal(scene.Photos.Id, c.FileId));
+        Assert.False(scene.Board.HasSelection);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void MovingCards_ToAnotherProjectsFile_SaysHowManyDocumentsAreWaiting()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var programme = scene.Service.CreateFile(others.ChoirTour.Id, "Programme", null);
+        scene.Detail.Refresh();
+        scene.Board.ToggleSelection(Card(scene, "Spec sheet"));
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+
+        scene.Board.PrepareSelectionMenu();
+        var another = Entry(scene.Board.SelectionMoveTargets, "Another project…");
+        Entry(Entry(another.Children, "Choir Tour").Children, "Programme").MoveCommand.Execute(null);
+
+        Assert.Equal(
+            "Moved 2 cards to Programme in Choir Tour. 1 documents are in use and will move the next time BeBoosted starts.",
+            scene.Shell.Failures.Message);
+        Assert.Equal(2, scene.Service.GetResources(programme.Id).Count);
+        Assert.DoesNotContain(scene.Board.Cards, c => c.Title is "Spec sheet" or "Truss notes");
+    }
+
+    [Fact]
+    public void MovingCards_ToANewFileInAnotherProject_CreatesItThere_AndMovesThem()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        var counts = new Counts(scene);
+
+        scene.Board.PrepareSelectionMenu();
+        var another = Entry(scene.Board.SelectionMoveTargets, "Another project…");
+        Entry(Entry(another.Children, "Garden Plan").Children, "New File…").MoveCommand.Execute(null);
+
+        Assert.True(scene.Board.IsNamingMoveFile);
+        scene.Board.MoveNewFileTitle = "Soil notes";
+        Assert.True(scene.Board.TryMoveToNewFile());
+
+        Assert.False(scene.Board.IsNamingMoveFile);
+        var created = Assert.Single(scene.Service.GetFiles(others.GardenPlan.Id));
+        Assert.Equal("Soil notes", created.Title);
+        Assert.Equal(["Truss notes"], scene.Service.GetResources(created.Id).Select(r => r.Title));
+        Assert.Equal("Moved 1 cards to Soil notes in Garden Plan.", scene.Shell.Failures.Message);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void ARefusedMoveToANewFile_LeavesNoFileBehind()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        AddDriveFile(scene);
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Board.ToggleSelection(Card(scene, "Load test results"));
+
+        scene.Board.PrepareSelectionMenu();
+        var another = Entry(scene.Board.SelectionMoveTargets, "Another project…");
+        Entry(Entry(another.Children, "Garden Plan").Children, "New File…").MoveCommand.Execute(null);
+        scene.Board.MoveNewFileTitle = "Soil notes";
+
+        Assert.False(scene.Board.TryMoveToNewFile());
+
+        Assert.Equal(
+            "\"Load test results\" is synced from Drive, so it can't move. Nothing was moved.",
+            scene.Shell.Failures.Message);
+        Assert.Empty(scene.Service.GetFiles(others.GardenPlan.Id));
+        Assert.True(scene.Board.IsNamingMoveFile);
+        Assert.Equal(scene.Reference.Id, Card(scene, "Truss notes").FileId);
+    }
+
+    [Fact]
+    public void MovingASelectionWithALinkedCard_IsRefusedWhole_InTheCopysWords()
+    {
+        var scene = Open();
+        AddDriveFile(scene);
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Board.ToggleSelection(Card(scene, "Load test results"));
+
+        scene.Board.PrepareSelectionMenu();
+        Entry(scene.Board.SelectionMoveTargets, "Photos").MoveCommand.Execute(null);
+
+        Assert.Equal(
+            "\"Load test results\" is synced from Drive, so it can't move. Nothing was moved.",
+            scene.Shell.Failures.Message);
+        Assert.Equal(scene.Reference.Id, Card(scene, "Truss notes").FileId);
+        Assert.Equal("2 selected", scene.Board.SelectionText);
     }
 
     [Fact]

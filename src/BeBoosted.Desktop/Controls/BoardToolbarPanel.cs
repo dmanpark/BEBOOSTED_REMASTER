@@ -66,16 +66,30 @@ public sealed class BoardToolbarPanel : Panel
     private Control? Chips => Children.Count > 2 ? Children[2] : null;
 
     /// <summary>
+    /// The narrowest the search field may be, as the last measure found it: one value for the
+    /// life of the field. Measured once from the placeholder and kept, so typing (which hides
+    /// the placeholder) never changes it and never rearranges the toolbar (owner ruling: one
+    /// constant, the measured 174px).
+    /// </summary>
+    private double? _minSearchWidth;
+
+    /// <summary>
     /// The narrowest the search field may be: its placeholder's whole text, in the font the
     /// field's template gives the placeholder, plus the field's padding (which holds the search
     /// icon and the clear button) and its border. The theme draws the placeholder smaller than
-    /// typed text, so the field's own font would overstate it; until the template is applied the
-    /// field's font stands in.
+    /// typed text, so the field's own font would overstate it. The placeholder is read whether
+    /// it is showing or not, and the width is kept once it has been read; until the template is
+    /// applied the field's font stands in, and that stand-in is not kept.
     /// </summary>
     public double MinSearchWidth
     {
         get
         {
+            if (_minSearchWidth is { } measured)
+            {
+                return measured;
+            }
+
             var box = Search as TextBox ?? (Search as Panel)?.Children.OfType<TextBox>().FirstOrDefault();
             if (box is null || string.IsNullOrEmpty(box.PlaceholderText))
             {
@@ -83,15 +97,21 @@ public sealed class BoardToolbarPanel : Panel
             }
 
             var placeholder = box.GetVisualDescendants().OfType<TextBlock>()
-                .FirstOrDefault(t => t.IsVisible && t.Text == box.PlaceholderText);
+                .FirstOrDefault(t => t.Text == box.PlaceholderText);
             var fontSize = placeholder?.FontSize ?? box.FontSize;
             var typeface = placeholder is null
                 ? new Typeface(box.FontFamily, box.FontStyle, box.FontWeight, box.FontStretch)
                 : new Typeface(placeholder.FontFamily, placeholder.FontStyle, placeholder.FontWeight, placeholder.FontStretch);
             using var text = new TextLayout(box.PlaceholderText, typeface, fontSize, foreground: null);
-            return Math.Ceiling(text.WidthIncludingTrailingWhitespace
+            var width = Math.Ceiling(text.WidthIncludingTrailingWhitespace
                 + box.Padding.Left + box.Padding.Right
                 + box.BorderThickness.Left + box.BorderThickness.Right);
+            if (placeholder is not null)
+            {
+                _minSearchWidth = width;
+            }
+
+            return width;
         }
     }
 
