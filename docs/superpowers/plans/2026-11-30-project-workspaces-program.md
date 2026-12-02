@@ -201,8 +201,8 @@ ALTER TABLE projects ADD COLUMN status INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE projects ADD COLUMN target_date TEXT NULL;
 ```
 
-- [ ] **Step 1: Failing tests:** migration keeps every project as Active with NULL area and date; deleting an area sets its projects' `area_id` NULL and deletes nothing else; `Project.SetStatus`, `MoveToArea`, `SetTargetDate` round-trip.
-- [ ] **Step 2: Implement.** Commit: `feat: migration 0022 areas and project status`.
+- [x] **Step 1: Failing tests:** migration keeps every project as Active with NULL area and date; deleting an area sets its projects' `area_id` NULL and deletes nothing else; `Project.SetStatus`, `MoveToArea`, `SetTargetDate` round-trip.
+- [x] **Step 2: Implement.** Commit: `feat: migration 0022 areas and project status`.
 
 ### Task B2: Area and status in the services
 
