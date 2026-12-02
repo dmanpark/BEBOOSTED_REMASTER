@@ -239,8 +239,8 @@ Follow the spec's numbered sequence exactly: refuse unsafe shapes; `ReserveFolde
 
 Validate every id first; refuse the whole batch on a linked source card, a linked target File, a group outside the target File, or an unclaimed target; then one `IProjectMutations.Execute` unit updates every row; then reconcile the target project after commit.
 
-- [ ] **Step 1: Failing tests:** a mixed batch with one linked card writes nothing and names that card; notes and links move with zero storage calls; documents follow the File-move interruption cases per card; pins survive; moving into a group of the target File files them there.
-- [ ] **Step 2: Implement.** Commit: `feat: move cards between Files and projects`.
+- [x] **Step 1: Failing tests:** a mixed batch with one linked card writes nothing and names that card; notes and links move with zero storage calls; documents follow the File-move interruption cases per card; pins survive; moving into a group of the target File files them there.
+- [x] **Step 2: Implement.** Commit: `feat: move cards between Files and projects`.
 
 ### Task B6: Move UI
 
