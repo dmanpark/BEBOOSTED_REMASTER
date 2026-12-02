@@ -23,7 +23,29 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
 {
     private readonly ResourceGroupFixture _f = new();
 
+    // This class's own source project and File, made through the service, so every name
+    // in these tests is fictional. The fixture's own project stays untouched in the store.
+    private readonly Project _project;
+
+    private readonly ProjectFile _file;
+
+    public ProjectServiceMoveFileTests()
+    {
+        var service = _f.CreateService();
+        _project = service.CreateProject("Harbor Lab");
+        _file = service.CreateFile(_project.Id, "Field Recordings", null);
+    }
+
     public void Dispose() => _f.Dispose();
+
+    /// <summary>A real import into this class's File: bytes under its folder, a row recording them.</summary>
+    private Resource Document(string name = "source.txt", string content = "sentinel")
+        => _f.CreateService().ImportFile(_file.Id, ResourceKind.Document, _f.SourceFile(name, content));
+
+    private ResourceGroup Group(string title) => _f.CreateService().CreateGroup(_file.Id, title);
+
+    /// <summary>Files a document into a group through the service, which also reconciles its bytes.</summary>
+    private void Assign(ResourceId id, ResourceGroupId groupId) => _f.CreateService().MoveResourceToGroup(id, groupId);
 
     /// <summary>
     /// Delegates everything and records each call. <see cref="Locked"/> stands in for a
@@ -137,10 +159,11 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         IResourceStorage? storage = null,
         IResourceRepository? reconcilerResources = null,
         IProjectMutations? mutations = null,
-        IProvenanceInvalidator? invalidator = null)
+        IProvenanceInvalidator? invalidator = null,
+        IResourceRepository? serviceResources = null)
     {
         var bytes = storage ?? _f.Storage;
-        return new ProjectService(_f.Projects, _f.Files, _f.Resources, bytes,
+        return new ProjectService(_f.Projects, _f.Files, serviceResources ?? _f.Resources, bytes,
             mutations ?? _f.Mutations,
             new SimpleLocalIndexer(_f.Resources, bytes, _f),
             new SqliteTaskRepository(_f.Database.Factory),
@@ -162,7 +185,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
             _f.Reconciler(bytes)).Run();
     }
 
-    private Project Target(string name = "Art Club") => _f.CreateService().CreateProject(name);
+    private Project Target(string name = "Lantern Works") => _f.CreateService().CreateProject(name);
 
     private Resource Row(ResourceId id) => _f.Resources.GetById(id)!;
 
@@ -181,24 +204,24 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void AFileWithGroupedAndLooseDocumentsAndAnEmptyGroup_LandsWholeUnderTheTarget()
     {
-        var notes = _f.Group("Notes");
-        var drafts = _f.Group("Drafts");
-        var filed = _f.Document("vocab.txt", "filed");
-        var loose = _f.Document("syllabus.txt", "loose");
-        _f.Assign(filed.Id, notes.Id);
+        var notes = Group("Notes");
+        var drafts = Group("Drafts");
+        var filed = Document("buoy-readings.txt", "filed");
+        var loose = Document("tide-table.txt", "loose");
+        Assign(filed.Id, notes.Id);
         _f.Reconciler().Reconcile();
-        Assert.Equal(Under("Schoolwork", "Spanish", "Notes", "vocab.txt"), Row(filed.Id).StoredPath);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "Notes", "buoy-readings.txt"), Row(filed.Id).StoredPath);
         var target = Target();
 
-        var waiting = Service().MoveFile(_f.File.Id, target.Id);
+        var waiting = Service().MoveFile(_file.Id, target.Id);
 
         Assert.Equal(0, waiting);
-        var moved = _f.Files.GetById(_f.File.Id)!;
+        var moved = _f.Files.GetById(_file.Id)!;
         Assert.Equal(target.Id, moved.ProjectId);
-        Assert.Equal("Spanish", moved.FolderSegment);
-        Assert.Empty(_f.Files.GetForProject(_f.Project.Id));
-        Assert.Equal(Under("Art Club", "Spanish", "Notes", "vocab.txt"), Row(filed.Id).StoredPath);
-        Assert.Equal(Under("Art Club", "Spanish", "syllabus.txt"), Row(loose.Id).StoredPath);
+        Assert.Equal("Field Recordings", moved.FolderSegment);
+        Assert.Empty(_f.Files.GetForProject(_project.Id));
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "Notes", "buoy-readings.txt"), Row(filed.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "tide-table.txt"), Row(loose.Id).StoredPath);
         Assert.Equal("filed", Read(Row(filed.Id)));
         Assert.Equal("loose", Read(Row(loose.Id)));
 
@@ -209,10 +232,10 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
 
         // The empty group's directory doesn't exist under the new folder until a member
         // arrives: the same accepted state as after a File rename.
-        Assert.False(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Art Club", "Spanish", "Drafts")));
+        Assert.False(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Lantern Works", "Field Recordings", "Drafts")));
 
         // The emptied source folder is left where it is, as RenameFile leaves its old one.
-        Assert.True(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Schoolwork", "Spanish")));
+        Assert.True(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Harbor Lab", "Field Recordings")));
     }
 
     [Fact]
@@ -221,7 +244,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var service = Service();
         var target = Target();
         var resident = service.CreateFile(target.Id, "Photos", null);
-        var mover = service.CreateFile(_f.Project.Id, "Photos", null);
+        var mover = service.CreateFile(_project.Id, "Photos", null);
         var poster = service.ImportFile(mover.Id, ResourceKind.Document, _f.SourceFile("poster.pdf", "mover's"));
         var kept = service.ImportFile(resident.Id, ResourceKind.Document, _f.SourceFile("poster.pdf", "resident's"));
 
@@ -230,8 +253,8 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         Assert.Equal(0, waiting);
         Assert.Equal("Photos (2)", _f.Files.GetById(mover.Id)!.FolderSegment);
         Assert.Equal("Photos", _f.Files.GetById(resident.Id)!.FolderSegment);
-        Assert.Equal(Under("Art Club", "Photos (2)", "poster.pdf"), Row(poster.Id).StoredPath);
-        Assert.Equal(Under("Art Club", "Photos", "poster.pdf"), Row(kept.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Photos (2)", "poster.pdf"), Row(poster.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Photos", "poster.pdf"), Row(kept.Id).StoredPath);
         Assert.Equal("mover's", Read(Row(poster.Id)));
         Assert.Equal("resident's", Read(Row(kept.Id)));
     }
@@ -239,14 +262,14 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void ProvenanceCitingAMovedDocument_StillResolves_AndIsNotFlagged()
     {
-        var cited = _f.Document("lecture.txt", "cited text");
+        var cited = Document("sonar-notes.txt", "cited text");
         var provenance = new SqliteAiProvenanceRepository(_f.Database.Factory);
         var record = AiProvenance.Create(AiOperationKind.ProjectAnswer, [cited.Id], _f.Now);
         provenance.Add(record);
         var invalidator = new RecordingGroupInvalidator();
         var target = Target();
 
-        Service(invalidator: invalidator).MoveFile(_f.File.Id, target.Id);
+        Service(invalidator: invalidator).MoveFile(_file.Id, target.Id);
 
         Assert.Empty(invalidator.Calls);
         var stored = provenance.GetById(record.Id)!;
@@ -254,7 +277,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var source = Assert.Single(stored.SourceResourceIds);
         Assert.Equal(cited.Id, source);
         var resolved = Row(source);
-        Assert.Equal(Under("Art Club", "Spanish", "lecture.txt"), resolved.StoredPath);
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "sonar-notes.txt"), resolved.StoredPath);
         Assert.Equal("cited text", Read(resolved));
         Assert.Equal([record.Id], provenance.GetBySourceResource(cited.Id).Select(p => p.Id));
     }
@@ -278,7 +301,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void AnUnclaimedFile_IsRefused_AndNothingIsWritten()
     {
-        var unclaimed = ProjectFile.Create(_f.Project.Id, "Field notes", null, _f.Now);
+        var unclaimed = ProjectFile.Create(_project.Id, "Kite Sketches", null, _f.Now);
         _f.Files.Add(unclaimed);
         var target = Target();
 
@@ -289,10 +312,10 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void AFileInAnUnclaimedProject_IsRefused_AndNothingIsWritten()
     {
-        var source = Project.Create("Debate Team", "#5B8DEF", _f.Now);
+        var source = Project.Create("Copper Hollow", "#5B8DEF", _f.Now);
         _f.Projects.Add(source);
-        var file = ProjectFile.Create(source.Id, "Briefs", null, _f.Now);
-        file.RelocateTo("Briefs", _f.Now);
+        var file = ProjectFile.Create(source.Id, "Signal Logs", null, _f.Now);
+        file.RelocateTo("Signal Logs", _f.Now);
         _f.Files.Add(file);
         var target = Target();
 
@@ -303,32 +326,32 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void AnUnclaimedTarget_IsRefused_AndNothingIsWritten()
     {
-        _f.Document();
-        var target = Project.Create("Robotics", "#5B8DEF", _f.Now);
+        Document();
+        var target = Project.Create("Glass Orchard", "#5B8DEF", _f.Now);
         _f.Projects.Add(target);
 
-        AssertRefusedWithNothingWritten(_f.File.Id, target.Id,
+        AssertRefusedWithNothingWritten(_file.Id, target.Id,
             "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
     }
 
     [Fact]
     public void MovingAFileIntoItsOwnProject_IsRefused_AndNothingIsWritten()
     {
-        _f.Document();
+        Document();
 
-        AssertRefusedWithNothingWritten(_f.File.Id, _f.Project.Id,
-            "That File is already in Schoolwork.");
+        AssertRefusedWithNothingWritten(_file.Id, _project.Id,
+            "That File is already in Harbor Lab.");
     }
 
     [Fact]
     public void ADoneTarget_IsRefused_AndNothingIsWritten()
     {
-        _f.Document();
+        Document();
         var target = Target();
         _f.CreateService().SetProjectStatus(target.Id, ProjectStatus.Done);
 
-        AssertRefusedWithNothingWritten(_f.File.Id, target.Id,
-            "Art Club is marked Done. Set it to Active or Paused first.");
+        AssertRefusedWithNothingWritten(_file.Id, target.Id,
+            "Lantern Works is marked Done. Set it to Active or Paused first.");
     }
 
     // ---- Row 2: crash before step 3 commits ----
@@ -336,28 +359,28 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void ACrashBeforeTheRowCommits_LeavesOnlyAnEmptyUnclaimedFolderUnderTheTarget()
     {
-        var document = _f.Document("vocab.txt", "kept");
+        var document = Document("buoy-readings.txt", "kept");
         var target = Target();
         var before = DatabaseDump.Of(_f.Database.Factory);
 
         Assert.Throws<InvalidOperationException>(() =>
-            Service(mutations: new FailAfterMutation(_f.Database.Factory)).MoveFile(_f.File.Id, target.Id));
+            Service(mutations: new FailAfterMutation(_f.Database.Factory)).MoveFile(_file.Id, target.Id));
 
         // Nothing committed: the File and its document are exactly where they were.
         Assert.Equal(before, DatabaseDump.Of(_f.Database.Factory));
-        Assert.Equal(_f.Project.Id, _f.Files.GetById(_f.File.Id)!.ProjectId);
+        Assert.Equal(_project.Id, _f.Files.GetById(_file.Id)!.ProjectId);
         Assert.Equal("kept", Read(Row(document.Id)));
-        Assert.Equal(Under("Schoolwork", "Spanish", "vocab.txt"), Row(document.Id).StoredPath);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "buoy-readings.txt"), Row(document.Id).StoredPath);
 
         // The reservation's empty folder stays under the target, claimed by no row.
-        var reserved = Path.Combine(_f.ResourcesDirectory, "Art Club", "Spanish");
+        var reserved = Path.Combine(_f.ResourcesDirectory, "Lantern Works", "Field Recordings");
         Assert.True(Directory.Exists(reserved));
         Assert.Empty(Directory.EnumerateFileSystemEntries(reserved));
         Assert.Empty(_f.Files.GetForProject(target.Id));
 
         // Harmless: a retry reserves past it and the move completes.
-        Assert.Equal(0, Service().MoveFile(_f.File.Id, target.Id));
-        Assert.Equal(Under("Art Club", "Spanish (2)", "vocab.txt"), Row(document.Id).StoredPath);
+        Assert.Equal(0, Service().MoveFile(_file.Id, target.Id));
+        Assert.Equal(Under("Lantern Works", "Field Recordings (2)", "buoy-readings.txt"), Row(document.Id).StoredPath);
         Assert.Equal("kept", Read(Row(document.Id)));
     }
 
@@ -366,26 +389,26 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void ACrashAfterTheRowCommits_ConvergesOnTheNextStartup()
     {
-        var first = _f.Document("vocab.txt", "one");
-        var second = _f.Document("verbs.txt", "two");
+        var first = Document("buoy-readings.txt", "one");
+        var second = Document("depths.txt", "two");
         var target = Target();
         var dying = new SabotagedResources(_f.Resources) { FaultReads = true };
 
         // The reconcile throws; the move had already committed, so it still succeeds and
         // reports both documents as waiting.
-        var waiting = Service(reconcilerResources: dying).MoveFile(_f.File.Id, target.Id);
+        var waiting = Service(reconcilerResources: dying).MoveFile(_file.Id, target.Id);
 
         Assert.Equal(2, waiting);
-        Assert.Equal(target.Id, _f.Files.GetById(_f.File.Id)!.ProjectId);
-        Assert.Equal(Under("Schoolwork", "Spanish", "vocab.txt"), Row(first.Id).StoredPath);
+        Assert.Equal(target.Id, _f.Files.GetById(_file.Id)!.ProjectId);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "buoy-readings.txt"), Row(first.Id).StoredPath);
         Assert.Equal("one", Read(Row(first.Id)));
         Assert.Equal("two", Read(Row(second.Id)));
 
         var launch = RunStartup();
 
         Assert.False(launch.ReconcileDeferred);
-        Assert.Equal(Under("Art Club", "Spanish", "vocab.txt"), Row(first.Id).StoredPath);
-        Assert.Equal(Under("Art Club", "Spanish", "verbs.txt"), Row(second.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "buoy-readings.txt"), Row(first.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "depths.txt"), Row(second.Id).StoredPath);
         Assert.Equal("one", Read(Row(first.Id)));
         Assert.Equal("two", Read(Row(second.Id)));
     }
@@ -397,26 +420,26 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     {
         // Two documents share a name, so they compete for one slot under the new folder:
         // whichever goes first records the bare name, and the other must never adopt it.
-        var recorded = _f.Document("scan.pdf", "recorded");
-        var orphan = _f.Document("scan.pdf", "orphan");
+        var recorded = Document("scan.pdf", "recorded");
+        var orphan = Document("scan.pdf", "orphan");
         var target = Target();
         var crashing = new SabotagedResources(_f.Resources) { FailUpdateOf = orphan.Id };
 
-        var waiting = Service(reconcilerResources: crashing).MoveFile(_f.File.Id, target.Id);
+        var waiting = Service(reconcilerResources: crashing).MoveFile(_file.Id, target.Id);
 
         // Bytes at the new path, row at the old one, which no longer holds anything.
         Assert.Equal(1, waiting);
         var stale = Row(orphan.Id);
         Assert.Equal(orphan.StoredPath, stale.StoredPath);
         Assert.False(_f.Storage.Exists(stale.StoredPath!));
-        Assert.StartsWith(Under("Art Club", "Spanish") + Path.DirectorySeparatorChar, Row(recorded.Id).StoredPath);
+        Assert.StartsWith(Under("Lantern Works", "Field Recordings") + Path.DirectorySeparatorChar, Row(recorded.Id).StoredPath);
 
         RunStartup();
 
         var adopted = Row(orphan.Id);
         var sibling = Row(recorded.Id);
         Assert.NotEqual(sibling.StoredPath, adopted.StoredPath);
-        Assert.StartsWith(Under("Art Club", "Spanish") + Path.DirectorySeparatorChar, adopted.StoredPath);
+        Assert.StartsWith(Under("Lantern Works", "Field Recordings") + Path.DirectorySeparatorChar, adopted.StoredPath);
         Assert.Equal("orphan", Read(adopted));
         Assert.Equal("recorded", Read(sibling));
     }
@@ -426,28 +449,28 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void ALockedDocument_StaysOpenableAtItsOldPath_IsCounted_AndMovesOnALaterLaunch()
     {
-        var locked = _f.Document("essay.docx", "in use");
-        var free = _f.Document("outline.txt", "free");
+        var locked = Document("harbor-chart.docx", "in use");
+        var free = Document("route.txt", "free");
         var target = Target();
         var storage = new RecordingStorage(_f.Storage);
         storage.Locked.Add(locked.StoredPath!);
 
-        var waiting = Service(storage).MoveFile(_f.File.Id, target.Id);
+        var waiting = Service(storage).MoveFile(_file.Id, target.Id);
 
         Assert.Equal(1, waiting);
-        Assert.Equal(Under("Schoolwork", "Spanish", "essay.docx"), Row(locked.Id).StoredPath);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "harbor-chart.docx"), Row(locked.Id).StoredPath);
         Assert.True(_f.Storage.Exists(Row(locked.Id).StoredPath!));
         Assert.Equal("in use", Read(Row(locked.Id)));
-        Assert.Equal(Under("Art Club", "Spanish", "outline.txt"), Row(free.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "route.txt"), Row(free.Id).StoredPath);
 
         // Still locked at the next launch: retried, and still openable where it is.
         RunStartup(storage);
-        Assert.Equal(Under("Schoolwork", "Spanish", "essay.docx"), Row(locked.Id).StoredPath);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "harbor-chart.docx"), Row(locked.Id).StoredPath);
         Assert.Equal("in use", Read(Row(locked.Id)));
 
         storage.Locked.Clear();
         RunStartup(storage);
-        Assert.Equal(Under("Art Club", "Spanish", "essay.docx"), Row(locked.Id).StoredPath);
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "harbor-chart.docx"), Row(locked.Id).StoredPath);
         Assert.Equal("in use", Read(Row(locked.Id)));
     }
 
@@ -456,28 +479,52 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     [Fact]
     public void ADeferredStartupSweep_LeavesWaitingDocumentsInPlace_UntilALaterRenameInTheTarget()
     {
-        var waitingDocument = _f.Document("essay.docx", "in use");
+        var waitingDocument = Document("harbor-chart.docx", "in use");
         var target = Target();
         var storage = new RecordingStorage(_f.Storage);
         storage.Locked.Add(waitingDocument.StoredPath!);
-        Assert.Equal(1, Service(storage).MoveFile(_f.File.Id, target.Id));
+        Assert.Equal(1, Service(storage).MoveFile(_file.Id, target.Id));
         storage.Locked.Clear();
 
         // A legacy Project the backfill can't claim holds the whole sweep back.
-        var legacy = Project.Create("Chess Club", "#5B8DEF", _f.Now);
+        var legacy = Project.Create("Tidepool Survey", "#5B8DEF", _f.Now);
         _f.Projects.Add(legacy);
-        storage.FailReservationOf = "Chess Club";
+        storage.FailReservationOf = "Tidepool Survey";
 
         var launch = RunStartup(storage);
 
         Assert.True(launch.ReconcileDeferred);
-        Assert.Equal(Under("Schoolwork", "Spanish", "essay.docx"), Row(waitingDocument.Id).StoredPath);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "harbor-chart.docx"), Row(waitingDocument.Id).StoredPath);
         Assert.Equal("in use", Read(Row(waitingDocument.Id)));
 
         // A later rename in the target reconciles it and catches the document.
-        Service(storage).RenameFile(_f.File.Id, "Spanish");
-        Assert.Equal(Under("Art Club", "Spanish", "essay.docx"), Row(waitingDocument.Id).StoredPath);
+        Service(storage).RenameFile(_file.Id, "Field Recordings");
+        Assert.Equal(Under("Lantern Works", "Field Recordings", "harbor-chart.docx"), Row(waitingDocument.Id).StoredPath);
         Assert.Equal("in use", Read(Row(waitingDocument.Id)));
+    }
+
+    // ---- Step 5's fallback ----
+
+    /// <summary>
+    /// The count is read after the commit. If that read faults, the move has still happened,
+    /// so MoveFile returns normally and reports nothing waiting rather than an error; a
+    /// waiting document stays recorded where it is and converges later either way.
+    /// </summary>
+    [Fact]
+    public void AFailedReadOfTheWaitingCount_StillReportsTheMove_AsNothingWaiting()
+    {
+        var locked = Document("harbor-chart.docx", "in use");
+        var target = Target();
+        var storage = new RecordingStorage(_f.Storage);
+        storage.Locked.Add(locked.StoredPath!);
+        var unreadable = new SabotagedResources(_f.Resources) { FaultReads = true };
+
+        var waiting = Service(storage, serviceResources: unreadable).MoveFile(_file.Id, target.Id);
+
+        Assert.Equal(0, waiting);
+        Assert.Equal(target.Id, _f.Files.GetById(_file.Id)!.ProjectId);
+        Assert.Equal(Under("Harbor Lab", "Field Recordings", "harbor-chart.docx"), Row(locked.Id).StoredPath);
+        Assert.Equal("in use", Read(Row(locked.Id)));
     }
 
     // ---- Row 7: a linked File ----
@@ -486,7 +533,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
     public void ALinkedFile_MovesItsRowWithNoByteOperations()
     {
         var linked = _f.CreateService().CreateLinkedFile(
-            _f.Project.Id, "Shared Readings", LinkedSourceKind.Drive, "drive-folder-fictional");
+            _project.Id, "Mirror Archive", LinkedSourceKind.Drive, "drive-folder-fictional");
         var target = Target();
         var storage = new RecordingStorage(_f.Storage);
 
@@ -495,11 +542,11 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         Assert.Equal(0, waiting);
         var moved = _f.Files.GetById(linked.Id)!;
         Assert.Equal(target.Id, moved.ProjectId);
-        Assert.Equal("Shared Readings", moved.FolderSegment);
+        Assert.Equal("Mirror Archive", moved.FolderSegment);
         Assert.Equal(LinkedSourceKind.Drive, moved.LinkKind);
 
         // The one storage call is step 2's folder reservation, which every File holds,
         // linked or not. Nothing reads, moves, stores or deletes a byte.
-        Assert.Equal(["Reserve Art Club Shared Readings"], storage.Calls);
+        Assert.Equal(["Reserve Lantern Works Mirror Archive"], storage.Calls);
     }
 }
