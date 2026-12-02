@@ -209,8 +209,8 @@ ALTER TABLE projects ADD COLUMN target_date TEXT NULL;
 **Files:** `ProjectService.cs`, the code that builds `liveProjects` for `ProjectSortService` (find its caller), the task editor's project option list (`ProjectOptionViewModel` source)
 **Test:** `ProjectServiceAreaTests.cs`, extend the project-sort caller's tests, extend the task editor tests
 
-- [ ] **Step 1: Failing tests:** area create, rename, reorder, delete (projects fall to no area); Paused and Done projects are left out of `liveProjects` for new sorts while existing period ranks stay; the task editor lists Active, then Paused, and a Done project only for a task already in it.
-- [ ] **Step 2: Implement.** Commit: `feat: areas and status in sorting and pickers`.
+- [x] **Step 1: Failing tests:** area create, rename, reorder, delete (projects fall to no area); Paused and Done projects are left out of `liveProjects` for new sorts while existing period ranks stay; the task editor lists Active, then Paused, and a Done project only for a task already in it.
+- [x] **Step 2: Implement.** Commit: `feat: areas and status in sorting and pickers`.
 
 ### Task B3: Projects index by area, and the header controls
 
