@@ -523,7 +523,8 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Moves a File into another project. A refusal is said in the domain's words and changes
-    /// nothing on screen. On success, <paramref name="leaving"/> runs first (Frame 06 closes
+    /// nothing on screen. On success (guarded apart from the move, see <see cref="GuardedViewModelBase.AfterSave"/>),
+    /// <paramref name="leaving"/> runs first (Frame 06 closes
     /// itself onto the source project's Board), then the one announcement, whose refresh
     /// rebuilds the Board once; then the notice: done, or how many documents are waiting.
     /// </summary>
@@ -535,10 +536,15 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
             return false;
         }
 
-        leaving?.Invoke();
-        NotifyTasksMutated();
-        var done = $"Moved \"{title}\" to {target.Name}.";
-        _notices.Report(waiting > 0 ? $"{done} {WaitingText(waiting)}" : done);
+        // Guarded on its own: the File has moved, so a refresh that fails is said as the guard
+        // says it (saved, view not updated), never thrown at the confirm that asked for it.
+        AfterSave(() =>
+        {
+            leaving?.Invoke();
+            NotifyTasksMutated();
+            var done = $"Moved \"{title}\" to {target.Name}.";
+            _notices.Report(waiting > 0 ? $"{done} {WaitingText(waiting)}" : done);
+        });
         return true;
     }
 

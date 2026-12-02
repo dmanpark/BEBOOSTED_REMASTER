@@ -830,6 +830,50 @@ public sealed class BoardViewModelTests
     }
 
     [Fact]
+    public void AFileMove_WhoseRefreshFailsInStorage_StaysMoved_AndSaysTheViewCouldNotBeUpdated()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        Search(scene, "truss");
+        var chip = scene.Board.Chips.Single(c => c.Title == "Photos");
+        chip.PrepareMenu();
+        Entry(chip.MoveFileTargets, "Choir Tour").MoveCommand.Execute(null);
+
+        // The move commits; the Board's search, re-run by the refresh after it, fails.
+        scene.Resources.NextSearchFailure =
+            new Microsoft.Data.Sqlite.SqliteException("SQLite Error 5: 'database is locked'.", 5);
+        var confirm = Record.Exception(() => scene.Detail.ConfirmPromptCommand.Execute(null));
+
+        Assert.Null(confirm);
+        Assert.Equal(others.ChoirTour.Id, scene.Service.GetFile(scene.Photos.Id)!.ProjectId);
+        Assert.Equal(
+            "Your change was saved, but this view could not be updated. Move away and back to see the current state.",
+            scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void Frame06sMoveFileTo_WhoseRefreshFails_StillLeavesTheFile_AndSaysTheViewCouldNotBeUpdated()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        Search(scene, "truss");
+        var file = OpenFrame06(scene, "Photos");
+        file.PrepareMoveMenu();
+        Entry(file.MoveFileTargets, "Choir Tour").MoveCommand.Execute(null);
+
+        scene.Resources.NextSearchFailure =
+            new Microsoft.Data.Sqlite.SqliteException("SQLite Error 5: 'database is locked'.", 5);
+        var confirm = Record.Exception(() => file.ConfirmPromptCommand.Execute(null));
+
+        Assert.Null(confirm);
+        Assert.Null(scene.Shell.Projects.FileDetail);
+        Assert.Equal(others.ChoirTour.Id, scene.Service.GetFile(scene.Photos.Id)!.ProjectId);
+        Assert.Equal(
+            "Your change was saved, but this view could not be updated. Move away and back to see the current state.",
+            scene.Shell.Failures.Message);
+    }
+
+    [Fact]
     public void Frame06sMoveFileTo_WhenRefused_KeepsTheFileOpen_WithTheRefusal()
     {
         var scene = Open();
