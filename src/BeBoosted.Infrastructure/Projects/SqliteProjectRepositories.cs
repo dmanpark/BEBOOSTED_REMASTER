@@ -45,6 +45,9 @@ public sealed class SqliteProjectRepository : IProjectRepository
     private readonly SqliteConnection? _sharedConnection;
     private readonly SqliteTransaction? _transaction;
 
+    private const string Columns =
+        "id, name, accent_color, folder_segment, created_at, modified_at, area_id, status, target_date";
+
     public SqliteProjectRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
 
@@ -64,9 +67,9 @@ public sealed class SqliteProjectRepository : IProjectRepository
         using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
-            """
-            INSERT INTO projects (id, name, accent_color, folder_segment, created_at, modified_at)
-            VALUES ($id, $name, $accent, $folderSegment, $createdAt, $modifiedAt);
+            $"""
+            INSERT INTO projects ({Columns})
+            VALUES ($id, $name, $accent, $folderSegment, $createdAt, $modifiedAt, $areaId, $status, $targetDate);
             """;
         Bind(command, project);
         command.ExecuteNonQuery();
@@ -79,7 +82,7 @@ public sealed class SqliteProjectRepository : IProjectRepository
         command.CommandText =
             """
             UPDATE projects SET name = $name, accent_color = $accent, folder_segment = $folderSegment,
-                modified_at = $modifiedAt
+                modified_at = $modifiedAt, area_id = $areaId, status = $status, target_date = $targetDate
             WHERE id = $id;
             """;
         Bind(command, project);
@@ -103,7 +106,7 @@ public sealed class SqliteProjectRepository : IProjectRepository
         using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
-            "SELECT id, name, accent_color, folder_segment, created_at, modified_at FROM projects WHERE id = $id;";
+            $"SELECT {Columns} FROM projects WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id.ToString());
         using var reader = command.ExecuteReader();
         return reader.Read() ? Map(reader) : null;
@@ -114,7 +117,7 @@ public sealed class SqliteProjectRepository : IProjectRepository
         using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
-            "SELECT id, name, accent_color, folder_segment, created_at, modified_at FROM projects ORDER BY created_at;";
+            $"SELECT {Columns} FROM projects ORDER BY created_at;";
         using var reader = command.ExecuteReader();
         var projects = new List<Project>();
         while (reader.Read())
@@ -133,6 +136,10 @@ public sealed class SqliteProjectRepository : IProjectRepository
         command.Parameters.AddWithValue("$folderSegment", project.FolderSegment);
         command.Parameters.AddWithValue("$createdAt", project.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$modifiedAt", project.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$areaId", (object?)project.AreaId?.ToString() ?? DBNull.Value);
+        command.Parameters.AddWithValue("$status", (int)project.Status);
+        command.Parameters.AddWithValue(
+            "$targetDate", (object?)project.TargetDate?.ToString("O", CultureInfo.InvariantCulture) ?? DBNull.Value);
     }
 
     private static Project Map(SqliteDataReader reader)
@@ -142,7 +149,100 @@ public sealed class SqliteProjectRepository : IProjectRepository
             reader.GetString(2),
             DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
-            reader.GetString(3));
+            reader.GetString(3),
+            reader.IsDBNull(6) ? null : AreaId.Parse(reader.GetString(6)),
+            (ProjectStatus)reader.GetInt32(7),
+            reader.IsDBNull(8) ? null : DateOnly.Parse(reader.GetString(8), CultureInfo.InvariantCulture));
+}
+
+public sealed class SqliteAreaRepository : IAreaRepository
+{
+    private const string Columns = "id, name, sort_order, created_at, modified_at";
+
+    private readonly SqliteConnectionFactory _connectionFactory;
+
+    public SqliteAreaRepository(SqliteConnectionFactory connectionFactory)
+        => _connectionFactory = connectionFactory;
+
+    public void Add(Area area)
+    {
+        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var command = session.CreateCommand();
+        command.CommandText =
+            $"""
+            INSERT INTO areas ({Columns})
+            VALUES ($id, $name, $sortOrder, $createdAt, $modifiedAt);
+            """;
+        Bind(command, area);
+        command.ExecuteNonQuery();
+    }
+
+    public void Update(Area area)
+    {
+        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var command = session.CreateCommand();
+        command.CommandText =
+            """
+            UPDATE areas SET name = $name, sort_order = $sortOrder, modified_at = $modifiedAt
+            WHERE id = $id;
+            """;
+        Bind(command, area);
+        if (command.ExecuteNonQuery() == 0)
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+    }
+
+    public void Delete(AreaId id)
+    {
+        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var command = session.CreateCommand();
+        command.CommandText = "DELETE FROM areas WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        command.ExecuteNonQuery();
+    }
+
+    public Area? GetById(AreaId id)
+    {
+        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var command = session.CreateCommand();
+        command.CommandText = $"SELECT {Columns} FROM areas WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? Map(reader) : null;
+    }
+
+    public IReadOnlyList<Area> GetAll()
+    {
+        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var command = session.CreateCommand();
+        command.CommandText = $"SELECT {Columns} FROM areas ORDER BY sort_order, created_at;";
+        using var reader = command.ExecuteReader();
+        var areas = new List<Area>();
+        while (reader.Read())
+        {
+            areas.Add(Map(reader));
+        }
+
+        return areas;
+    }
+
+    private static void Bind(SqliteCommand command, Area area)
+    {
+        command.Parameters.AddWithValue("$id", area.Id.ToString());
+        command.Parameters.AddWithValue("$name", area.Name);
+        command.Parameters.AddWithValue("$sortOrder", area.SortOrder);
+        command.Parameters.AddWithValue("$createdAt", area.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$modifiedAt", area.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    private static Area Map(SqliteDataReader reader)
+        => Area.Rehydrate(
+            AreaId.Parse(reader.GetString(0)),
+            reader.GetString(1),
+            reader.GetInt32(2),
+            DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture));
 }
 
 public sealed class SqliteProjectFileRepository : IProjectFileRepository

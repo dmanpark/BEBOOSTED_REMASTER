@@ -52,6 +52,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IPlanningProposalRepository, SqlitePlanningProposalRepository>();
         services.AddSingleton<PlanningService>();
         services.AddSingleton<IProjectRepository, SqliteProjectRepository>();
+        services.AddSingleton<IAreaRepository, SqliteAreaRepository>();
         services.AddSingleton<IProjectFileRepository, SqliteProjectFileRepository>();
         services.AddSingleton<IResourceRepository, SqliteResourceRepository>();
         services.AddSingleton<IResourceGroupRepository, SqliteResourceGroupRepository>();

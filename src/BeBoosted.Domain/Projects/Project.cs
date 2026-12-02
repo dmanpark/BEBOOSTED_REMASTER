@@ -31,7 +31,10 @@ public sealed class Project
         string accentColor,
         string folderSegment,
         DateTimeOffset createdAt,
-        DateTimeOffset modifiedAt)
+        DateTimeOffset modifiedAt,
+        AreaId? areaId,
+        ProjectStatus status,
+        DateOnly? targetDate)
     {
         Id = id;
         Name = name;
@@ -39,6 +42,9 @@ public sealed class Project
         FolderSegment = folderSegment;
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
+        AreaId = areaId;
+        Status = status;
+        TargetDate = targetDate;
     }
 
     public ProjectId Id { get; }
@@ -61,8 +67,16 @@ public sealed class Project
 
     public DateTimeOffset ModifiedAt { get; private set; }
 
+    /// <summary>The area this project sits in, or null for "No area".</summary>
+    public AreaId? AreaId { get; private set; }
+
+    public ProjectStatus Status { get; private set; }
+
+    /// <summary>An optional goal date. A date, not a moment: no time of day.</summary>
+    public DateOnly? TargetDate { get; private set; }
+
     public static Project Create(string name, string accentColor, DateTimeOffset now)
-        => new(ProjectId.New(), ValidateName(name), accentColor, string.Empty, now, now);
+        => new(ProjectId.New(), ValidateName(name), accentColor, string.Empty, now, now, null, ProjectStatus.Active, null);
 
     public static Project Rehydrate(
         ProjectId id,
@@ -70,12 +84,38 @@ public sealed class Project
         string accentColor,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt,
-        string folderSegment)
-        => new(id, name, accentColor, folderSegment, createdAt, modifiedAt);
+        string folderSegment,
+        AreaId? areaId,
+        ProjectStatus status,
+        DateOnly? targetDate)
+        => new(id, name, accentColor, folderSegment, createdAt, modifiedAt, areaId, status, targetDate);
 
     public void Rename(string name, DateTimeOffset now)
     {
         Name = ValidateName(name);
+        ModifiedAt = now;
+    }
+
+    public void MoveToArea(AreaId? areaId, DateTimeOffset now)
+    {
+        AreaId = areaId;
+        ModifiedAt = now;
+    }
+
+    public void SetStatus(ProjectStatus status, DateTimeOffset now)
+    {
+        if (!Enum.IsDefined(status))
+        {
+            throw new DomainException("That is not a project status.");
+        }
+
+        Status = status;
+        ModifiedAt = now;
+    }
+
+    public void SetTargetDate(DateOnly? targetDate, DateTimeOffset now)
+    {
+        TargetDate = targetDate;
         ModifiedAt = now;
     }
 

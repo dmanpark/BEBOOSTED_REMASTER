@@ -580,7 +580,8 @@ public sealed class InMemoryProjectRepository : IProjectRepository
     private static Project Clone(Project project)
         => Project.Rehydrate(
             project.Id, project.Name, project.AccentColor,
-            project.CreatedAt, project.ModifiedAt, project.FolderSegment);
+            project.CreatedAt, project.ModifiedAt, project.FolderSegment,
+            project.AreaId, project.Status, project.TargetDate);
 
     public void Delete(ProjectId id)
     {

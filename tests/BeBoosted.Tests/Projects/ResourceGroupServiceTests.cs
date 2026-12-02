@@ -240,7 +240,8 @@ public sealed class ResourceGroupServiceTests
         if (unclaimTheProject)
         {
             f.Projects.Update(Project.Rehydrate(
-                f.Project.Id, f.Project.Name, f.Project.AccentColor, f.Now, f.Now, string.Empty));
+                f.Project.Id, f.Project.Name, f.Project.AccentColor, f.Now, f.Now, string.Empty,
+                f.Project.AreaId, f.Project.Status, f.Project.TargetDate));
         }
         else
         {

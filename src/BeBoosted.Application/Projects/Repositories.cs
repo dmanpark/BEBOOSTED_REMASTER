@@ -16,6 +16,22 @@ public interface IProjectRepository
     IReadOnlyList<Project> GetAll();
 }
 
+/// <summary>Areas: the named groups projects sit in. Deleting one leaves its projects, which become "No area".</summary>
+public interface IAreaRepository
+{
+    void Add(Area area);
+
+    void Update(Area area);
+
+    /// <summary>Removes the area row only; the database clears its projects' area with ON DELETE SET NULL.</summary>
+    void Delete(AreaId id);
+
+    Area? GetById(AreaId id);
+
+    /// <summary>Every area in display order.</summary>
+    IReadOnlyList<Area> GetAll();
+}
+
 public interface IProjectFileRepository
 {
     void Add(ProjectFile file);

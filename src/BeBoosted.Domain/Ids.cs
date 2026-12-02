@@ -80,3 +80,12 @@ public readonly record struct AiProvenanceId(Guid Value)
 
     public override string ToString() => Value.ToString();
 }
+
+public readonly record struct AreaId(Guid Value)
+{
+    public static AreaId New() => new(Guid.NewGuid());
+
+    public static AreaId Parse(string value) => new(Guid.Parse(value));
+
+    public override string ToString() => Value.ToString();
+}
