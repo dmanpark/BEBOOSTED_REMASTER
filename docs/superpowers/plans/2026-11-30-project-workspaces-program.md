@@ -298,8 +298,8 @@ CREATE INDEX idx_section_items_section ON section_items (section_id);
 ALTER TABLE tasks ADD COLUMN section_item_id TEXT NULL REFERENCES section_items (id) ON DELETE SET NULL;
 ```
 
-- [ ] **Step 1: Failing tests:** cascades (project → sections → items; item delete nulls the task link); `TaskItem.AssignToProject` to a different project clears `SectionItemId`, to the same project keeps it; `LinkItem` refuses an item outside the task's project (service-level test in C2).
-- [ ] **Step 2: Implement.** Commit: `feat: migration 0023 sections and items`.
+- [x] **Step 1: Failing tests:** cascades (project → sections → items; item delete nulls the task link); `TaskItem.AssignToProject` to a different project clears `SectionItemId`, to the same project keeps it; `LinkItem` refuses an item outside the task's project (service-level test in C2).
+- [x] **Step 2: Implement.** Commit: `feat: migration 0023 sections and items`.
 
 ### Task C2: Section and item services, evidence
 
