@@ -47,3 +47,33 @@ Owner rulings 1–4, landed as `fix: Slice A gate follow-ups` and reviewed clean
 Search field (owner rulings, `e3ba5b2`, re-reviewed clean): the placeholder stays `Search this project`. The field's minimum is now measured at layout time from the placeholder's own text and font plus the field's padding (icon and clear button) and border: 174px, replacing the fixed 160px. When the chips wrap, the search field fills row 1 up to `Add` (14px gap) and every chip sits on row 2. Tests fail on the old code (placeholder had 98px for 112px of text; wrapped gap 183px and 363px instead of 14px). Suites after: BeBoosted.Tests 1589 passed; Desktop.Tests 2255 passed, 29 skipped, 0 failed. Consequence: at 1280×800 the seed's three Files wrapped too.
 
 Divider removed (`669e71b`, owner's optional tweak, re-reviewed clean). With the divider between the chips and `Add`, three Files needed 684px of the 680px toolbar at 1280×800; without it, 669px. The divider and its margins are gone, and `Add` sits one 14px gutter from the last chip. `A1-board-1280x800.png` is one row again, with the whole placeholder showing. Correction: `e3ba5b2` measured the placeholder in the field's 14px font, which gave 182px, though the template draws it at 13px. The minimum is now measured in the font the placeholder is drawn with: 174px (112px text, 30px padding each side, 1px border each side). Suites after: BeBoosted.Tests 1589 passed; Desktop.Tests 2256 passed, 29 skipped, 0 failed. Open minor, carried to B6: while the field holds text, the placeholder block is hidden, the measurement falls back to the 14px font, and the minimum reads 182px. That can shift the toolbar near a wrap threshold, though not at 1280×800 (11px of slack against an 8px jump). Deferred to the final review by the owner: finding 1 (pin order in captures) and finding 4 (Lab Drive row not dimmed).
+
+## Slice B (2026-12-01)
+
+Head at the gate: `6dcb7cd` (captures); code through `e8969c3` (B6 fix round 2).
+
+| Step | Result |
+|---|---|
+| `dotnet format BeBoosted.slnx --verify-no-changes` | exit 0 |
+| `dotnet build BeBoosted.slnx -warnaserror` | 0 warnings, 0 errors |
+| BeBoosted.Tests | 1673 passed, 0 failed |
+| BeBoosted.Desktop.Tests | 2334 passed, 0 failed, 29 skipped (2363) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%\bb-gate-B-2b3f203f`. Main window after 4.5 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: `Applied migration 21 board_cards`, `Applied migration 22 areas_and_project_status`. |
+| Captures | `ProjectWorkspacesSliceBCaptureTests` (opt-in; 6 skip without `BEBOOSTED_SCREENSHOT_DIR`, 6 pass with it), data from `WorkspaceSeed.Populate` on `TestShell` services. 11 files in `docs/implementation/screenshots/PW-B/`. |
+
+### Captures compared with the frames
+
+| Capture | Frame | Matches | Differs |
+|---|---|---|---|
+| `B1-projects-index-1440x960.png` / `-1280x800.png` / `-done-open-1440x960.png` | B1 | Area groups in order with mono headers and counts (`SCHOOL 1`, `PERSONAL 2`, `NO AREA 1` last); Stock Bot dimmed with `PAUSED`; `TARGET AUG 22` in mono on Physics Bridge (the test clock's day + 11); the collapsed `Done · 1` row; expanded, Econ Unit 4 Review dimmed under `SCHOOL`; `New project` keeps the app's button style. | Cards keep today's small accent mark rather than the frame's full-height edge (the spec: "a card keeps today's content"). The `Done · 1` string carries its spaces, which the font draws narrow. Counts read 0 open tasks: the seed adds tasks in Slice C. |
+| `B1-project-header-1440x960.png` / `-1280x800.png` | A1/A2 header | Area chip `School`, the quiet `Active ▾` button, the bare mono `AUG 22` (no `DUE`), the 3px accent bar. A project with no area shows `No area` and `Target date`. | — |
+| `B2-move-file-menu-1100x720.png`, `B2-move-file-picker-1100x720.png`, `B2-move-file-confirm-1100x720.png` | B2 | Chip menu `Open File`, `Rename`, `Move File to…`, `Delete`; picker grouped by area (`SCHOOL`, `PERSONAL`), Stock Bot tagged `PAUSED`, the Done project and the File's own project absent; confirmation `Move "Class Notes" to Overgrome? Its documents move with it.` with `Keep` and `Move`. | The confirmation is the page's existing prompt banner across the top rather than a centered dialog (the house pattern). The frame's picker heading (`Move "Photos" to…`) has no Copy row and isn't shown. |
+| `B3-selection-bar-1440x960.png` / `-1280x800.png`, `B3-move-to-cascade-1100x720.png` | B3 | Four selected cards with the lime outline and check; the bar `4 selected` · `Move to…` · `Clear` replaces `Add`; the cascade `Another project…` → projects by area (Done absent, Stock Bot `PAUSED`) → Physics Bridge's ordinary Files `Reference`, `Photos` and `New File…` (the Drive-linked File is correctly not offered). Nested menus render beside their anchors. | No `THIS PROJECT` section: the seeded broad project has a single File, so there is no other File in it to offer (the view-model tests cover the section). |
+
+### Findings (none blocks the gate)
+
+1. Copy outside the Copy table, waiting for the owner: `THIS PROJECT`, `Move`, `Couldn't read your projects.`, `Moved {n} cards to {File} in {Project}. {w} documents are in use and will move the next time BeBoosted starts.`, singulars ("1 cards", "1 documents"), `Choose at least one card to move.`, the reused `Resources can only move to groups in the same File.`, and the target-date flyout's `Clear`.
+2. The B3 frame's `THIS PROJECT` section isn't shown in a capture (the seed's broad project has one File).
+3. Deferred to after the program (owner): moving a linked File mid-sync can leave empty group folders under the old project; `Move File to…` is disabled while that File syncs.
+
+Gate: **green**.

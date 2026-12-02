@@ -11,7 +11,7 @@ Read this file first when resuming.
 
 ## Where things stand
 
-- **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`), A5 (`1320e34`), A6 (`72a91b3`) done. Slice A gate green (captures `d8361e4`); owner follow-ups `d3a7bae`, `e3ba5b2`, `669e71b`. Slice B: B0 (inventory), B1 (`a8d8c77`), B2 (`17fd181`, fix `30360e7`), B3 (`3d92e27`, fix `1d3ad25`), B4 (`12015e6`, follow-up `34f52d6`), B5 (`9861f1e`), B6 (`74675dd`, fixes `fbf88d9`, `e8969c3`) done. Next: the Slice B gate.** After the follow-ups: BeBoosted.Tests 1589 passed; Desktop.Tests 2256 passed, 29 skipped; migration 21 applied on a disposable profile.
+- **Slice A: A1 (`5350c89`), A2 (`73833b6`), A3 (`3c339bb`, fix `67242fc`), A4 (`e204abf`), A5 (`1320e34`), A6 (`72a91b3`) done. Slice A gate green (captures `d8361e4`); owner follow-ups `d3a7bae`, `e3ba5b2`, `669e71b`. Slice B: B0 (inventory), B1 (`a8d8c77`), B2 (`17fd181`, fix `30360e7`), B3 (`3d92e27`, fix `1d3ad25`), B4 (`12015e6`, follow-up `34f52d6`), B5 (`9861f1e`), B6 (`74675dd`, fixes `fbf88d9`, `e8969c3`) done. Slice B gate green (captures `6dcb7cd`; migration 22 applied on a disposable profile). Next: Slice C, Task C1.** After the follow-ups: BeBoosted.Tests 1589 passed; Desktop.Tests 2256 passed, 29 skipped; migration 21 applied on a disposable profile.
 - **Baseline (2026-11-30, before A1, SDK 10.0.404):** `dotnet build BeBoosted.slnx -warnaserror` clean; BeBoosted.Tests 1561 passed; BeBoosted.Desktop.Tests 2173 passed, 25 skipped (2198).
 - **Next free migration:** 0021 (0021–0024 assigned by the plan).
 - **Waiting on the owner:** nothing. B0 read the laptop database copy on 2026-12-01; the owner marked every File and said go for B1.

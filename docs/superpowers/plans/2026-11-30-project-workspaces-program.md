@@ -254,7 +254,7 @@ File chip menu gains `Move File to…` with the B2 picker and confirmation (and 
 
 ### Slice B gate
 
-- [ ] As Slice A; migration 22 logged; captures of B1, B2, B3 states into `docs/implementation/screenshots/PW-B/`. Record under "Slice B".
+- [x] As Slice A; migration 22 logged; captures of B1, B2, B3 states into `docs/implementation/screenshots/PW-B/`. Record under "Slice B".
 
 ---
 
