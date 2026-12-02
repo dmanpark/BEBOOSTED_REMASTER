@@ -1,5 +1,6 @@
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 
 namespace BeBoosted.Application.Projects;
 
@@ -36,6 +37,39 @@ public interface IAreaRepository
 
     /// <summary>Every area in display order.</summary>
     IReadOnlyList<Area> GetAll();
+}
+
+/// <summary>Sections inside a project. Deleting one deletes its items, by the database's ON DELETE CASCADE.</summary>
+public interface IProjectSectionRepository
+{
+    void Add(ProjectSection section);
+
+    void Update(ProjectSection section);
+
+    void Delete(ProjectSectionId id);
+
+    ProjectSection? GetById(ProjectSectionId id);
+
+    /// <summary>A project's sections in display order.</summary>
+    IReadOnlyList<ProjectSection> GetForProject(ProjectId projectId);
+}
+
+/// <summary>
+/// Items inside a section. Deleting one clears it from the tasks linked to it
+/// (ON DELETE SET NULL) and changes nothing else about them.
+/// </summary>
+public interface ISectionItemRepository
+{
+    void Add(SectionItem item);
+
+    void Update(SectionItem item);
+
+    void Delete(SectionItemId id);
+
+    SectionItem? GetById(SectionItemId id);
+
+    /// <summary>A section's items in display order.</summary>
+    IReadOnlyList<SectionItem> GetForSection(ProjectSectionId sectionId);
 }
 
 public interface IProjectFileRepository

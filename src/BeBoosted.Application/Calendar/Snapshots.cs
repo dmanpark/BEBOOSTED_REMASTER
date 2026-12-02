@@ -92,7 +92,10 @@ public sealed class TaskSnapshot
 
     internal static TaskSnapshot Of(TaskItem task) => new(Copy(task, task.ProjectId));
 
-    /// <summary>A live task with these fields, to write back, its project replaced by <paramref name="projectId"/>.</summary>
+    /// <summary>
+    /// A live task with these fields, to write back, its project replaced by <paramref name="projectId"/>.
+    /// A different project drops the item, as the task's own move to it would.
+    /// </summary>
     internal TaskItem ToTask(ProjectId? projectId) => Copy(_task, projectId);
 
     /// <summary>
@@ -122,13 +125,14 @@ public sealed class TaskSnapshot
             && task.IsCompleted == _task.IsCompleted
             && task.CompletedAt == _task.CompletedAt
             && task.CreatedAt == _task.CreatedAt
+            && (unlinked || task.SectionItemId == _task.SectionItemId)
             && (unlinked || task.ModifiedAt == _task.ModifiedAt);
 
     private static TaskItem Copy(TaskItem task, ProjectId? projectId)
         => TaskItem.Rehydrate(
             task.Id, task.Title, task.EstimatedDuration, task.OriginalEstimate, task.Deadline, projectId,
             task.Constraints, task.Recurrence, task.Origin, task.ProvenanceId, task.IsCompleted, task.CompletedAt,
-            task.CreatedAt, task.ModifiedAt);
+            task.CreatedAt, task.ModifiedAt, projectId == task.ProjectId ? task.SectionItemId : null);
 }
 
 /// <summary>

@@ -96,4 +96,66 @@ public sealed class TaskItemTests
         Assert.Equal(Now.AddMinutes(5), task.ModifiedAt);
         Assert.Throws<DomainException>(() => task.Rename(" ", Now));
     }
+
+    [Fact]
+    public void LinkItem_StoresTheItem_AndUnlinkItemClearsIt()
+    {
+        var project = ProjectId.New();
+        var item = SectionItemId.New();
+        var task = TaskItem.Create("Order parts", Now, projectId: project);
+
+        task.LinkItem(item, Now.AddMinutes(1));
+        Assert.Equal(item, task.SectionItemId);
+        Assert.Equal(Now.AddMinutes(1), task.ModifiedAt);
+
+        task.UnlinkItem(Now.AddMinutes(2));
+        Assert.Null(task.SectionItemId);
+        Assert.Equal(Now.AddMinutes(2), task.ModifiedAt);
+    }
+
+    [Fact]
+    public void UnlinkItem_WithNoItem_ChangesNothing()
+    {
+        var task = TaskItem.Create("Order parts", Now);
+
+        task.UnlinkItem(Now.AddMinutes(1));
+
+        Assert.Null(task.SectionItemId);
+        Assert.Equal(Now, task.ModifiedAt);
+    }
+
+    [Fact]
+    public void AssignToProject_ADifferentProject_ClearsTheLinkedItem()
+    {
+        var task = TaskItem.Create("Order parts", Now, projectId: ProjectId.New());
+        task.LinkItem(SectionItemId.New(), Now);
+
+        task.AssignToProject(ProjectId.New(), Now.AddMinutes(1));
+
+        Assert.Null(task.SectionItemId);
+    }
+
+    [Fact]
+    public void AssignToProject_NoProject_ClearsTheLinkedItem()
+    {
+        var task = TaskItem.Create("Order parts", Now, projectId: ProjectId.New());
+        task.LinkItem(SectionItemId.New(), Now);
+
+        task.AssignToProject(null, Now.AddMinutes(1));
+
+        Assert.Null(task.SectionItemId);
+    }
+
+    [Fact]
+    public void AssignToProject_TheSameProject_KeepsTheLinkedItem()
+    {
+        var project = ProjectId.New();
+        var item = SectionItemId.New();
+        var task = TaskItem.Create("Order parts", Now, projectId: project);
+        task.LinkItem(item, Now);
+
+        task.AssignToProject(project, Now.AddMinutes(1));
+
+        Assert.Equal(item, task.SectionItemId);
+    }
 }

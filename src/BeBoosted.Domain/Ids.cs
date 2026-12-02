@@ -89,3 +89,21 @@ public readonly record struct AreaId(Guid Value)
 
     public override string ToString() => Value.ToString();
 }
+
+public readonly record struct ProjectSectionId(Guid Value)
+{
+    public static ProjectSectionId New() => new(Guid.NewGuid());
+
+    public static ProjectSectionId Parse(string value) => new(Guid.Parse(value));
+
+    public override string ToString() => Value.ToString();
+}
+
+public readonly record struct SectionItemId(Guid Value)
+{
+    public static SectionItemId New() => new(Guid.NewGuid());
+
+    public static SectionItemId Parse(string value) => new(Guid.Parse(value));
+
+    public override string ToString() => Value.ToString();
+}

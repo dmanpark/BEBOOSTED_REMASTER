@@ -59,7 +59,9 @@ public sealed class TaskDeletionPlanningTests : IDisposable
         _runner.Apply(EmbeddedMigrations.Load().Where(m => m.Version <= 10).ToList());
         using var connection = _database.Factory.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE tasks ADD COLUMN original_estimate_minutes INTEGER;";
+        command.CommandText =
+            "ALTER TABLE tasks ADD COLUMN original_estimate_minutes INTEGER;" +
+            "ALTER TABLE tasks ADD COLUMN section_item_id TEXT NULL;";
         command.ExecuteNonQuery();
     }
 

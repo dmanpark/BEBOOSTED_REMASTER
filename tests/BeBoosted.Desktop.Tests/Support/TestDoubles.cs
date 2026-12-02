@@ -13,6 +13,7 @@ using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 using Microsoft.Data.Sqlite;
 
@@ -71,6 +72,21 @@ public sealed class InMemoryTaskRepository : ITaskRepository
     {
         _tasks.RemoveAll(t => t.Id == id);
         Deleted?.Invoke(id);
+    }
+
+    /// <summary>
+    /// tasks.section_item_id ON DELETE SET NULL: the item goes, the task keeps everything else,
+    /// its modified time included, since the database changes nothing else either.
+    /// </summary>
+    internal void ClearSectionItem(SectionItemId itemId)
+    {
+        foreach (var task in _tasks.Where(t => t.SectionItemId == itemId).ToList())
+        {
+            _tasks[_tasks.IndexOf(task)] = TaskItem.Rehydrate(
+                task.Id, task.Title, task.EstimatedDuration, task.OriginalEstimate, task.Deadline, task.ProjectId,
+                task.Constraints, task.Recurrence, task.Origin, task.ProvenanceId, task.IsCompleted,
+                task.CompletedAt, task.CreatedAt, task.ModifiedAt, null);
+        }
     }
 
     public TaskItem? GetById(TaskId id) => _tasks.FirstOrDefault(t => t.Id == id);
@@ -571,6 +587,9 @@ public sealed class InMemoryProjectRepository : IProjectRepository
     /// <summary>Mirrors project_files.project_id ON DELETE CASCADE.</summary>
     public InMemoryProjectFileRepository? Files { get; set; }
 
+    /// <summary>Mirrors project_sections.project_id ON DELETE CASCADE.</summary>
+    public InMemoryProjectSectionRepository? Sections { get; set; }
+
     public void Add(Project project) => _projects[project.Id] = Clone(project);
 
     public void Update(Project project) => _projects[project.Id] = Clone(project);
@@ -597,6 +616,7 @@ public sealed class InMemoryProjectRepository : IProjectRepository
             }
         }
 
+        Sections?.DeleteForProject(id);
         _projects.Remove(id);
     }
 
@@ -670,6 +690,104 @@ public sealed class InMemoryAreaRepository : IAreaRepository
     /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
     private static Area Clone(Area area)
         => Area.Rehydrate(area.Id, area.Name, area.SortOrder, area.CreatedAt, area.ModifiedAt);
+}
+
+public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
+{
+    private readonly Dictionary<ProjectSectionId, ProjectSection> _sections = [];
+
+    /// <summary>Mirrors section_items.section_id ON DELETE CASCADE.</summary>
+    public InMemorySectionItemRepository? Items { get; set; }
+
+    public void Add(ProjectSection section) => _sections[section.Id] = Clone(section);
+
+    public void Update(ProjectSection section)
+    {
+        if (!_sections.ContainsKey(section.Id))
+        {
+            throw new DomainException("That section no longer exists.");
+        }
+
+        _sections[section.Id] = Clone(section);
+    }
+
+    public void Delete(ProjectSectionId id)
+    {
+        Items?.DeleteForSection(id);
+        _sections.Remove(id);
+    }
+
+    internal void DeleteForProject(ProjectId projectId)
+    {
+        foreach (var section in _sections.Values.Where(s => s.ProjectId == projectId).ToList())
+        {
+            Delete(section.Id);
+        }
+    }
+
+    public ProjectSection? GetById(ProjectSectionId id)
+        => _sections.GetValueOrDefault(id) is { } section ? Clone(section) : null;
+
+    public IReadOnlyList<ProjectSection> GetForProject(ProjectId projectId)
+        => _sections.Values
+            .Where(s => s.ProjectId == projectId)
+            .OrderBy(s => s.SortOrder).ThenBy(s => s.CreatedAt)
+            .Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static ProjectSection Clone(ProjectSection section)
+        => ProjectSection.Rehydrate(
+            section.Id, section.ProjectId, section.Kind, section.Title, section.NumberLabel,
+            section.SortOrder, section.CreatedAt, section.ModifiedAt);
+}
+
+public sealed class InMemorySectionItemRepository : ISectionItemRepository
+{
+    private readonly Dictionary<SectionItemId, SectionItem> _items = [];
+
+    /// <summary>Mirrors tasks.section_item_id ON DELETE SET NULL.</summary>
+    public InMemoryTaskRepository? Tasks { get; set; }
+
+    public void Add(SectionItem item) => _items[item.Id] = Clone(item);
+
+    public void Update(SectionItem item)
+    {
+        if (!_items.ContainsKey(item.Id))
+        {
+            throw new DomainException("That item no longer exists.");
+        }
+
+        _items[item.Id] = Clone(item);
+    }
+
+    public void Delete(SectionItemId id)
+    {
+        Tasks?.ClearSectionItem(id);
+        _items.Remove(id);
+    }
+
+    internal void DeleteForSection(ProjectSectionId sectionId)
+    {
+        foreach (var item in _items.Values.Where(i => i.SectionId == sectionId).ToList())
+        {
+            Delete(item.Id);
+        }
+    }
+
+    public SectionItem? GetById(SectionItemId id)
+        => _items.GetValueOrDefault(id) is { } item ? Clone(item) : null;
+
+    public IReadOnlyList<SectionItem> GetForSection(ProjectSectionId sectionId)
+        => _items.Values
+            .Where(i => i.SectionId == sectionId)
+            .OrderBy(i => i.SortOrder).ThenBy(i => i.CreatedAt)
+            .Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static SectionItem Clone(SectionItem item)
+        => SectionItem.Rehydrate(
+            item.Id, item.SectionId, item.Title, item.Status, item.Number, item.Spec,
+            item.SortOrder, item.DoneAt, item.CreatedAt, item.ModifiedAt);
 }
 
 public sealed class InMemoryProjectFileRepository : IProjectFileRepository
@@ -1274,7 +1392,9 @@ public static class TestShell
         IOccurrenceExceptionRepository? exceptions = null,
         BeBoosted.Desktop.Platform.IKeymapService? keymap = null,
         InMemoryResourceGroupRepository? groups = null,
-        InMemoryAreaRepository? areas = null)
+        InMemoryAreaRepository? areas = null,
+        InMemoryProjectSectionRepository? sections = null,
+        InMemorySectionItemRepository? sectionItems = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1322,6 +1442,15 @@ public static class TestShell
         fileRepo.Groups = groupRepo;
         groupRepo.Resources = resourceRepo;
         areaRepo.Projects = projectRepo;
+        var sectionRepo = sections ?? new InMemoryProjectSectionRepository();
+        var itemRepo = sectionItems ?? new InMemorySectionItemRepository();
+        projectRepo.Sections = sectionRepo;
+        sectionRepo.Items = itemRepo;
+        if (repository is InMemoryTaskRepository memoryTaskRepository)
+        {
+            itemRepo.Tasks = memoryTaskRepository;
+        }
+
         var storage = resourceStorage ?? new FakeResourceStorage();
         var aiPermissions = new AiPermissionSettings(settingsStore);
         var provider = aiProvider ?? new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(resourceRepo, projectRepo);

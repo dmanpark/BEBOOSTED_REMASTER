@@ -102,7 +102,7 @@ public sealed class DeadlineMoveTests
         private static TaskItem Copy(TaskItem task) => TaskItem.Rehydrate(
             task.Id, task.Title, task.EstimatedDuration, task.OriginalEstimate, task.Deadline, task.ProjectId,
             task.Constraints, task.Recurrence, task.Origin, task.ProvenanceId, task.IsCompleted, task.CompletedAt,
-            task.CreatedAt, task.ModifiedAt);
+            task.CreatedAt, task.ModifiedAt, task.SectionItemId);
     }
 
     /// <summary>The Calendar's own task reads; one read of every task fails while armed.</summary>

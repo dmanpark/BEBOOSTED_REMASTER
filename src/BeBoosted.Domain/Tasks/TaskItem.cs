@@ -22,7 +22,8 @@ public sealed class TaskItem
         bool isCompleted,
         DateTimeOffset? completedAt,
         DateTimeOffset createdAt,
-        DateTimeOffset modifiedAt)
+        DateTimeOffset modifiedAt,
+        SectionItemId? sectionItemId)
     {
         Id = id;
         Title = title;
@@ -38,6 +39,7 @@ public sealed class TaskItem
         CompletedAt = completedAt;
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
+        SectionItemId = sectionItemId;
     }
 
     public TaskId Id { get; }
@@ -69,6 +71,9 @@ public sealed class TaskItem
 
     public DateTimeOffset ModifiedAt { get; private set; }
 
+    /// <summary>The Tracker item or Sequence step this task works on, if any. Always in the task's project.</summary>
+    public SectionItemId? SectionItemId { get; private set; }
+
     public static TaskItem Create(
         string title,
         DateTimeOffset now,
@@ -94,7 +99,8 @@ public sealed class TaskItem
             isCompleted: false,
             completedAt: null,
             createdAt: now,
-            modifiedAt: now);
+            modifiedAt: now,
+            sectionItemId: null);
         if (estimatedDuration is { } duration)
         {
             task.SetEstimatedDuration(duration, now);
@@ -118,10 +124,11 @@ public sealed class TaskItem
         bool isCompleted,
         DateTimeOffset? completedAt,
         DateTimeOffset createdAt,
-        DateTimeOffset modifiedAt)
+        DateTimeOffset modifiedAt,
+        SectionItemId? sectionItemId)
         => new(
             id, title, estimatedDuration, originalEstimate, deadline, projectId, constraints, recurrence,
-            origin, provenanceId, isCompleted, completedAt, createdAt, modifiedAt);
+            origin, provenanceId, isCompleted, completedAt, createdAt, modifiedAt, sectionItemId);
 
     public void Rename(string title, DateTimeOffset now)
     {
@@ -151,9 +158,33 @@ public sealed class TaskItem
         Touch(now);
     }
 
+    /// <summary>Moving a task to another project (or none) drops its item: an item belongs to one project.</summary>
     public void AssignToProject(ProjectId? projectId, DateTimeOffset now)
     {
+        if (projectId != ProjectId)
+        {
+            SectionItemId = null;
+        }
+
         ProjectId = projectId;
+        Touch(now);
+    }
+
+    /// <summary>Stores the link. That the item is in this task's project is a service rule, not checked here.</summary>
+    public void LinkItem(SectionItemId itemId, DateTimeOffset now)
+    {
+        SectionItemId = itemId;
+        Touch(now);
+    }
+
+    public void UnlinkItem(DateTimeOffset now)
+    {
+        if (SectionItemId is null)
+        {
+            return;
+        }
+
+        SectionItemId = null;
         Touch(now);
     }
 

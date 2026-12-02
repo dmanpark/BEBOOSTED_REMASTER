@@ -46,7 +46,8 @@ public sealed class Migration0020Tests : IDisposable
             ["block_id", "occurrence_date", "kind", "moved_date", "moved_start", "moved_end"],
             Columns("occurrence_exceptions"));
         Assert.Equal(0L, Scalar<long>("SELECT COUNT(*) FROM occurrence_exceptions;"));
-        Assert.Equal(taskBefore, Row("tasks", TaskId));
+        // Later migrations append columns to tasks; the columns that existed must be unchanged.
+        Assert.Equal(taskBefore, Row("tasks", TaskId).Take(taskBefore.Length));
         Assert.Equal(blockBefore, Row("calendar_blocks", BlockId));
         Assert.Equal(1L, Scalar<long>("SELECT COUNT(*) FROM occurrence_completions;"));
         Assert.Equal(
