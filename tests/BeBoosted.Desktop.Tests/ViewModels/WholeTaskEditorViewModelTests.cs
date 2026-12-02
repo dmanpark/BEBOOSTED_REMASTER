@@ -270,6 +270,22 @@ public sealed class WholeTaskEditorViewModelTests
         Assert.Equal("Overgrome", editor.SelectedProject?.Name);
     }
 
+    /// <summary>A task started from a project's own page belongs to it, Done or not.</summary>
+    [Fact]
+    public void ANewTaskFromADoneProjectsPage_ListsAndPreselectsThatProject()
+    {
+        var context = Create();
+        var econ = AddStatusProjects(context);
+
+        context.Calendar.OpenNewTaskEditorInProject(econ.Id);
+
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(context.Calendar.ActiveTaskEditor);
+        Assert.Equal(
+            ["No project", "Overgrome", "Physics Bridge", "Stock Bot", "Econ Unit 4 Review"],
+            editor.ProjectOptions.Select(o => o.Name));
+        Assert.Equal(econ.Id, editor.SelectedProject?.Id);
+    }
+
     [Fact]
     public void TheProjectPicker_KeepsADoneProject_ForATaskAlreadyInIt()
     {

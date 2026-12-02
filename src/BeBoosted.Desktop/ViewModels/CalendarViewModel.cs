@@ -316,7 +316,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// </summary>
     internal void OpenNewTaskEditorInProject(ProjectId projectId)
     {
-        var editor = OpenNewWholeTaskEditor(VisibleDate, start: null, end: null, scheduled: false);
+        var editor = OpenNewWholeTaskEditor(
+            VisibleDate, start: null, end: null, scheduled: false, project: projectId);
         editor.SelectedProject = editor.ProjectOptions.FirstOrDefault(o => o.Id == projectId)
             ?? editor.SelectedProject;
     }
@@ -621,13 +622,17 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
     }
 
-    /// <summary>Create mode: one atomic CreateTask, with the inline first session when revealed.</summary>
+    /// <summary>
+    /// Create mode: one atomic CreateTask, with the inline first session when revealed.
+    /// <paramref name="project"/> is the project the task is started from, which it belongs
+    /// to: its picker lists that project even when it is Done.
+    /// </summary>
     internal WholeTaskEditorViewModel OpenNewWholeTaskEditor(
-        DateOnly date, TimeOnly? start, TimeOnly? end, bool scheduled)
+        DateOnly date, TimeOnly? start, TimeOnly? end, bool scheduled, ProjectId? project = null)
     {
         Navigation = null;
         var editor = new WholeTaskEditorViewModel(
-            this, BuildProjectOptions(), date, start, end, scheduled);
+            this, BuildProjectOptions(project), date, start, end, scheduled);
         ActiveTaskEditor = editor;
         return editor;
     }
@@ -1008,7 +1013,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// <summary>
     /// The task editor's project picker: Active projects, then Paused, each by name. A Done
     /// project is listed (last) only when <paramref name="current"/> is the task's own
-    /// project, so opening that task keeps it where it is.
+    /// project (an existing task's, or the project a new task is started from), so the
+    /// editor keeps it where it is.
     /// </summary>
     private List<ProjectOptionViewModel> BuildProjectOptions(ProjectId? current = null)
     {
