@@ -65,7 +65,7 @@ public sealed class Resource
 
     public ResourceId Id { get; }
 
-    public ProjectFileId FileId { get; }
+    public ProjectFileId FileId { get; private set; }
 
     public ResourceKind Kind { get; }
 
@@ -300,6 +300,20 @@ public sealed class Resource
     /// <summary>Moves this resource into a group, or back to loose when null.</summary>
     public void MoveToGroup(ResourceGroupId? groupId, DateTimeOffset now)
     {
+        GroupId = groupId;
+        Touch(now);
+    }
+
+    /// <summary>
+    /// Moves this card into another File, filed in <paramref name="groupId"/> there or loose when
+    /// null. The File and the group change together, because a group belongs to one File: a row
+    /// holding the new File with the old group would name a folder the layout can never resolve.
+    /// Only the row moves; <see cref="StoredPath"/> still names where the bytes are until the
+    /// reconciler moves them. The id, the pin and the custom title are the card's own and go with it.
+    /// </summary>
+    public void MoveToFile(ProjectFileId fileId, ResourceGroupId? groupId, DateTimeOffset now)
+    {
+        FileId = fileId;
         GroupId = groupId;
         Touch(now);
     }

@@ -479,6 +479,128 @@ public sealed class ProjectService(
     }
 
     /// <summary>
+    /// Moves cards, one or a batch, into <paramref name="targetFileId"/>, filed in
+    /// <paramref name="targetGroupId"/> there or loose when null. The target File may be in this
+    /// project or another. This is <see cref="MoveResourceToGroup"/> with a wider target, and it
+    /// keeps <see cref="MoveFile"/>'s two invariants one card at a time: each row's File and group
+    /// are its commit point and name where its document should be, and its stored path keeps
+    /// naming where the bytes are until the reconciler moves them.
+    ///
+    /// Every card is validated before anything is written, and one refusal refuses the batch.
+    /// Returns how many cards moved and how many of their documents are still outside their new
+    /// folder; the move has succeeded either way, and those converge on a later reconcile.
+    /// </summary>
+    public CardMoveResult MoveResources(
+        IReadOnlyCollection<ResourceId> ids, ProjectFileId targetFileId, ResourceGroupId? targetGroupId)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var distinct = ids.Distinct().ToList();
+        if (distinct.Count == 0)
+        {
+            throw new DomainException("Choose at least one card to move.");
+        }
+
+        // 1. Refuse the whole batch before writing anything. Nothing here touches storage:
+        // a card move reserves no folder, because the target File already holds its own.
+        var cards = distinct.Select(RequireResource).ToList();
+        var targetFile = files.GetById(targetFileId)
+            ?? throw new DomainException("That file no longer exists.");
+        var target = Require(targetFile.ProjectId);
+
+        // Cards from a linked File belong to their source, which would only put them back.
+        // Checked in the order given, so the notice names the first refused card.
+        var sourceFiles = new Dictionary<ProjectFileId, ProjectFile?>();
+        foreach (var card in cards)
+        {
+            if (!sourceFiles.TryGetValue(card.FileId, out var sourceFile))
+            {
+                sourceFile = files.GetById(card.FileId);
+                sourceFiles[card.FileId] = sourceFile;
+            }
+
+            if (sourceFile?.LinkKind is { } kind)
+            {
+                var source = kind == LinkedSourceKind.Drive ? "Drive" : "a folder";
+                throw new DomainException(
+                    $"\"{card.DisplayTitle}\" is synced from {source}, so it can't move. Nothing was moved.");
+            }
+        }
+
+        RequireUnlinked(targetFileId);
+
+        // MoveFile's guard, applied when a card would arrive from another project: the picker
+        // offers no Done project under "Another project…". A move between Files of the cards'
+        // own project stays allowed whatever its status, as MoveResourceToGroup always has.
+        if (target.Status == ProjectStatus.Done
+            && sourceFiles.Values.Any(file => file?.ProjectId != target.Id))
+        {
+            throw new DomainException($"{target.Name} is marked Done. Set it to Active or Paused first.");
+        }
+
+        // FolderFor returns segments verbatim, so an unclaimed target would resolve to the
+        // resources root, and reconciling it would flatten documents into it: MoveFile's hazard.
+        if (target.FolderSegment.Length == 0 || targetFile.FolderSegment.Length == 0)
+        {
+            throw new DomainException(
+                "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+        }
+
+        // MoveResourceToGroup's rule: resources.group_id only requires the group row to exist,
+        // so a group from another File would commit and then never resolve in the layout.
+        ResourceGroup? group = null;
+        if (targetGroupId is { } groupId)
+        {
+            group = groups.GetById(groupId)
+                ?? throw new DomainException("That group no longer exists.");
+            if (group.FileId != targetFileId)
+            {
+                throw new DomainException("Resources can only move to groups in the same File.");
+            }
+        }
+
+        // 2. The commit point: every row in one unit, so a failure part-way moves no card.
+        // A card already where it is asked to go is left unwritten, but still counted and
+        // still reconciled below, as MoveResourceToGroup treats a repeat as its recovery path.
+        var now = clock.Now;
+        mutations.Execute((_, _, resourceRepo, _, _) =>
+        {
+            foreach (var card in cards.Where(c => c.FileId != targetFileId || c.GroupId != targetGroupId))
+            {
+                card.MoveToFile(targetFileId, targetGroupId, now);
+                resourceRepo.Update(card);
+            }
+        });
+
+        // 3. Bytes follow, best-effort, as in MoveFile: the rows already name the target, so a
+        // throw here could only misreport a move that happened. No indexer and no provenance
+        // invalidation: ids, bytes and extracted text are unchanged, so every citation resolves.
+        AfterCommit(() => reconciler?.ReconcileProject(target.Id));
+
+        // 4. What didn't move, for the notice.
+        var folder = ResourceLayout.FolderFor(target, targetFile, group);
+        return new CardMoveResult(cards.Count, CountNotIn(cards.Select(c => c.Id), folder));
+    }
+
+    /// <summary>
+    /// The cards whose recorded path is not directly in <paramref name="folder"/>. Exact folder,
+    /// not a prefix as <see cref="CountOutsideFolder"/> uses: a card taken out of a group into its
+    /// own File's loose folder already sits under that folder, inside the group's, and it hasn't
+    /// arrived until it is loose. Read after the commit, so a failed read reports nothing waiting.
+    /// </summary>
+    private int CountNotIn(IEnumerable<ResourceId> ids, string folder)
+    {
+        try
+        {
+            return ids.Count(id => resources.GetById(id)?.StoredPath is { } path
+                && !string.Equals(Path.GetDirectoryName(path), folder, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
     /// The File's documents whose recorded path is not under <paramref name="folder"/>. Read
     /// after the commit, so a failed read reports nothing waiting rather than turning a move
     /// that succeeded into an error; the documents are recorded where they are either way.

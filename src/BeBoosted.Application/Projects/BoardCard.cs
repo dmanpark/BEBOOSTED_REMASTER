@@ -30,3 +30,10 @@ public sealed record BoardCard(
 
 /// <summary>The Board's two regions: pinned cards in pin order, then every other card newest first.</summary>
 public sealed record BoardView(IReadOnlyList<BoardCard> Pinned, IReadOnlyList<BoardCard> Cards);
+
+/// <summary>
+/// What a card move reports for its notice: how many cards moved, and how many of their
+/// documents are still outside their new folder (in use by another program, or waiting on a
+/// reconcile that failed or was deferred). The move has succeeded either way.
+/// </summary>
+public sealed record CardMoveResult(int Moved, int Waiting);

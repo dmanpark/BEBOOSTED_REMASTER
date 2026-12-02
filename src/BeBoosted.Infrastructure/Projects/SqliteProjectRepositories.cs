@@ -488,7 +488,7 @@ public sealed class SqliteResourceRepository : IResourceRepository
         command.CommandText =
             """
             UPDATE resources SET
-                title = $title, url = $url, content = $content, stored_path = $storedPath,
+                file_id = $fileId, title = $title, url = $url, content = $content, stored_path = $storedPath,
                 index_state = $indexState, modified_at = $modifiedAt, group_id = $groupId,
                 drive_file_id = $driveFileId, drive_mime_type = $driveMimeType,
                 drive_modified_time = $driveModifiedTime, drive_path = $drivePath,
@@ -497,6 +497,8 @@ public sealed class SqliteResourceRepository : IResourceRepository
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$id", resource.Id.ToString());
+        // A card moved between Files (ProjectService.MoveResources) changes its File here.
+        command.Parameters.AddWithValue("$fileId", resource.FileId.ToString());
         command.Parameters.AddWithValue("$title", resource.Title);
         command.Parameters.AddWithValue("$url", (object?)resource.Url ?? DBNull.Value);
         command.Parameters.AddWithValue("$content", (object?)resource.Content ?? DBNull.Value);
