@@ -388,7 +388,8 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
         }
 
         var text = string.Create(
-            CultureInfo.InvariantCulture, $"Moved {result.Moved} cards to {fileTitle} in {projectName}.");
+            CultureInfo.InvariantCulture,
+            $"Moved {result.Moved} card{(result.Moved == 1 ? string.Empty : "s")} to {fileTitle} in {projectName}.");
         _notices.Report(result.Waiting > 0 ? $"{text} {ProjectsViewModel.WaitingText(result.Waiting)}" : text);
     }
 

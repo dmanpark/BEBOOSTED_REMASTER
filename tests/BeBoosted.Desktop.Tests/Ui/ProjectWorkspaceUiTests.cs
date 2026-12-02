@@ -544,6 +544,25 @@ public sealed class ProjectWorkspaceUiTests
     }
 
     [AvaloniaFact]
+    public void TheTargetDatePickers_RemoveLink_ReadsRemove_AndClearsTheDate()
+    {
+        var scene = ShowSeeded(s => s.ScienceNotes.Id);
+        scene.Detail.SetTargetDate(new DateOnly(2026, 9, 4));
+        Render(scene.Window);
+
+        Click(scene.Window, VisibleButton(Header(scene.Window), "Target date SEP 4"));
+        var remove = Assert.Single(
+            scene.Window.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && Avalonia.Automation.AutomationProperties.GetName(b) == "Remove target date");
+        Assert.Contains(remove.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Remove");
+        Assert.DoesNotContain(remove.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Clear");
+
+        Click(scene.Window, remove);
+        Assert.Null(scene.Projects.GetById(scene.Seeded.ScienceNotes.Id)!.TargetDate);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
     public void TheTargetDate_OpensTheAppsDatePicker_AndSetsAndClearsTheDate()
     {
         var scene = ShowSeeded(s => s.ScienceNotes.Id);

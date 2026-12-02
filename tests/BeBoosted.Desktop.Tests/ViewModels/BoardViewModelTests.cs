@@ -1094,11 +1094,17 @@ public sealed class BoardViewModelTests
         Entry(Entry(another.Children, "Choir Tour").Children, "Programme").MoveCommand.Execute(null);
 
         Assert.Equal(
-            "Moved 2 cards to Programme in Choir Tour. 1 documents are in use and will move the next time BeBoosted starts.",
+            "Moved 2 cards to Programme in Choir Tour. 1 document is in use and will move the next time BeBoosted starts.",
             scene.Shell.Failures.Message);
         Assert.Equal(2, scene.Service.GetResources(programme.Id).Count);
         Assert.DoesNotContain(scene.Board.Cards, c => c.Title is "Spec sheet" or "Truss notes");
     }
+
+    [Theory]
+    [InlineData(1, "1 document is in use and will move the next time BeBoosted starts.")]
+    [InlineData(2, "2 documents are in use and will move the next time BeBoosted starts.")]
+    public void TheWaitingTail_IsSingularForOneDocument_AndPluralOtherwise(int waiting, string expected)
+        => Assert.Equal(expected, ProjectsViewModel.WaitingText(waiting));
 
     [Fact]
     public void MovingCards_ToANewFileInAnotherProject_CreatesItThere_AndMovesThem()
@@ -1120,7 +1126,7 @@ public sealed class BoardViewModelTests
         var created = Assert.Single(scene.Service.GetFiles(others.GardenPlan.Id));
         Assert.Equal("Soil notes", created.Title);
         Assert.Equal(["Truss notes"], scene.Service.GetResources(created.Id).Select(r => r.Title));
-        Assert.Equal("Moved 1 cards to Soil notes in Garden Plan.", scene.Shell.Failures.Message);
+        Assert.Equal("Moved 1 card to Soil notes in Garden Plan.", scene.Shell.Failures.Message);
         Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
     }
 

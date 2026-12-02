@@ -517,9 +517,11 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     /// <summary>The Copy table's tail for documents that could not move yet.</summary>
     internal static string WaitingText(int waiting)
-        => string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"{waiting} documents are in use and will move the next time BeBoosted starts.");
+        => waiting == 1
+            ? "1 document is in use and will move the next time BeBoosted starts."
+            : string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"{waiting} documents are in use and will move the next time BeBoosted starts.");
 
     /// <summary>
     /// Moves a File into another project. A refusal is said in the domain's words and changes

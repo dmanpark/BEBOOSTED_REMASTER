@@ -401,7 +401,7 @@ public sealed class ProjectServiceMoveResourcesTests : IDisposable
         var elsewhere = _f.CreateService().CreateGroup(_file.Id, "Drafts");
 
         AssertRefusedWithNothingWritten([note.Id], _targetFile.Id, elsewhere.Id,
-            "Resources can only move to groups in the same File.");
+            "That group isn't in the File you're moving to.");
     }
 
     [Fact]
@@ -441,7 +441,7 @@ public sealed class ProjectServiceMoveResourcesTests : IDisposable
 
     [Fact]
     public void AnEmptyBatch_IsRefused_AndNothingIsWritten()
-        => AssertRefusedWithNothingWritten([], _targetFile.Id, null, "Choose at least one card to move.");
+        => AssertRefusedWithNothingWritten([], _targetFile.Id, null, "Select at least one card to move.");
 
     [Fact]
     public void AnUnknownCard_RefusesTheBatch_AndNothingIsWritten()

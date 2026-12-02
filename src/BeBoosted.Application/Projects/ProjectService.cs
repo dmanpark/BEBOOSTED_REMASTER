@@ -503,7 +503,7 @@ public sealed class ProjectService(
         var distinct = ids.Distinct().ToList();
         if (distinct.Count == 0)
         {
-            throw new DomainException("Choose at least one card to move.");
+            throw new DomainException("Select at least one card to move.");
         }
 
         // 1. Refuse the whole batch before writing anything. Nothing here touches storage:
@@ -560,7 +560,7 @@ public sealed class ProjectService(
                 ?? throw new DomainException("That group no longer exists.");
             if (group.FileId != targetFileId)
             {
-                throw new DomainException("Resources can only move to groups in the same File.");
+                throw new DomainException("That group isn't in the File you're moving to.");
             }
         }
 
