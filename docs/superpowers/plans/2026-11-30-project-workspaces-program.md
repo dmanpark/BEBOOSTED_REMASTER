@@ -328,8 +328,8 @@ Per the approved C1 frame (no rings): header with mono `TRACKER`, filter chips, 
 
 Per the C2 frame with C1's glyphs: title, segmented status, number with label, spec text, evidence line (Copy table), `LINKED TASKS` with per-task session counts, `ATTACHED` (empty until D). Covers the right column while open; × or Escape closes.
 
-- [ ] **Step 1: Failing tests** for each field's save (one reload each) and the evidence copy with and without sessions.
-- [ ] **Step 2: Implement.** Commit: `feat: the item panel`.
+- [x] **Step 1: Failing tests** for each field's save (one reload each) and the evidence copy with and without sessions.
+- [x] **Step 2: Implement.** Commit: `feat: the item panel`.
 
 ### Task C5: The Item field in the whole-task editor
 
