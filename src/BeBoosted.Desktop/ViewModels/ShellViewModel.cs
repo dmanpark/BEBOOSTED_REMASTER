@@ -779,7 +779,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
             && Projects.Detail is { IsItemPanelOpen: true } withPanel)
         {
-            withPanel.CloseItemPanel();
+            withPanel.CloseItemPanelKeepingEdits();
             return;
         }
 

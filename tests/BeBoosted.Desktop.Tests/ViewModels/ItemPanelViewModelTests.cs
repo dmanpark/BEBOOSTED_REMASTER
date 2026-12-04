@@ -329,9 +329,22 @@ public sealed class ItemPanelViewModelTests
         panel.NumberText = "lots";
         panel.CommitNumber();
 
-        Assert.Equal("A number must be a finite value.", scene.Shell.Failures.Message);
+        Assert.Equal("Enter a number.", scene.Shell.Failures.Message);
         Assert.Equal(220, scene.Stored(panel.ItemId).Number);
         Assert.Equal("220", panel.NumberText);
+    }
+
+    [Fact]
+    public void CommittingNaN_ReachesTheDomainGuard_AndShowsItsMessage()
+    {
+        var scene = OpenMobs();
+        var panel = scene.Open("Mycelium Knight");
+
+        panel.NumberText = "NaN";
+        panel.CommitNumber();
+
+        Assert.Equal("A number must be a finite value.", scene.Shell.Failures.Message);
+        Assert.Equal(220, scene.Stored(panel.ItemId).Number);
     }
 
     // ---- spec ---------------------------------------------------------------------------------
@@ -385,16 +398,75 @@ public sealed class ItemPanelViewModelTests
     }
 
     [Fact]
-    public void AnEditLeftUncommittedWhenThePanelCloses_IsNotSaved()
+    public void Escape_KeepsWhatWasTyped_InTitleNumberAndSpec_ThenCloses()
     {
         var scene = OpenMobs();
         var panel = scene.Open("Mycelium Knight");
-        panel.Title = "Typed, then Escape";
+        var id = panel.ItemId;
+        panel.Title = "Mycelium Warden";
+        panel.NumberText = "250";
+        panel.SpecText = "Typed, then Escape.";
 
         scene.Shell.EscapePressedCommand.Execute(null);
-        panel.CommitTitle();
 
-        Assert.Equal("Mycelium Knight", scene.Stored(panel.ItemId).Title);
+        var stored = scene.Stored(id);
+        Assert.Equal(("Mycelium Warden", 250, "Typed, then Escape."), (stored.Title, stored.Number, stored.Spec));
+        Assert.Null(scene.Detail.ItemPanel);
+    }
+
+    [Fact]
+    public void TheCloseButton_WithAPendingTitleEdit_SavesItThenCloses()
+    {
+        var scene = OpenMobs();
+        var panel = scene.Open("Mycelium Knight");
+        var id = panel.ItemId;
+        panel.Title = "Mycelium Warden";
+
+        panel.CloseCommand.Execute(null);
+
+        Assert.Equal("Mycelium Warden", scene.Stored(id).Title);
+        Assert.Null(scene.Detail.ItemPanel);
+    }
+
+    [Fact]
+    public void Escape_WithNothingPending_SavesNothing_ThenCloses()
+    {
+        var scene = OpenMobs();
+        scene.Open("Spore Crawler");
+        var counts = new Counts(scene);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(scene.Detail.ItemPanel);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void Escape_WithATitleAndASpecPending_SavesEachWithItsOwnReloadAndAnnouncement()
+    {
+        var scene = OpenMobs();
+        var panel = scene.Open("Mycelium Knight");
+        var counts = new Counts(scene);
+        panel.Title = "Mycelium Warden";
+        panel.SpecText = "Slow tank.";
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Equal((2, 2), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void Escape_WhenACommitFails_KeepsThePanelOpen_WithTheNotice()
+    {
+        var scene = OpenMobs();
+        var panel = scene.Open("Mycelium Knight");
+        panel.NumberText = "abc";
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Same(panel, scene.Detail.ItemPanel);
+        Assert.Equal("Enter a number.", scene.Shell.Failures.Message);
+        Assert.Equal(220, scene.Stored(panel.ItemId).Number);
     }
 
     [Fact]

@@ -22,6 +22,9 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
     /// <summary>The Copy table's evidence line when no linked task has a Done session.</summary>
     public const string NoEvidenceText = "No finished sessions yet.";
 
+    /// <summary>The Copy table's notice for number-field text that does not parse as a number.</summary>
+    public const string NotANumberText = "Enter a number.";
+
     private readonly SectionService _sections;
     private readonly Action _announce;
     private readonly Action _close;
@@ -122,16 +125,19 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
 
     // ---- commits ------------------------------------------------------------------------------
 
-    /// <summary>Saves the title when it changed. A refused one is put back from the store; the notice says why.</summary>
-    public void CommitTitle()
+    /// <summary>
+    /// Saves the title when it changed. A refused one is put back from the store; the notice says why.
+    /// Returns false when the commit reported an error.
+    /// </summary>
+    public bool CommitTitle()
     {
         if (IsClosed || Title.Trim() == _item.Title)
         {
-            return;
+            return true;
         }
 
         var title = Title;
-        TryMutate(() => _sections.RenameItem(_item.Id, title), refresh: _announce);
+        return TryMutate(() => _sections.RenameItem(_item.Id, title), refresh: _announce);
     }
 
     /// <summary>The owner's status: the only way it ever changes. Linked tasks are never touched.</summary>
@@ -145,12 +151,15 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         TryMutate(() => _sections.SetItemStatus(_item.Id, status), refresh: _announce);
     }
 
-    /// <summary>Saves the number when it changed; empty clears it. Text that isn't a number is refused and put back.</summary>
-    public void CommitNumber()
+    /// <summary>
+    /// Saves the number when it changed; empty clears it. Text that isn't a number is refused
+    /// ("Enter a number.") and put back. Returns false when the commit reported an error.
+    /// </summary>
+    public bool CommitNumber()
     {
         if (IsClosed)
         {
-            return;
+            return true;
         }
 
         var text = NumberText.Trim();
@@ -165,15 +174,15 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         if (parsed && number == _item.Number)
         {
             NumberText = NumberTextFor(_item.Number);
-            return;
+            return true;
         }
 
-        TryMutate(
+        return TryMutate(
             () =>
             {
                 if (!parsed)
                 {
-                    throw new DomainException("A number must be a finite value.");
+                    throw new DomainException(NotANumberText);
                 }
 
                 _sections.SetItemNumber(_item.Id, number);
@@ -181,16 +190,36 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
             refresh: _announce);
     }
 
-    /// <summary>Saves the spec text when it changed; empty clears it.</summary>
-    public void CommitSpec()
+    /// <summary>Saves the spec text when it changed; empty clears it. Returns false when the commit reported an error.</summary>
+    public bool CommitSpec()
     {
         var spec = SpecText.Trim();
         if (IsClosed || spec == (_item.Spec ?? string.Empty))
         {
-            return;
+            return true;
         }
 
-        TryMutate(() => _sections.SetItemSpec(_item.Id, spec), refresh: _announce);
+        return TryMutate(() => _sections.SetItemSpec(_item.Id, spec), refresh: _announce);
+    }
+
+    /// <summary>
+    /// Commits any pending title, number and spec edit, each as clicking away would (one reload
+    /// and one announcement per change, none when nothing changed). Returns false when a commit
+    /// reported an error, so the caller leaves the panel open for the person to see the field.
+    /// </summary>
+    public bool CommitPending()
+    {
+        // A save reloads the panel and puts the stored text back in every field, so what was typed
+        // in the others is held and set again before each commit.
+        var number = NumberText;
+        var spec = SpecText;
+        var titleSaved = CommitTitle();
+        NumberText = number;
+        SpecText = spec;
+        var numberSaved = CommitNumber();
+        SpecText = spec;
+        var specSaved = CommitSpec();
+        return titleSaved && numberSaved && specSaved;
     }
 
     [RelayCommand]

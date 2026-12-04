@@ -6,7 +6,7 @@
 
   <!-- The item panel (spec "Sections", item panel; frame C2): 360px over the project page's
        right column. The editable title with ×, the segmented status, the number under the
-       section's label, SPEC, EVIDENCE, LINKED TASKS with each task's own sessions, and ATTACHED
+       section's label, SPEC, SESSIONS, LINKED TASKS with each task's own sessions, and ATTACHED
        (empty until Slice D). Each field saves on Enter or when it loses focus; a status saves on
        click. The status the owner set and the evidence sit side by side and may disagree:
        nothing here measures progress. -->
@@ -95,7 +95,7 @@
 
         <!-- ================= Evidence ================= -->
         <StackPanel Spacing="6">
-          <TextBlock Classes="metaLabel" Text="EVIDENCE" />
+          <TextBlock Classes="metaLabel" Text="SESSIONS" />
           <Border BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
                   CornerRadius="{StaticResource RadiusControl}" Padding="10,6">
             <TextBlock x:Name="ItemEvidenceLine" Classes="mono" Text="{Binding EvidenceText}"

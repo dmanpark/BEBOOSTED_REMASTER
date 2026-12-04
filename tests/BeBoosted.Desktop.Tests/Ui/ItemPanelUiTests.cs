@@ -119,13 +119,15 @@ public sealed class ItemPanelUiTests
         var texts = VisibleTextBlocks(panel).Select(t => t.Text).ToList();
         foreach (var expected in new[]
                  {
-                     "Planned", "In progress", "Done", "Dropped", "HP", "SPEC", "EVIDENCE",
+                     "Planned", "In progress", "Done", "Dropped", "HP", "SPEC", "SESSIONS",
                      "2 sessions · 2 h 30 · last Sun, Aug 9", "LINKED TASKS",
                      "Sketch the Spore Crawler", "2 of 2 sessions done", "ATTACHED",
                  })
         {
             Assert.Contains(expected, texts);
         }
+
+        Assert.DoesNotContain("EVIDENCE", texts);
 
         // The status the owner set is the checked segment.
         var checkedSegment = Assert.Single(
@@ -146,7 +148,7 @@ public sealed class ItemPanelUiTests
         var texts = VisibleTextBlocks(panel);
 
         Assert.All(texts, t => Assert.True(t.FontSize >= 11, $"\"{t.Text}\" is {t.FontSize}px"));
-        foreach (var mono in new[] { "HP", "SPEC", "EVIDENCE", "LINKED TASKS", "ATTACHED", "2 of 2 sessions done" })
+        foreach (var mono in new[] { "HP", "SPEC", "SESSIONS", "LINKED TASKS", "ATTACHED", "2 of 2 sessions done" })
         {
             Assert.Contains("IBM Plex Mono", texts.First(t => t.Text == mono).FontFamily.ToString(), StringComparison.Ordinal);
         }
@@ -237,20 +239,22 @@ public sealed class ItemPanelUiTests
     }
 
     [AvaloniaFact]
-    public void Escape_InAField_ClosesThePanel_WithoutSavingWhatWasTyped()
+    public void Escape_InTheSpecField_ClosesThePanel_AndKeepsWhatWasTyped()
     {
         var scene = ShowSporeCrawler();
         var window = scene.Window;
         var id = scene.Detail.ItemPanel!.ItemId;
         var sectionId = scene.Detail.Tracker!.SectionId;
 
-        TypeInto(window, Named<TextBox>(Panel(window), "ItemTitleField"), "Not this");
+        TypeInto(window, Named<TextBox>(Panel(window), "ItemSpecField"), "Slow; spores on hit; drops a cap.");
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Render(window);
 
         Assert.Null(scene.Detail.ItemPanel);
         Assert.False(Panel(window).IsEffectivelyVisible);
-        Assert.Equal("Spore Crawler", scene.Sections.GetItems(sectionId).Single(i => i.Id == id).Title);
+        Assert.Equal(
+            "Slow; spores on hit; drops a cap.",
+            scene.Sections.GetItems(sectionId).Single(i => i.Id == id).Spec);
         window.Close();
     }
 

@@ -563,7 +563,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         ItemPanelViewModel? panel = null;
         if (!TryRead(
                 () => panel = ItemPanelViewModel.Read(
-                    id, tracker.Section, _sections, _notices, _owner.NotifyTasksMutated, CloseItemPanel),
+                    id, tracker.Section, _sections, _notices, _owner.NotifyTasksMutated, CloseItemPanelKeepingEdits),
                 TrackerSectionViewModel.ReadFailedText))
         {
             return;
@@ -574,7 +574,21 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         tracker.SelectedItemId = id;
     }
 
-    /// <summary>× or Escape: closes the item panel. Anything typed and not yet committed is not saved.</summary>
+    /// <summary>
+    /// × or Escape: commits what was typed in the panel, as clicking away would, then closes it.
+    /// When a commit reports an error the panel stays open so the person sees the field.
+    /// </summary>
+    public void CloseItemPanelKeepingEdits()
+    {
+        if (ItemPanel is { } panel && !panel.CommitPending() && ReferenceEquals(ItemPanel, panel))
+        {
+            return;
+        }
+
+        CloseItemPanel();
+    }
+
+    /// <summary>Closes the item panel without committing anything (another section, or the item is gone).</summary>
     public void CloseItemPanel()
     {
         if (ItemPanel is not { } panel)
