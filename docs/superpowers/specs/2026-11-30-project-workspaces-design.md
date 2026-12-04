@@ -275,7 +275,17 @@ All four are additive. No backfill beyond defaults.
 | Target-date picker, remove link | `Remove`, accessible name `Remove target date` (like the whole-task editor's `Remove` link) |
 | Move cards, done | `Moved {n} cards to {File} in {Project}.` |
 | Move cards, refused | `"{card}" is synced from {Drive / a folder}, so it can't move. Nothing was moved.` |
-| Delete section | `Delete "{Section}"? Its {n} items go with it. Tasks linked to them stay, unlinked. Board cards stay.` |
+| Delete section, several items | `Delete '{Section}'? Its {n} items go with it. Tasks linked to them stay, unlinked. Board cards stay.` |
+| Delete section, one item | `Delete '{Section}'? Its 1 item goes with it. Tasks linked to it stay, unlinked. Board cards stay.` |
+| Delete section, no items | `Delete '{Section}'? It's empty, so nothing else goes with it.` |
+| Delete section buttons | `Delete section` beside `Keep` |
+| Item link guards | `A task can link only to an item in its own project.` · `Only a Tracker or a Sequence holds items.` · `That task no longer exists.` |
+| Item panel, linked task sessions when no planned count (repeating task) | `{n} sessions done` (`1 session done`), no "of" |
+| Tracker view | `TRACKER` · columns `NAME` · `{number label}` · `LAST WORKED` (`NOT YET` when none) · `CARDS` · `Show dropped` · `Add item` |
+| Item status words | `Planned` · `In progress` · `Done` · `Dropped` (Dropped: barred circle, row at 0.55 opacity, struck through) |
+| Section rail | `+ Section`; context menu `Rename` · `Edit labels` · `Delete` |
+| Section flyouts | `New section` · `Section name` · `Number label` · `Cancel` · `Create`; `Rename section` · `Save`; `Edit labels` · `Save` |
+| Section read failed | `Couldn't read that section.` |
 | Task editor field | `Item` · placeholder `None` |
 
 ## Testing

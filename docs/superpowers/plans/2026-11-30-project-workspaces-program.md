@@ -318,8 +318,8 @@ CRUD and reorder for sections and items; `LinkTaskToItem` / `UnlinkTask` (same-p
 
 Per the approved C1 frame (no rings): header with mono `TRACKER`, filter chips, `Show dropped`; columns status glyph, name, number (headed by the section's label), `LAST WORKED` (`NOT YET` when none), `CARDS` (0 until Slice D); inline `Add item`; drag to reorder. The `+ Section` flyout offers Tracker only in this slice; the other kinds appear in Slice D.
 
-- [ ] **Step 1: Failing tests** for filters, dropped toggle, add, reorder, and status change by clicking the glyph (one reload).
-- [ ] **Step 2: Implement.** Commit: `feat: Tracker sections`.
+- [x] **Step 1: Failing tests** for filters, dropped toggle, add, reorder, and status change by clicking the glyph (one reload).
+- [x] **Step 2: Implement.** Commit: `feat: Tracker sections`.
 
 ### Task C4: The item panel
 
