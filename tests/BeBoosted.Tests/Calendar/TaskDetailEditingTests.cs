@@ -67,7 +67,7 @@ public sealed class TaskDetailEditingTests : IDisposable
         var session = AddSessionFor(task, new DateOnly(2026, 8, 25), new TimeOnly(9, 0), new TimeOnly(10, 0));
 
         _service.UpdateTaskDetails(task.Id, new TaskDetailsRequest(
-            "Draft essay v2", null, new DateOnly(2026, 8, 30), TimeSpan.FromMinutes(90)));
+            "Draft essay v2", null, new DateOnly(2026, 8, 30), TimeSpan.FromMinutes(90), null));
 
         // Persistence proven through fresh repositories over the same factory.
         var saved = new SqliteTaskRepository(_database.Factory).GetById(task.Id)!;
@@ -89,7 +89,7 @@ public sealed class TaskDetailEditingTests : IDisposable
         var second = AddSessionFor(task, new DateOnly(2026, 8, 13), new TimeOnly(9, 0), new TimeOnly(10, 0));
 
         _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Split work", null, null, null),
+            task.Id, new TaskDetailsRequest("Split work", null, null, null, null),
             new TaskCompletionRequest(_clock.Today, Completed: true));
 
         Assert.True(_tasks.GetById(task.Id)!.IsCompleted);
@@ -106,7 +106,7 @@ public sealed class TaskDetailEditingTests : IDisposable
         _service.CompleteTask(task.Id);
 
         _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Split work", null, null, null),
+            task.Id, new TaskDetailsRequest("Split work", null, null, null, null),
             new TaskCompletionRequest(_clock.Today, Completed: false));
 
         Assert.False(_tasks.GetById(task.Id)!.IsCompleted);
@@ -123,7 +123,7 @@ public sealed class TaskDetailEditingTests : IDisposable
             RecurrenceRule.Weekly(1, DayOfWeek.Tuesday));
 
         var exception = Assert.Throws<DomainException>(() => _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Renamed", null, new DateOnly(2026, 9, 1), null),
+            task.Id, new TaskDetailsRequest("Renamed", null, new DateOnly(2026, 9, 1), null, null),
             new TaskCompletionRequest(_clock.Today, Completed: true)));
 
         Assert.Equal("A repeating task completes per occurrence, not as a whole.", exception.Message);
@@ -139,7 +139,7 @@ public sealed class TaskDetailEditingTests : IDisposable
         var task = AddTask("Keep me");
 
         var exception = Assert.Throws<DomainException>(() => _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("   ", null, null, null)));
+            task.Id, new TaskDetailsRequest("   ", null, null, null, null)));
 
         Assert.Equal("A task needs a title.", exception.Message);
         Assert.Equal("Keep me", _tasks.GetById(task.Id)!.Title);
@@ -151,7 +151,7 @@ public sealed class TaskDetailEditingTests : IDisposable
         var task = AddTask("Keep me");
 
         var exception = Assert.Throws<DomainException>(() => _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Keep me", null, null, TimeSpan.Zero)));
+            task.Id, new TaskDetailsRequest("Keep me", null, null, TimeSpan.Zero, null)));
 
         Assert.Equal("An estimated duration must be positive.", exception.Message);
     }
@@ -160,7 +160,7 @@ public sealed class TaskDetailEditingTests : IDisposable
     public void UpdateTaskDetails_MissingTask_Throws_TaskNoLongerExists()
     {
         var exception = Assert.Throws<DomainException>(() => _service.UpdateTaskDetails(
-            TaskId.New(), new TaskDetailsRequest("Ghost", null, null, null)));
+            TaskId.New(), new TaskDetailsRequest("Ghost", null, null, null, null)));
 
         Assert.Contains("no longer exists", exception.Message);
     }

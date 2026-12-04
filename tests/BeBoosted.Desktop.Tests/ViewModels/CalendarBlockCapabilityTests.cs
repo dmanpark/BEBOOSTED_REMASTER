@@ -52,7 +52,7 @@ public sealed class CalendarBlockCapabilityTests
         RecurrenceRule? recurrence = null)
     {
         var task = context.Service.CreateTask(
-            new TaskDetailsRequest(title, null, null, null),
+            new TaskDetailsRequest(title, null, null, null, null),
             new TaskScheduleRequest(date, start, end, recurrence));
         var session = context.Blocks.GetForTask(task.Id).Single();
         context.Calendar.Reload();

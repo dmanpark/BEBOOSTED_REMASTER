@@ -101,6 +101,7 @@ public sealed class UndoRefusalTests
                 new InMemoryAiProvenanceRepository(), Tasks, new AiPermissionSettings(store), Clock);
             Calendar = new CalendarViewModel(
                 new AppSettings(store), Clock, Service, Reads, Planning, Projects,
+                TestShell.EmptySectionService(Projects, Tasks, Blocks, Clock),
                 new InboxQueryService(Tasks, Blocks),
                 new PrioritySortService(new InMemoryPrioritizationRepository(), Clock),
                 ai, new CoverageService(Blocks, completions, mutations.Exceptions, Clock), Notices);
@@ -277,7 +278,7 @@ public sealed class UndoRefusalTests
         rig.MoveToNextWeek(essay);
         rig.MoveToNextWeek(lab);
         var later = new DateOnly(2026, 12, 1);
-        rig.Service.UpdateTaskDetails(lab.Id, new TaskDetailsRequest("Lab report", null, later, TimeSpan.FromMinutes(30)));
+        rig.Service.UpdateTaskDetails(lab.Id, new TaskDetailsRequest("Lab report", null, later, TimeSpan.FromMinutes(30), null));
         Assert.True(rig.Calendar.IsUndoToastVisible && rig.Calendar.IsUndoAvailable);
         rig.Reads.FailNextGetAll = true;
 

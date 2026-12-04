@@ -46,7 +46,7 @@ public sealed class OccurrenceExceptionProjectRowsTests : IDisposable
     private CalendarBlock AddTuesdays()
     {
         var task = _calendar.CreateTask(
-            new TaskDetailsRequest("Stats HW", _f.Project.Id, null, null),
+            new TaskDetailsRequest("Stats HW", _f.Project.Id, null, null, null),
             new TaskScheduleRequest(Tuesday.AddDays(-21), Four, Five, RecurrenceRule.Weekly(1, DayOfWeek.Tuesday)));
         return Assert.Single(_calendar.GetSessionsForTask(task.Id));
     }

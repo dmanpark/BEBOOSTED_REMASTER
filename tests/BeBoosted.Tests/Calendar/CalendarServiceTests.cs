@@ -53,7 +53,7 @@ public sealed class CalendarServiceTests : IDisposable
 
     private static TaskDetailsRequest Details(
         string title, ProjectId? projectId = null, DateOnly? deadline = null, TimeSpan? duration = null)
-        => new(title, projectId, deadline, duration);
+        => new(title, projectId, deadline, duration, null);
 
     /// <summary>Creates a scheduled task through the unified editor path.</summary>
     private (TaskItem Task, CalendarBlock Session) AddScheduledTask(

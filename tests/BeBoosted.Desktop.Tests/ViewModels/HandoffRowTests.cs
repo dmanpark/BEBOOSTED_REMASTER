@@ -467,6 +467,7 @@ public sealed class HandoffRowTests
                 Tasks,
                 _provider.GetRequiredService<PlanningService>(),
                 _provider.GetRequiredService<IProjectRepository>(),
+                _provider.GetRequiredService<SectionService>(),
                 _provider.GetRequiredService<InboxQueryService>(),
                 _provider.GetRequiredService<PrioritySortService>(),
                 _provider.GetRequiredService<AiService>(),

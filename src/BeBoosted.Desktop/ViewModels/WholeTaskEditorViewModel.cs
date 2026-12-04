@@ -18,11 +18,20 @@ namespace BeBoosted.Desktop.ViewModels;
 public sealed partial class WholeTaskEditorViewModel : ViewModelBase
 {
     private sealed record TaskFieldsSnapshot(
-        string Title, ProjectId? ProjectId, DateTimeOffset? Deadline,
+        string Title, ProjectId? ProjectId, SectionItemId? ItemId, DateTimeOffset? Deadline,
         decimal? DurationMinutes, bool IsCompleted);
 
     private readonly CalendarViewModel _owner;
-    private TaskFieldsSnapshot _snapshot = new(string.Empty, null, null, null, false);
+    private TaskFieldsSnapshot _snapshot = new(string.Empty, null, null, null, null, false);
+
+    /// <summary>
+    /// The task's item as last saved: the one item the picker lists even when it is Dropped.
+    /// Null in create mode until the first save.
+    /// </summary>
+    private SectionItemId? _savedItemId;
+
+    /// <summary>The project <see cref="ItemOptions"/> lists the items of.</summary>
+    private ProjectId? _itemOptionsProject;
     private IReadOnlyList<CalendarBlock> _lastSessions = [];
     private Action? _pendingConfirmedAction;
     private Action? _pendingGateAction;
@@ -38,8 +47,10 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
         ProjectOptions = [.. projectOptions];
         TaskId = task.Id;
         Title = task.Title;
+        _savedItemId = task.SectionItemId;
         SelectedProject = ProjectOptions.FirstOrDefault(o => o.Id == task.ProjectId)
             ?? ProjectOptions[0];
+        SelectItem(task.SectionItemId);
         Deadline = task.Deadline is { } deadline
             ? new DateTimeOffset(deadline.ToDateTime(TimeOnly.MinValue))
             : null;
@@ -123,6 +134,50 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
     public ObservableCollection<ProjectOptionViewModel> ProjectOptions { get; }
 
     public bool HasProjects => ProjectOptions.Count > 1;
+
+    /// <summary>
+    /// The Item picker's rows for the chosen project: <c>None</c>, then its items grouped by
+    /// section, Done ones last, and the task's own Dropped item at the very end.
+    /// </summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<ItemOptionViewModel> ItemOptions { get; private set; } = [];
+
+    /// <summary>The chosen row; <c>None</c> (or null, as a list being swapped can leave it) links nothing.</summary>
+    [ObservableProperty]
+    public partial ItemOptionViewModel? SelectedItem { get; set; }
+
+    /// <summary>The Item field waits for a project: an item belongs to one.</summary>
+    public bool IsItemEnabled => SelectedProject?.Id is not null;
+
+    /// <summary>
+    /// Another project has other items: changing the project clears the field. The picker
+    /// clears its selection for a moment while its list is bound; that null is no change of
+    /// project, and coming back to the project the items were listed for keeps the item.
+    /// </summary>
+    partial void OnSelectedProjectChanged(ProjectOptionViewModel? value)
+    {
+        OnPropertyChanged(nameof(IsItemEnabled));
+        if (value is null || (ItemOptions.Count > 0 && value.Id == _itemOptionsProject))
+        {
+            return;
+        }
+
+        _itemOptionsProject = value.Id;
+        ItemOptions = _owner.BuildItemOptions(value.Id, _savedItemId);
+        SelectedItem = ItemOptions[0];
+    }
+
+    /// <summary>A heading only names a group; choosing one keeps the row chosen before it.</summary>
+    partial void OnSelectedItemChanged(ItemOptionViewModel? oldValue, ItemOptionViewModel? newValue)
+    {
+        if (newValue is { IsHeading: true })
+        {
+            SelectedItem = oldValue;
+        }
+    }
+
+    private void SelectItem(SectionItemId? itemId)
+        => SelectedItem = ItemOptions.FirstOrDefault(o => !o.IsHeading && o.Id == itemId) ?? ItemOptions[0];
 
     public string? EstimateMarginNote { get; }
 
@@ -279,6 +334,7 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
         Title = _snapshot.Title;
         SelectedProject = ProjectOptions.FirstOrDefault(o => o.Id == _snapshot.ProjectId)
             ?? ProjectOptions[0];
+        SelectItem(_snapshot.ItemId);
         Deadline = _snapshot.Deadline;
         DurationMinutes = _snapshot.DurationMinutes;
         IsCompleted = _snapshot.IsCompleted;
@@ -467,6 +523,7 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
     internal bool IsDirty
         => Title != _snapshot.Title
             || SelectedProject?.Id != _snapshot.ProjectId
+            || SelectedItem?.Id != _snapshot.ItemId
             || Deadline != _snapshot.Deadline
             || DurationMinutes != _snapshot.DurationMinutes
             || IsCompleted != _snapshot.IsCompleted;
@@ -475,7 +532,8 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
     internal void MarkSaved()
     {
         _snapshot = new TaskFieldsSnapshot(
-            Title, SelectedProject?.Id, Deadline, DurationMinutes, IsCompleted);
+            Title, SelectedProject?.Id, SelectedItem?.Id, Deadline, DurationMinutes, IsCompleted);
+        _savedItemId = SelectedItem?.Id;
         Error = null; // an earlier failure never outlives this success
     }
 
@@ -500,7 +558,8 @@ public sealed partial class WholeTaskEditorViewModel : ViewModelBase
             Title,
             SelectedProject?.Id,
             Deadline is { } deadline ? DateOnly.FromDateTime(deadline.Date) : null,
-            DurationMinutes is { } minutes and > 0 ? TimeSpan.FromMinutes((double)minutes) : null);
+            DurationMinutes is { } minutes and > 0 ? TimeSpan.FromMinutes((double)minutes) : null,
+            IsItemEnabled ? SelectedItem?.Id : null);
 
     /// <summary>
     /// Re-reads the schedule and recomputes EVERY schedule-derived property —

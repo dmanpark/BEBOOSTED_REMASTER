@@ -251,7 +251,7 @@ public sealed class ProjectServiceTests : IDisposable
         TimeOnly end,
         RecurrenceRule? recurrence = null)
         => calendar.CreateTask(
-            new TaskDetailsRequest(title, projectId, null, null),
+            new TaskDetailsRequest(title, projectId, null, null, null),
             new TaskScheduleRequest(date, start, end, recurrence)).Id;
 
     [Fact]
@@ -456,7 +456,7 @@ public sealed class ProjectServiceTests : IDisposable
             calendar, "Other club", other.Id,
             _clock.Today.AddDays(1), new TimeOnly(16, 0), new TimeOnly(17, 0));
         calendar.CreateTask(
-            new TaskDetailsRequest("Unlinked", null, null, null),
+            new TaskDetailsRequest("Unlinked", null, null, null, null),
             new TaskScheduleRequest(
                 _clock.Today.AddDays(1), new TimeOnly(16, 0), new TimeOnly(17, 0), null));
 
@@ -475,7 +475,7 @@ public sealed class ProjectServiceTests : IDisposable
         var doneTaskId = AddScheduledProjectTask(
             calendar, "Stats HW", project.Id, _clock.Today, new TimeOnly(9, 0), new TimeOnly(10, 0));
         calendar.UpdateTaskDetails(
-            doneTaskId, new TaskDetailsRequest("Stats HW", project.Id, null, null),
+            doneTaskId, new TaskDetailsRequest("Stats HW", project.Id, null, null, null),
             new TaskCompletionRequest(_clock.Today, Completed: true));
         AddScheduledProjectTask(
             calendar, "Essay draft", project.Id,

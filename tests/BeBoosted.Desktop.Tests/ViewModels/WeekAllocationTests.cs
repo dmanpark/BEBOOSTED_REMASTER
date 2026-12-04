@@ -87,6 +87,7 @@ public sealed class WeekAllocationTests
             new InMemoryAiProvenanceRepository(), tasks, new AiPermissionSettings(store), clock);
         var calendar = new CalendarViewModel(
             new AppSettings(store), clock, service, tasks, planning, projects,
+            TestShell.EmptySectionService(projects, tasks, blocks, clock),
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks, clock),
             ai,

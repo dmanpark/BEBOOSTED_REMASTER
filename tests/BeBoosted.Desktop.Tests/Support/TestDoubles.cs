@@ -1389,7 +1389,8 @@ public static class TestShell
         INoticeSink? notices = null,
         CalibrationService? calibration = null,
         InMemoryOccurrenceCompletionRepository? completions = null,
-        IOccurrenceExceptionRepository? exceptions = null)
+        IOccurrenceExceptionRepository? exceptions = null,
+        SectionService? sections = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -1397,6 +1398,7 @@ public static class TestShell
             new InMemoryAiProvenanceRepository(), tasks, aiPermissions, clock);
         return new CalendarViewModel(
             new AppSettings(store), clock, service, tasks, planning, projects,
+            sections ?? EmptySectionService(projects, tasks, blocks, clock),
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
@@ -1406,6 +1408,16 @@ public static class TestShell
             notices ?? new StrictNoticeSink(),
             calibration);
     }
+
+    /// <summary>
+    /// A SectionService over section and item stores of its own, both empty, for a Calendar whose
+    /// rig holds no items: the item picker then offers only None.
+    /// </summary>
+    public static SectionService EmptySectionService(
+        IProjectRepository projects, ITaskRepository tasks, ICalendarBlockRepository blocks, IClock clock)
+        => new(
+            projects, new InMemoryProjectSectionRepository(), new InMemorySectionItemRepository(), tasks, blocks,
+            new InMemorySessionOutcomeLedger(), clock);
 
     /// <summary>
     /// The exception store <paramref name="service"/> was built with (it keeps it private),
@@ -1464,9 +1476,13 @@ public static class TestShell
         // One exception store: the calendar writes it, and coverage, calibration and the
         // project rows read the same one.
         var exceptionStore = calendarMutations.Exceptions;
+        // The calendar checks a task's item against the same section and item stores the
+        // SectionService writes, as the app's container wires it.
+        var sectionRepo = sections ?? new InMemoryProjectSectionRepository();
+        var itemRepo = sectionItems ?? new InMemorySectionItemRepository();
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock,
-            calendarMutations.Notes, exceptionStore);
+            calendarMutations.Notes, exceptionStore, sectionItems: itemRepo, sections: sectionRepo);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
         var coverage = new CoverageService(blockRepository, completionRepository, exceptionStore, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();
@@ -1493,8 +1509,6 @@ public static class TestShell
         fileRepo.Groups = groupRepo;
         groupRepo.Resources = resourceRepo;
         areaRepo.Projects = projectRepo;
-        var sectionRepo = sections ?? new InMemoryProjectSectionRepository();
-        var itemRepo = sectionItems ?? new InMemorySectionItemRepository();
         projectRepo.Sections = sectionRepo;
         sectionRepo.Items = itemRepo;
         if (repository is InMemoryTaskRepository memoryTaskRepository)
@@ -1538,7 +1552,7 @@ public static class TestShell
             projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock);
         var shell = new ShellViewModel(
             new CalendarViewModel(
-                settings, clock, calendarService, repository, planning, projectRepo,
+                settings, clock, calendarService, repository, planning, projectRepo, sectionService,
                 inboxQuery, prioritySort, aiService, coverage, failureNotice, calibration),
             new InboxViewModel(
                 taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, prioritySort, repository,

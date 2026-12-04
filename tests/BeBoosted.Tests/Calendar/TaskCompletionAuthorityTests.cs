@@ -216,7 +216,7 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
         var task = AddTask("College essay");
         var edited = AddSession(task.Id, dayOffset: 0, startHour: 9);
         var sibling = AddSession(task.Id, dayOffset: 1, startHour: 15);
-        var details = new TaskDetailsRequest("College essay", null, null, null);
+        var details = new TaskDetailsRequest("College essay", null, null, null, null);
 
         _service.UpdateTaskDetails(
             task.Id, details, new TaskCompletionRequest(Tuesday, Completed: true));
@@ -326,7 +326,7 @@ public sealed class TaskCompletionAuthorityTests : IDisposable
         _blocks.Add(repeating);
 
         Assert.Throws<DomainException>(() => _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Renamed", null, null, null),
+            task.Id, new TaskDetailsRequest("Renamed", null, null, null, null),
             new TaskCompletionRequest(Tuesday, Completed: true)));
 
         Assert.Equal("Mixed task", _tasks.GetById(task.Id)!.Title);

@@ -48,7 +48,7 @@ public sealed class SectionServiceTests : IDisposable
         => _service.CreateSection(_f.Project.Id, SectionKind.Tracker, title, label);
 
     private TaskItem NewTask(string title, ProjectId? projectId = null)
-        => _calendar.CreateTask(new TaskDetailsRequest(title, projectId ?? _f.Project.Id, null, null));
+        => _calendar.CreateTask(new TaskDetailsRequest(title, projectId ?? _f.Project.Id, null, null, null));
 
     private TaskItem LinkedTask(string title, SectionItemId itemId)
     {
@@ -311,7 +311,7 @@ public sealed class SectionServiceTests : IDisposable
     public void LinkTaskToItem_ForATaskWithNoProject_IsRefused_AndWritesNothing()
     {
         var item = _service.CreateItem(Tracker().Id, "Balsa strips");
-        var task = _calendar.CreateTask(new TaskDetailsRequest("Cut balsa strips", null, null, null));
+        var task = _calendar.CreateTask(new TaskDetailsRequest("Cut balsa strips", null, null, null, null));
         var before = DatabaseDump.Rows(_f.Database.Factory, "tasks");
 
         var error = Assert.Throws<DomainException>(() => _service.LinkTaskToItem(task.Id, item.Id));

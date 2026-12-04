@@ -5,6 +5,7 @@ using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -43,9 +44,13 @@ public sealed record OccurrenceExceptionRequest(
         => new(openedOccurrence, (date, startTime, endTime));
 }
 
-/// <summary>The details half of the Task editor: everything except the schedule.</summary>
+/// <summary>
+/// The details half of the Task editor: everything except the schedule. <paramref name="SectionItemId"/>
+/// is the item the task links to, or null for none. It has no default: every path that rebuilds
+/// a task's details says what becomes of its link, so none drops it by leaving it out.
+/// </summary>
 public sealed record TaskDetailsRequest(
-    string Title, ProjectId? ProjectId, DateOnly? Deadline, TimeSpan? EstimatedDuration);
+    string Title, ProjectId? ProjectId, DateOnly? Deadline, TimeSpan? EstimatedDuration, SectionItemId? SectionItemId);
 
 /// <summary>
 /// Calendar and task-schedule use cases: the unified Task editor's persistence path,
@@ -53,7 +58,10 @@ public sealed record TaskDetailsRequest(
 /// <paramref name="projects"/> is read only by a restore, to tell a project deleted since; a
 /// service without it knows of no project that is gone. <paramref name="sectionItems"/> likewise
 /// tells a restore of a task that its linked item was deleted since, so the task comes back
-/// unlinked (the link is a foreign key); the DI container always supplies it.
+/// unlinked (the link is a foreign key); the DI container always supplies it. With
+/// <paramref name="sections"/> it also checks the item a task's details link to: that it still
+/// exists, sits in the task's own project, and in a Tracker or a Sequence. A service without
+/// either cannot check, so it refuses any save that carries an item; the DI container supplies both.
 /// </summary>
 public sealed class CalendarService(
     ICalendarBlockRepository blocks,
@@ -64,7 +72,8 @@ public sealed class CalendarService(
     ISessionNoteRepository notes,
     IOccurrenceExceptionRepository exceptions,
     IProjectRepository? projects = null,
-    ISectionItemRepository? sectionItems = null)
+    ISectionItemRepository? sectionItems = null,
+    IProjectSectionRepository? sections = null)
 {
     // Read only through this field; inside a mutation, exceptions are written through the
     // transaction's own repository, never through this one.
@@ -83,6 +92,12 @@ public sealed class CalendarService(
             estimatedDuration: details.EstimatedDuration,
             deadline: details.Deadline,
             projectId: details.ProjectId);
+        EnsureItemFits(details);
+        if (details.SectionItemId is { } itemId)
+        {
+            task.LinkItem(itemId, clock.Now);
+        }
+
         var session = schedule is null ? null : BuildSession(task.Id, schedule);
         mutations.Execute((blockRepo, _, taskRepo) =>
         {
@@ -138,6 +153,8 @@ public sealed class CalendarService(
             throw new DomainException("A repeating task completes per occurrence, not as a whole.");
         }
 
+        EnsureItemFits(details);
+
         var transition = completion is { } request && request.Completed != wasCompleted
             ? request
             : null;
@@ -152,6 +169,14 @@ public sealed class CalendarService(
         task.SetEstimatedDuration(details.EstimatedDuration, now);
         task.SetDeadline(details.Deadline, now);
         task.AssignToProject(details.ProjectId, now);
+        if (details.SectionItemId is { } linked)
+        {
+            task.LinkItem(linked, now);
+        }
+        else
+        {
+            task.UnlinkItem(now);
+        }
 
         List<CalendarBlock> touched = transition is not null
             ? ApplyAggregateCompletion(task, sessions, transition.Completed, now, out _)
@@ -187,7 +212,43 @@ public sealed class CalendarService(
         return renamed.Title == task.Title
             && details.ProjectId == task.ProjectId
             && details.Deadline == task.Deadline
-            && details.EstimatedDuration == task.EstimatedDuration;
+            && details.EstimatedDuration == task.EstimatedDuration
+            && details.SectionItemId == task.SectionItemId;
+    }
+
+    /// <summary>
+    /// The item <paramref name="details"/> link to, if any, must still exist, sit in a section of the
+    /// task's own project, and that section be a Tracker or a Sequence. Checked after every other
+    /// check a save makes, and before it writes, so a refused link leaves the task as it was. A
+    /// service without the item and section readers cannot check, so it fails closed: a save that
+    /// carries an item is a wiring fault, never written unchecked. (A restore stays lenient.)
+    /// </summary>
+    private void EnsureItemFits(TaskDetailsRequest details)
+    {
+        if (details.SectionItemId is not { } itemId)
+        {
+            return;
+        }
+
+        if (sectionItems is null || sections is null)
+        {
+            throw new InvalidOperationException(
+                "This CalendarService was built without the item and section lookups, so it cannot save a task's item.");
+        }
+
+        var item = sectionItems.GetById(itemId)
+            ?? throw new DomainException("That item no longer exists.");
+        var section = sections.GetById(item.SectionId)
+            ?? throw new DomainException("That item no longer exists.");
+        if (section.ProjectId != details.ProjectId)
+        {
+            throw new DomainException("A task can link only to an item in its own project.");
+        }
+
+        if (section.Kind is not (SectionKind.Tracker or SectionKind.Sequence))
+        {
+            throw new DomainException("Only a Tracker or a Sequence holds items.");
+        }
     }
 
     /// <summary>

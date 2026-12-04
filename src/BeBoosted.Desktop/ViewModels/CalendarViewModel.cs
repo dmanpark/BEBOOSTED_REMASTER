@@ -13,6 +13,7 @@ using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -49,6 +50,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private readonly ITaskRepository _tasks;
     private readonly PlanningService _planning;
     private readonly IProjectRepository _projects;
+    private readonly SectionService _sections;
     private readonly InboxQueryService _inboxQuery;
     private readonly CalibrationService? _calibration;
     private readonly bool _initialized;
@@ -73,6 +75,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         ITaskRepository tasks,
         PlanningService planning,
         IProjectRepository projects,
+        SectionService sections,
         InboxQueryService inboxQuery,
         PrioritySortService prioritySort,
         AiService ai,
@@ -88,6 +91,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         _tasks = tasks;
         _planning = planning;
         _projects = projects;
+        _sections = sections;
         _inboxQuery = inboxQuery;
         _calibration = calibration;
         Daily = new DailyListViewModel(
@@ -1027,6 +1031,58 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         return options;
     }
 
+    /// <summary>
+    /// The task editor's Item picker for <paramref name="projectId"/>: <c>None</c>, then each
+    /// Tracker's and Sequence's open items under the section's title, in section and item order.
+    /// Done items follow, dimmed, under <c>DONE</c>, each naming its section. A Dropped item is left out unless it is
+    /// <paramref name="current"/>, the task's own; then it comes last, under <c>DROPPED</c>, so
+    /// the editor keeps it where it is (the project picker's Done rule). No project, only <c>None</c>.
+    /// </summary>
+    internal List<ItemOptionViewModel> BuildItemOptions(ProjectId? projectId, SectionItemId? current)
+    {
+        var options = new List<ItemOptionViewModel> { ItemOptionViewModel.NoItem() };
+        if (projectId is not { } id)
+        {
+            return options;
+        }
+
+        var done = new List<ItemOptionViewModel>();
+        ItemOptionViewModel? dropped = null;
+        foreach (var section in _sections.GetSections(id)
+            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence))
+        {
+            var items = _sections.GetItems(section.Id);
+            var open = items.Where(i => i.Status is not (ItemStatus.Done or ItemStatus.Dropped)).ToList();
+            if (open.Count > 0)
+            {
+                options.Add(ItemOptionViewModel.Heading(section.Title.ToUpper(CultureInfo.CurrentCulture)));
+                options.AddRange(open.Select(i => ItemOptionViewModel.ForItem(i.Id, i.Title, dimmed: false)));
+            }
+
+            done.AddRange(items
+                .Where(i => i.Status == ItemStatus.Done)
+                .Select(i => ItemOptionViewModel.ForItem(i.Id, i.Title, dimmed: true, sectionName: section.Title)));
+            if (items.FirstOrDefault(i => i.Status == ItemStatus.Dropped && i.Id == current) is { } own)
+            {
+                dropped = ItemOptionViewModel.ForItem(own.Id, own.Title, dimmed: true);
+            }
+        }
+
+        if (done.Count > 0)
+        {
+            options.Add(ItemOptionViewModel.Heading("DONE"));
+            options.AddRange(done);
+        }
+
+        if (dropped is not null)
+        {
+            options.Add(ItemOptionViewModel.Heading("DROPPED"));
+            options.Add(dropped);
+        }
+
+        return options;
+    }
+
     // ---- Navigation ----
 
     partial void OnViewKindChanged(CalendarViewKind value)
@@ -1379,7 +1435,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
                 }
 
                 _calendar.UpdateTaskDetails(
-                    taskId, new TaskDetailsRequest(task.Title, task.ProjectId, newDate, task.EstimatedDuration));
+                    taskId, new TaskDetailsRequest(task.Title, task.ProjectId, newDate, task.EstimatedDuration, task.SectionItemId));
                 title = task.Title;
                 moved = true;
             },

@@ -142,7 +142,7 @@ public sealed class DailyListViewModelTests
         RecurrenceRule? recurrence = null, DateOnly? date = null)
     {
         var task = context.Service.CreateTask(
-            new TaskDetailsRequest(title, null, null, null),
+            new TaskDetailsRequest(title, null, null, null, null),
             new TaskScheduleRequest(date ?? Date, start, end, recurrence));
         return context.Blocks.GetForTask(task.Id).Single();
     }

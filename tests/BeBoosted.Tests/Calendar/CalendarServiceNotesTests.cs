@@ -258,7 +258,7 @@ public sealed class CalendarServiceNotesTests : IDisposable
         // The whole-task editor sends its Completed box on every save.
         _service.UpdateTaskDetails(
             task.Id,
-            new TaskDetailsRequest(task.Title, task.ProjectId, deadline, task.EstimatedDuration),
+            new TaskDetailsRequest(task.Title, task.ProjectId, deadline, task.EstimatedDuration, task.SectionItemId),
             new TaskCompletionRequest(Date, Completed: false));
 
         Assert.Multiple(
@@ -281,7 +281,7 @@ public sealed class CalendarServiceNotesTests : IDisposable
 
         _service.UpdateTaskDetails(
             task.Id,
-            new TaskDetailsRequest(task.Title, task.ProjectId, deadline, task.EstimatedDuration),
+            new TaskDetailsRequest(task.Title, task.ProjectId, deadline, task.EstimatedDuration, task.SectionItemId),
             new TaskCompletionRequest(Date, Completed: true));
 
         Assert.Multiple(

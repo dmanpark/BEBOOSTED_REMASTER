@@ -188,39 +188,35 @@ internal static class WorkspaceSeed
         var mobItems = sections.GetItems(mobs.Id);
 
         AddTask(
-            sections, calendar, today, bridge, "Cut balsa strips", Item(materialItems, "Balsa strips"), new TimeOnly(15, 0),
+            calendar, today, bridge, "Cut balsa strips", Item(materialItems, "Balsa strips"), new TimeOnly(15, 0),
             (12, 60, BlockOutcome.Done), (8, 90, BlockOutcome.Done), (5, 30, BlockOutcome.DidntHappen),
             (3, 45, BlockOutcome.Done));
         AddTask(
-            sections, calendar, today, bridge, "Glue the gussets", Item(materialItems, "Gusset plates"), new TimeOnly(17, 0),
+            calendar, today, bridge, "Glue the gussets", Item(materialItems, "Gusset plates"), new TimeOnly(17, 0),
             (6, 60, BlockOutcome.Done), (1, 30, BlockOutcome.Done));
         AddTask(
-            sections, calendar, today, bridge, "Write the lab report intro", null, new TimeOnly(10, 0),
+            calendar, today, bridge, "Write the lab report intro", null, new TimeOnly(10, 0),
             (4, 45, BlockOutcome.Done));
         AddTask(
-            sections, calendar, today, overgrome, "Sketch the Spore Crawler", Item(mobItems, "Spore Crawler"), new TimeOnly(19, 0),
+            calendar, today, overgrome, "Sketch the Spore Crawler", Item(mobItems, "Spore Crawler"), new TimeOnly(19, 0),
             (10, 60, BlockOutcome.Done), (2, 90, BlockOutcome.Done));
         AddTask(
-            sections, calendar, today, overgrome, "Draft the opening cutscene", null, new TimeOnly(13, 0),
+            calendar, today, overgrome, "Draft the opening cutscene", null, new TimeOnly(13, 0),
             (7, 120, BlockOutcome.Done));
         AddTask(
-            sections, calendar, today, stockBot, "Backtest the RSI rule", null, new TimeOnly(20, 0),
+            calendar, today, stockBot, "Backtest the RSI rule", null, new TimeOnly(20, 0),
             (9, 60, BlockOutcome.Done));
     }
 
     private static SectionItemId Item(IReadOnlyList<SectionItem> items, string title)
         => items.First(item => item.Title == title).Id;
 
+    /// <summary>The task and its item are written together, as the task editor's save writes them.</summary>
     private static void AddTask(
-        SectionService sections, CalendarService calendar, DateOnly today, Project project, string title,
+        CalendarService calendar, DateOnly today, Project project, string title,
         SectionItemId? itemId, TimeOnly start, params (int DaysAgo, int Minutes, BlockOutcome Outcome)[] sessions)
     {
-        var task = calendar.CreateTask(new TaskDetailsRequest(title, project.Id, null, null));
-        if (itemId is { } linked)
-        {
-            sections.LinkTaskToItem(task.Id, linked);
-        }
-
+        var task = calendar.CreateTask(new TaskDetailsRequest(title, project.Id, null, null, itemId));
         foreach (var (daysAgo, minutes, outcome) in sessions)
         {
             var session = calendar.AddSession(
