@@ -132,6 +132,13 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(IsTrackerSelected))]
     public partial TrackerSectionViewModel? Tracker { get; private set; }
 
+    /// <summary>The open item panel over the right column, or null when none is open.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsItemPanelOpen))]
+    public partial ItemPanelViewModel? ItemPanel { get; private set; }
+
+    public bool IsItemPanelOpen => ItemPanel is not null;
+
     public bool IsBoardSelected => SelectedRailEntry is null || SelectedRailEntry.IsBoard;
 
     public bool IsTrackerSelected => Tracker is not null;
@@ -527,12 +534,59 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         {
             if (Tracker?.SectionId != section.Id)
             {
-                Tracker = new TrackerSectionViewModel(section, _sections, _clock, _notices, _owner.NotifyTasksMutated);
+                var tracker = new TrackerSectionViewModel(section, _sections, _clock, _notices, _owner.NotifyTasksMutated);
+                tracker.ItemSelected += OpenItem;
+                Tracker = tracker;
             }
         }
         else
         {
             Tracker = null;
+        }
+    }
+
+    /// <summary>Another section, or the Board, closes the item panel: it belongs to the Tracker it opened from.</summary>
+    partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();
+
+    /// <summary>
+    /// Opens the item panel on an item of the shown Tracker (C4), over the right column, and
+    /// marks its row. Opening the item already shown changes nothing. A failed read leaves the
+    /// panel as it was; the notice says why.
+    /// </summary>
+    internal void OpenItem(SectionItemId id)
+    {
+        if (Tracker is not { } tracker || ItemPanel?.ItemId == id)
+        {
+            return;
+        }
+
+        ItemPanelViewModel? panel = null;
+        if (!TryRead(
+                () => panel = ItemPanelViewModel.Read(
+                    id, tracker.Section, _sections, _notices, _owner.NotifyTasksMutated, CloseItemPanel),
+                TrackerSectionViewModel.ReadFailedText))
+        {
+            return;
+        }
+
+        ItemPanel?.MarkClosed();
+        ItemPanel = panel;
+        tracker.SelectedItemId = id;
+    }
+
+    /// <summary>× or Escape: closes the item panel. Anything typed and not yet committed is not saved.</summary>
+    public void CloseItemPanel()
+    {
+        if (ItemPanel is not { } panel)
+        {
+            return;
+        }
+
+        panel.MarkClosed();
+        ItemPanel = null;
+        if (Tracker is { } tracker)
+        {
+            tracker.SelectedItemId = null;
         }
     }
 
@@ -570,6 +624,12 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         if (Tracker is { } tracker && sections.FirstOrDefault(s => s.Id == tracker.SectionId) is { } fresh)
         {
             tracker.Reload(fresh);
+
+            // The open panel reloads with the page, once; an item deleted meanwhile closes it.
+            if (ItemPanel is { } panel && !panel.Reload(fresh))
+            {
+                CloseItemPanel();
+            }
         }
     }
 

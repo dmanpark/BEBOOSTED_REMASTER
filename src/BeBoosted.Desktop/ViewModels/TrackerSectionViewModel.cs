@@ -68,7 +68,24 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
     public string KindLabel => "TRACKER";
 
     /// <summary>The number column's heading: the section's label in mono capitals ("HP"), or nothing.</summary>
-    public string NumberHeader => Section.NumberLabel?.ToUpper(CultureInfo.CurrentCulture) ?? string.Empty;
+    public string NumberHeader => HeaderFor(Section.NumberLabel);
+
+    /// <summary>A number label in mono capitals ("HP"), capitalised the same way in every culture.</summary>
+    internal static string HeaderFor(string? numberLabel) => numberLabel?.ToUpperInvariant() ?? string.Empty;
+
+    /// <summary>The item whose panel is open; its row is marked with the lime edge.</summary>
+    internal SectionItemId? SelectedItemId
+    {
+        get;
+        set
+        {
+            field = value;
+            foreach (var row in Rows)
+            {
+                row.IsSelected = row.Id == value;
+            }
+        }
+    }
 
     public IReadOnlyList<TrackerFilterChipViewModel> Chips { get; }
 
@@ -123,7 +140,10 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
         var rows = _items
             .Where(Shows)
             .Select(item => new TrackerRowViewModel(
-                this, item, _lastWorked.TryGetValue(item.Id, out var date) ? date : null, today))
+                this, item, _lastWorked.TryGetValue(item.Id, out var date) ? date : null, today)
+            {
+                IsSelected = item.Id == SelectedItemId,
+            })
             .ToList();
 
         // One Reset per rebuild, not a Remove and an Add per row.
@@ -274,6 +294,10 @@ public sealed partial class TrackerRowViewModel(
     public string CardsText => "0";
 
     public string OpenName => $"Open {Title}";
+
+    /// <summary>Whether this item's panel is open: the row shows the lime edge.</summary>
+    [ObservableProperty]
+    public partial bool IsSelected { get; internal set; }
 
     public static string LabelFor(ItemStatus status) => status switch
     {

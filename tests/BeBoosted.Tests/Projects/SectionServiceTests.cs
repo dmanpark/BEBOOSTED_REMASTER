@@ -431,6 +431,25 @@ public sealed class SectionServiceTests : IDisposable
     }
 
     [Fact]
+    public void GetEvidence_PlansATaskMixingOneOffsAndARepeatingSchedule_AsItsOneOffs_AsTheEditorCountsThem()
+    {
+        var item = _service.CreateItem(Tracker().Id, "Balsa strips");
+        var cut = LinkedTask("Cut balsa strips", item.Id);
+        Session(cut.Id, daysAgo: 4, minutes: 60, BlockOutcome.Done);
+        _calendar.AddSession(cut.Id, new TaskScheduleRequest(_f.Today.AddDays(2), Four, Four.AddHours(1), null));
+        _calendar.AddSession(
+            cut.Id,
+            new TaskScheduleRequest(
+                _f.Today.AddDays(-14), Four, Four.AddHours(2), RecurrenceRule.Weekly(1, _f.Today.DayOfWeek)));
+
+        var linked = Assert.Single(_service.GetEvidence(item.Id).LinkedTasks);
+
+        // The whole-task editor numbers this task's sessions "SESSION 1 OF 2" and "SESSION 2 OF 2":
+        // the one-offs alone, the repeating schedule beside them with no number.
+        Assert.Equal((1, (int?)2), (linked.SessionsDone, linked.SessionsPlanned));
+    }
+
+    [Fact]
     public void GetLastWorked_GivesEachItemWithDoneSessionsItsLatestDate()
     {
         var section = Tracker();

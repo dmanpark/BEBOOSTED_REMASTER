@@ -55,6 +55,10 @@
     <Style Selector="Border.trackerRow.dropped TextBlock.itemTitle">
       <Setter Property="TextDecorations" Value="Strikethrough" />
     </Style>
+    <!-- The row whose panel is open: a lime wash and a lime left edge (frame C2). -->
+    <Style Selector="Border.trackerRow.selected">
+      <Setter Property="Background" Value="{DynamicResource BrushLimeWash}" />
+    </Style>
     <!-- The row a dragged item would take the place of. -->
     <Style Selector="Border.trackerRow.dropTarget">
       <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
@@ -121,12 +125,16 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:TrackerRowViewModel">
               <Border x:Name="TrackerRow" Classes="trackerRow" Classes.dropped="{Binding IsDropped}"
+                      Classes.selected="{Binding IsSelected}"
                       Background="Transparent" Padding="0,9"
                       BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
                       DragDrop.AllowDrop="True"
                       PointerPressed="OnRowPointerPressed" PointerMoved="OnRowPointerMoved"
                       PointerReleased="OnRowPointerReleased" PointerCaptureLost="OnRowPointerCaptureLost">
                 <Grid ColumnDefinitions="44,*,90,24,120,70">
+                  <Border x:Name="SelectedEdge" Grid.Column="0" Width="3" HorizontalAlignment="Left"
+                          Margin="0,-9,0,-9" Background="{StaticResource BrushHighlighterLime}"
+                          IsVisible="{Binding IsSelected}" />
                   <!-- The status glyph: C1's empty circle, half-filled circle and lime check.
                        A click moves it on; a Dropped item's glyph is set from its panel. -->
                   <Button x:Name="StatusGlyph" Classes="statusGlyph" HorizontalAlignment="Left"
@@ -152,7 +160,7 @@
                       </Panel>
                     </Panel>
                   </Button>
-                  <!-- The name opens the item (its panel arrives in C4). -->
+                  <!-- The name opens the item's panel. -->
                   <Button Grid.Column="1" Classes="link" HorizontalAlignment="Left"
                           Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding OpenName}">
                     <TextBlock Classes="itemTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"

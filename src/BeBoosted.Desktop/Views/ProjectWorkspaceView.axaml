@@ -10,8 +10,9 @@
        Before sections exist the center is always the Board. -->
 
   <UserControl.Resources>
-    <!-- A Tracker's kind glyph in the rail: a circle beside two rows. -->
-    <StreamGeometry x:Key="RailIconTracker">M4.5,4.5 A2,2 0 1 1 4.5,4.49 Z M8.5,4.5 L14,4.5 M2.5,10.5 L6.5,10.5 M8.5,10.5 L14,10.5</StreamGeometry>
+    <!-- A Tracker's kind glyph in the rail: a circle beside two rows, centred on the column the
+         lower row's first stroke spans (2.5 to 6.5). -->
+    <StreamGeometry x:Key="RailIconTracker">M2.5,4.5 A2,2 0 1 1 6.5,4.5 A2,2 0 1 1 2.5,4.5 Z M8.5,4.5 L14,4.5 M2.5,10.5 L6.5,10.5 M8.5,10.5 L14,10.5</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -481,6 +482,13 @@
           </StackPanel>
         </ScrollViewer>
       </Border>
+
+      <!-- ================= Item panel ================= -->
+      <!-- 360px over the right column while an item is open (C4); × or Escape closes it. -->
+      <Panel Grid.Column="1" Grid.ColumnSpan="2" Width="360" HorizontalAlignment="Right"
+             IsVisible="{Binding IsItemPanelOpen}">
+        <views:ItemPanelView x:Name="ItemPanelHost" DataContext="{Binding ItemPanel}" />
+      </Panel>
     </Grid>
   </DockPanel>
 </UserControl>

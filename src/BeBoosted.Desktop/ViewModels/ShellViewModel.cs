@@ -775,6 +775,14 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             return;
         }
 
+        // Under every surface above: the item panel over the project page's right column.
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { IsItemPanelOpen: true } withPanel)
+        {
+            withPanel.CloseItemPanel();
+            return;
+        }
+
         // Last, under every surface above: a selection of cards on the project's Board.
         if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
             && Projects.Detail is { Board.HasSelection: true } detail)
