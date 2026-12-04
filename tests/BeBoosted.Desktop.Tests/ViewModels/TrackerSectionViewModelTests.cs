@@ -495,11 +495,43 @@ public sealed class TrackerSectionViewModelTests
     // ---- Delete -----------------------------------------------------------------------------
 
     [Theory]
-    [InlineData(3, "Delete \"Mobs\"? Its 3 items go with it. Tasks linked to them stay, unlinked. Board cards stay.")]
-    [InlineData(1, "Delete \"Mobs\"? Its 1 item goes with it. Tasks linked to them stay, unlinked. Board cards stay.")]
-    [InlineData(0, "Delete \"Mobs\"? Its 0 items go with it. Tasks linked to them stay, unlinked. Board cards stay.")]
-    public void DeleteSectionText_IsTheCopyTables_WithTheSingularForOne(int items, string expected)
+    [InlineData(3, "Delete 'Mobs'? Its 3 items go with it. Tasks linked to them stay, unlinked. Board cards stay.")]
+    [InlineData(1, "Delete 'Mobs'? Its 1 item goes with it. Tasks linked to it stay, unlinked. Board cards stay.")]
+    [InlineData(0, "Delete 'Mobs'? It's empty, so nothing else goes with it.")]
+    public void DeleteSectionText_IsTheOwnersWording_ForSeveralOneAndNoItems(int items, string expected)
         => Assert.Equal(expected, ProjectDetailViewModel.DeleteSectionText("Mobs", items));
+
+    [Fact]
+    public void Delete_OfASectionWithOneItem_AsksInTheSingular()
+    {
+        var scene = Open();
+        var mobs = scene.Entry("Mobs");
+        foreach (var item in scene.Sections.GetItems(mobs.SectionId!.Value).Skip(1))
+        {
+            scene.Sections.DeleteItem(item.Id);
+        }
+
+        mobs.RequestDeleteCommand.Execute(null);
+
+        Assert.Equal(
+            "Delete 'Mobs'? Its 1 item goes with it. Tasks linked to it stay, unlinked. Board cards stay.",
+            scene.Detail.Confirmation?.Message);
+        Assert.Equal("Delete section", scene.Detail.Confirmation?.ConfirmLabel);
+    }
+
+    [Fact]
+    public void Delete_OfAnEmptySection_SaysNothingElseGoes()
+    {
+        var scene = Open();
+        scene.Detail.BeginNewSection();
+        scene.Detail.NewSectionName = "Weapons";
+        Assert.True(scene.Detail.TryCreateSection());
+
+        scene.Entry("Weapons").RequestDeleteCommand.Execute(null);
+
+        Assert.Equal("Delete 'Weapons'? It's empty, so nothing else goes with it.", scene.Detail.Confirmation?.Message);
+        Assert.Equal("Delete section", scene.Detail.Confirmation?.ConfirmLabel);
+    }
 
     [Fact]
     public void Delete_AsksFirst_AndKeepChangesNothing()
@@ -508,7 +540,7 @@ public sealed class TrackerSectionViewModelTests
         scene.Entry("Mobs").RequestDeleteCommand.Execute(null);
 
         Assert.Equal(
-            "Delete \"Mobs\"? Its 3 items go with it. Tasks linked to them stay, unlinked. Board cards stay.",
+            "Delete 'Mobs'? Its 3 items go with it. Tasks linked to them stay, unlinked. Board cards stay.",
             scene.Detail.Confirmation?.Message);
         Assert.Equal("Delete section", scene.Detail.Confirmation?.ConfirmLabel);
 

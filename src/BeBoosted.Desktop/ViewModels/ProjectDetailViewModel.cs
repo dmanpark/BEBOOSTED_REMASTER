@@ -444,13 +444,18 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         => entry.SectionId is { } id
             && TryMutate(() => _sections.SetSectionNumberLabel(id, label), refresh: _owner.NotifyTasksMutated);
 
-    /// <summary>The Copy table's delete sentence, with the singular for one item.</summary>
-    internal static string DeleteSectionText(string title, int items)
-        => items == 1
-            ? $"Delete \"{title}\"? Its 1 item goes with it. Tasks linked to them stay, unlinked. Board cards stay."
-            : string.Create(
-                System.Globalization.CultureInfo.InvariantCulture,
-                $"Delete \"{title}\"? Its {items} items go with it. Tasks linked to them stay, unlinked. Board cards stay.");
+    /// <summary>
+    /// The delete sentence in the owner's wording (2026-12-03): single quotes as the app's other
+    /// delete prompts use, the singular for one item, and its own sentence for an empty section.
+    /// </summary>
+    internal static string DeleteSectionText(string title, int items) => items switch
+    {
+        0 => $"Delete '{title}'? It's empty, so nothing else goes with it.",
+        1 => $"Delete '{title}'? Its 1 item goes with it. Tasks linked to it stay, unlinked. Board cards stay.",
+        _ => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"Delete '{title}'? Its {items} items go with it. Tasks linked to them stay, unlinked. Board cards stay."),
+    };
 
     /// <summary>The confirmation card's button for a section delete.</summary>
     public const string DeleteSectionConfirmLabel = "Delete section";

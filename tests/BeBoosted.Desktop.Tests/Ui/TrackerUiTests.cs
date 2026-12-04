@@ -493,7 +493,7 @@ public sealed class TrackerUiTests
         var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
         Assert.True(card.IsEffectivelyVisible);
         Assert.Contains(
-            "Delete \"Mobs\"? Its 3 items go with it. Tasks linked to them stay, unlinked. Board cards stay.",
+            "Delete 'Mobs'? Its 3 items go with it. Tasks linked to them stay, unlinked. Board cards stay.",
             VisibleTexts(card));
         Click(window, Named<Button>(card, "ProjectPromptConfirmButton"));
 
