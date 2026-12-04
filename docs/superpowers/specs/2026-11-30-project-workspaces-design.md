@@ -258,7 +258,7 @@ All four are additive. No backfill beyond defaults.
 | Area rename, area delete confirmation buttons | `Save` · `Keep` |
 | Area group header | mono uppercase name and count, including zero for an empty area: `SCHOOL 0` |
 | New section kinds | `Tracker · Named items with a status` · `Sequence · Steps in order` · `Log · Dated entries with a result` · `Writing · One long note` |
-| Item evidence | `{n} sessions · {duration} · last {day}` |
+| Item evidence | `{n} sessions · {duration} · last {day}` (one: `1 session · 45 min · last Tue, Nov 24`) |
 | Item evidence, none | `No finished sessions yet.` |
 | Completion offer, notice text | `Completed "{task}".` |
 | Completion offer, Tracker | `Mark "{item}" done` |
@@ -281,12 +281,16 @@ All four are additive. No backfill beyond defaults.
 | Delete section buttons | `Delete section` beside `Keep` |
 | Item link guards | `A task can link only to an item in its own project.` · `Only a Tracker or a Sequence holds items.` · `That task no longer exists.` |
 | Item panel, linked task sessions when no planned count (repeating task) | `{n} sessions done` (`1 session done`), no "of" |
+| Item panel, linked task sessions | `{done} of {planned} sessions done` (one planned: `0 of 1 session done`) |
+| Item panel headings and empty lines | `SPEC` · `SESSIONS` · `LINKED TASKS` · `ATTACHED` · `No linked tasks.` · `No cards attached.` |
+| Item panel, number not a number | `Enter a number.` (`A number must be a finite value.` stays only as the domain guard) |
+| Item panel accessible names | `Close {item}` · `Item title` · `Spec` · `Status: {word}` · `Number` |
 | Tracker view | `TRACKER` · columns `NAME` · `{number label}` · `LAST WORKED` (`NOT YET` when none) · `CARDS` · `Show dropped` · `Add item` |
 | Item status words | `Planned` · `In progress` · `Done` · `Dropped` (Dropped: barred circle, row at 0.55 opacity, struck through) |
 | Section rail | `+ Section`; context menu `Rename` · `Edit labels` · `Delete` |
 | Section flyouts | `New section` · `Section name` · `Number label` · `Cancel` · `Create`; `Rename section` · `Save`; `Edit labels` · `Save` |
 | Section read failed | `Couldn't read that section.` |
-| Task editor field | `Item` · placeholder `None` |
+| Task editor field | label `ITEM` · placeholder `None`; Done items last under `DONE`, dimmed; Dropped items left out unless one is the task's current item, then last under `DROPPED` |
 
 ## Testing
 
