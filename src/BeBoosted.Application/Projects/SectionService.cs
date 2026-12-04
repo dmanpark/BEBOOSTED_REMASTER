@@ -187,12 +187,16 @@ public sealed class SectionService(
             var taskDone = DoneRows(task.Id);
             done.AddRange(taskDone);
             // The editor's "SESSION X OF N": N counts the one-off sessions only, resolved ones
-            // included, whether or not a repeating schedule sits beside them. A task whose only
-            // sessions repeat has no such count.
+            // included, whether or not a repeating schedule sits beside them, and the task's own
+            // done count is taken among those same one-offs. A task whose only sessions repeat
+            // has no such count, and every Done occurrence of it counts.
             var sessions = blocks.GetForTask(task.Id);
-            var oneOffs = sessions.Count(s => s.Recurrence is null);
-            int? planned = oneOffs == 0 && sessions.Count > 0 ? null : oneOffs;
-            perTask.Add(new LinkedTaskEvidence(task.Id, task.Title, task.IsCompleted, taskDone.Count, planned));
+            var oneOffIds = sessions.Where(s => s.Recurrence is null).Select(s => s.Id).ToHashSet();
+            int? planned = oneOffIds.Count == 0 && sessions.Count > 0 ? null : oneOffIds.Count;
+            var sessionsDone = planned is null
+                ? taskDone.Count
+                : taskDone.Count(row => oneOffIds.Contains(row.BlockId));
+            perTask.Add(new LinkedTaskEvidence(task.Id, task.Title, task.IsCompleted, sessionsDone, planned));
         }
 
         return new ItemEvidence(

@@ -21,8 +21,10 @@ public sealed record ItemEvidence(
 /// One linked task's own sessions. <paramref name="SessionsPlanned"/> counts its one-off
 /// sessions, resolved ones included, as the task editor's "SESSION X OF N" does, also when a
 /// repeating schedule sits beside them; it is null only when every session the task has
-/// repeats, which has no count. <paramref name="SessionsDone"/> counts every Done session,
-/// repeating occurrences included, so for a task mixing the two it can exceed the plan.
+/// repeats, which has no count. <paramref name="SessionsDone"/> counts the Done sessions among
+/// those same one-offs, so it never exceeds the plan; when the plan is null it counts every
+/// Done occurrence. The item's own <see cref="ItemEvidence.Sessions"/> counts every Done
+/// session of every linked task, repeating occurrences included.
 /// </summary>
 public sealed record LinkedTaskEvidence(
     TaskId TaskId,

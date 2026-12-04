@@ -437,16 +437,22 @@ public sealed class SectionServiceTests : IDisposable
         var cut = LinkedTask("Cut balsa strips", item.Id);
         Session(cut.Id, daysAgo: 4, minutes: 60, BlockOutcome.Done);
         _calendar.AddSession(cut.Id, new TaskScheduleRequest(_f.Today.AddDays(2), Four, Four.AddHours(1), null));
-        _calendar.AddSession(
+        var weekly = _calendar.AddSession(
             cut.Id,
             new TaskScheduleRequest(
                 _f.Today.AddDays(-14), Four, Four.AddHours(2), RecurrenceRule.Weekly(1, _f.Today.DayOfWeek)));
+        _calendar.CompleteOccurrence(weekly.Id, _f.Today.AddDays(-7));
 
-        var linked = Assert.Single(_service.GetEvidence(item.Id).LinkedTasks);
+        var evidence = _service.GetEvidence(item.Id);
+        var linked = Assert.Single(evidence.LinkedTasks);
 
         // The whole-task editor numbers this task's sessions "SESSION 1 OF 2" and "SESSION 2 OF 2":
-        // the one-offs alone, the repeating schedule beside them with no number.
+        // the one-offs alone, the repeating schedule beside them with no number. Done counts
+        // against those same one-offs, so the weekly occurrence never makes it "2 of 2".
         Assert.Equal((1, (int?)2), (linked.SessionsDone, linked.SessionsPlanned));
+
+        // The item's evidence line still counts every Done session, the weekly one included.
+        Assert.Equal((2, 180), (evidence.Sessions, evidence.Minutes));
     }
 
     [Fact]
