@@ -52,7 +52,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // whole-task editor every other task row opens. A deadline moves only while the Calendar
         // section shows: the move's undo toast lives there.
         Horizon = new HorizonViewModel(
-            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate, Calendar.OpenTaskEditorForTask,
+            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate,
+            id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.None),
             MoveDeadline, () => IsCalendarActive);
         Inbox = inbox;
         Projects = projects;
@@ -90,7 +91,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         Calendar.DataChanged += Projects.RefreshActive;
 
         // Every edit entry point shares the one canonical Task editor.
-        Inbox.EditRequested += Calendar.OpenTaskEditorForTask;
+        // The completion offer goes where the completion happened: an editor opened from the
+        // Inbox offers nowhere, one opened from a project row offers under that row, and the
+        // Calendar's toast is never set while another screen shows (the owner's ruling on C6).
+        Inbox.EditRequested += id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.None);
+        Calendar.IsActiveScreen = () => IsCalendarActive;
+        Calendar.CompletedFromProjectEditor += id => Projects.Detail?.OfferCompletion(id);
         Inbox.RerankRequested += StartRerank;
         Calendar.RerankRequested += StartRerank;
         // Inbox-originated completes/deletes announce through the same single chain.
@@ -98,12 +104,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
         // Project rows share the same canonical editor and the same single
         // post-mutation chain (task completion and occurrence toggles alike).
-        Projects.TaskEditRequested += Calendar.OpenTaskEditorForTask;
+        Projects.TaskEditRequested += id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.Project);
         // The affix names one session, so clicking it opens that session on that
         // occurrence. The row's title still opens the whole task - F-03's rule is that
         // a list never silently picks a session, and an affix that names it is not a
         // silent pick. Sessions are no longer rows of their own here.
-        Projects.SessionEditRequested += (id, date) => Calendar.OpenTaskEditorForBlock(id, date);
+        Projects.SessionEditRequested += (id, date) => Calendar.OpenTaskEditorForBlock(id, date, CompletionOfferPlace.Project);
         Projects.TasksMutated += Calendar.NotifyTasksMutated;
         // An undoable change made in a project goes on the Calendar's one ledger (H3c).
         Projects.ChangeRecorded += Calendar.Offer;

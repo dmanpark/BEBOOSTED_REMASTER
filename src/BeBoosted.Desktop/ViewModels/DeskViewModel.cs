@@ -84,11 +84,14 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
 
     private void OnCalendarPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        // A toast carrying the completion offer is not a plain notice: the Desk stays silent on a
+        // completion, as it always was (the owner's ruling on C6).
         if (e.PropertyName is nameof(CalendarViewModel.UndoToastText)
             or nameof(CalendarViewModel.IsUndoToastVisible)
-            or nameof(CalendarViewModel.IsUndoAvailable))
+            or nameof(CalendarViewModel.IsUndoAvailable)
+            or nameof(CalendarViewModel.IsToastActionAvailable))
         {
-            CalendarNotice = _calendar is { IsUndoToastVisible: true, IsUndoAvailable: false }
+            CalendarNotice = _calendar is { IsUndoToastVisible: true, IsUndoAvailable: false, IsToastActionAvailable: false }
                 ? _calendar.UndoToastText
                 : null;
         }

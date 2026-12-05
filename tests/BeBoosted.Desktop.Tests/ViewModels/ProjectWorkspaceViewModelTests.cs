@@ -1,7 +1,11 @@
 using Avalonia.Media;
+using BeBoosted.Application.Calendar;
+using BeBoosted.Application.Projects;
+using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 
 namespace BeBoosted.Desktop.Tests.ViewModels;
 
@@ -72,5 +76,213 @@ public sealed class ProjectWorkspaceViewModelTests
 
         Assert.Null(shell.Projects.Detail);
         Assert.True(shell.Projects.IsListVisible);
+    }
+
+    // ---- The completion offer in the right column (Slice C, Task C6) ----
+
+    private sealed record OfferScene(
+        ShellViewModel Shell, SectionService Sections, SeededWorkspace Seeded, InMemoryTaskRepository Tasks)
+    {
+        public ProjectDetailViewModel Detail => Shell.Projects.Detail ?? throw new InvalidOperationException("No detail.");
+
+        public ProjectTaskRowViewModel Row(string title) => Detail.Tasks.Single(r => r.Title == title);
+
+        public SectionItem Item(string title) => Sections.GetItems(Seeded.Mobs.Id).Single(i => i.Title == title);
+
+        public void Complete(string title) => Row(title).ToggleDoneCommand.Execute(null);
+    }
+
+    /// <summary>
+    /// The <c>bb seed</c> sample set, on Overgrome's page: "Sketch the Spore Crawler" is the one open
+    /// task linked to "Spore Crawler" (In progress); "Draft the opening cutscene" links to nothing.
+    /// </summary>
+    private static OfferScene OpenOvergrome()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var shell = TestShell.Create(tasks: tasks);
+        var seeded = TestShell.SeedWorkspaces(shell);
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.OpenProject(seeded.Overgrome.Id);
+        return new OfferScene(shell, TestShell.SectionServiceOf(shell), seeded, tasks);
+    }
+
+    [Fact]
+    public void CompletingTheLastLinkedRow_OffersUnderIt_AndChangesNothingYet()
+    {
+        var scene = OpenOvergrome();
+
+        scene.Complete("Sketch the Spore Crawler");
+
+        var row = scene.Row("Sketch the Spore Crawler");
+        Assert.True(row.IsCompletedRow);
+        Assert.True(row.HasOffer);
+        Assert.Equal("Mark \"Spore Crawler\" done", row.OfferText);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.All(scene.Detail.Tasks.Where(r => r != row), other => Assert.False(other.HasOffer));
+    }
+
+    [Fact]
+    public void ARowWithNoItem_CompletesSilently()
+    {
+        var scene = OpenOvergrome();
+
+        scene.Complete("Draft the opening cutscene");
+
+        Assert.True(scene.Row("Draft the opening cutscene").IsCompletedRow);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+    }
+
+    [Fact]
+    public void AnotherOpenLinkedTask_MeansNoOffer()
+    {
+        var scene = OpenOvergrome();
+        var animate = TestShell.CalendarServiceOf(scene.Shell).CreateTask(new TaskDetailsRequest(
+            "Animate the Spore Crawler", scene.Seeded.Overgrome.Id, null, null, scene.Item("Spore Crawler").Id));
+        scene.Detail.Refresh();
+
+        scene.Complete("Sketch the Spore Crawler");
+
+        Assert.True(scene.Row("Sketch the Spore Crawler").IsCompletedRow);
+        Assert.False(scene.Tasks.GetById(animate.Id)!.IsCompleted);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+    }
+
+    [Fact]
+    public void TakingTheOffer_MarksTheItemDone_OnceWithOneAnnouncement()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+        var offered = scene.Row("Sketch the Spore Crawler");
+        var announcements = 0;
+        scene.Shell.Calendar.DataChanged += () => announcements++;
+
+        offered.TakeOfferCommand.Execute(null);
+
+        Assert.Equal(ItemStatus.Done, scene.Item("Spore Crawler").Status);
+        Assert.Equal(1, announcements);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.True(scene.Tasks.GetById(scene.Row("Sketch the Spore Crawler").TaskId)!.IsCompleted);
+
+        // The offer is spent: the old row's button writes nothing more.
+        offered.TakeOfferCommand.Execute(null);
+        Assert.Equal(1, announcements);
+    }
+
+    [Fact]
+    public void TakingTheOffer_ForAnItemDeletedMeanwhile_SaysSoAsWritten()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+        var offered = scene.Row("Sketch the Spore Crawler");
+        scene.Sections.DeleteItem(scene.Item("Spore Crawler").Id);
+
+        offered.TakeOfferCommand.Execute(null);
+
+        Assert.Equal("That item no longer exists.", scene.Shell.Failures.Message);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+    }
+
+    [Fact]
+    public void AnotherRowChanging_WithdrawsTheOffer_AndChangesNothing()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+        Assert.True(scene.Row("Sketch the Spore Crawler").HasOffer);
+
+        scene.Complete("Draft the opening cutscene");
+
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+    }
+
+    [Fact]
+    public void LeavingThePage_WithdrawsTheOffer_AndChangesNothing()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+        Assert.True(scene.Row("Sketch the Spore Crawler").HasOffer);
+
+        scene.Detail.BackCommand.Execute(null);
+        scene.Shell.Projects.OpenProject(scene.Seeded.Overgrome.Id);
+
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+    }
+
+    /// <summary>A change elsewhere refreshes the page; the offer stays while it still applies.</summary>
+    [Fact]
+    public void ARefreshFromElsewhere_KeepsTheOffer_UntilItNoLongerApplies()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+
+        scene.Shell.Calendar.NotifyTasksMutated();
+        Assert.True(scene.Row("Sketch the Spore Crawler").HasOffer);
+
+        // The owner set the item done in its panel: there is nothing left to offer.
+        scene.Sections.SetItemStatus(scene.Item("Spore Crawler").Id, ItemStatus.Done);
+        scene.Shell.Calendar.NotifyTasksMutated();
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+    }
+
+    /// <summary>Unticking the completed row reverses it; it is never an offer path.</summary>
+    [Fact]
+    public void UntickingTheRow_WithdrawsTheOffer_AndOffersNothing()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+
+        scene.Complete("Sketch the Spore Crawler");
+
+        Assert.False(scene.Row("Sketch the Spore Crawler").IsCompletedRow);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+    }
+
+    /// <summary>
+    /// The owner's ruling: the offer goes where the completion happened. The task editor opened
+    /// from a project row is the project page's, so its Completed box offers under the row, and
+    /// the Calendar's toast, which is not on screen, is never set.
+    /// </summary>
+    [Fact]
+    public void TheEditorOpenedFromTheProjectPage_OffersUnderTheRow_AndSetsNoToast()
+    {
+        var scene = OpenOvergrome();
+        scene.Row("Sketch the Spore Crawler").EditCommand.Execute(null);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+
+        editor.SaveCommand.Execute(null);
+
+        var row = scene.Row("Sketch the Spore Crawler");
+        Assert.True(row.IsCompletedRow);
+        Assert.Equal("Mark \"Spore Crawler\" done", row.OfferText);
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(scene.Shell.Calendar.ToastActionText);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+    }
+
+    /// <summary>
+    /// The task editor opened from the Inbox offers nothing anywhere: no toast, though the
+    /// Calendar is on screen under the Inbox, and no button on the project page.
+    /// </summary>
+    [Fact]
+    public void TheEditorOpenedFromTheInbox_OffersNothingAnywhere()
+    {
+        var scene = OpenOvergrome();
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        scene.Shell.Inbox.Reload();
+        scene.Shell.Inbox.Tasks.Single(r => r.Title == "Sketch the Spore Crawler").EditCommand.Execute(null);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+
+        editor.SaveCommand.Execute(null);
+
+        Assert.True(scene.Tasks.GetAll().Single(t => t.Title == "Sketch the Spore Crawler").IsCompleted);
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(scene.Shell.Calendar.ToastActionText);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
     }
 }

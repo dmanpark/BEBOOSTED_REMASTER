@@ -1,5 +1,6 @@
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Planning;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
@@ -8,6 +9,7 @@ using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -29,7 +31,8 @@ public sealed class DailyListViewModelTests
         InMemoryPrioritizationRepository Ranks,
         InMemoryPlanningProposalRepository Proposals,
         FakeClock Clock,
-        CalendarService Service)
+        CalendarService Service,
+        SectionService Sections)
     {
         public DailyListViewModel Daily => Calendar.Daily;
     }
@@ -84,7 +87,7 @@ public sealed class DailyListViewModelTests
         public IReadOnlySet<TaskId> GetTaskIdsWithPendingBlocks() => inner.GetTaskIdsWithPendingBlocks();
     }
 
-    private static Context Create(FailingBlockRepository? failingBlocks = null)
+    private static Context Create(FailingBlockRepository? failingBlocks = null, INoticeSink? notices = null)
     {
         var clock = new FakeClock(Date);
         var tasks = new InMemoryTaskRepository();
@@ -96,17 +99,26 @@ public sealed class DailyListViewModelTests
         var completions = new InMemoryOccurrenceCompletionRepository();
         var proposals = new InMemoryPlanningProposalRepository();
         var mutations = new InMemoryCalendarMutations(blockPort, completions, tasks, proposals);
+        // The calendar checks a task's item against the same stores the SectionService writes.
+        var sectionRepo = new InMemoryProjectSectionRepository();
+        var itemRepo = new InMemorySectionItemRepository { Tasks = tasks };
+        sectionRepo.Items = itemRepo;
         var service = new CalendarService(
-            blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions);
+            blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions,
+            sectionItems: itemRepo, sections: sectionRepo);
         var ranks = new InMemoryPrioritizationRepository();
         var planning = new PlanningService(
             proposals, new InboxQueryService(tasks, blockPort), ranks, service,
             mutations, clock);
         var projects = new InMemoryProjectRepository();
+        projects.Sections = sectionRepo;
+        var sections = new SectionService(
+            projects, sectionRepo, itemRepo, tasks, blockPort, new InMemorySessionOutcomeLedger(), clock);
         var calendar = TestShell.CreateCalendarViewModel(
-            new InMemorySettingsStore(), clock, tasks, blocks, projects, service, planning, ranks);
+            new InMemorySettingsStore(), clock, tasks, blocks, projects, service, planning, ranks,
+            notices: notices, sections: sections);
         return new Context(
-            calendar, tasks, blocks, projects, ranks, proposals, clock, service);
+            calendar, tasks, blocks, projects, ranks, proposals, clock, service, sections);
     }
 
     private static TaskItem AddTask(
@@ -1491,5 +1503,203 @@ public sealed class DailyListViewModelTests
         }
 
         return count;
+    }
+
+    // ---- The completion offer (Slice C, Task C6) ----
+
+    /// <summary>
+    /// Overgrome's "Mobs" Tracker with "Spore Crawler" In progress, and the unscheduled task
+    /// "Sketch the Spore Crawler" linked to it, on today's list.
+    /// </summary>
+    private static (TaskItem Sketch, SectionItem Crawler) AddLinkedTask(Context context, ItemStatus status = ItemStatus.InProgress)
+    {
+        var overgrome = Project.Create("Overgrome", "#5B8DEF", context.Clock.Now);
+        context.Projects.Add(overgrome);
+        var mobs = context.Sections.CreateSection(overgrome.Id, SectionKind.Tracker, "Mobs", "HP");
+        var crawler = context.Sections.CreateItem(mobs.Id, "Spore Crawler");
+        crawler = context.Sections.SetItemStatus(crawler.Id, status);
+        var sketch = AddTask(context, "Sketch the Spore Crawler", projectId: overgrome.Id);
+        context.Sections.LinkTaskToItem(sketch.Id, crawler.Id);
+        context.Calendar.Reload();
+        return (sketch, crawler);
+    }
+
+    private static ItemStatus StatusOf(Context context, SectionItem item)
+        => context.Sections.GetItems(item.SectionId).Single(i => i.Id == item.Id).Status;
+
+    private static void Complete(Context context, TaskItem task)
+        => context.Daily.UnscheduledRows.Single(r => r.TaskId == task.Id).ToggleDoneCommand.Execute(null);
+
+    [Fact]
+    public void TheOffersWords_AreTheCopyTables()
+    {
+        var tracker = new CompletionOffer(TaskId.New(), "Sketch the Spore Crawler", SectionItemId.New(), "Spore Crawler", SectionKind.Tracker);
+        var sequence = tracker with { TaskTitle = "Glue the bridge frame", ItemTitle = "Glue the frame", Kind = SectionKind.Sequence };
+
+        Assert.Equal("Completed \"Sketch the Spore Crawler\".", CompletionOfferText.Notice(tracker));
+        Assert.Equal("Mark \"Spore Crawler\" done", CompletionOfferText.Action(tracker));
+        Assert.Equal("Check off \"Glue the frame\"", CompletionOfferText.Action(sequence));
+    }
+
+    [Fact]
+    public void CompletingTheLastLinkedTask_ShowsTheOfferOnTheToast_WithNoUndo()
+    {
+        var context = Create();
+        var (sketch, crawler) = AddLinkedTask(context);
+
+        Complete(context, sketch);
+
+        Assert.True(context.Calendar.IsUndoToastVisible);
+        Assert.Equal("Completed \"Sketch the Spore Crawler\".", context.Calendar.UndoToastText);
+        Assert.Equal("Mark \"Spore Crawler\" done", context.Calendar.ToastActionText);
+        Assert.True(context.Calendar.IsToastActionAvailable);
+        Assert.False(context.Calendar.IsUndoAvailable);
+        Assert.Equal(ItemStatus.InProgress, StatusOf(context, crawler));
+    }
+
+    [Fact]
+    public void AnotherOpenTaskLinkedToTheItem_KeepsTheCompletionSilent()
+    {
+        var context = Create();
+        var (sketch, crawler) = AddLinkedTask(context);
+        var animate = AddTask(context, "Animate the Spore Crawler", projectId: sketch.ProjectId);
+        context.Sections.LinkTaskToItem(animate.Id, crawler.Id);
+        context.Calendar.Reload();
+
+        Complete(context, sketch);
+
+        Assert.True(context.Tasks.GetById(sketch.Id)!.IsCompleted);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
+    }
+
+    [Fact]
+    public void AnItemAlreadyDone_KeepsTheCompletionSilent()
+    {
+        var context = Create();
+        var (sketch, _) = AddLinkedTask(context, ItemStatus.Done);
+
+        Complete(context, sketch);
+
+        Assert.True(context.Tasks.GetById(sketch.Id)!.IsCompleted);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+    }
+
+    /// <summary>A task with no item completes as it always has: no toast at all.</summary>
+    [Fact]
+    public void ATaskWithNoItem_CompletesSilently_AsToday()
+    {
+        var context = Create();
+        AddTask(context, "Finish draft");
+        context.Calendar.Reload();
+
+        context.Daily.UnscheduledRows.Single().ToggleDoneCommand.Execute(null);
+
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
+    }
+
+    [Fact]
+    public void TakingTheOffer_MarksTheItemDone_OnceWithOneAnnouncement()
+    {
+        var context = Create();
+        var (sketch, crawler) = AddLinkedTask(context);
+        Complete(context, sketch);
+        var announcements = 0;
+        context.Calendar.DataChanged += () => announcements++;
+
+        context.Calendar.TakeToastActionCommand.Execute(null);
+
+        Assert.Equal(ItemStatus.Done, StatusOf(context, crawler));
+        Assert.Equal(1, announcements);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
+
+        // The offer is spent: a second press writes nothing more.
+        context.Calendar.TakeToastActionCommand.Execute(null);
+        Assert.Equal(1, announcements);
+        Assert.Empty(context.Calendar.UndoEntries);
+    }
+
+    [Fact]
+    public void IgnoringTheOffer_UntilItTimesOut_ChangesNothing()
+    {
+        var context = Create();
+        var (sketch, crawler) = AddLinkedTask(context);
+        Complete(context, sketch);
+        var announcements = 0;
+        context.Calendar.DataChanged += () => announcements++;
+
+        context.Calendar.ExpireUndoToast();
+
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
+        context.Calendar.TakeToastActionCommand.Execute(null);
+        Assert.Equal(ItemStatus.InProgress, StatusOf(context, crawler));
+        Assert.Equal(0, announcements);
+    }
+
+    [Fact]
+    public void TakingTheOffer_ForAnItemDeletedMeanwhile_SaysSoAsWritten()
+    {
+        var notices = new FailureNotice();
+        var context = Create(notices: notices);
+        var (sketch, crawler) = AddLinkedTask(context);
+        Complete(context, sketch);
+        var announcements = 0;
+        context.Calendar.DataChanged += () => announcements++;
+        context.Sections.DeleteItem(crawler.Id);
+
+        context.Calendar.TakeToastActionCommand.Execute(null);
+
+        Assert.Equal("That item no longer exists.", notices.Message);
+        Assert.Equal(0, announcements);
+        Assert.Null(context.Calendar.ToastActionText);
+    }
+
+    /// <summary>Unticking reverses a completion; it is never an offer path.</summary>
+    [Fact]
+    public void ReopeningALinkedTask_OffersNothing()
+    {
+        var context = Create();
+        var (sketch, _) = AddLinkedTask(context);
+        context.Service.CompleteTask(sketch.Id);
+        context.Calendar.Reload();
+
+        context.Daily.CompletedRows.Single().ReopenCommand.Execute(null);
+
+        Assert.False(context.Tasks.GetById(sketch.Id)!.IsCompleted);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
+    }
+
+    /// <summary>
+    /// Week's way to complete a task as a whole is the task editor's Completed box (a block's own
+    /// checkbox finishes one session, not the task); its save offers the same way.
+    /// </summary>
+    [Fact]
+    public void SavingTheEditorWithCompletedTicked_ShowsTheOffer_AndAnEditAfterwardsDoesNot()
+    {
+        var context = Create();
+        var (sketch, _) = AddLinkedTask(context);
+        context.Calendar.OpenTaskEditorForTask(sketch.Id);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(context.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+
+        editor.SaveCommand.Execute(null);
+
+        Assert.True(context.Tasks.GetById(sketch.Id)!.IsCompleted);
+        Assert.Equal("Completed \"Sketch the Spore Crawler\".", context.Calendar.UndoToastText);
+        Assert.Equal("Mark \"Spore Crawler\" done", context.Calendar.ToastActionText);
+
+        // Saving an edit to the task already completed is no completion.
+        context.Calendar.ExpireUndoToast();
+        context.Calendar.OpenTaskEditorForTask(sketch.Id);
+        var again = Assert.IsType<WholeTaskEditorViewModel>(context.Calendar.ActiveTaskEditor);
+        again.Title = "Sketch the Spore Crawler, side view";
+        again.SaveCommand.Execute(null);
+
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
     }
 }

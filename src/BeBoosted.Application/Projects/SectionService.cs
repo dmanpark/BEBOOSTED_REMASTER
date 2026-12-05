@@ -169,6 +169,28 @@ public sealed class SectionService(
         return task;
     }
 
+    // ---- The completion offer ----
+
+    /// <summary>
+    /// The one bridge from a task to its item's status, read after a completion has saved: the
+    /// item to offer the owner, or null. Offered only when the task is completed and links to an
+    /// item, no other open task links to that item, and the item is neither Done nor Dropped (a
+    /// step, not checked). It reads and never writes: taking the offer is the owner's own
+    /// <see cref="SetItemStatus"/>, and ignoring it changes nothing.
+    /// </summary>
+    public CompletionOffer? OfferFor(TaskId taskId)
+    {
+        if (tasks.GetById(taskId) is not { IsCompleted: true, SectionItemId: { } itemId } task
+            || items.GetById(itemId) is not { Status: not (ItemStatus.Done or ItemStatus.Dropped) } item
+            || sections.GetById(item.SectionId) is not { } section
+            || tasks.GetOpen().Any(open => open.SectionItemId == itemId))
+        {
+            return null;
+        }
+
+        return new CompletionOffer(task.Id, task.Title, item.Id, item.Title, section.Kind);
+    }
+
     // ---- Evidence ----
 
     /// <summary>
@@ -283,3 +305,14 @@ public sealed class SectionService(
     private TaskItem RequireTask(TaskId id)
         => tasks.GetById(id) ?? throw new DomainException("That task no longer exists.");
 }
+
+/// <summary>
+/// What <see cref="SectionService.OfferFor"/> offers after a task is completed: the task, and the
+/// item (a Tracker item, or a Sequence step when <paramref name="Kind"/> says so) it would mark done.
+/// </summary>
+public sealed record CompletionOffer(
+    TaskId TaskId,
+    string TaskTitle,
+    SectionItemId ItemId,
+    string ItemTitle,
+    SectionKind Kind);

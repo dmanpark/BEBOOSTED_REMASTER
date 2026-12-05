@@ -427,45 +427,56 @@
             <ItemsControl ItemsSource="{Binding Tasks}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:ProjectTaskRowViewModel">
-                  <Border BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
-                          Padding="0,9"
-                          Classes.taskDone="{Binding IsCompletedRow}">
-                    <DockPanel>
-                      <Panel DockPanel.Dock="Left" Width="18" Margin="0,1,10,0" VerticalAlignment="Top">
-                        <Button Name="TaskCheckButton"
-                                Classes="projectCheck" Classes.checked="{Binding IsDone}"
-                                IsVisible="{Binding ShowCheck}"
-                                Click="OnTaskCheckClick"
-                                Command="{Binding ToggleDoneCommand}"
-                                AutomationProperties.Name="{Binding CheckControlName}"
-                                ToolTip.Tip="{Binding CheckControlName}">
-                          <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
-                                StrokeThickness="1.8" IsVisible="{Binding IsDone}" />
-                        </Button>
-                      </Panel>
+                  <StackPanel>
+                    <Border BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
+                            Padding="0,9"
+                            Classes.taskDone="{Binding IsCompletedRow}">
+                      <DockPanel>
+                        <Panel DockPanel.Dock="Left" Width="18" Margin="0,1,10,0" VerticalAlignment="Top">
+                          <Button Name="TaskCheckButton"
+                                  Classes="projectCheck" Classes.checked="{Binding IsDone}"
+                                  IsVisible="{Binding ShowCheck}"
+                                  Click="OnTaskCheckClick"
+                                  Command="{Binding ToggleDoneCommand}"
+                                  AutomationProperties.Name="{Binding CheckControlName}"
+                                  ToolTip.Tip="{Binding CheckControlName}">
+                            <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                                  StrokeThickness="1.8" IsVisible="{Binding IsDone}" />
+                          </Button>
+                        </Panel>
 
-                      <StackPanel Spacing="2">
-                        <!-- The row opens the whole task; the affix opens the session it
-                             names. Same scope split the editors already draw. -->
-                        <Button Classes="link" HorizontalAlignment="Left"
-                                HorizontalContentAlignment="Left"
-                                Command="{Binding EditCommand}"
-                                AutomationProperties.Name="{Binding EditControlName}">
-                          <TextBlock Classes="taskTitle" Text="{Binding Title}"
-                                     TextTrimming="CharacterEllipsis" />
-                        </Button>
-                        <Button Classes="link" HorizontalAlignment="Left"
-                                IsVisible="{Binding HasSessionAffix}"
-                                Command="{Binding OpenSessionCommand}"
-                                AutomationProperties.Name="{Binding SessionControlName}">
-                          <TextBlock Classes="meta" Text="{Binding StatusText}" />
-                        </Button>
-                        <TextBlock Classes="meta" Margin="2,0"
-                                   IsVisible="{Binding !HasSessionAffix}"
-                                   Text="{Binding StatusText}" />
-                      </StackPanel>
-                    </DockPanel>
-                  </Border>
+                        <StackPanel Spacing="2">
+                          <!-- The row opens the whole task; the affix opens the session it
+                               names. Same scope split the editors already draw. -->
+                          <Button Classes="link" HorizontalAlignment="Left"
+                                  HorizontalContentAlignment="Left"
+                                  Command="{Binding EditCommand}"
+                                  AutomationProperties.Name="{Binding EditControlName}">
+                            <TextBlock Classes="taskTitle" Text="{Binding Title}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </Button>
+                          <Button Classes="link" HorizontalAlignment="Left"
+                                  IsVisible="{Binding HasSessionAffix}"
+                                  Command="{Binding OpenSessionCommand}"
+                                  AutomationProperties.Name="{Binding SessionControlName}">
+                            <TextBlock Classes="meta" Text="{Binding StatusText}" />
+                          </Button>
+                          <TextBlock Classes="meta" Margin="2,0"
+                                     IsVisible="{Binding !HasSessionAffix}"
+                                     Text="{Binding StatusText}" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+                    <!-- The completion offer (Slice C): a text button under the row just completed,
+                         outside its recession, until the page is left or another row changes. -->
+                    <Button Name="CompletionOfferButton" Classes="link" HorizontalAlignment="Left"
+                            Margin="28,4,0,4"
+                            IsVisible="{Binding HasOffer}"
+                            Command="{Binding TakeOfferCommand}"
+                            AutomationProperties.Name="{Binding OfferText}">
+                      <TextBlock Classes="secondary" Text="{Binding OfferText}" />
+                    </Button>
+                  </StackPanel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>

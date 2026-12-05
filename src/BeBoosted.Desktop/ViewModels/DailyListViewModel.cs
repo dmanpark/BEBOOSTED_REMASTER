@@ -558,6 +558,10 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
     // whatever happened, the announce only when something changed — and still rebuilds
     // exactly once per gesture. ----
 
+    /// <summary>
+    /// Completes the row's task. Once that has saved, the Calendar's toast offers to mark the
+    /// task's item done when the completion offer applies (Slice C); otherwise it stays silent.
+    /// </summary>
     internal void CompleteTask(DailyRowViewModel row)
     {
         var completed = false;
@@ -566,6 +570,10 @@ public sealed partial class DailyListViewModel : GuardedViewModelBase
             // Task in one transaction; a no-op announces nothing.
             () => completed = row.TaskId is { } id && _calendar.CompleteTask(id),
             refresh: _owner.RebuildAndAnnounceIf(() => completed));
+        if (completed && row.TaskId is { } taskId)
+        {
+            _owner.OfferCompletion(taskId);
+        }
     }
 
     internal void ReopenRow(DailyRowViewModel row)

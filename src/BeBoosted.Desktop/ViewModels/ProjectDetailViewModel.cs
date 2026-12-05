@@ -740,6 +740,14 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         Board.Refresh(files);
         RefreshSections();
 
+        // A change elsewhere rebuilt the rows: a standing offer goes back under its row while it
+        // still applies, read afresh, and is dropped once it does not.
+        if (_offer is { } standing)
+        {
+            _offer = _sections.OfferFor(standing.TaskId);
+            ShowOffer();
+        }
+
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(TaskCountText));
         OnPropertyChanged(nameof(HasFiles));
@@ -987,10 +995,101 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// failure too, which is what clears a row whose task another pane already
     /// removed.
     /// </summary>
+    /// <remarks>
+    /// Any row's change withdraws the completion offer standing under a row. Once a completion
+    /// has saved, the offer for its task, when one applies (Slice C), stands under its row as a
+    /// text button until the page is left or another row changes; with none, the completion
+    /// stays silent. Unticking never offers.
+    /// </remarks>
     internal void SetTaskRowDone(TaskItem task, bool done)
-        => TryMutate(
-            () => _ = done ? _calendar.CompleteTask(task.Id) : _calendar.ReopenTask(task.Id),
+    {
+        _offer = null;
+        var completed = false;
+        TryMutate(
+            () =>
+            {
+                if (done)
+                {
+                    completed = _calendar.CompleteTask(task.Id);
+                }
+                else
+                {
+                    _calendar.ReopenTask(task.Id);
+                }
+            },
             refresh: _owner.NotifyTasksMutated);
+        if (completed && CalendarViewModel.ReadCompletionOffer(_sections, task.Id) is { } offer)
+        {
+            _offer = offer;
+            ShowOffer();
+        }
+    }
+
+    /// <summary>
+    /// A completion saved in the task editor opened from this page's row: its offer, when one
+    /// applies, stands under the row as a completion from the row's own circle does, replacing
+    /// any offer standing before.
+    /// </summary>
+    internal void OfferCompletion(TaskId taskId)
+    {
+        _offer = CalendarViewModel.ReadCompletionOffer(_sections, taskId);
+        ShowOffer();
+    }
+
+    /// <summary>The completion offer standing under a just-completed row; null when none stands.</summary>
+    private CompletionOffer? _offer;
+
+    /// <summary>Puts the standing offer, if any, under its row; a row no longer listed drops it.</summary>
+    private void ShowOffer()
+    {
+        if (_offer is not { } offer)
+        {
+            return;
+        }
+
+        if (Tasks.FirstOrDefault(row => row.TaskId == offer.TaskId && row.IsCompletedRow) is not { } row)
+        {
+            _offer = null;
+            return;
+        }
+
+        row.ShowOffer(CompletionOfferText.Action(offer), () => TakeOffer(offer));
+    }
+
+    /// <summary>
+    /// The inline button: marks the item Done once, through the same
+    /// <see cref="SectionService.SetItemStatus"/> call the item panel makes, guarded, with one
+    /// reload and one announcement when it saved; a refusal's sentence reaches the notice sink as
+    /// written and the page is rebuilt without the offer. An offer already taken or withdrawn
+    /// does nothing.
+    /// </summary>
+    private void TakeOffer(CompletionOffer offer)
+    {
+        if (_offer != offer)
+        {
+            return;
+        }
+
+        _offer = null;
+        var taken = false;
+        TryMutate(
+            () =>
+            {
+                _sections.SetItemStatus(offer.ItemId, ItemStatus.Done);
+                taken = true;
+            },
+            refresh: () =>
+            {
+                if (taken)
+                {
+                    _owner.NotifyTasksMutated();
+                }
+                else
+                {
+                    Refresh();
+                }
+            });
+    }
 
     /// <summary>
     /// The occurrence half: a repeating task completes per occurrence, so its row ticks
@@ -1000,6 +1099,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// </summary>
     internal void SetOccurrenceRowDone(Domain.CalendarBlockId blockId, DateOnly date, bool done)
     {
+        // Another row changing withdraws a completion offer standing under a row.
+        _offer = null;
         Application.Calendar.RecordedOutcome? recorded = null;
         TryMutate(
             () => _ = done
@@ -1377,6 +1478,29 @@ public sealed partial class ProjectTaskRowViewModel(
     /// </summary>
     [RelayCommand]
     private void ToggleDone() => onSetDone?.Invoke(!IsDone);
+
+    /// <summary>
+    /// The completion offer under this just-completed row (<c>Mark "Spore Crawler" done</c>), or
+    /// null. It stays until the page is left or another row changes.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOffer))]
+    public partial string? OfferText { get; private set; }
+
+    public bool HasOffer => OfferText is not null;
+
+    private Action? _takeOffer;
+
+    /// <summary>The page puts its completion offer under this row.</summary>
+    internal void ShowOffer(string text, Action take)
+    {
+        _takeOffer = take;
+        OfferText = text;
+    }
+
+    /// <summary>The inline text button: takes the offer, through the page.</summary>
+    [RelayCommand]
+    private void TakeOffer() => _takeOffer?.Invoke();
 
     public string EditControlName => $"Edit task {task.Title}";
 

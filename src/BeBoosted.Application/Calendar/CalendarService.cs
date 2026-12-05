@@ -126,8 +126,8 @@ public sealed class CalendarService(
     /// <summary>
     /// <see cref="UpdateTaskDetails(TaskId, TaskDetailsRequest, TaskCompletionRequest)"/>, also
     /// saying whether it wrote anything. A save that would leave every value as it is stored (the
-    /// title as the task stores it, the project, the deadline, the estimate, and the Completed box
-    /// as the task already is) writes nothing (H3e): a write would stamp the task, and the entry
+    /// title as the task stores it, the project, the deadline, the estimate, the item, and the
+    /// Completed box as the task already is) writes nothing (H3e): a write would stamp the task, and the entry
     /// before it that matches the task exactly (Needs more time) would turn stale though nothing
     /// changed. It is still checked first, as any save is.
     /// </summary>
@@ -200,7 +200,7 @@ public sealed class CalendarService(
 
     /// <summary>
     /// Whether <paramref name="task"/> already has the details the whole-task editor saves: the
-    /// title as the task would store it, the project, the deadline and the estimate. Its first
+    /// title as the task would store it, the project, the deadline, the estimate and the item. Its first
     /// estimate is not one of them: an estimate the task already holds is not one the user
     /// supplies by saving it again. Worked out on a copy, since a repository may hand back its
     /// live task.

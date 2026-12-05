@@ -8,6 +8,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Ai;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -807,5 +808,41 @@ public sealed class DeskViewModelTests
         var desk = rig.Open(series, Wednesday);
 
         Assert.False(desk.IsNowInSession);
+    }
+
+    /// <summary>
+    /// The owner's ruling on the completion offer (C6): the Desk mirrors the Calendar's plain
+    /// notices, but a toast carrying the offer is not one. The Desk stays silent on a completion,
+    /// as it always was, while the Calendar's toast carries the offer underneath.
+    /// </summary>
+    [Fact]
+    public void ACompletionOfferOnTheCalendarsToast_IsNotMirroredOnTheDesk()
+    {
+        var rig = new Rig();
+        var overgrome = rig.AddProject("Overgrome");
+        var sections = TestShell.SectionServiceOf(rig.Shell);
+        var mobs = sections.CreateSection(overgrome.Id, SectionKind.Tracker, "Mobs", "HP");
+        var crawler = sections.CreateItem(mobs.Id, "Spore Crawler");
+        var sketch = rig.AddTask("Sketch the Spore Crawler", overgrome);
+        sections.LinkTaskToItem(sketch.Id, crawler.Id);
+        var desk = rig.Open(rig.AddSession(rig.AddTask("Read"), Today, Nine, HalfTen), Today);
+        var mirrored = new List<string?>();
+        desk.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DeskViewModel.CalendarNotice))
+            {
+                mirrored.Add(desk.CalendarNotice);
+            }
+        };
+        rig.Shell.Calendar.ViewKind = CalendarViewKind.Today;
+        rig.Shell.Calendar.Reload();
+
+        rig.Shell.Calendar.Daily.UnscheduledRows.Single(r => r.TaskId == sketch.Id).ToggleDoneCommand.Execute(null);
+
+        // The premise: the offer is on the Calendar's toast, under the Desk.
+        Assert.Equal("Mark \"Spore Crawler\" done", rig.Shell.Calendar.ToastActionText);
+        Assert.True(rig.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(desk.CalendarNotice);
+        Assert.All(mirrored, Assert.Null);
     }
 }

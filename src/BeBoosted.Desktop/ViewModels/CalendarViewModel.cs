@@ -331,7 +331,15 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// occurrence (local sessions only).
     /// </summary>
     public void OpenTaskEditorForBlock(CalendarBlockId id, DateOnly? occurrenceDate = null)
+        => OpenTaskEditorForBlock(id, occurrenceDate, CompletionOfferPlace.Calendar);
+
+    /// <summary>
+    /// <see cref="OpenTaskEditorForBlock(CalendarBlockId, DateOnly?)"/> from somewhere other than
+    /// the Calendar: <paramref name="place"/> is where a completion saved in it is offered.
+    /// </summary>
+    internal void OpenTaskEditorForBlock(CalendarBlockId id, DateOnly? occurrenceDate, CompletionOfferPlace place)
     {
+        _editorOfferPlace = place;
         if (_calendar.GetBlock(id) is not { Kind: BlockKind.TaskSession, IsExternal: false } session)
         {
             return;
@@ -344,7 +352,33 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     /// Opens the whole-task editor from a task row (Inbox, Daily list, Projects):
     /// every session listed, none silently picked (the F-03 rule).
     /// </summary>
-    public void OpenTaskEditorForTask(TaskId taskId) => OpenWholeTaskEditor(taskId);
+    public void OpenTaskEditorForTask(TaskId taskId) => OpenTaskEditorForTask(taskId, CompletionOfferPlace.Calendar);
+
+    /// <summary>
+    /// <see cref="OpenTaskEditorForTask(TaskId)"/> from somewhere other than the Calendar:
+    /// <paramref name="place"/> is where a completion saved in it is offered (the project page's
+    /// row, or nowhere for the Inbox and the Horizon).
+    /// </summary>
+    internal void OpenTaskEditorForTask(TaskId taskId, CompletionOfferPlace place)
+    {
+        _editorOfferPlace = place;
+        OpenWholeTaskEditor(taskId);
+    }
+
+    /// <summary>Where the open task editor came from, and so where a completion saved in it is offered.</summary>
+    private CompletionOfferPlace _editorOfferPlace = CompletionOfferPlace.Calendar;
+
+    /// <summary>
+    /// Raised when the task editor opened from the project page saves a completion, for the page
+    /// to offer under the row (the shell passes it on). The Calendar's toast is not that page's.
+    /// </summary>
+    internal event Action<TaskId>? CompletedFromProjectEditor;
+
+    /// <summary>
+    /// Whether the Calendar is the screen showing; the shell sets it. The toast is never set while
+    /// it is not, so a completion offer never waits behind another screen.
+    /// </summary>
+    internal Func<bool> IsActiveScreen { get; set; } = () => true;
 
     /// <summary>
     /// The occurrence a task-level edit means: today's when the series occurs today,
@@ -561,14 +595,17 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         try
         {
             var changed = true;
+            TaskId? completedNow = null;
             if (editor.TaskId is { } taskId)
             {
-                _calendar.UpdateTaskDetails(
-                    taskId, editor.BuildDetails(),
-                    editor.ShowCompletion
-                        ? new TaskCompletionRequest(_clock.Today, editor.IsCompleted)
-                        : null,
-                    out changed);
+                // Read before the save, which checks everything as it always has: whether this
+                // save is the one that completes the task, for the completion offer after it.
+                var wasOpen = _calendar.GetTask(taskId) is { IsCompleted: false };
+                var completion = editor.ShowCompletion
+                    ? new TaskCompletionRequest(_clock.Today, editor.IsCompleted)
+                    : null;
+                _calendar.UpdateTaskDetails(taskId, editor.BuildDetails(), completion, out changed);
+                completedNow = wasOpen && changed && completion is { Completed: true } ? taskId : null;
             }
             else
             {
@@ -588,6 +625,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
             editor.MarkSaved();
             RebuildAfterSave(changed);
+            if (completedNow is { } completed)
+            {
+                OfferWhereTheEditorCameFrom(completed);
+            }
+
             return true;
         }
         catch (DomainException exception)
@@ -1055,7 +1097,7 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
             var open = items.Where(i => i.Status is not (ItemStatus.Done or ItemStatus.Dropped)).ToList();
             if (open.Count > 0)
             {
-                options.Add(ItemOptionViewModel.Heading(section.Title.ToUpper(CultureInfo.CurrentCulture)));
+                options.Add(ItemOptionViewModel.Heading(section.Title.ToUpperInvariant()));
                 options.AddRange(open.Select(i => ItemOptionViewModel.ForItem(i.Id, i.Title, dimmed: false)));
             }
 
@@ -1538,14 +1580,114 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     public partial string UndoToastText { get; private set; } = string.Empty;
 
     /// <summary>
+    /// The toast's own action in Undo's place (the completion offer, <c>Mark "Spore Crawler" done</c>),
+    /// or null when the toast carries none.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsToastActionAvailable))]
+    public partial string? ToastActionText { get; private set; }
+
+    /// <summary>The toast shows its action button.</summary>
+    public bool IsToastActionAvailable => ToastActionText is not null;
+
+    /// <summary>The completion offer the toast's action takes; null whenever the toast offers none.</summary>
+    private CompletionOffer? _toastOffer;
+
+    /// <summary>
+    /// The toast's action: takes the completion offer it shows, once. The item becomes Done through
+    /// the same <see cref="SectionService.SetItemStatus"/> call the item panel makes, guarded: one
+    /// reload and one announcement when it saved; a refusal's sentence reaches the notice sink as
+    /// written. The toast goes either way. With no offer showing (it timed out, or was taken) it
+    /// does nothing.
+    /// </summary>
+    [RelayCommand]
+    private void TakeToastAction()
+    {
+        if (_toastOffer is not { } offer)
+        {
+            return;
+        }
+
+        ExpireUndoToast();
+        var taken = false;
+        TryMutate(
+            () =>
+            {
+                _sections.SetItemStatus(offer.ItemId, ItemStatus.Done);
+                taken = true;
+            },
+            refresh: RebuildAndAnnounceIf(() => taken));
+    }
+
+    /// <summary>
+    /// Called by a Calendar surface (Today's list, the task editor's save) after a task's completion
+    /// has saved: when <see cref="SectionService.OfferFor"/> offers its item, the toast shows
+    /// <c>Completed "{task}".</c> with the offer as its action in Undo's place, for the toast's usual
+    /// time. When no offer applies it shows nothing, so the completion stays silent as it always was.
+    /// The offer is not an entry on the ledger: unticking the task already reverses the completion.
+    /// </summary>
+    internal void OfferCompletion(TaskId taskId)
+    {
+        if (!IsActiveScreen() || ReadCompletionOffer(_sections, taskId) is not { } offer)
+        {
+            return;
+        }
+
+        // The action is in place before the toast shows, so nothing reads it as a plain notice.
+        IsUndoAvailable = false;
+        ShowToast(CompletionOfferText.Notice(offer), offer);
+    }
+
+    /// <summary>A completion saved in the task editor is offered where the editor was opened from.</summary>
+    private void OfferWhereTheEditorCameFrom(TaskId taskId)
+    {
+        switch (_editorOfferPlace)
+        {
+            case CompletionOfferPlace.Calendar:
+                OfferCompletion(taskId);
+                break;
+            case CompletionOfferPlace.Project:
+                CompletedFromProjectEditor?.Invoke(taskId);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The offer for a task whose completion has already saved, or null. A failed read offers
+    /// nothing and says nothing: the completion it follows did save, and the offer is only ever
+    /// a convenience.
+    /// </summary>
+    internal static CompletionOffer? ReadCompletionOffer(SectionService sections, TaskId taskId)
+    {
+        try
+        {
+            return sections.OfferFor(taskId);
+        }
+        catch (SqliteException error)
+        {
+            Log.Warning(error, "The completion offer could not be read");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// How long the toast shows: 10 seconds. The Calendar view's timer takes it from here each time
     /// it starts. Only a headless UI test sets it, to hold the toast up while it runs, since a test
     /// on a loaded machine can take longer than 10 seconds of real time (H7 commit 4).
     /// </summary>
     internal TimeSpan UndoToastTime { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>Hides the toast after its 10-second window; Ctrl+Z keeps working afterwards.</summary>
-    public void ExpireUndoToast() => IsUndoToastVisible = false;
+    /// <summary>
+    /// Hides the toast after its 10-second window; Ctrl+Z keeps working afterwards. A completion
+    /// offer it carried goes with it, unanswered: ignoring it changes nothing.
+    /// </summary>
+    public void ExpireUndoToast()
+    {
+        IsUndoToastVisible = false;
+        WithdrawToastAction();
+    }
 
     /// <summary>
     /// The toast's × (the owner's ruling, H7): hides the toast at once, as its 10 seconds running
@@ -1568,11 +1710,25 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         ShowToast(text);
     }
 
-    private void ShowToast(string text)
+    private void ShowToast(string text, CompletionOffer? offer = null)
     {
+        // A new message replaces the toast whole, an offer it carried included.
+        WithdrawToastAction();
+        if (offer is not null)
+        {
+            _toastOffer = offer;
+            ToastActionText = CompletionOfferText.Action(offer);
+        }
+
         UndoToastText = text;
         IsUndoToastVisible = false; // retrigger the view timer even for back-to-back toasts
         IsUndoToastVisible = true;
+    }
+
+    private void WithdrawToastAction()
+    {
+        _toastOffer = null;
+        ToastActionText = null;
     }
 
     /// <summary>
