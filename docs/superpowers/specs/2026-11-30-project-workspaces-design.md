@@ -295,16 +295,21 @@ All four are additive. No backfill beyond defaults.
 | Sequence step accessible names (no quotes; only the visible completion-offer button quotes) | `Check off {step}` · `Uncheck {step}` · `Show details of {step}` · `Hide details of {step}` · `Open {step}` |
 | Sequence linked-task line | `{task} · {DAY} {time range}`, the day as mono capitals and the time range in the app's existing session format (`THU 3:00 – 4:30 PM`) |
 | Log view | `LOG` · summary `LATEST {x} {unit} · BEST {y} {unit}` (uppercase labels, unit case kept) · add-entry placeholder `Add entry` · `Entry title` · `Result` · `Add` · `Entry date` |
-| Log entry note field (optional) | placeholder `Note` · accessible name `Entry note` |
+| Log entry note field (optional) | placeholder `Note` · accessible name `Entry note` (owner-approved 2026-12-07) |
 | Log labels flyout | `Result label` (a Log's label field; Tracker and Sequence keep `Number label`) · `Unit` · `Higher is better` · `Lower is better` · `Save labels` |
 | Log guards | `A log entry needs a title.` · `That entry no longer exists.` · `Only a Log holds entries.` |
 | Delete section, Log | `Delete '{Section}'? Its {n} entries go with it.` (one: `Its 1 entry goes with it.`; none: `Delete '{Section}'? It's empty, so nothing else goes with it.`) |
 | Writing view | `WRITING · EDITED {DATE}` · the new Note's File `Notes` · `This section's note was deleted.` |
-| Writing edit toggle | `Edit` · `Done`; accessible names `Edit {Section}` · `Done editing {Section}`; the editor's accessible name `Note text` |
+| Writing edit toggle | `Edit` · `Done`; accessible names `Edit {Section}` · `Done editing {Section}`; the editor's accessible name `Note text` (owner-approved 2026-12-07) |
 | Delete section, Writing | `Delete '{Section}'? Its note stays in {File}.` (Note already gone: `Delete '{Section}'? Nothing else is deleted.`) |
 | Writing note, move to another project (guard; whole batch refused) | `'{Note}' is the note for the '{Section}' section, so it can't move to another project.` |
 | Attachments | `Attach card` · accessible names `Attach {card}` · `Detach {card}` · `Open {card}` · guard `A card can attach only to an item in its own project.` |
 | Card move, attachments detached | `{n} cards were detached from items in {Project}.` (one: `1 card was detached from items in {Project}.`) |
+| Delete an item or a step | row context menu `Delete`; confirmation `Delete '{Item}'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.` with `Delete` beside `Keep` |
+| Log entry row | context menu `Edit` · `Delete`; Edit turns the row into its fields in place (`Entry date` · `Entry title` · `Result` · `Entry note`) |
+| Delete a Log entry | `Delete '{Entry}'? Nothing else is deleted.` with `Delete` beside `Keep` |
+| Remove a card that is a Writing section's note (Board and Frame 06) | the existing `Remove '{Title}' from this File?` sentence, then `It's the note for the '{Section}' section, which will be empty.` |
+| Leaving after a save failed twice | `Leave without saving? Your edits to '{Section}' will be lost.` · `Leave` · `Stay` |
 
 ## Testing
 
