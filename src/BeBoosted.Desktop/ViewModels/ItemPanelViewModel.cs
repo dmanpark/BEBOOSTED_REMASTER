@@ -351,8 +351,13 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(CanAttach));
     }
 
+    /// <summary>
+    /// The editable field's text: the stored number in full ("R" round-trips), never the Tracker
+    /// column's rounded "0.###", so a field that is committed untouched parses back to the stored
+    /// value and writes nothing (final review I1).
+    /// </summary>
     private static string NumberTextFor(double? number)
-        => number is { } value ? value.ToString("0.###", CultureInfo.InvariantCulture) : string.Empty;
+        => number is { } value ? value.ToString("R", CultureInfo.InvariantCulture) : string.Empty;
 
     private static SectionItem FindItem(SectionService sections, ProjectSectionId sectionId, SectionItemId id)
         => sections.GetItems(sectionId).FirstOrDefault(i => i.Id == id)

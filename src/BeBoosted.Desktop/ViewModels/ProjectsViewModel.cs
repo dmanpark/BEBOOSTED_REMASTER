@@ -247,6 +247,10 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(IsDetailVisible))]
     public partial ProjectDetailViewModel? Detail { get; private set; }
 
+    /// <summary>A page replaced or closed lets its Board's waiting search go.</summary>
+    partial void OnDetailChanged(ProjectDetailViewModel? oldValue, ProjectDetailViewModel? newValue)
+        => oldValue?.Board.CancelPendingSearch();
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsListVisible))]
     [NotifyPropertyChangedFor(nameof(IsDetailVisible))]
@@ -391,20 +395,26 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         return true;
     }
 
-    public void OpenProject(ProjectId id)
+    /// <summary>
+    /// Opens the project's page. Returns false when it did not: leaving the open page keeps what
+    /// its Writing editor holds (E3), and a save that fails stays on the page with its notice and
+    /// the typed text; a project that is gone opens nothing.
+    /// </summary>
+    public bool OpenProject(ProjectId id)
     {
-        // Leaving the open project page keeps what its Writing editor holds (E3); a save that
-        // fails stays on the page, with its notice and the typed text.
         if (Detail is { } leaving && !leaving.SaveBeforeLeaving())
         {
-            return;
+            return false;
         }
 
-        if (_projects.GetById(id) is { } project)
+        if (_projects.GetById(id) is not { } project)
         {
-            Detail = new ProjectDetailViewModel(
-                this, project, _service, _files, _calendar, _clock, _notices, _drive, _sections);
+            return false;
         }
+
+        Detail = new ProjectDetailViewModel(
+            this, project, _service, _files, _calendar, _clock, _notices, _drive, _sections);
+        return true;
     }
 
     public void OpenFile(ProjectFileId id)

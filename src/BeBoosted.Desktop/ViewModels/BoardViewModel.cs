@@ -175,7 +175,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
 
     private async Task SearchAfterDelayAsync()
     {
-        _pendingSearch?.Cancel();
+        CancelPendingSearch();
         var pending = new CancellationTokenSource();
         _pendingSearch = pending;
         try
@@ -199,13 +199,28 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
     /// </summary>
     private void ApplyNow()
     {
-        _pendingSearch?.Cancel();
-        _pendingSearch = null;
+        CancelPendingSearch();
         var previous = _appliedQuery;
         _appliedQuery = SearchText.Trim();
         if (!TryRead(Reload, SearchFailedText))
         {
             _appliedQuery = previous;
+        }
+    }
+
+    /// <summary>
+    /// Cancels the waiting search, if any, and lets its token source go: replaced by a newer
+    /// search, run now, or torn down with the page. A search still awaiting the cancelled token
+    /// reads only <see cref="CancellationTokenSource.IsCancellationRequested"/>, which stays
+    /// readable after disposal.
+    /// </summary>
+    internal void CancelPendingSearch()
+    {
+        if (_pendingSearch is { } pending)
+        {
+            _pendingSearch = null;
+            pending.Cancel();
+            pending.Dispose();
         }
     }
 

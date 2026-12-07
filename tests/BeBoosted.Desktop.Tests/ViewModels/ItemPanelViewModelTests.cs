@@ -347,6 +347,70 @@ public sealed class ItemPanelViewModelTests
         Assert.Equal(220, scene.Stored(panel.ItemId).Number);
     }
 
+    // ---- number precision (final review I1) ----------------------------------------------------
+
+    /// <summary>Mycelium Knight's number set to <paramref name="number"/>, then its panel opened.</summary>
+    private static (Scene Scene, ItemPanelViewModel Panel) OpenKnightWithNumber(double number)
+    {
+        var scene = OpenMobs();
+        scene.Sections.SetItemNumber(Knight(scene), number);
+        scene.Detail.Refresh();
+        return (scene, scene.Open("Mycelium Knight"));
+    }
+
+    [Theory]
+    [InlineData(2.54321)]
+    [InlineData(0.0004)]
+    public void TheNumberField_ShowsTheStoredNumberInFull_AndTheCloseButtonLeavesItUnchanged(double number)
+    {
+        var (scene, panel) = OpenKnightWithNumber(number);
+        var id = panel.ItemId;
+        var counts = new Counts(scene);
+
+        Assert.Equal(number, double.Parse(panel.NumberText, CultureInfo.InvariantCulture));
+        panel.CloseCommand.Execute(null);
+
+        Assert.Equal(number, scene.Stored(id).Number);
+        Assert.Null(scene.Detail.ItemPanel);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Theory]
+    [InlineData(2.54321)]
+    [InlineData(0.0004)]
+    public void Escape_LeavesAStoredNumberUnchanged(double number)
+    {
+        var (scene, panel) = OpenKnightWithNumber(number);
+        var id = panel.ItemId;
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Equal(number, scene.Stored(id).Number);
+        Assert.Null(scene.Detail.ItemPanel);
+    }
+
+    [Fact]
+    public void TabbingThroughTheNumberField_LeavesAStoredNumberUnchanged()
+    {
+        var (scene, panel) = OpenKnightWithNumber(2.54321);
+
+        Assert.True(panel.CommitNumber());
+
+        Assert.Equal(2.54321, scene.Stored(panel.ItemId).Number);
+    }
+
+    [Fact]
+    public void EditingAPreciseNumber_StillSavesTheNewOne()
+    {
+        var (scene, panel) = OpenKnightWithNumber(2.54321);
+        var id = panel.ItemId;
+        panel.NumberText = "2.5";
+
+        panel.CloseCommand.Execute(null);
+
+        Assert.Equal(2.5, scene.Stored(id).Number);
+    }
+
     // ---- spec ---------------------------------------------------------------------------------
 
     [Fact]

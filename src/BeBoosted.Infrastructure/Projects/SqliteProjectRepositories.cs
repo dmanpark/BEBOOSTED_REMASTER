@@ -175,7 +175,10 @@ public sealed class SqliteAreaRepository : IAreaRepository
 
     private SqliteSession OpenSession() => _sharedConnection is not null
         ? new SqliteSession(_sharedConnection, _transaction, ownsConnection: false)
-        : new SqliteSession(_connectionFactory!.Open(), null, ownsConnection: true);
+        : new SqliteSession(ConnectionFactory().Open(), null, ownsConnection: true);
+
+    private SqliteConnectionFactory ConnectionFactory()
+        => _connectionFactory ?? throw new InvalidOperationException("The area repository has no connection source.");
 
     public void Add(Area area)
     {
@@ -216,7 +219,7 @@ public sealed class SqliteAreaRepository : IAreaRepository
             return;
         }
 
-        using var connection = _connectionFactory!.Open();
+        using var connection = ConnectionFactory().Open();
         using var transaction = connection.BeginTransaction();
         WriteOrder(areas, () =>
         {

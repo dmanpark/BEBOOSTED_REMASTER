@@ -25,15 +25,10 @@ namespace BeBoosted.Desktop.Views;
 public partial class BoardView : UserControl
 {
     /// <summary>
-    /// The width thumbnails decode to: a card is 192px at its narrowest and rarely past 300px,
-    /// so this covers it at twice the scale without holding full-size photos in memory.
+    /// Decoded at the card's width for the screen's scale (at most twice it), one per resource,
+    /// at most 64, the least recently used let go first.
     /// </summary>
-    private const int ThumbnailWidth = 480;
-
-    /// <summary>More than any one project's images; past it the cache starts again.</summary>
-    private const int ThumbnailCacheLimit = 256;
-
-    private static readonly Dictionary<(ResourceId Id, DateTimeOffset ModifiedAt), Bitmap?> Thumbnails = [];
+    private static readonly BoardThumbnailCache<Bitmap> Thumbnails = new();
 
     /// <summary>The Board whose naming request this view listens for.</summary>
     private BoardViewModel? _board;
@@ -136,25 +131,15 @@ public partial class BoardView : UserControl
     }
 
     /// <summary>The card's thumbnail, or null when its bytes are missing or will not decode.</summary>
-    private static Bitmap? ThumbnailFor(BoardCardViewModel card)
+    private Bitmap? ThumbnailFor(BoardCardViewModel card)
     {
-        var key = (card.Id, card.ModifiedAt);
-        if (Thumbnails.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        if (Thumbnails.Count >= ThumbnailCacheLimit)
-        {
-            Thumbnails.Clear();
-        }
-
-        var thumbnail = Decode(card.ImagePath);
-        Thumbnails[key] = thumbnail;
-        return thumbnail;
+        // The Board is on screen when its cards are made; before that, the most a screen is scaled.
+        var width = BoardThumbnailCache<Bitmap>.DecodeWidthFor(
+            TopLevel.GetTopLevel(this)?.RenderScaling ?? BoardThumbnailCache<Bitmap>.MaxScale);
+        return Thumbnails.GetOrDecode(card.Id, card.ModifiedAt, width, () => Decode(card.ImagePath, width));
     }
 
-    private static Bitmap? Decode(string? path)
+    private static Bitmap? Decode(string? path, int width)
     {
         if (path is null || !File.Exists(path))
         {
@@ -164,7 +149,7 @@ public partial class BoardView : UserControl
         try
         {
             using var stream = File.OpenRead(path);
-            return Bitmap.DecodeToWidth(stream, ThumbnailWidth, BitmapInterpolationMode.MediumQuality);
+            return Bitmap.DecodeToWidth(stream, width, BitmapInterpolationMode.MediumQuality);
         }
         catch (Exception)
         {

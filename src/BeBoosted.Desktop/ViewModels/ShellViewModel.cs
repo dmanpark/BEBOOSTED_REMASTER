@@ -259,13 +259,18 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     public bool IsSettingsActive => ActiveSection == AppSection.Settings;
 
     [RelayCommand]
-    private void Navigate(AppSection section)
+    private void Navigate(AppSection section) => TryNavigate(section);
+
+    /// <summary>
+    /// Shows <paramref name="section"/>. Returns false when it stayed where it was: leaving
+    /// Projects saves what a Writing section's editor holds (E3), before anything changes, and a
+    /// save that fails keeps the person on Projects with its notice and their text.
+    /// </summary>
+    private bool TryNavigate(AppSection section)
     {
-        // Leaving Projects saves what a Writing section's editor holds (E3), before anything
-        // changes: a save that fails keeps the person on Projects with its notice and their text.
         if (ActiveSection == AppSection.Projects && section != AppSection.Projects && !Projects.OnLeft())
         {
-            return;
+            return false;
         }
 
         // The Desk sits over the section; going anywhere from the rail leaves it.
@@ -286,6 +291,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         {
             Projects.OnShown();
         }
+
+        return true;
     }
 
     [RelayCommand]
@@ -728,12 +735,23 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public void CloseDesk() => ActiveDesk = null;
 
-    /// <summary>The Desk's "Open in Projects": leave the Desk, and open that File where it is edited.</summary>
-    private void OpenFileInProjects(ProjectId projectId, ProjectFileId fileId)
+    /// <summary>
+    /// The window is closing: a Writing section's editor on the open project page saves what was
+    /// typed in it, as every other way out of the editor does (final review I3). Best effort: a
+    /// failed save is reported through the guard like any other, and the close goes ahead.
+    /// </summary>
+    public void SaveBeforeClosing() => Projects.OnLeft();
+
+    /// <summary>
+    /// The Desk's "Open in Projects": leave the Desk, and open that File where it is edited. When
+    /// the page on screen could not be left (its Writing save failed), nothing opens over it.
+    /// </summary>
+    internal void OpenFileInProjects(ProjectId projectId, ProjectFileId fileId)
     {
-        Navigate(AppSection.Projects);
-        Projects.OpenProject(projectId);
-        Projects.OpenFile(fileId);
+        if (TryNavigate(AppSection.Projects) && Projects.OpenProject(projectId))
+        {
+            Projects.OpenFile(fileId);
+        }
     }
 
     /// <summary>
@@ -852,7 +870,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     private string PlanFromChat(PlanningPeriod period)
     {
-        Navigate(AppSection.Calendar);
+        // Held on Projects by a failed Writing save (its notice says why): no plan is drafted
+        // behind the page, and the reply is the chat's own when planning can't run.
+        if (!TryNavigate(AppSection.Calendar))
+        {
+            return "Planning isn't available right now.";
+        }
+
         Calendar.CreateDraft(period);
         if (!Calendar.HasDraft)
         {

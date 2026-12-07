@@ -482,6 +482,76 @@ public sealed class WritingSectionViewModelTests
         Assert.Equal(Revised, scene.Writing.EditText);
     }
 
+    // ---- final review: closing the app (I3) and refused navigation (M3) -----------------------
+
+    [Fact]
+    public void ClosingTheApp_SavesTheTypedText()
+    {
+        var scene = EditStoryOnScreen();
+
+        scene.Shell.SaveBeforeClosing();
+
+        Assert.Equal(Revised, StoredText(scene));
+    }
+
+    [Fact]
+    public void ClosingTheApp_WithNothingChanged_SavesNothing()
+    {
+        var scene = OpenStory();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var before = scene.Shell.Projects.FindResource(NoteIdOf(scene))?.ModifiedAt;
+        scene.Writing.ToggleEditingCommand.Execute(null);
+        var counts = new Counts(scene);
+
+        scene.Shell.SaveBeforeClosing();
+
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+        Assert.Equal(before, scene.Shell.Projects.FindResource(NoteIdOf(scene))?.ModifiedAt);
+    }
+
+    [Fact]
+    public void PlanningFromChat_WhenLeavingProjectsFails_DraftsNothing_AndStaysOnProjects()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.Chat.InputText = "plan my week";
+        scene.Shell.Chat.SubmitCommand.Execute(null);
+
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.False(scene.Shell.Calendar.HasDraft);
+        var reply = Assert.IsType<ChatAssistantMessageViewModel>(scene.Shell.Chat.Items[^1]);
+        Assert.Equal("Planning isn't available right now.", reply.Text);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void OpenInProjects_WhenLeavingThePageFails_OpensNoFileOverIt()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        var detail = scene.Detail;
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.OpenFileInProjects(scene.Seeded.PhysicsBridge.Id, scene.Seeded.Reference.Id);
+
+        Assert.Same(detail, scene.Shell.Projects.Detail);
+        Assert.Null(scene.Shell.Projects.FileDetail);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void OpenInProjects_OpensTheProjectAndTheFile()
+    {
+        var scene = EditStoryOnScreen();
+
+        scene.Shell.OpenFileInProjects(scene.Seeded.PhysicsBridge.Id, scene.Seeded.Reference.Id);
+
+        Assert.Equal(scene.Seeded.PhysicsBridge.Id, scene.Detail.Project.Id);
+        Assert.Equal(scene.Seeded.Reference.Id, scene.Shell.Projects.FileDetail?.File.Id);
+    }
+
     [Fact]
     public void SelectingAnotherSection_WhenTheSaveFails_StillMoves_AndSaysWhy()
     {
