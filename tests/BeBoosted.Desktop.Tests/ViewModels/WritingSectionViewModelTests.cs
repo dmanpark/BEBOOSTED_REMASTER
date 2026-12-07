@@ -207,7 +207,8 @@ public sealed class WritingSectionViewModelTests
         Assert.Null(scene.Writing.Reader);
         Assert.True(scene.Writing.IsNoteGone);
         Assert.False(scene.Writing.HasNote);
-        Assert.Equal("This section's note was deleted.", WritingSectionViewModel.NoteGoneText);
+        Assert.Equal("This section's note was deleted.", scene.Writing.PlainLineText);
+        Assert.True(scene.Writing.HasPlainLine);
         Assert.Equal("WRITING", scene.Writing.MetaText);
         Assert.Contains(scene.Detail.RailEntries, e => e.Title == "Story");
     }
@@ -225,6 +226,27 @@ public sealed class WritingSectionViewModelTests
 
         Assert.True(scene.Writing.IsNoteGone);
         Assert.Null(scene.Writing.Reader);
+    }
+
+    [Fact]
+    public void ANoteThatCannotBeRead_SaysTheSectionCouldNotBeRead_NotThatTheNoteWasDeleted()
+    {
+        var section = ProjectSection.Create(ProjectId.New(), SectionKind.Writing, "Story", null, 0, DateTimeOffset.Now);
+        section.SetNoteResource(ResourceId.New(), DateTimeOffset.Now);
+        var notices = new FailureNotice();
+
+        var writing = new WritingSectionViewModel(
+            section,
+            _ => throw new Microsoft.Data.Sqlite.SqliteException("SQLite Error 10: 'disk I/O error'.", 10),
+            _ => throw new InvalidOperationException("The reader is never opened when the note cannot be read."),
+            new FakeClock(TestShell.DesignDate),
+            notices);
+
+        Assert.Equal("Couldn't read that section.", notices.Message);
+        Assert.False(writing.IsNoteGone);
+        Assert.False(writing.HasNote);
+        Assert.True(writing.HasPlainLine);
+        Assert.Equal("Couldn't read that section.", writing.PlainLineText);
     }
 
     // ---- delete ------------------------------------------------------------------------------

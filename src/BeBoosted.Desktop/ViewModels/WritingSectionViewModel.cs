@@ -36,7 +36,7 @@ public sealed partial class WritingSectionViewModel : GuardedViewModelBase
         _openReader = openReader;
         _clock = clock;
         Section = section;
-        TryRead(() => Load(rebuild: true), TrackerSectionViewModel.ReadFailedText);
+        Read(rebuild: true);
     }
 
     public ProjectSection Section { get; private set; }
@@ -53,11 +53,29 @@ public sealed partial class WritingSectionViewModel : GuardedViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNote))]
     [NotifyPropertyChangedFor(nameof(IsNoteGone))]
+    [NotifyPropertyChangedFor(nameof(HasPlainLine))]
+    [NotifyPropertyChangedFor(nameof(PlainLineText))]
     public partial FileDetailViewModel? Reader { get; private set; }
+
+    /// <summary>The last read of the section's Note failed; nothing is known about whether it still exists.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNoteGone))]
+    [NotifyPropertyChangedFor(nameof(PlainLineText))]
+    public partial bool IsReadFailed { get; private set; }
 
     public bool HasNote => Reader is not null;
 
-    public bool IsNoteGone => Reader is null;
+    /// <summary>The Note was deleted: only when it was read and found gone, never after a failed read.</summary>
+    public bool IsNoteGone => Reader is null && !IsReadFailed;
+
+    /// <summary>A plain line stands in for the reader whenever there is no reader to show.</summary>
+    public bool HasPlainLine => Reader is null;
+
+    /// <summary>
+    /// The plain line: the house read-failure sentence when the Note could not be read, otherwise
+    /// <see cref="NoteGoneText"/>.
+    /// </summary>
+    public string PlainLineText => IsReadFailed ? TrackerSectionViewModel.ReadFailedText : NoteGoneText;
 
     /// <summary>The mono line under the title: <c>WRITING · EDITED NOV 28</c>, or <c>WRITING</c> alone without a Note.</summary>
     [ObservableProperty]
@@ -68,8 +86,16 @@ public sealed partial class WritingSectionViewModel : GuardedViewModelBase
     {
         var rebuild = section.NoteResourceId != Section.NoteResourceId;
         Section = section;
-        TryRead(() => Load(rebuild), TrackerSectionViewModel.ReadFailedText);
+        Read(rebuild);
     }
+
+    /// <summary>
+    /// Reads the Note, reporting a failure with the house read-failure sentence. A failed read
+    /// keeps a reader already showing; with none, the plain line says the section couldn't be
+    /// read rather than that its Note was deleted.
+    /// </summary>
+    private void Read(bool rebuild)
+        => IsReadFailed = !TryRead(() => Load(rebuild), TrackerSectionViewModel.ReadFailedText);
 
     private void Load(bool rebuild)
     {

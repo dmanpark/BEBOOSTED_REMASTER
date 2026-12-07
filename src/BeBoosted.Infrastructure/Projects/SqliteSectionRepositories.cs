@@ -28,7 +28,10 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
 
     private SqliteSession OpenSession() => _sharedConnection is not null
         ? new SqliteSession(_sharedConnection, _transaction, ownsConnection: false)
-        : new SqliteSession(_connectionFactory!.Open(), null, ownsConnection: true);
+        : new SqliteSession(
+            (_connectionFactory ?? throw new InvalidOperationException("The section repository has no connection source.")).Open(),
+            null,
+            ownsConnection: true);
 
     public void Add(ProjectSection section)
     {
