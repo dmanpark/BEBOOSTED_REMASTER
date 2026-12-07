@@ -1,0 +1,299 @@
+#if DEBUG
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using BeBoosted.Desktop.Seeding;
+using BeBoosted.Desktop.Tests.Support;
+using BeBoosted.Desktop.ViewModels;
+using BeBoosted.Desktop.Views;
+using BeBoosted.Domain.Projects;
+
+namespace BeBoosted.Desktop.Tests.Ui;
+
+/// <summary>
+/// Slice D gate captures: the Sequence, the Log and the Writing section, the item panel with
+/// attached cards, the Move File confirmation's attachments line and the + Section flyout. Runs
+/// only when BEBOOSTED_SCREENSHOT_DIR is set. The data is the whole <c>bb seed</c> sample set;
+/// every name is the seed's own fictional set. A headless ContextMenu or flyout opens at the
+/// window's top-left rather than beside its owner; that placement is a headless artifact, not the app's.
+/// </summary>
+public sealed class ProjectWorkspacesSliceDCaptureTests
+{
+    private static string OutputDirectory()
+    {
+        var directory = Environment.GetEnvironmentVariable("BEBOOSTED_SCREENSHOT_DIR");
+        Assert.SkipWhen(string.IsNullOrWhiteSpace(directory), "BEBOOSTED_SCREENSHOT_DIR is not set");
+        Directory.CreateDirectory(directory!);
+        return directory!;
+    }
+
+    private sealed record Scene(MainWindow Window, ShellViewModel Shell, SeededWorkspace Seeded, string StorageRoot)
+    {
+        public ProjectDetailViewModel Detail => Shell.Projects.Detail ?? throw new InvalidOperationException("No detail.");
+
+        public SeededSliceD SliceD => Seeded.SliceD ?? throw new InvalidOperationException("The seed stopped at Slice C.");
+
+        public void Close()
+        {
+            Window.Close();
+            try
+            {
+                Directory.Delete(StorageRoot, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A decoded thumbnail may still hold a file open; a leftover temp folder is harmless.
+            }
+        }
+    }
+
+    /// <summary>The whole sample set, on <paramref name="project"/>'s page at the named rail entry.</summary>
+    private static Scene Open(int width, int height, Func<SeededWorkspace, Project> project, string? railEntry)
+    {
+        var storageRoot = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"beboosted-capture-storage-{Guid.NewGuid():N}")).FullName;
+        var shell = TestShell.Create(
+            tasks: new InMemoryTaskRepository(), resourceStorage: new FakeResourceStorage(storageRoot));
+        var seeded = TestShell.SeedWorkspaces(shell);
+        var window = new MainWindow { DataContext = shell, Width = width, Height = height };
+        window.Show();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        shell.Projects.OpenProject(project(seeded).Id);
+        Render(window);
+        if (railEntry is not null)
+        {
+            shell.Projects.Detail!.SelectedRailEntry = shell.Projects.Detail.RailEntries.Single(e => e.Title == railEntry);
+            Render(window);
+        }
+
+        return new Scene(window, shell, seeded, storageRoot);
+    }
+
+    private static void Render(Window window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Capture(Window window, string directory, string fileName)
+    {
+        Render(window);
+        var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        frame.Save(Path.Combine(directory, fileName), new PngBitmapEncoderOptions());
+    }
+
+    private static void Click(Window window, Control control)
+    {
+        var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(centre, MouseButton.Left);
+        window.MouseUp(centre, MouseButton.Left);
+        Render(window);
+    }
+
+    private static List<string> VisibleText(Visual root)
+        => [.. root.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text))
+            .Select(t => t.Text!)];
+
+    private static ProjectWorkspaceView Workspace(Window window)
+        => Assert.Single(window.GetVisualDescendants().OfType<ProjectWorkspaceView>(), v => v.IsEffectivelyVisible);
+
+    private static T Named<T>(Visual root, string name)
+        where T : Control
+        => Assert.Single(root.GetVisualDescendants().OfType<T>(), c => c.Name == name);
+
+    private static T Visible<T>(Visual root, string name)
+        where T : Control
+        => Assert.Single(root.GetVisualDescendants().OfType<T>(), c => c.Name == name && c.IsEffectivelyVisible);
+
+    private static Button VisibleButton(Visual root, string automationName)
+        => Assert.Single(
+            root.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == automationName);
+
+    private static List<Control> StepRows(Window window)
+        => [.. Named<SequenceSectionView>(Workspace(window), "SequenceCenter").GetVisualDescendants().OfType<Control>()
+            .Where(c => c.Name == "SequenceRow" && c.IsEffectivelyVisible)
+            .OrderBy(c => c.TranslatePoint(default, window)!.Value.Y)];
+
+    private static Control StepRow(Window window, string title)
+        => Assert.Single(StepRows(window), r => ((SequenceStepViewModel)r.DataContext!).Title == title);
+
+    private static List<string> FlyoutTexts(Window window)
+        => [.. window.GetVisualDescendants().OfType<FlyoutPresenter>().Where(p => p.IsEffectivelyVisible)
+            .SelectMany(p => p.GetVisualDescendants().OfType<TextBlock>())
+            .Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text)).Select(t => t.Text!)];
+
+    [AvaloniaFact]
+    public void CaptureTheSequence()
+    {
+        var directory = OutputDirectory();
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        {
+            var scene = Open(width, height, s => s.PhysicsBridge, "Build procedure");
+            Click(scene.Window, VisibleButton(
+                StepRow(scene.Window, "Write up the lab report"), "Show details of Write up the lab report"));
+
+            var rows = StepRows(scene.Window);
+            Assert.Equal(
+                ["01", "02", "03", "04", "05", "06", "07", "08"],
+                rows.Select(r => Named<TextBlock>(r, "StepNumber").Text));
+            Assert.Equal(
+                [true, true, true, false, false, false, false, false],
+                rows.Select(r => Named<TextBlock>(r, "StepTitle").Classes.Contains("secondary")));
+
+            var expanded = VisibleText(StepRow(scene.Window, "Write up the lab report"));
+            Assert.Contains("Intro, method, a results table, then one paragraph on how it failed.", expanded);
+            Assert.Contains("Write the lab report intro", expanded);
+            Assert.Contains("THU 3:00 – 4:30 PM", expanded);
+
+            var chip = Visible<Border>(StepRow(scene.Window, "Cut gussets from the template"), "StepAttachedChip");
+            Assert.Contains("Gusset template", VisibleText(chip));
+            Assert.Contains("PDF", VisibleText(chip));
+
+            Capture(scene.Window, directory, $"D1-sequence-{width}x{height}.png");
+            scene.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheLog()
+    {
+        var directory = OutputDirectory();
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        {
+            var scene = Open(width, height, s => s.PhysicsBridge, "Load tests");
+            var log = Named<LogSectionView>(Workspace(scene.Window), "LogCenter");
+            Assert.True(log.IsEffectivelyVisible);
+
+            Assert.Equal("LATEST 28 kg · BEST 31 kg", Named<TextBlock>(log, "LogSummary").Text);
+            Assert.Contains("AUG 11", VisibleText(Named<Button>(log, "EntryDateButton")));
+            Assert.Equal("kg", Named<TextBox>(log, "AddEntryResult").PlaceholderText);
+
+            var rows = log.GetVisualDescendants().OfType<Control>()
+                .Where(c => c.Name == "LogRow" && c.IsEffectivelyVisible)
+                .OrderBy(c => c.TranslatePoint(default, scene.Window)!.Value.Y)
+                .ToList();
+            Assert.Equal(
+                ["Test 4 · full bridge v2", "Test 3 · full bridge v1", "Test 2 · single truss", "Test 1 · prototype"],
+                rows.Select(r => Named<TextBlock>(r, "EntryTitle").Text));
+            Assert.Equal(
+                ["28 kg", "31 kg", "19 kg", "12 kg"],
+                rows.Select(r => Named<TextBlock>(r, "EntryResult").Text));
+            Assert.Single(rows, r => Named<TextBlock>(r, "EntryNote").IsEffectivelyVisible);
+            Assert.Contains(
+                "Snapped at the left gusset. The glue joint failed, not the wood.",
+                VisibleText(rows[0]));
+
+            Capture(scene.Window, directory, $"D2-log-{width}x{height}.png");
+            scene.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheWritingSection()
+    {
+        var directory = OutputDirectory();
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        {
+            var scene = Open(width, height, s => s.Overgrome, "Story");
+            var writing = Named<WritingSectionView>(Workspace(scene.Window), "WritingCenter");
+            Assert.True(writing.IsEffectivelyVisible);
+            Assert.Equal("Story", Named<TextBlock>(writing, "WritingTitle").Text);
+            Assert.Equal("WRITING · EDITED AUG 11", Named<TextBlock>(writing, "WritingMeta").Text);
+            var reader = Named<NoteReaderView>(writing, "WritingReader");
+            Assert.True(reader.IsEffectivelyVisible);
+            Assert.StartsWith(
+                "Placeholder story text.", Named<SelectableTextBlock>(reader, "NoteText").Inlines?.Text, StringComparison.Ordinal);
+            Assert.Equal(["Board", "Areas", "Mobs", "Story"], scene.Detail.RailEntries.Select(e => e.Title));
+
+            Capture(scene.Window, directory, $"D3-writing-{width}x{height}.png");
+            scene.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheItemPanelWithAttachedCards()
+    {
+        var directory = OutputDirectory();
+        var scene = Open(1440, 960, s => s.Overgrome, "Mobs");
+        Click(scene.Window, VisibleButton(Workspace(scene.Window), "Open Mycelium Knight"));
+
+        var panel = Named<ItemPanelView>(Workspace(scene.Window), "ItemPanelHost");
+        Assert.True(panel.IsEffectivelyVisible);
+        Assert.Equal("Mycelium Knight", Named<TextBox>(panel, "ItemTitleField").Text);
+        var text = VisibleText(panel);
+        foreach (var expected in new[] { "ATTACHED", "Knight silhouette", "Knight armor study", "IMAGE", "Attach card" })
+        {
+            Assert.Contains(expected, text);
+        }
+
+        Assert.DoesNotContain("No cards attached.", text);
+        Assert.True(VisibleButton(panel, "Attach card").IsEffectivelyEnabled);
+
+        Capture(scene.Window, directory, "D4-item-attached-1440x960.png");
+        scene.Close();
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheMoveFileConfirmationWithAttachments()
+    {
+        var directory = OutputDirectory();
+        var scene = Open(1100, 720, s => s.Overgrome, null);
+        var board = Assert.Single(scene.Window.GetVisualDescendants().OfType<BoardView>(), v => v.IsEffectivelyVisible);
+        var chip = VisibleButton(board, $"Show cards in {scene.SliceD.ConceptArt.Title}");
+        var menu = Assert.IsType<ContextMenu>(chip.ContextMenu);
+        chip.RaiseEvent(new ContextRequestedEventArgs());
+        Render(scene.Window);
+        var move = Assert.Single(menu.Items.OfType<MenuItem>(), m => (m.Header as string) == "Move File to…");
+        var targets = Assert.IsAssignableFrom<System.Collections.IEnumerable>(move.ItemsSource)
+            .OfType<BoardMoveTargetViewModel>().ToList();
+        menu.Close();
+        Render(scene.Window);
+
+        Assert.Single(targets, t => t.Title == "Physics Bridge").MoveCommand.Execute(null);
+        Render(scene.Window);
+
+        var card = Visible<Border>(scene.Window, "ProjectConfirmationCard");
+        var cardText = VisibleText(card);
+        Assert.Contains(
+            "Move \"Concept art\" to Physics Bridge? Its documents move with it. "
+                + "2 cards attached to items in Overgrome will be detached.",
+            cardText);
+        Assert.Contains("Move", cardText);
+        Assert.Contains("Keep", cardText);
+
+        Capture(scene.Window, directory, "D5-move-file-attachments-1100x720.png");
+        scene.Close();
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheSectionFlyout()
+    {
+        var directory = OutputDirectory();
+        var scene = Open(1100, 720, s => s.PhysicsBridge, null);
+        Click(scene.Window, VisibleButton(Named<Border>(Workspace(scene.Window), "SectionRail"), "Add a section"));
+
+        var texts = FlyoutTexts(scene.Window);
+        foreach (var kind in new[]
+                 {
+                     "Tracker · Named items with a status", "Sequence · Steps in order",
+                     "Log · Dated entries with a result", "Writing · One long note",
+                 })
+        {
+            Assert.Contains(kind, texts);
+        }
+
+        Capture(scene.Window, directory, "D6-section-flyout-1100x720.png");
+        scene.Close();
+    }
+}
+#endif
