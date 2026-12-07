@@ -173,3 +173,23 @@ Head at the gate: `d27aebd`. Close-out work after the Slice D gate: Copy table r
 E3's editing mode and the Log note field have no gate captures; the Slice D captures predate them.
 
 Gate: **green**.
+
+## Program close, second pass (2026-12-07)
+
+Owner rulings after the first close gate added: Copy table rows `2900373`; F1 migration 0025 indexes `be9eb86`; F2 Writing-note removal warning `f623c97`; F3 leave prompt `215a255`, fix `bf18536`; F4 deletes and Log entry editing `a4e6bad`, `77f2116`, fixes `94df4c9`, `a22e44d` (the Tracker header no longer overlaps its filter chips at 1100px); F5 captures `cd39fe4`. Every task had an independent review; F3 and F4 each needed one fix round, re-reviewed clean.
+
+| Step | Result |
+|---|---|
+| `dotnet format --verify-no-changes` | exit 0 |
+| `dotnet build -warnaserror` | 0 warnings, 0 errors (Debug and Release) |
+| BeBoosted.Tests | 1849 passed, 0 failed |
+| BeBoosted.Desktop.Tests, non-Ui | 1835 passed, 0 failed (`-- xUnit.MaxParallelThreads=2`) |
+| BeBoosted.Desktop.Tests, Ui A–M | 374 passed, 0 failed, 15 skipped (389) |
+| BeBoosted.Desktop.Tests, Ui N–Z | 524 passed, 0 failed, 38 skipped (562) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%\bb-gate-close2-fa1c2791`. Main window after 5.3 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: `Applied migration 21 board_cards` … `Applied migration 25 section_indexes`. |
+| Captures | `ProjectWorkspacesSliceDCaptureTests` gained D7–D12 (Writing editing at both sizes, the Log note field at both sizes, a Log entry in edit mode, the delete-item card, the leave prompt, the Writing-note removal card). D2, D3, D5, D6 regenerated for the UI that changed since Slice D; D10 regenerated after the header fix. |
+| Memory | No run was killed. |
+
+Controller eye check: D7, D9, D10 (after the fix) and D11 match the Copy table. D11's failure banner shows the test's injected failure text, not app wording. Other 1100px captures that show a Tracker predate the header fix.
+
+Gate: **green**.
