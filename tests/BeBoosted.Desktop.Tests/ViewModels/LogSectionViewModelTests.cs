@@ -780,4 +780,71 @@ public sealed class LogSectionViewModelTests
         Assert.DoesNotContain(scene.Log.Entries, e => e.IsEditing);
         Assert.NotNull(scene.Detail.Log);
     }
+
+    // ---- leaving with a row in edit mode (F4 fix round 1) -------------------------------------
+
+    [Fact]
+    public void SelectingAnotherSection_CommitsTheEditedRow()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 4 · full bridge v2");
+        row.EditCommand.Execute(null);
+        row.EditResult = "35";
+
+        scene.Select("Materials");
+
+        Assert.Equal(35, StoredEntry(scene, row.Id).Result);
+        Assert.Null(scene.Detail.Log);
+        Assert.True(scene.Detail.IsTrackerSelected);
+    }
+
+    [Fact]
+    public void SelectingAnotherSection_WhenTheCommitIsRefused_GoesAnyway_WithTheNotice()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 4 · full bridge v2");
+        row.EditCommand.Execute(null);
+        row.EditTitle = " ";
+
+        scene.Select("Materials");
+
+        Assert.Equal("A log entry needs a title.", scene.Shell.Failures.Message);
+        Assert.Equal("Test 4 · full bridge v2", StoredEntry(scene, row.Id).Title);
+        Assert.True(scene.Detail.IsTrackerSelected);
+    }
+
+    [Fact]
+    public void LeavingThePage_CommitsTheEditedRow()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditNote = "Held at 19 kg.";
+
+        scene.Shell.Projects.CloseDetail();
+
+        Assert.Equal("Held at 19 kg.", StoredEntry(scene, row.Id).Note);
+        Assert.Null(scene.Shell.Projects.Detail);
+    }
+
+    [Fact]
+    public void LeavingThePage_WhenTheCommitIsRefused_StaysPut_WithTheNotice()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditResult = "about 20";
+
+        scene.Shell.Projects.CloseDetail();
+
+        Assert.Equal("Enter a number.", scene.Shell.Failures.Message);
+        Assert.NotNull(scene.Shell.Projects.Detail);
+        Assert.True(Row(scene, row.Id).IsEditing);
+
+        Row(scene, row.Id).EditResult = "about 20";
+        Assert.False(scene.Shell.Projects.OnLeft());
+        Row(scene, row.Id).EditResult = "20";
+        Assert.True(scene.Shell.Projects.OnLeft());
+        Assert.Equal(20, StoredEntry(scene, row.Id).Result);
+    }
 }

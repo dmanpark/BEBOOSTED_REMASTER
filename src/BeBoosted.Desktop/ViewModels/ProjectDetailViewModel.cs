@@ -670,6 +670,13 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             leaving.SaveIfDirty();
         }
 
+        // Leaving a Log commits the row in edit mode, as clicking away would; a refused commit
+        // says why and the section changes anyway, as for Writing (F4).
+        if (Log is { } leavingLog && value?.SectionId != leavingLog.SectionId)
+        {
+            leavingLog.CommitPending();
+        }
+
         if (value?.Section is { Kind: SectionKind.Tracker } section)
         {
             if (Tracker?.SectionId != section.Id)
@@ -729,10 +736,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The page is being left (another project, the project list, or another section of the app):
-    /// a Writing section's editor saves what was typed in it (E3).
-    /// Returns false when that save failed.
+    /// a Writing section's editor saves what was typed in it (E3), and a Log row in edit mode
+    /// commits its fields (F4). Returns false when that save failed.
     /// </summary>
-    internal bool SaveBeforeLeaving() => Writing?.SaveIfDirty() ?? true;
+    internal bool SaveBeforeLeaving() => (Log?.CommitPending() ?? true) && (Writing?.SaveIfDirty() ?? true);
 
     /// <summary>The leave prompt's buttons (spec Copy table, "Leaving after a save failed twice").</summary>
     internal const string LeaveConfirmLabel = "Leave";
@@ -748,6 +755,13 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// </summary>
     internal bool LeaveOrAsk(Action leave)
     {
+        // A Log row in edit mode commits first; a refused commit stays put with the notice (F4).
+        // The refusal puts the field back from the store, so the next leave goes.
+        if (Log is { } log && !log.CommitPending())
+        {
+            return false;
+        }
+
         if (Writing is not { } writing || writing.SaveToLeave(out var askToLeave))
         {
             return true;

@@ -14,7 +14,28 @@ namespace BeBoosted.Desktop.Views;
 /// </summary>
 public partial class LogSectionView : UserControl
 {
-    public LogSectionView() => InitializeComponent();
+    private LogSectionViewModel? _subscribed;
+
+    public LogSectionView()
+    {
+        InitializeComponent();
+        DataContextChanged += (_, _) =>
+        {
+            if (_subscribed is { } old)
+            {
+                old.EditBegun -= OnEditBegun;
+            }
+
+            _subscribed = DataContext as LogSectionViewModel;
+            if (_subscribed is { } log)
+            {
+                log.EditBegun += OnEditBegun;
+            }
+        };
+    }
+
+    /// <summary>The menu's Edit puts keyboard focus in the row's title, once the row has its fields laid out.</summary>
+    private void OnEditBegun(LogEntryRowViewModel row) => FocusEditField("EditEntryTitle", row);
 
     private LogSectionViewModel? Log => DataContext as LogSectionViewModel;
 
@@ -126,11 +147,16 @@ public partial class LogSectionView : UserControl
             return;
         }
 
-        Dispatcher.UIThread.Post(
+        FocusEditField(field, after);
+    }
+
+    /// <summary>Focuses <paramref name="field"/> of <paramref name="row"/>'s edit grid once it is laid out, caret at the end.</summary>
+    private void FocusEditField(string field, LogEntryRowViewModel row)
+        => Dispatcher.UIThread.Post(
             () =>
             {
                 var box = this.GetVisualDescendants().OfType<TextBox>()
-                    .FirstOrDefault(t => t.Name == field && ReferenceEquals(t.DataContext, after));
+                    .FirstOrDefault(t => t.Name == field && ReferenceEquals(t.DataContext, row));
                 if (box is not null)
                 {
                     box.Focus();
@@ -138,7 +164,6 @@ public partial class LogSectionView : UserControl
                 }
             },
             DispatcherPriority.Background);
-    }
 
     /// <summary>The edited row's picker opens on the entry's date.</summary>
     private void OnEditDateFlyoutOpening(object? sender, EventArgs e)

@@ -119,7 +119,7 @@
                              AutomationProperties.Name="Entry title"
                              KeyDown="OnEditKeyDown" LostFocus="OnEditLostFocus" />
                     <TextBox x:Name="EditEntryResult" Grid.Column="2" Margin="12,0,0,0" Text="{Binding EditResult}"
-                             FontFamily="{DynamicResource FontMono}" PlaceholderText="Result"
+                             FontFamily="{DynamicResource FontMono}" PlaceholderText="{Binding ResultPlaceholder}"
                              AutomationProperties.Name="Result"
                              KeyDown="OnEditKeyDown" LostFocus="OnEditLostFocus" />
                     <TextBox x:Name="EditEntryNote" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="12,8,0,0"

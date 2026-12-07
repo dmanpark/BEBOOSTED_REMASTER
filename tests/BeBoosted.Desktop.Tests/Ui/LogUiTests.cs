@@ -533,4 +533,18 @@ public sealed class LogUiTests
         Assert.True(EditRow(window, "Test 2 · single truss").IsEffectivelyVisible);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void Edit_PutsFocusInTheTitle_AndTheResultShowsTheSectionsUnitAsItsPlaceholder()
+    {
+        var scene = Show();
+        var window = scene.Window;
+
+        OpenRowMenu(window, "Test 2 · single truss", "Edit");
+        Render(window);
+
+        Assert.True(EditBox(window, "Test 2 · single truss", "Entry title").IsFocused);
+        Assert.Equal("kg", EditBox(window, "Test 2 · single truss", "Result").PlaceholderText);
+        window.Close();
+    }
 }

@@ -153,7 +153,10 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
         var entries = _sections.GetLogEntries(Section.Id);
         var unit = Section.ResultUnit;
         var today = _clock.Today;
-        var rows = entries.Select(entry => new LogEntryRowViewModel(this, entry, unit, today)).ToList();
+        var placeholder = ResultPlaceholder;
+        var rows = entries
+            .Select(entry => new LogEntryRowViewModel(this, entry, unit, placeholder, today))
+            .ToList();
         SummaryText = SummaryTextFor(LogSummary.For(entries, Section.HigherIsBetter), unit);
 
         // The row in edit mode stays in edit mode, with the stored values; an entry that has gone
@@ -180,6 +183,9 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
     /// <summary>The row in edit mode, or null while every row shows its entry.</summary>
     public LogEntryRowViewModel? EditingRow { get; private set; }
+
+    /// <summary>Raised when the menu's Edit has put a row in edit mode: the view puts focus in its title.</summary>
+    public event Action<LogEntryRowViewModel>? EditBegun;
 
     /// <summary>
     /// The row menu's Delete: asks on the page's confirmation card, and confirming deletes only
@@ -214,7 +220,11 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
         // A commit just made reloaded the rows: the one asked for is found again by its entry.
         EditingRow = Entries.FirstOrDefault(entry => entry.Id == id);
         _editingId = EditingRow?.Id;
-        EditingRow?.BeginEditing();
+        if (EditingRow is { } editing)
+        {
+            editing.BeginEditing();
+            EditBegun?.Invoke(editing);
+        }
     }
 
     /// <summary>
@@ -398,7 +408,7 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
 /// <summary>One entry of a Log, as its row shows it, and its fields while the row is in edit mode.</summary>
 public sealed partial class LogEntryRowViewModel(
-    LogSectionViewModel owner, LogEntry entry, string? unit, DateOnly today) : ViewModelBase
+    LogSectionViewModel owner, LogEntry entry, string? unit, string resultPlaceholder, DateOnly today) : ViewModelBase
 {
     public LogEntry Entry { get; } = entry;
 
@@ -439,6 +449,9 @@ public sealed partial class LogEntryRowViewModel(
 
     /// <summary>The date picker opens on the entry's date.</summary>
     public DateTimeOffset PickerDate => new(Entry.LoggedOn.ToDateTime(TimeOnly.MinValue));
+
+    /// <summary>The edited result's placeholder, as the Add row's: the unit, else the label, else <c>Result</c>.</summary>
+    public string ResultPlaceholder => resultPlaceholder;
 
     public string EditName => $"Edit entry {Title}";
 
