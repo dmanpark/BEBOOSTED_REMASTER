@@ -338,7 +338,7 @@ Per the C2 frame with C1's glyphs: title, segmented status, number with label, s
 
 Per C3: `Item` under `Project`, disabled without a project; `None`, groups by section, Done and Dropped last and dimmed. Changing the project clears the field.
 
-- [ ] **Step 1: Failing tests.** **Step 2: Implement.** Commit: `feat: link a task to an item`.
+- [x] **Step 1: Failing tests.** **Step 2: Implement.** Commit: `feat: link a task to an item`.
 
 ### Task C6: The completion offer
 
@@ -347,12 +347,12 @@ Per C3: `Item` under `Project`, disabled without a project; `None`, groups by se
 
 Rules from the spec: offer only when the completed task links to an item, no other open task links to it, and the item is not Done or Dropped (step not checked). Calendar toast text `Completed "{task}".`, action `Mark "{item}" done` / `Check off "{step}"`, no Undo, 10-second window. Project page: inline text button under the row. Taking it sets the status through the same path as the panel; ignoring it changes nothing.
 
-- [ ] **Step 1: Failing tests:** no offer with another open linked task; no offer for a Done item; no toast at all when no offer applies (completion stays silent as today); taking the offer changes status once; ignoring and timing out changes nothing.
-- [ ] **Step 2: Implement.** Commit: `feat: offer to mark an item done after its last task`.
+- [x] **Step 1: Failing tests:** no offer with another open linked task; no offer for a Done item; no toast at all when no offer applies (completion stays silent as today); taking the offer changes status once; ignoring and timing out changes nothing.
+- [x] **Step 2: Implement.** Commit: `feat: offer to mark an item done after its last task`.
 
 ### Slice C gate
 
-- [ ] As before; migration 23; seeder adds Overgrome's Areas and Mobs and linked tasks with Done outcomes; captures of C1–C4 states into `docs/implementation/screenshots/PW-C/`. Record under "Slice C".
+- [x] As before; migration 23; seeder adds Overgrome's Areas and Mobs and linked tasks with Done outcomes; captures of C1–C4 states into `docs/implementation/screenshots/PW-C/`. Record under "Slice C".
 
 ---
 

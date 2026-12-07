@@ -77,3 +77,37 @@ Head at the gate: `6dcb7cd` (captures); code through `e8969c3` (B6 fix round 2).
 3. Deferred to after the program (owner): moving a linked File mid-sync can leave empty group folders under the old project; `Move File to…` is disabled while that File syncs.
 
 Gate: **green**.
+
+## Slice C (2026-12-06)
+
+Head at the gate: `63ec229` (gate fix: item panel beside the section); captures `e825873`, C2 captures regenerated in `63ec229`; code through `8d0c031` (C6 fix round).
+
+| Step | Result |
+|---|---|
+| `dotnet format BeBoosted.slnx --verify-no-changes` | exit 0 |
+| `dotnet build BeBoosted.slnx -warnaserror` | 0 warnings, 0 errors |
+| BeBoosted.Tests | 1771 passed, 0 failed (the first run was stopped by the harness for low system memory; retried once under the owner's standing permission) |
+| BeBoosted.Desktop.Tests, non-Ui | 1649 passed, 0 failed (`-- xUnit.MaxParallelThreads=2`) |
+| BeBoosted.Desktop.Tests, Ui A–M | 352 passed, 0 failed, 15 skipped (367) |
+| BeBoosted.Desktop.Tests, Ui N–Z | 495 passed, 0 failed, 26 skipped (521) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%\bb-gate-C-38185633`. Main window after 7.5 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: `Applied migration 21 board_cards`, `Applied migration 22 areas_and_project_status`, `Applied migration 23 sections`. |
+| Captures | `ProjectWorkspacesSliceCCaptureTests` (opt-in; 6 skip without `BEBOOSTED_SCREENSHOT_DIR`, 6 pass with it), data from `WorkspaceSeed.Populate` on `TestShell` services. 8 files in `docs/implementation/screenshots/PW-C/`. |
+
+### Captures compared with the frames
+
+| Capture | Frame | Matches | Differs |
+|---|---|---|---|
+| `C1-tracker-1440x960.png` / `-1280x800.png` | C1 (no rings) | `Mobs TRACKER`; filter chips `All` · `Planned` · `In progress` · `Done` and `Show dropped`; columns `NAME` · `HP` · `LAST WORKED` · `CARDS` in mono; glyphs: half-filled circle (In progress), empty circle (Planned), lime check (Done); `NOT YET`; `Add item`; the rail lists `Board`, `Areas`, `Mobs`, `+ Section`. No rings or bars. | The seed holds 3 Mobs rather than the frame's 6, and cards read 0 (attachments are Slice D). `LAST WORKED` reads `AUG 9` from the test clock. |
+| `C1-tracker-dropped-1440x960.png` | C1 | With `Show dropped` on, Puffcap shows the barred circle, struck through, at 0.55 opacity. | Dropped is set inside the capture test; the seed has no Dropped item. |
+| `C2-item-panel-1440x960.png` / `-1280x800.png` | C2 | 360px panel: title, segmented status with `In progress` lit, `HP 40`, `SPEC`, `SESSIONS` with `2 sessions · 2 h 30 · last Sun, Aug 9`, `LINKED TASKS` with `2 of 2 sessions done`, `ATTACHED` with `No cards attached.`; the selected row's lime left edge; the table narrowed beside the panel with every column and the filter row visible (after the gate fix). | No `+ Attach card` (Slice D, owner). No checkboxes on linked tasks (owner). The panel shows Spore Crawler rather than Mycelium Knight, which the seed doesn't link. |
+| `C3-task-editor-item-1100x720.png` | C3 | The app's WHOLE TASK editor over the Week view; `ITEM` field with `None`, groups `AREAS` and `MOBS`, then `DONE` with Puffcap dimmed and its section name `Mobs` in pencil gray. | Sections in the app's order (Areas before Mobs). The selected row has the app's highlight rather than a check. |
+| `C4-completion-offer-1440x960.png` | C4 | Today list after completing the item's last open linked task: the Calendar toast `Completed "Sketch the Spore Crawler".` with `Mark "Spore Crawler" done` and no Undo. | The toast keeps the app's existing dark style with a lime action button; the frame drew a light notice with a plain link. The surrounding Today screen is the app's, as the README notes. |
+| `C4-completion-offer-inline-1440x960.png` | none | The project page's right column: the completed row struck through, with the quiet text button `Mark "Spore Crawler" done` under it. | No frame for this state. |
+
+### Findings (none blocks the gate)
+
+1. Fixed at the gate (`63ec229`, reviewed clean): the 360px item panel covered the Tracker table's right edge (at 1440×960 the `CARDS` column was hidden and `Show dropped` read `Show`). The middle column now ends where the panel begins; the closed layout is unchanged.
+2. Test runs now follow the owner's memory rules (2026-12-04 and 2026-12-06): xUnit at 2 threads, the Ui half split A–M / N–Z, one retry after a memory kill. The only kill at this gate was BeBoosted.Tests, stopped by the harness while the session was idle; the retry passed.
+3. Minor findings carried to the final whole-branch review are listed in the SDD ledger (among them: no headless UI test for the inline offer button; the covered right column stays in the focus order while the panel is open).
+
+Gate: **green**.
