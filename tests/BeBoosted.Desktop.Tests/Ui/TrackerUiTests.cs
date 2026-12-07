@@ -35,11 +35,11 @@ public sealed class TrackerUiTests
         public ProjectDetailViewModel Detail => Shell.Projects.Detail ?? throw new InvalidOperationException("No detail.");
     }
 
-    private static Scene Show()
+    private static Scene Show(int width = 1440, int height = 960)
     {
         var shell = TestShell.Create();
         var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
-        var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
+        var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();
         shell.NavigateCommand.Execute(AppSection.Projects);
         shell.Projects.OpenProject(seeded.Overgrome.Id);
@@ -526,6 +526,36 @@ public sealed class TrackerUiTests
         Click(window, Named<Button>(card, "ProjectPromptConfirmButton"));
 
         Assert.Equal(["Spore Crawler", "Puffcap"], RowTitles(window));
+        window.Close();
+    }
+
+    // ---- the header at narrow widths (F4 fix round 1) -------------------------------------------
+
+    private static Rect BoundsIn(Window window, Control control)
+        => new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
+
+    [AvaloniaTheory]
+    [InlineData(1100, 720)]
+    [InlineData(1280, 800)]
+    [InlineData(1440, 960)]
+    public void TheHeader_KeepsTheTitleAndKindLabelClearOfTheFilterChips(int width, int height)
+    {
+        var scene = Show(width, height);
+        var window = scene.Window;
+        Click(window, RailEntry(window, "Mobs"));
+        var tracker = Tracker(window);
+
+        var title = BoundsIn(window, Named<TextBlock>(tracker, "TrackerTitle"));
+        var label = BoundsIn(window, Named<TextBlock>(tracker, "TrackerKindLabel"));
+        var chips = Named<Control>(tracker, "TrackerHeaderTools");
+        var all = BoundsIn(window, VisibleButton(tracker, "Show All"));
+        var showDropped = BoundsIn(window, Named<Button>(tracker, "ShowDroppedButton"));
+        var centre = BoundsIn(window, tracker);
+
+        Assert.False(label.Intersects(all), $"TRACKER {label} runs under All {all} at {width}");
+        Assert.False(title.Intersects(all), $"the title {title} runs under All {all} at {width}");
+        Assert.True(showDropped.Right <= centre.Right + 0.5, $"Show dropped {showDropped} leaves the centre {centre}");
+        Assert.True(chips.IsEffectivelyVisible);
         window.Close();
     }
 }

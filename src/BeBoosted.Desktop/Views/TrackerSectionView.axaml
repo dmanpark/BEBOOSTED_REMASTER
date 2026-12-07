@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             xmlns:controls="using:BeBoosted.Desktop.Controls"
              x:Class="BeBoosted.Desktop.Views.TrackerSectionView"
              x:DataType="vm:TrackerSectionViewModel">
 
@@ -73,8 +74,16 @@
 
   <DockPanel Margin="24,22,24,0">
     <!-- ================= Header ================= -->
-    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+    <!-- The chips sit at the header's right end when they fit beside the title, and move onto
+         a row of their own under it when they do not (at 1100 wide), so nothing overlaps. -->
+    <controls:SectionHeaderPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock x:Name="TrackerTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeSectionTitle}"
+                   FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" MaxWidth="320" />
+        <TextBlock x:Name="TrackerKindLabel" Classes="metaLabel" Text="{Binding KindLabel}" VerticalAlignment="Center" Margin="0,4,0,0" />
+      </StackPanel>
+      <StackPanel x:Name="TrackerHeaderTools" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
         <ItemsControl ItemsSource="{Binding Chips}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
@@ -99,13 +108,7 @@
           </StackPanel>
         </Button>
       </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-        <TextBlock x:Name="TrackerTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeSectionTitle}"
-                   FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
-                   TextTrimming="CharacterEllipsis" MaxWidth="320" />
-        <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" VerticalAlignment="Center" Margin="0,4,0,0" />
-      </StackPanel>
-    </DockPanel>
+    </controls:SectionHeaderPanel>
 
     <!-- ================= Column headings ================= -->
     <Border DockPanel.Dock="Top" BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
