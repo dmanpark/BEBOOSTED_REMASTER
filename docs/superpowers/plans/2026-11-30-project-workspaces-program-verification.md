@@ -146,3 +146,30 @@ Head at the gate: `24cec20` (captures); seed `43d4c70`; code through `c3fc96a` (
 4. Minor review findings carried to the final whole-branch review are in the SDD ledger.
 
 Gate: **green**.
+
+## Program close (2026-12-07)
+
+Head at the gate: `d27aebd`. Close-out work after the Slice D gate: Copy table rows `f65714d`; E1 `334c50e`; E2 `21a78a9`; E3 `26910a1`, `bf10eff`, fix `e0f2a32`; final-review fixes `c65d7b8`, `d27aebd`.
+
+| Step | Result |
+|---|---|
+| `dotnet format --verify-no-changes` | exit 0 |
+| `dotnet build -warnaserror` | 0 warnings, 0 errors (Debug and Release) |
+| BeBoosted.Tests | 1838 passed, 0 failed |
+| BeBoosted.Desktop.Tests, non-Ui | 1796 passed, 0 failed (`-- xUnit.MaxParallelThreads=2`) |
+| BeBoosted.Desktop.Tests, Ui A–M | 367 passed, 0 failed, 15 skipped (382) |
+| BeBoosted.Desktop.Tests, Ui N–Z | 518 passed, 0 failed, 32 skipped (550) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%\bb-gate-close-bc961df5`. Main window after 3.2 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: `Applied migration 21 board_cards`, `22 areas_and_project_status`, `23 sections`, `24 logs_writing_attachments`. |
+| Memory | No run was killed at this gate. |
+
+### Reviews
+
+- E1, E2: spec ✅, quality Approved (minors in the SDD ledger).
+- E3: Needs fixes (Escape double-acting with an open drawer; a failed save's notice wiped on leaving Projects); fixed in `e0f2a32`, re-review clean.
+- Final whole-branch review (`7c375bc..e0f2a32`): With fixes, 0 Critical, 4 Important. Three fixed in `c65d7b8` and `d27aebd` (item panel number precision, Writing save on window close, Board thumbnail cache memory) with the minors listed in the progress file; scoped re-review clean. The fourth (no delete for items, steps and entries; no Log entry edit) is parked for the owner.
+
+### Not captured
+
+E3's editing mode and the Log note field have no gate captures; the Slice D captures predate them.
+
+Gate: **green**.
