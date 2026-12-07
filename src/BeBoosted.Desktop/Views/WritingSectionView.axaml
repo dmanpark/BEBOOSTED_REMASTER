@@ -9,7 +9,10 @@
        the title in the serif, a mono WRITING · EDITED line, then the section's Note in the existing
        note reading surface (NoteReaderView, the very one Frame 06 shows), margin questions (F1)
        included. "Ask about this" is the reading pane's own button, on the reader's own command.
-       A Note deleted elsewhere, or one that could not be read, leaves one plain line instead. -->
+       A Note deleted elsewhere, or one that could not be read, leaves one plain line instead.
+       Edit / Done (E3) swaps the reader for a plain editor of the Note's text, in the reading
+       surface's serif; it saves on Done, Escape, losing focus, leaving, and every 30 s while
+       changed, never on each pause. -->
 
   <DockPanel Margin="24,22,24,0">
     <!-- ================= Header ================= -->
@@ -21,13 +24,20 @@
                    TextTrimming="CharacterEllipsis" />
         <TextBlock x:Name="WritingMeta" Classes="metaLabel" Text="{Binding MetaText}" />
       </StackPanel>
-      <!-- Not focusable, as in the reading pane: a focusable button would take the note's
-           selection away on the very press meant to pin it. -->
-      <Button Grid.Column="1" VerticalAlignment="Center" Content="Ask about this" Height="26" Padding="10,0"
-              Focusable="False" FontSize="{StaticResource TextSizeSmall}"
-              IsVisible="{Binding HasNote}"
-              Command="{Binding Reader.AskAboutThisCommand}"
-              AutomationProperties.Name="Ask about this" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+        <!-- Not focusable, as in the reading pane: a focusable button would take the note's
+             selection away on the very press meant to pin it. -->
+        <Button VerticalAlignment="Center" Content="Ask about this" Height="26" Padding="10,0"
+                Focusable="False" FontSize="{StaticResource TextSizeSmall}"
+                IsVisible="{Binding IsReading}"
+                Command="{Binding Reader.AskAboutThisCommand}"
+                AutomationProperties.Name="Ask about this" />
+        <Button x:Name="WritingEditToggle" Classes="link" VerticalAlignment="Center"
+                Content="{Binding ToggleText}"
+                IsVisible="{Binding CanEdit}"
+                Click="OnToggleClick"
+                AutomationProperties.Name="{Binding ToggleName}" />
+      </StackPanel>
     </Grid>
 
     <TextBlock DockPanel.Dock="Top" x:Name="WritingNoteGone" Classes="secondary"
@@ -35,8 +45,21 @@
                IsVisible="{Binding HasPlainLine}" TextWrapping="Wrap" />
 
     <!-- ================= The Note ================= -->
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasNote}">
-      <views:NoteReaderView x:Name="WritingReader" Margin="0,0,0,28" DataContext="{Binding Reader}" />
-    </ScrollViewer>
+    <Panel>
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsReading}">
+        <views:NoteReaderView x:Name="WritingReader" Margin="0,0,0,28" DataContext="{Binding Reader}" />
+      </ScrollViewer>
+      <!-- Plain text only: no rich text, the reading surface's serif and size. -->
+      <TextBox x:Name="WritingEditor" Margin="0,0,0,28"
+               Text="{Binding EditText}"
+               IsVisible="{Binding IsEditing}"
+               AcceptsReturn="True" TextWrapping="Wrap"
+               VerticalContentAlignment="Top"
+               FontFamily="{StaticResource FontSerif}"
+               FontSize="{StaticResource TextSizeBodyLarge}"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               AutomationProperties.Name="Note text"
+               LostFocus="OnEditorLostFocus" />
+    </Panel>
   </DockPanel>
 </UserControl>

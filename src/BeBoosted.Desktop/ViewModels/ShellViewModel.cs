@@ -217,12 +217,20 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowDragHint))]
     public partial AppSection ActiveSection { get; private set; } = AppSection.Calendar;
 
-    /// <summary>Leaving the Calendar dismisses a completion offer on its toast (fix round 1 of C6).</summary>
+    /// <summary>
+    /// Leaving the Calendar dismisses a completion offer on its toast (fix round 1 of C6); leaving
+    /// Projects saves what a Writing section's editor holds (E3).
+    /// </summary>
     partial void OnActiveSectionChanged(AppSection oldValue, AppSection newValue)
     {
         if (oldValue == AppSection.Calendar && newValue != AppSection.Calendar)
         {
             Calendar.DismissCompletionOffer();
+        }
+
+        if (oldValue == AppSection.Projects && newValue != AppSection.Projects)
+        {
+            Projects.OnLeft();
         }
     }
 

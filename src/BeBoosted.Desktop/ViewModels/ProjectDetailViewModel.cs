@@ -664,6 +664,12 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             return;
         }
 
+        // Leaving a Writing section keeps what was typed in its editor (E3).
+        if (Writing is { } leaving && value?.SectionId != leaving.SectionId)
+        {
+            leaving.SaveIfDirty();
+        }
+
         if (value?.Section is { Kind: SectionKind.Tracker } section)
         {
             if (Tracker?.SectionId != section.Id)
@@ -707,7 +713,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 Sequence = null;
                 Log = null;
                 Writing = new WritingSectionViewModel(
-                    writing, _owner.FindResource, noteId => _owner.NoteReaderFor(Project, noteId), _clock, _notices);
+                    writing, _owner.FindResource, noteId => _owner.NoteReaderFor(Project, noteId),
+                    _service, _owner.NotifyTasksMutated, _clock, _notices);
             }
         }
         else
@@ -718,6 +725,12 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             Writing = null;
         }
     }
+
+    /// <summary>
+    /// The page is being left (another project, the project list, or another section of the app):
+    /// a Writing section's editor saves what was typed in it (E3).
+    /// </summary>
+    internal void SaveBeforeLeaving() => Writing?.SaveIfDirty();
 
     /// <summary>Another section, or the Board, closes the item panel: it belongs to the section it opened from.</summary>
     partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();

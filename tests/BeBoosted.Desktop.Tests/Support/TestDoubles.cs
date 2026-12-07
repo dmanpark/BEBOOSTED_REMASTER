@@ -1098,7 +1098,22 @@ public sealed class InMemoryResourceRepository : IResourceRepository
 
     public void Add(Resource resource) => _resources[resource.Id] = Clone(resource);
 
-    public void Update(Resource resource) => _resources[resource.Id] = Clone(resource);
+    /// <summary>
+    /// Thrown by the next <see cref="Update"/> and then cleared; null, the default, lets writes
+    /// run. A Writing section's save is otherwise impossible to fail while its Note exists.
+    /// </summary>
+    public Exception? NextUpdateFailure { get; set; }
+
+    public void Update(Resource resource)
+    {
+        if (NextUpdateFailure is { } failure)
+        {
+            NextUpdateFailure = null;
+            throw failure;
+        }
+
+        _resources[resource.Id] = Clone(resource);
+    }
 
     public void Delete(ResourceId id)
     {

@@ -37,9 +37,9 @@ public sealed class WritingSectionViewModelTests
     }
 
     /// <summary>The <c>bb seed</c> sample set with <paramref name="project"/>'s page open.</summary>
-    private static Scene Open(Func<SeededWorkspace, ProjectId> project)
+    private static Scene Open(Func<SeededWorkspace, ProjectId> project, InMemoryResourceRepository? resources = null)
     {
-        var shell = TestShell.Create();
+        var shell = TestShell.Create(resources: resources);
         var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         shell.Projects.OpenProject(project(seeded));
         return new Scene(shell, seeded);
@@ -55,9 +55,9 @@ public sealed class WritingSectionViewModelTests
     }
 
     /// <summary>Overgrome (which has no File) with a Writing section "Story" holding <see cref="Prose"/>, selected.</summary>
-    private static Scene OpenStory()
+    private static Scene OpenStory(InMemoryResourceRepository? resources = null)
     {
-        var scene = Open(s => s.Overgrome.Id);
+        var scene = Open(s => s.Overgrome.Id, resources);
         Assert.True(CreateStory(scene));
         var noteId = scene.Stored("Story").NoteResourceId ?? throw new InvalidOperationException("No note.");
         scene.Projects.UpdateNote(noteId, Prose);
@@ -239,6 +239,8 @@ public sealed class WritingSectionViewModelTests
             section,
             _ => throw new Microsoft.Data.Sqlite.SqliteException("SQLite Error 10: 'disk I/O error'.", 10),
             _ => throw new InvalidOperationException("The reader is never opened when the note cannot be read."),
+            TestShell.ProjectServiceOf(TestShell.Create()),
+            () => { },
             new FakeClock(TestShell.DesignDate),
             notices);
 
@@ -247,6 +249,274 @@ public sealed class WritingSectionViewModelTests
         Assert.False(writing.HasNote);
         Assert.True(writing.HasPlainLine);
         Assert.Equal("Couldn't read that section.", writing.PlainLineText);
+    }
+
+    // ---- editing (E3) ------------------------------------------------------------------------
+
+    private const string Revised =
+        "Character A found the knight asleep at the edge of the Rotwood.\nThe well had gone quiet.";
+
+    /// <summary>Counts the page's announcements and the reader's reloads (one Reset of its rows each).</summary>
+    private sealed class Counts
+    {
+        public Counts(Scene scene)
+        {
+            scene.Reader.Resources.CollectionChanged += (_, e) =>
+            {
+                if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+                {
+                    Reloads++;
+                }
+            };
+            scene.Shell.Calendar.DataChanged += () => Announcements++;
+        }
+
+        public int Reloads { get; private set; }
+
+        public int Announcements { get; private set; }
+    }
+
+    private static ResourceId NoteIdOf(Scene scene)
+        => scene.Stored("Story").NoteResourceId ?? throw new InvalidOperationException("No note.");
+
+    private static string? StoredText(Scene scene) => scene.Shell.Projects.FindResource(NoteIdOf(scene))?.Content;
+
+    /// <summary>Story in editing mode with <see cref="Revised"/> typed over its Note.</summary>
+    private static Scene EditStory(InMemoryResourceRepository? resources = null)
+    {
+        var scene = OpenStory(resources);
+        scene.Writing.ToggleEditingCommand.Execute(null);
+        scene.Writing.EditText = Revised;
+        return scene;
+    }
+
+    [Fact]
+    public void Edit_OpensTheEditorOnTheNotesText_AndTheToggleSaysDone()
+    {
+        var scene = OpenStory();
+        Assert.True(scene.Writing.IsReading);
+        Assert.False(scene.Writing.IsEditing);
+        Assert.True(scene.Writing.CanEdit);
+        Assert.Equal("Edit", scene.Writing.ToggleText);
+        Assert.Equal("Edit Story", scene.Writing.ToggleName);
+
+        scene.Writing.ToggleEditingCommand.Execute(null);
+
+        Assert.True(scene.Writing.IsEditing);
+        Assert.False(scene.Writing.IsReading);
+        Assert.Equal(Prose, scene.Writing.EditText);
+        Assert.Equal("Done", scene.Writing.ToggleText);
+        Assert.Equal("Done editing Story", scene.Writing.ToggleName);
+    }
+
+    [Fact]
+    public void Done_SavesTheTypedText_WithOneReloadAndOneAnnouncement_AndTheReaderShowsIt()
+    {
+        var scene = EditStory();
+        var counts = new Counts(scene);
+
+        scene.Writing.ToggleEditingCommand.Execute(null);
+
+        Assert.Equal(Revised, StoredText(scene));
+        Assert.False(scene.Writing.IsEditing);
+        Assert.True(scene.Writing.IsReading);
+        Assert.Equal(Revised, string.Concat(scene.Reader.NoteSegments.Select(s => s.Text)));
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void ASaveWhileEditing_TheEditorLosingFocus_KeepsTheEditorAsItWas()
+    {
+        var scene = EditStory();
+        var counts = new Counts(scene);
+
+        Assert.True(scene.Writing.SaveIfDirty());
+
+        Assert.Equal(Revised, StoredText(scene));
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+        Assert.Equal("WRITING · EDITED AUG 11", scene.Writing.MetaText);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void SelectingAnotherSection_SavesTheTypedText()
+    {
+        var scene = EditStory();
+
+        scene.Detail.SelectedRailEntry = scene.Entry("Areas");
+
+        Assert.Equal(Revised, StoredText(scene));
+        Assert.True(scene.Detail.IsTrackerSelected);
+    }
+
+    [Fact]
+    public void SelectingTheBoard_SavesTheTypedText()
+    {
+        var scene = EditStory();
+
+        scene.Detail.SelectedRailEntry = scene.Detail.RailEntries[0];
+
+        Assert.Equal(Revised, StoredText(scene));
+        Assert.True(scene.Detail.IsBoardSelected);
+    }
+
+    [Fact]
+    public void LeavingProjectsForTheCalendar_SavesTheTypedText()
+    {
+        var scene = EditStory();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+        Assert.Equal(Revised, StoredText(scene));
+    }
+
+    [Fact]
+    public void OpeningAnotherProject_SavesTheTypedText()
+    {
+        var scene = EditStory();
+        var noteId = NoteIdOf(scene);
+
+        scene.Shell.Projects.OpenProject(scene.Seeded.PhysicsBridge.Id);
+
+        Assert.Equal(Revised, scene.Shell.Projects.FindResource(noteId)?.Content);
+        Assert.Equal(scene.Seeded.PhysicsBridge.Id, scene.Detail.Project.Id);
+    }
+
+    [Fact]
+    public void GoingBackToTheProjectList_SavesTheTypedText()
+    {
+        var scene = EditStory();
+        var noteId = NoteIdOf(scene);
+
+        scene.Shell.Projects.CloseDetailCommand.Execute(null);
+
+        Assert.Equal(Revised, scene.Shell.Projects.FindResource(noteId)?.Content);
+    }
+
+    [Fact]
+    public void Escape_SavesAndReturnsToReading()
+    {
+        var scene = EditStory();
+
+        Assert.True(scene.Writing.FinishEditing());
+
+        Assert.Equal(Revised, StoredText(scene));
+        Assert.False(scene.Writing.IsEditing);
+    }
+
+    [Fact]
+    public void Escape_WithNothingChanged_SavesNothing_NoReloadAndNoAnnouncement()
+    {
+        var scene = OpenStory();
+        var before = scene.Shell.Projects.FindResource(NoteIdOf(scene))?.ModifiedAt;
+        scene.Writing.ToggleEditingCommand.Execute(null);
+        var counts = new Counts(scene);
+
+        Assert.True(scene.Writing.FinishEditing());
+
+        Assert.False(scene.Writing.IsEditing);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+        Assert.Equal(before, scene.Shell.Projects.FindResource(NoteIdOf(scene))?.ModifiedAt);
+    }
+
+    [Fact]
+    public void AFailedSave_OnEscapeOrDone_StaysInEditing_WithTheTypedText_AndSaysWhy()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStory(resources);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        Assert.False(scene.Writing.FinishEditing());
+
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+        Assert.Equal(Prose, StoredText(scene));
+
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Writing.ToggleEditingCommand.Execute(null);
+
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+    }
+
+    [Fact]
+    public void TheTimer_SavesOncePerDirtyPeriod_EveryThirtySeconds()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(30), WritingSectionViewModel.AutosaveInterval);
+        var scene = EditStory();
+        var counts = new Counts(scene);
+
+        scene.Writing.SaveOnTick();
+        Assert.Equal(1, counts.Announcements);
+        Assert.Equal(Revised, StoredText(scene));
+
+        scene.Writing.SaveOnTick();
+        Assert.Equal(1, counts.Announcements);
+
+        scene.Writing.EditText = Revised + " The end.";
+        scene.Writing.SaveOnTick();
+        Assert.Equal(2, counts.Announcements);
+        Assert.Equal(Revised + " The end.", StoredText(scene));
+        Assert.True(scene.Writing.IsEditing);
+    }
+
+    [Fact]
+    public void TheTimer_InReadingMode_SavesNothing()
+    {
+        var scene = OpenStory();
+        var counts = new Counts(scene);
+
+        scene.Writing.SaveOnTick();
+
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public async Task ASave_FlagsTheNotesMarginAnswers_NeedsReview()
+    {
+        var scene = OpenStory();
+        const string Passage = "The knight guards the well";
+        scene.Reader.SetTextSelection(Prose.IndexOf(Passage, StringComparison.Ordinal), Passage.Length);
+        scene.Reader.AskAboutThisCommand.Execute(null);
+        scene.Reader.QuestionText = "Why does the knight stay?";
+        await scene.Reader.SubmitQuestionCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("NEEDS REVIEW", Assert.Single(scene.Reader.Annotations).HeaderText, StringComparison.Ordinal);
+
+        scene.Writing.ToggleEditingCommand.Execute(null);
+        scene.Writing.EditText = Revised;
+        scene.Writing.ToggleEditingCommand.Execute(null);
+
+        Assert.Equal("AUG 11 · NEEDS REVIEW", Assert.Single(scene.Reader.Annotations).HeaderText);
+    }
+
+    [Fact]
+    public void ANoteDeletedWhileEditing_TheSaveSaysSo_AndTheSectionShowsThePlainLine()
+    {
+        var scene = EditStory();
+        scene.Projects.DeleteResource(NoteIdOf(scene));
+
+        Assert.False(scene.Writing.FinishEditing());
+
+        Assert.Equal("That resource no longer exists.", scene.Shell.Failures.Message);
+        Assert.False(scene.Writing.IsEditing);
+        Assert.True(scene.Writing.IsNoteGone);
+        Assert.True(scene.Writing.HasPlainLine);
+        Assert.False(scene.Writing.CanEdit);
+    }
+
+    [Fact]
+    public void WithNoNote_ThereIsNothingToEdit()
+    {
+        var scene = OpenStory();
+        scene.Projects.DeleteResource(NoteIdOf(scene));
+        scene.Detail.Refresh();
+
+        Assert.False(scene.Writing.CanEdit);
+        scene.Writing.ToggleEditingCommand.Execute(null);
+        Assert.False(scene.Writing.IsEditing);
     }
 
     // ---- delete ------------------------------------------------------------------------------

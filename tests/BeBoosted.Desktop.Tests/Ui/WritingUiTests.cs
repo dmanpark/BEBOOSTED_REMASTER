@@ -5,6 +5,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Desktop.Seeding;
@@ -185,6 +186,132 @@ public sealed class WritingUiTests
         var view = Named<NoteReaderView>(Writing(window), "WritingReader");
         Assert.True(Named<Control>(view, "AnnotationColumn").IsEffectivelyVisible);
         Assert.True(Named<TextBox>(view, "QuestionField").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    // ---- editing (E3) ------------------------------------------------------------------------
+
+    private const string Typed = "Character A found the knight asleep.";
+
+    private static TextBox Editor(Window window) => Named<TextBox>(Writing(window), "WritingEditor");
+
+    private static string? StoredText(Scene scene)
+    {
+        var noteId = TestShell.SectionServiceOf(scene.Shell).GetSections(scene.Seeded.Overgrome.Id)
+            .Single(s => s.Title == "Story").NoteResourceId ?? throw new InvalidOperationException("No note.");
+        return scene.Shell.Projects.FindResource(noteId)?.Content;
+    }
+
+    /// <summary>Story in editing mode through its Edit button, with <see cref="Typed"/> typed over the Note.</summary>
+    private static Scene TypeIntoStory()
+    {
+        var scene = ShowStory();
+        var window = scene.Window;
+        Click(window, VisibleButton(Writing(window), "Edit Story"));
+        var editor = Editor(window);
+        Assert.True(editor.IsFocused);
+        editor.SelectAll();
+        window.KeyTextInput(Typed);
+        Render(window);
+        return scene;
+    }
+
+    [AvaloniaFact]
+    public void Edit_ShowsTheSerifEditor_InPlaceOfTheReader_AndDoneSavesWhatWasTyped()
+    {
+        var scene = ShowStory();
+        var window = scene.Window;
+        var edit = VisibleButton(Writing(window), "Edit Story");
+        Assert.Equal("Edit", edit.Content);
+        Assert.False(Editor(window).IsEffectivelyVisible);
+
+        Click(window, edit);
+
+        var editor = Editor(window);
+        Assert.True(editor.IsEffectivelyVisible);
+        Assert.Equal("Note text", AutomationProperties.GetName(editor));
+        Assert.True(editor.AcceptsReturn);
+        Assert.Equal(TextWrapping.Wrap, editor.TextWrapping);
+        Assert.Contains("Newsreader", editor.FontFamily.Name, StringComparison.Ordinal);
+        Assert.Equal(Prose, editor.Text);
+        Assert.False(Named<NoteReaderView>(Writing(window), "WritingReader").IsEffectivelyVisible);
+        Assert.DoesNotContain(
+            Writing(window).GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Ask about this");
+        var done = VisibleButton(Writing(window), "Done editing Story");
+        Assert.Equal("Done", done.Content);
+
+        editor.SelectAll();
+        window.KeyTextInput(Typed);
+        Click(window, done);
+
+        Assert.Equal(Typed, StoredText(scene));
+        Assert.False(Editor(window).IsEffectivelyVisible);
+        var reader = Named<NoteReaderView>(Writing(window), "WritingReader");
+        Assert.True(reader.IsEffectivelyVisible);
+        Assert.Equal(Typed, Named<SelectableTextBlock>(reader, "NoteText").Inlines?.Text);
+        Assert.True(VisibleButton(Writing(window), "Edit Story").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void FocusLeavingTheEditor_SavesWhatWasTyped_AndKeepsEditing()
+    {
+        var scene = TypeIntoStory();
+        var window = scene.Window;
+
+        VisibleButton(Writing(window), "Done editing Story").Focus();
+        Render(window);
+
+        Assert.Equal(Typed, StoredText(scene));
+        Assert.True(Editor(window).IsEffectivelyVisible);
+        Assert.Equal(Typed, Editor(window).Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Escape_InTheEditor_SavesWhatWasTyped_AndReturnsToReading()
+    {
+        var scene = TypeIntoStory();
+        var window = scene.Window;
+
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Render(window);
+
+        Assert.Equal(Typed, StoredText(scene));
+        Assert.False(Editor(window).IsEffectivelyVisible);
+        Assert.True(Named<NoteReaderView>(Writing(window), "WritingReader").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void ClickingAnotherSection_SavesWhatWasTyped()
+    {
+        var scene = TypeIntoStory();
+        var window = scene.Window;
+
+        Click(window, RailEntry(window, "Mobs"));
+
+        Assert.Equal(Typed, StoredText(scene));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void WithNoNote_TheEditButtonIsHidden()
+    {
+        var scene = ShowStory();
+        var window = scene.Window;
+        var noteId = TestShell.SectionServiceOf(scene.Shell).GetSections(scene.Seeded.Overgrome.Id)
+            .Single(s => s.Title == "Story").NoteResourceId ?? throw new InvalidOperationException("No note.");
+
+        TestShell.ProjectServiceOf(scene.Shell).DeleteResource(noteId);
+        scene.Detail.Refresh();
+        Render(window);
+
+        Assert.DoesNotContain(
+            Writing(window).GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) is "Edit Story" or "Done editing Story");
+        Assert.False(Editor(window).IsEffectivelyVisible);
         window.Close();
     }
 

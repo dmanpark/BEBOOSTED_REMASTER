@@ -393,6 +393,8 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     public void OpenProject(ProjectId id)
     {
+        // Leaving the open project page keeps what its Writing editor holds (E3).
+        Detail?.SaveBeforeLeaving();
         if (_projects.GetById(id) is { } project)
         {
             Detail = new ProjectDetailViewModel(
@@ -666,6 +668,12 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
         }
     }
 
+    /// <summary>
+    /// The shell has taken this section off screen (the counterpart of <see cref="OnShown"/>): a
+    /// Writing section's editor on the open project page saves what was typed in it (E3).
+    /// </summary>
+    public void OnLeft() => Detail?.SaveBeforeLeaving();
+
     [RelayCommand]
     internal void CloseFile()
     {
@@ -693,6 +701,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     [RelayCommand]
     internal void CloseDetail()
     {
+        Detail?.SaveBeforeLeaving();
         ClearDetail();
         ReloadList();
     }
