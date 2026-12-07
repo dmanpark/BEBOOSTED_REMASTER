@@ -6,6 +6,7 @@ using BeBoosted.Desktop.Platform;
 using BeBoosted.Desktop.Services;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -418,6 +419,16 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
             this, project, _service, _files, _calendar, _clock, _notices, _drive, _sections);
         return true;
     }
+
+    /// <summary>
+    /// The sentence a removal's confirmation appends when the card is a Writing section's Note
+    /// (the first such section in display order), with its leading space; empty for any other card.
+    /// </summary>
+    internal string WritingNoteWarning(ProjectId projectId, ResourceId cardId)
+        => _sections.GetSections(projectId)
+            .FirstOrDefault(s => s.Kind == SectionKind.Writing && s.NoteResourceId == cardId) is { } section
+            ? $" It's the note for the '{section.Title}' section, which will be empty."
+            : string.Empty;
 
     public void OpenFile(ProjectFileId id)
     {

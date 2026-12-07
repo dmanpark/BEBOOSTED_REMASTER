@@ -912,6 +912,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         var message = row.Resource.StoredPath is null
             ? $"Remove '{row.Title}' from this File?"
             : $"Remove '{row.Title}' from this File? Its stored document is deleted too.";
+        message += _owner.WritingNoteWarning(Project.Id, row.Resource.Id);
         Confirmation = new ConfirmationPrompt(message, "Remove", IsTaskDeletion: false);
         _pendingConfirmedAction = () => DeleteResource(row);
     }

@@ -629,6 +629,7 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
         var message = card.Card.StoredPath is null
             ? $"Remove '{card.Title}' from this File?"
             : $"Remove '{card.Title}' from this File? Its stored document is deleted too.";
+        message += _owner.WritingNoteWarning(_projectId, card.Id);
         _page.Ask(
             new ConfirmationPrompt(message, "Remove", IsTaskDeletion: false),
             () => TryMutate(() => _service.DeleteResource(card.Id), refresh: Announce));

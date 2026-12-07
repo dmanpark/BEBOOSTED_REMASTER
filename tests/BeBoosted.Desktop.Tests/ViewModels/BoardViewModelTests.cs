@@ -779,6 +779,91 @@ public sealed class BoardViewModelTests
         Assert.True(chip.CanMoveFile);
     }
 
+    private const string NoteSentence = " It's the note for the 'Bridge journal' section, which will be empty.";
+
+    private static void ExpectNoteGone(Scene scene)
+    {
+        scene.Detail.Refresh();
+        scene.Detail.SelectedRailEntry = scene.Detail.RailEntries.Single(e => e.Title == "Bridge journal");
+        var writing = scene.Detail.Writing ?? throw new InvalidOperationException("No Writing.");
+        Assert.True(writing.IsNoteGone);
+        Assert.Equal("This section's note was deleted.", writing.PlainLineText);
+    }
+
+    [Fact]
+    public void Remove_OnAWritingSectionsNote_AppendsTheSectionSentence_AndTheSectionShowsTheDeletedLine()
+    {
+        var scene = Open();
+        scene.Service.CreateWritingSection(scene.Project.Id, "Bridge journal");
+        scene.Detail.Refresh();
+        var note = scene.Board.Cards.Single(c => c.Title == "Bridge journal");
+
+        note.RemoveCommand.Execute(null);
+
+        Assert.Equal(
+            "Remove 'Bridge journal' from this File?" + NoteSentence,
+            scene.Detail.Confirmation?.Message);
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        ExpectNoteGone(scene);
+    }
+
+    [Fact]
+    public void Remove_OnAnOrdinaryCard_KeepsTodaysSentence_EvenWithAWritingSectionPresent()
+    {
+        var scene = Open();
+        scene.Service.CreateWritingSection(scene.Project.Id, "Bridge journal");
+        scene.Detail.Refresh();
+
+        scene.Board.Cards.Single(c => c.Title == "Spec sheet").RemoveCommand.Execute(null);
+        Assert.Equal(
+            "Remove 'Spec sheet' from this File? Its stored document is deleted too.",
+            scene.Detail.Confirmation?.Message);
+        scene.Detail.KeepPromptCommand.Execute(null);
+
+        scene.Board.Cards.Single(c => c.Title == "Truss calculator").RemoveCommand.Execute(null);
+        Assert.Equal("Remove 'Truss calculator' from this File?", scene.Detail.Confirmation?.Message);
+    }
+
+    [Fact]
+    public void Frame06Remove_OnAWritingSectionsNote_AppendsTheSectionSentence_AndTheSectionShowsTheDeletedLine()
+    {
+        var scene = Open();
+        scene.Service.CreateWritingSection(scene.Project.Id, "Bridge journal");
+        scene.Detail.Refresh();
+        var chip = scene.Board.Cards.Single(c => c.Title == "Bridge journal");
+        scene.Shell.Projects.OpenFile(chip.FileId);
+        var frame = scene.Shell.Projects.FileDetail ?? throw new InvalidOperationException("No File open.");
+
+        frame.RequestDeleteResource(frame.Resources.Single(r => r.Title == "Bridge journal"));
+
+        Assert.Equal(
+            "Remove 'Bridge journal' from this File?" + NoteSentence,
+            frame.Confirmation?.Message);
+
+        frame.ConfirmPromptCommand.Execute(null);
+
+        ExpectNoteGone(scene);
+    }
+
+    [Fact]
+    public void Frame06Remove_OnAnOrdinaryCard_KeepsTodaysSentence()
+    {
+        var scene = Open();
+        scene.Service.CreateWritingSection(scene.Project.Id, "Bridge journal");
+        var frame = OpenFrame06(scene, "Reference");
+
+        frame.RequestDeleteResource(frame.Resources.Single(r => r.Title == "Spec sheet"));
+        Assert.Equal(
+            "Remove 'Spec sheet' from this File? Its stored document is deleted too.",
+            frame.Confirmation?.Message);
+        frame.KeepPromptCommand.Execute(null);
+
+        frame.RequestDeleteResource(frame.Resources.Single(r => r.Title == "Truss calculator"));
+        Assert.Equal("Remove 'Truss calculator' from this File?", frame.Confirmation?.Message);
+    }
+
     // ---- Move File to… from Frame 06's header ---------------------------------------------
 
     private static FileDetailViewModel OpenFrame06(Scene scene, string chipTitle)
