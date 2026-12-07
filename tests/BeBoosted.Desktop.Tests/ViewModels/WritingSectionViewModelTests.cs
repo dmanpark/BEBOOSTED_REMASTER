@@ -542,6 +542,22 @@ public sealed class WritingSectionViewModelTests
     }
 
     [Fact]
+    public void ACitation_WhenLeavingThePageFails_OpensNoFileOverIt()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        var cited = scene.Projects.AddNote(scene.Seeded.Reference.Id, "Load table", "Span 40 cm.");
+        var detail = scene.Detail;
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.Projects.ShowResource(cited.Id);
+
+        Assert.Same(detail, scene.Shell.Projects.Detail);
+        Assert.Null(scene.Shell.Projects.FileDetail);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+    }
+
+    [Fact]
     public void OpenInProjects_OpensTheProjectAndTheFile()
     {
         var scene = EditStoryOnScreen();

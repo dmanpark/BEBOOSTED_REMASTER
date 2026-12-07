@@ -105,12 +105,14 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     public void ShowResource(Domain.ResourceId resourceId)
     {
         if (_resources.GetById(resourceId) is not { } resource
-            || _files.GetById(resource.FileId) is not { } file)
+            || _files.GetById(resource.FileId) is not { } file
+            || !OpenProject(file.ProjectId))
         {
+            // Nothing to show, or the page on screen could not be left (its Writing save
+            // failed): nothing opens over it.
             return;
         }
 
-        OpenProject(file.ProjectId);
         OpenFile(file.Id);
         FileDetail?.SelectResource(resourceId);
     }
