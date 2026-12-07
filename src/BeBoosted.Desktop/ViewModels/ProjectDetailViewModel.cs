@@ -754,6 +754,9 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
         if (askToLeave)
         {
+            // The card does not block the page: text typed after it opened (or another section
+            // shown) is not what was asked about, so Leave then tries the save again instead.
+            var asked = writing.EditText;
             Ask(
                 new ConfirmationPrompt(
                     $"Leave without saving? Your edits to '{writing.Title}' will be lost.",
@@ -762,7 +765,12 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 { KeepLabel = StayLabel },
                 () =>
                 {
-                    writing.DiscardEdits();
+                    if (ReferenceEquals(Writing, writing)
+                        && string.Equals(writing.EditText, asked, StringComparison.Ordinal))
+                    {
+                        writing.DiscardEdits();
+                    }
+
                     leave();
                 });
         }

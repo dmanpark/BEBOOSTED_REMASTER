@@ -834,6 +834,27 @@ public sealed class WritingSectionViewModelTests
     }
 
     [Fact]
+    public void Leave_AfterTextWasTypedWhileTheCardWasOpen_KeepsTheText_AndTriesTheSaveAgainAsAFirstFailure()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = AskedToLeave(resources, LeaveForTheCalendar);
+        Assert.NotNull(scene.Detail.Confirmation);
+        scene.Writing.EditText = Revised + " The end.";
+        scene.Shell.Failures.Clear();
+        resources.NextUpdateFailure = Jammed();
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Null(resources.NextUpdateFailure);
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised + " The end.", scene.Writing.EditText);
+        Assert.Equal(Prose, StoredText(scene));
+    }
+
+    [Fact]
     public void ASecondLeave_WhenTheSaveNowSucceeds_LeavesWithNoPrompt()
     {
         var resources = new InMemoryResourceRepository();
