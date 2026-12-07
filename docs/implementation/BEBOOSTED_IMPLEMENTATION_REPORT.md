@@ -1283,6 +1283,9 @@ file (`2026-11-30-project-workspaces-progress.md`) and the verification record
 - The reconciler, `ResourceLayout` and `LocalResourceStorage`'s reservation rules are
   unchanged. Moves refuse unsafe shapes (unclaimed folders, Done targets, linked Files)
   before reserving anything.
+- The Board's File chips are not pills: they match the Calendar's
+  `ToggleButton.horizonChip` (Height 28, `RadiusButton`, padding `10,0`), per the owner's
+  2026-11-30 ruling. A5's 15px fully rounded chips did not survive A6.
 - Desktop test runs are throttled to 2 xUnit threads and split (non-Ui, Ui A–M, Ui N–Z)
   for this machine's memory. The final review traced the A–M memory pressure to the
   Board's static thumbnail cache, now capped at 64 card-width bitmaps.
