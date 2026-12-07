@@ -111,3 +111,38 @@ Head at the gate: `63ec229` (gate fix: item panel beside the section); captures 
 3. Minor findings carried to the final whole-branch review are listed in the SDD ledger (among them: no headless UI test for the inline offer button; the covered right column stays in the focus order while the panel is open).
 
 Gate: **green**.
+
+## Slice D (2026-12-06)
+
+Head at the gate: `24cec20` (captures); seed `43d4c70`; code through `c3fc96a` (D5).
+
+| Step | Result |
+|---|---|
+| `dotnet format BeBoosted.slnx --verify-no-changes` | exit 0 |
+| `dotnet build BeBoosted.slnx -warnaserror` | 0 warnings, 0 errors |
+| BeBoosted.Tests | 1834 passed, 0 failed |
+| BeBoosted.Desktop.Tests, non-Ui | 1745 passed, 0 failed (`-- xUnit.MaxParallelThreads=2`) |
+| BeBoosted.Desktop.Tests, Ui A–M | 365 passed, 0 failed, 15 skipped (380) |
+| BeBoosted.Desktop.Tests, Ui N–Z | 511 passed, 0 failed, 32 skipped (543) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%\bb-gate-D-d41a6ae8`. Main window after 7.5 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: `Applied migration 21 board_cards` … `Applied migration 24 logs_writing_attachments`. |
+| Captures | `ProjectWorkspacesSliceDCaptureTests` (opt-in; 6 skip without `BEBOOSTED_SCREENSHOT_DIR`, 6 pass with it), data from the full `WorkspaceSeed.Populate` on `TestShell` services. 9 files in `docs/implementation/screenshots/PW-D/`. |
+
+### Captures compared with the frames
+
+| Capture | Frame | Matches | Differs |
+|---|---|---|---|
+| `D1-sequence-1440x960.png` / `-1280x800.png` | D1 | Build procedure, `SEQUENCE`; steps `01`–`08` in mono; three checked with the round checkbox and receded titles; step 08 expanded with its spec text and the linked task `Write the lab report intro · THU 3:00 – 4:30 PM`; the `PDF Gusset template` chip on step 03; `Add step`. | The expanded step is 08 (the one with a linked task), not the frame's 04. Chips use a mono kind label instead of a glyph. |
+| `D2-log-1440x960.png` / `-1280x800.png` | D2 | Load tests, `LOG`; `LATEST 28 kg · BEST 31 kg` in mono; the add-entry row with today's date (`AUG 11`), `Add entry`, `kg`, `Add`; four entries newest first, dates and results in mono, the note on a second line. | Placeholder `Add entry` rather than the frame's `What did you test?` (pending the owner). |
+| `D3-writing-1440x960.png` / `-1280x800.png` | D3 | Story in the existing note reader (Newsreader), `WRITING · EDITED AUG 11`, `Ask about this`. Placeholder prose. | No margin question: the seed can't create one without the AI path. The reader is read-only (no note editor exists; owner decision pending). |
+| `D4-item-attached-1440x960.png` | C2 | Mycelium Knight's panel: `ATTACHED` with two tiles (`IMAGE` · title, each with a detach ×) and `+ Attach card`; the Tracker's `CARDS` column reads 2. | Tiles show kind and title without thumbnails. |
+| `D5-move-file-attachments-1100x720.png` | B2 | `Move "Concept art" to Physics Bridge? Its documents move with it. 2 cards attached to items in Overgrome will be detached.` with `Keep` and `Move`. | The page's prompt banner rather than a centered dialog (the house pattern, as at Slice B). |
+| `D6-section-flyout-1100x720.png` | — | `New section` with all four kinds: `Tracker · Named items with a status`, `Sequence · Steps in order`, `Log · Dated entries with a result`, `Writing · One long note`; `Section name`, `Number label`, `Cancel`, `Create`. | — |
+
+### Findings (none blocks the gate)
+
+1. The full seed broke about 60 earlier tests that build their own Slice D sections or assert exact rails. `WorkspaceSeed.Populate` gained a `throughSliceC` switch, and those 18 test files seed the Slice C data they were written against; `bb seed`, the seed tests and the Slice D captures use the full set. On the final-review list.
+2. The seed links four tasks to items (the spec says three): `Write the lab report intro` fits step 08 of Build procedure.
+3. Open for the owner: note editing for Writing sections and Log entries (no editor exists); a Writing section's Note moved to another project by a card move; the Slice D wording (D1–D5 lists in the progress file).
+4. Minor review findings carried to the final whole-branch review are in the SDD ledger.
+
+Gate: **green**.

@@ -388,35 +388,35 @@ CREATE TABLE item_attachments (
 ) STRICT;
 ```
 
-- [ ] Failing migration and repository tests; implement; commit `feat: migration 0024 logs, writing and attachments`.
+- [x] Failing migration and repository tests; implement; commit `feat: migration 0024 logs, writing and attachments`.
 
 ### Task D2: Sequence sections
 
 Per D1: numbered mono steps, the app's checkbox, expandable spec text, linked-task line, attached cards as chips at the row's end; `Add step`; drag to reorder. Steps link to tasks exactly like Tracker items (C5's picker already lists them).
 
-- [ ] Failing tests; implement; commit `feat: Sequence sections`.
+- [x] Failing tests; implement; commit `feat: Sequence sections`.
 
 ### Task D3: Log sections
 
 Per D2: `LATEST {x} {unit} · BEST {y} {unit}` (best by `higher_is_better`), add-entry row prefilled with today, entries newest first. Section settings flyout edits label, unit and direction.
 
-- [ ] Failing tests (best in both directions, entries without a result excluded from the summary); implement; commit `feat: Log sections`.
+- [x] Failing tests (best in both directions, entries without a result excluded from the summary); implement; commit `feat: Log sections`.
 
 ### Task D4: Writing sections
 
 Creating one creates a Note in the project's first ordinary File, or in a new File named "Notes". Selecting it opens the existing note reader for that Note, margin questions included. Deleting the section keeps the Note.
 
-- [ ] Failing tests; implement; commit `feat: Writing sections`.
+- [x] Failing tests; implement; commit `feat: Writing sections`.
 
 ### Task D5: Attachments, the Desk, and cross-project detach
 
 `Attach card` in the item panel (picks from the project's Board); chips on Sequence rows; the Tracker `CARDS` column counts. The Desk's `MATERIALS` (`DeskViewModel.RefreshMaterials`) lists the linked item's attached cards first. `MoveFile` and `MoveResources` delete attachments that would cross projects inside their mutation unit, and the B2 confirmation gains its attachments line.
 
-- [ ] Failing tests (including both moves' detach counts); implement; commit `feat: attach cards to items`.
+- [x] Failing tests (including both moves' detach counts); implement; commit `feat: attach cards to items`.
 
 ### Slice D gate
 
-- [ ] As before; migration 24; seeder completes the sample set (Build procedure, Load tests, Story); captures of D1–D3 states into `docs/implementation/screenshots/PW-D/`. Record under "Slice D".
+- [x] As before; migration 24; seeder completes the sample set (Build procedure, Load tests, Story); captures of D1–D3 states into `docs/implementation/screenshots/PW-D/`. Record under "Slice D".
 
 ---
 
