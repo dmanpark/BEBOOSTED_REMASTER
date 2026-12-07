@@ -263,6 +263,54 @@ public sealed class LogUiTests
     }
 
     [AvaloniaFact]
+    public void TheNoteField_IsOptional_AndATypedNoteShowsUnderTheNewEntrysTitle()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        var note = Named<TextBox>(Log(window), "AddEntryNote");
+        Assert.True(note.IsEffectivelyVisible);
+        Assert.Equal("Note", note.PlaceholderText);
+        Assert.Equal("Entry note", AutomationProperties.GetName(note));
+
+        Named<TextBox>(Log(window), "AddEntryTitle").Text = "Test 5 · full bridge v3";
+        Click(window, note);
+        window.KeyTextInput("Held until the clamp slipped.");
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: null);
+        Render(window);
+
+        Assert.Equal("Test 5 · full bridge v3", RowTitles(window)[0]);
+        Assert.Equal(
+            ["AUG 11", "Test 5 · full bridge v3", "Held until the clamp slipped."],
+            VisibleTexts(Row(window, "Test 5 · full bridge v3")));
+        Assert.Equal("Held until the clamp slipped.", scene.Sections.GetLogEntries(scene.LoadTests.Id)[0].Note);
+        Assert.True(string.IsNullOrEmpty(Named<TextBox>(Log(window), "AddEntryNote").Text));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheAddEntryRow_WithItsNoteField_FitsAt1280By800()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        window.Width = 1280;
+        window.Height = 800;
+        Render(window);
+
+        var log = Log(window);
+        var logRight = log.TranslatePoint(new Point(log.Bounds.Width, 0), window)!.Value.X;
+        foreach (var name in new[] { "EntryDateButton", "AddEntryTitle", "AddEntryResult", "AddEntryNote", "AddEntryButton" })
+        {
+            var control = Named<Control>(log, name);
+            Assert.True(control.IsEffectivelyVisible, name);
+            var right = control.TranslatePoint(new Point(control.Bounds.Width, 0), window)!.Value.X;
+            Assert.True(right <= logRight, $"{name} ends at {right}, past the Log's {logRight}.");
+            Assert.True(control.Bounds.Width > 0, name);
+        }
+
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void TheEntryDate_OpensTheAppsDatePicker_OnToday_AndAPickedDateIsTheOneStored()
     {
         var scene = Show();

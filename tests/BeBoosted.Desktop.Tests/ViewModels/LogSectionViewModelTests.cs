@@ -299,6 +299,47 @@ public sealed class LogSectionViewModelTests
     }
 
     [Fact]
+    public void AddEntry_WithANote_StoresAndShowsTheNote_AndTheFieldClears()
+    {
+        var scene = OpenLoadTests();
+        scene.Log.NewEntryTitle = "Test 5 · full bridge v3";
+        scene.Log.NewEntryNote = "  Held until the clamp slipped.  ";
+
+        Assert.True(scene.Log.TryAddEntry());
+
+        Assert.Equal("Held until the clamp slipped.", scene.Sections.GetLogEntries(scene.LoadTests.Id)[0].Note);
+        Assert.Equal("Held until the clamp slipped.", scene.Log.Entries[0].Note);
+        Assert.True(scene.Log.Entries[0].HasNote);
+        Assert.Equal(string.Empty, scene.Log.NewEntryNote);
+    }
+
+    [Fact]
+    public void AddEntry_WithABlankNote_StoresNoNote()
+    {
+        var scene = OpenLoadTests();
+        scene.Log.NewEntryTitle = "Test 5 · glue only";
+        scene.Log.NewEntryNote = "   ";
+
+        Assert.True(scene.Log.TryAddEntry());
+
+        Assert.Null(scene.Sections.GetLogEntries(scene.LoadTests.Id)[0].Note);
+        Assert.False(scene.Log.Entries[0].HasNote);
+    }
+
+    [Fact]
+    public void AFailedAdd_KeepsTheNote()
+    {
+        var scene = OpenLoadTests();
+        scene.Log.NewEntryTitle = "   ";
+        scene.Log.NewEntryNote = "Held until the clamp slipped.";
+
+        Assert.False(scene.Log.TryAddEntry());
+
+        Assert.Equal("A log entry needs a title.", scene.Shell.Failures.Message);
+        Assert.Equal("Held until the clamp slipped.", scene.Log.NewEntryNote);
+    }
+
+    [Fact]
     public void AddEntry_ToALogDeletedElsewhere_SaysSo()
     {
         var scene = OpenLoadTests();

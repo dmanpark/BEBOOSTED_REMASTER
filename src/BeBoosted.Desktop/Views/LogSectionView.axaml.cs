@@ -13,7 +13,7 @@ public partial class LogSectionView : UserControl
 
     private LogSectionViewModel? Log => DataContext as LogSectionViewModel;
 
-    /// <summary>Enter in the title or the result adds the entry; the field keeps focus for the next one. Escape clears the text.</summary>
+    /// <summary>Enter in the title, the result or the note adds the entry; the field keeps focus for the next one. Escape clears the text.</summary>
     private void OnAddEntryKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
@@ -26,6 +26,7 @@ public partial class LogSectionView : UserControl
             e.Handled = true;
             log.NewEntryTitle = string.Empty;
             log.NewEntryResult = string.Empty;
+            log.NewEntryNote = string.Empty;
         }
     }
 

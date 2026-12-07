@@ -79,10 +79,15 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
     [ObservableProperty]
     public partial string NewEntryResult { get; set; } = string.Empty;
 
+    /// <summary>The optional note as typed; blank stores no note.</summary>
+    [ObservableProperty]
+    public partial string NewEntryNote { get; set; } = string.Empty;
+
     public void SetNewEntryDate(DateOnly date) => NewEntryDate = date;
 
     /// <summary>
-    /// Adds the typed entry on the row's date. A result that is not a number, or a refused title,
+    /// Adds the typed entry on the row's date, with its note (trimmed; blank stores none). A result
+    /// that is not a number, or a refused title,
     /// keeps what was typed and writes nothing; the notice says why. A saved entry clears the row
     /// and puts its date back to today.
     /// </summary>
@@ -99,6 +104,7 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
         var date = NewEntryDate;
         var title = NewEntryTitle;
+        var note = NewEntryNote.Trim() is { Length: > 0 } typedNote ? typedNote : null;
         if (!TryMutate(
                 () =>
                 {
@@ -107,7 +113,7 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
                         throw new DomainException(ItemPanelViewModel.NotANumberText);
                     }
 
-                    _sections.AddLogEntry(Section.Id, date, title, result, null);
+                    _sections.AddLogEntry(Section.Id, date, title, result, note);
                 },
                 refresh: _announce))
         {
@@ -116,6 +122,7 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
         NewEntryTitle = string.Empty;
         NewEntryResult = string.Empty;
+        NewEntryNote = string.Empty;
         NewEntryDate = _clock.Today;
         return true;
     }

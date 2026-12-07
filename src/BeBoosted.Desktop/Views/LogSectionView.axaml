@@ -25,8 +25,11 @@
 
     <!-- ================= Add entry ================= -->
     <!-- The date (today until another is picked), the title, the result under the section's
-         unit, and Add. Enter in either field adds the entry; Escape clears the row's text. -->
-    <Grid x:Name="AddEntryRow" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,110,Auto" Margin="0,0,0,18">
+         unit, and Add; the optional note on a second line under the title and the result (E3),
+         so the row keeps its width at 1280. Enter in any field adds the entry; Escape clears the
+         row's text. -->
+    <Grid x:Name="AddEntryRow" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,110,Auto" RowDefinitions="Auto,Auto"
+          Margin="0,0,0,18">
       <Button x:Name="EntryDateButton" Grid.Column="0" Padding="12,6" VerticalAlignment="Stretch"
               ToolTip.Tip="Entry date" AutomationProperties.Name="{Binding NewEntryDateName}">
         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -54,6 +57,10 @@
               Click="OnAddEntryClick" AutomationProperties.Name="Add entry">
         <TextBlock Text="Add" />
       </Button>
+      <TextBox x:Name="AddEntryNote" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="12,8,0,0"
+               Text="{Binding NewEntryNote}"
+               PlaceholderText="Note" AutomationProperties.Name="Entry note"
+               KeyDown="OnAddEntryKeyDown" />
     </Grid>
 
     <!-- ================= Entries ================= -->
