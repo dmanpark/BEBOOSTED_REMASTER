@@ -25,6 +25,7 @@ public sealed class ProjectService(
     IClock clock,
     IResourceGroupRepository groups,
     IAreaRepository areas,
+    IProjectSectionRepository sections,
     IProvenanceInvalidator? provenanceInvalidator = null,
     ResourceLayoutReconciler? reconciler = null,
     IAppDataPaths? dataPaths = null)
@@ -520,6 +521,19 @@ public sealed class ProjectService(
                 "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
         }
 
+        // A Writing section's Note never leaves its project (owner ruling, 2026-12-06): the
+        // first such section in display order names the refusal.
+        foreach (var section in sections.GetForProject(source.Id))
+        {
+            if (section.Kind == SectionKind.Writing
+                && section.NoteResourceId is { } noteId
+                && resources.GetById(noteId) is { } note
+                && note.FileId == file.Id)
+            {
+                throw WritingNoteCannotLeave(note, section);
+            }
+        }
+
         // 2. Reserve the File's folder under the target. No owned segment: nothing under the
         // target is this File's yet, so a same-named sibling displaces it to " (2)".
         var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
@@ -605,6 +619,37 @@ public sealed class ProjectService(
 
         RequireUnlinked(targetFileId);
 
+        // A Writing section's Note never leaves its project (owner ruling, 2026-12-06); a move
+        // between Files of its own project stays allowed. Checked in the order given, so the
+        // notice names the first refused card.
+        var writingNotes = new Dictionary<ProjectId, Dictionary<ResourceId, ProjectSection>>();
+        foreach (var card in cards)
+        {
+            if (sourceFiles[card.FileId]?.ProjectId is not { } from || from == target.Id)
+            {
+                continue;
+            }
+
+            if (!writingNotes.TryGetValue(from, out var notes))
+            {
+                notes = [];
+                foreach (var section in sections.GetForProject(from))
+                {
+                    if (section.Kind == SectionKind.Writing && section.NoteResourceId is { } noteId)
+                    {
+                        notes.TryAdd(noteId, section);
+                    }
+                }
+
+                writingNotes[from] = notes;
+            }
+
+            if (notes.TryGetValue(card.Id, out var owner))
+            {
+                throw WritingNoteCannotLeave(card, owner);
+            }
+        }
+
         // MoveFile's guard, applied when a card would arrive from another project: the picker
         // offers no Done project under "Another project…". A move between Files of the cards'
         // own project stays allowed whatever its status, as MoveResourceToGroup always has.
@@ -679,6 +724,10 @@ public sealed class ProjectService(
         var folder = ResourceLayout.FolderFor(target, targetFile, group);
         return new CardMoveResult(cards.Count, CountNotIn(cards.Select(c => c.Id), folder), detached);
     }
+
+    /// <summary>The refusal for a move that would take a Writing section's Note to another project.</summary>
+    private static DomainException WritingNoteCannotLeave(Resource note, ProjectSection section)
+        => new($"'{note.DisplayTitle}' is the note for the '{section.Title}' section, so it can't move to another project.");
 
     /// <summary>
     /// The cards whose recorded path is not directly in <paramref name="folder"/>. Exact folder,

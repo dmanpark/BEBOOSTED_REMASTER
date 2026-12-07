@@ -82,6 +82,7 @@ public sealed class ProjectServiceTests : IDisposable
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
             _groups,
             new SqliteAreaRepository(_database.Factory),
+            new SqliteProjectSectionRepository(_database.Factory),
             provenanceInvalidator: null,
             reconciler: new ResourceLayoutReconciler(
                 _projects, _files, _resources, _storage, _clock, _groups));
@@ -136,7 +137,8 @@ public sealed class ProjectServiceTests : IDisposable
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks,
             new SqliteCalendarBlockRepository(_database.Factory), _completions,
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, _groups,
-            new SqliteAreaRepository(_database.Factory), invalidator);
+            new SqliteAreaRepository(_database.Factory), new SqliteProjectSectionRepository(_database.Factory),
+            invalidator);
 
     /// <summary>Records every invalidation so a test can assert none happened.</summary>
     private sealed class RecordingInvalidator : IProvenanceInvalidator
@@ -212,7 +214,8 @@ public sealed class ProjectServiceTests : IDisposable
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks,
             new SqliteCalendarBlockRepository(_database.Factory), _completions,
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, _groups,
-            new SqliteAreaRepository(_database.Factory), invalidator);
+            new SqliteAreaRepository(_database.Factory), new SqliteProjectSectionRepository(_database.Factory),
+            invalidator);
 
     /// <summary>A project holding one File with two imported documents.</summary>
     private (Project Project, ProjectFile File, List<string> Paths) SeedTwoDocuments()
@@ -545,7 +548,7 @@ public sealed class ProjectServiceTests : IDisposable
             tasks2, blocks2, new SqliteOccurrenceCompletionRepository(_database.Factory),
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
             new SqliteResourceGroupRepository(_database.Factory),
-            new SqliteAreaRepository(_database.Factory));
+            new SqliteAreaRepository(_database.Factory), new SqliteProjectSectionRepository(_database.Factory));
 
         var reloaded = projects2.GetAll().Single(p => p.Name == "Schoolwork");
         var scheduled = service2.GetScheduledBlocks(reloaded.Id);

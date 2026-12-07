@@ -2,6 +2,7 @@ using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Infrastructure.Calendar;
 using BeBoosted.Infrastructure.Projects;
 using BeBoosted.Infrastructure.Tasks;
@@ -199,7 +200,7 @@ public sealed class ProjectServiceMoveResourcesTests : IDisposable
             new SqliteCalendarBlockRepository(_f.Database.Factory),
             new SqliteOccurrenceCompletionRepository(_f.Database.Factory),
             new SqliteOccurrenceExceptionRepository(_f.Database.Factory), _f, _f.Groups,
-            new SqliteAreaRepository(_f.Database.Factory), null,
+            new SqliteAreaRepository(_f.Database.Factory), new SqliteProjectSectionRepository(_f.Database.Factory), null,
             new ResourceLayoutReconciler(
                 _f.Projects, _f.Files, reconcilerResources ?? _f.Resources, bytes, _f, _f.Groups),
             dataPaths: _f);
@@ -467,6 +468,57 @@ public sealed class ProjectServiceMoveResourcesTests : IDisposable
 
         AssertRefusedWithNothingWritten([note.Id], _targetFile.Id, ResourceGroupId.New(),
             "That group no longer exists.");
+    }
+
+    // ---- A Writing section's Note stays in its project (owner ruling, 2026-12-06) ----
+
+    /// <summary>A Writing section in the source project; its Note goes in <see cref="_file"/>, the only File there.</summary>
+    private (ProjectSection Section, ResourceId Note) WritingSection(string title)
+    {
+        var section = _f.CreateService().CreateWritingSection(_project.Id, title);
+        var note = Assert.NotNull(section.NoteResourceId);
+        Assert.Equal(_file.Id, Row(note).FileId);
+        return (section, note);
+    }
+
+    [Fact]
+    public void AWritingSectionsNote_MovedToAnotherProject_IsRefused_AndNothingIsWritten()
+    {
+        var (_, note) = WritingSection("Ship log");
+        var named = Row(note);
+        named.SetCustomTitle("Captain's draft", _f.Now);
+        _f.Resources.Update(named);
+
+        AssertRefusedWithNothingWritten([note], _targetFile.Id, null,
+            "'Captain's draft' is the note for the 'Ship log' section, so it can't move to another project.");
+        Assert.Equal(_file.Id, Row(note).FileId);
+    }
+
+    [Fact]
+    public void ABatchHoldingWritingNotes_IsRefusedWhole_AndNamesTheFirstNoteInTheOrderGiven()
+    {
+        var ordinary = Note();
+        var (_, first) = WritingSection("Ship log");
+        var (_, second) = WritingSection("Harbor diary");
+
+        AssertRefusedWithNothingWritten([ordinary.Id, second, first], _targetFile.Id, null,
+            "'Harbor diary' is the note for the 'Harbor diary' section, so it can't move to another project.");
+        Assert.Equal(_file.Id, Row(ordinary.Id).FileId);
+        Assert.Equal(_file.Id, Row(second).FileId);
+        Assert.Equal(_file.Id, Row(first).FileId);
+    }
+
+    [Fact]
+    public void AWritingSectionsNote_MovedToAnotherFileOfItsProject_Moves_AndTheSectionStillPointsAtIt()
+    {
+        var (section, note) = WritingSection("Ship log");
+        var sibling = _f.CreateService().CreateFile(_project.Id, "Instruments", null);
+
+        var result = Service().MoveResources([note], sibling.Id, null);
+
+        Assert.Equal(new CardMoveResult(1, 0), result);
+        Assert.Equal(sibling.Id, Row(note).FileId);
+        Assert.Equal(note, new SqliteProjectSectionRepository(_f.Database.Factory).GetById(section.Id)?.NoteResourceId);
     }
 
     // ---- The File move's interruption cases, one card at a time ----

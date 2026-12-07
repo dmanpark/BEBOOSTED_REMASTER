@@ -1200,6 +1200,29 @@ public sealed class BoardViewModelTests
     }
 
     [Fact]
+    public void MovingAWritingSectionsNoteToAnotherProject_IsRefusedInTheCopysWords_AndNothingMoves()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var programme = scene.Service.CreateFile(others.ChoirTour.Id, "Programme", null);
+        scene.Service.CreateWritingSection(scene.Project.Id, "Bridge journal");
+        scene.Detail.Refresh();
+        var note = Card(scene, "Bridge journal");
+        var home = note.FileId;
+        scene.Board.ToggleSelection(note);
+
+        scene.Board.PrepareSelectionMenu();
+        var another = Entry(scene.Board.SelectionMoveTargets, "Another project…");
+        Entry(Entry(another.Children, "Choir Tour").Children, "Programme").MoveCommand.Execute(null);
+
+        Assert.Equal(
+            "'Bridge journal' is the note for the 'Bridge journal' section, so it can't move to another project.",
+            scene.Shell.Failures.Message);
+        Assert.Equal(home, Card(scene, "Bridge journal").FileId);
+        Assert.Empty(scene.Service.GetResources(programme.Id));
+    }
+
+    [Fact]
     public void MovingOneAttachedCardToAnotherProject_SaysSoInTheSingular()
     {
         var scene = Open();

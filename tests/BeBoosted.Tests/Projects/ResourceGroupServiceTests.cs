@@ -103,7 +103,7 @@ public sealed class ResourceGroupServiceTests
             new SqliteCalendarBlockRepository(f.Database.Factory),
             new SqliteOccurrenceCompletionRepository(f.Database.Factory),
             new SqliteOccurrenceExceptionRepository(f.Database.Factory), f, f.Groups,
-            new SqliteAreaRepository(f.Database.Factory),
+            new SqliteAreaRepository(f.Database.Factory), new SqliteProjectSectionRepository(f.Database.Factory),
             provenanceInvalidator: null, reconciler: reconciler);
 
     /// <summary>

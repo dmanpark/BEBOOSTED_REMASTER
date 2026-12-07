@@ -170,7 +170,8 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
             new SqliteCalendarBlockRepository(_f.Database.Factory),
             new SqliteOccurrenceCompletionRepository(_f.Database.Factory),
             new SqliteOccurrenceExceptionRepository(_f.Database.Factory), _f, _f.Groups,
-            new SqliteAreaRepository(_f.Database.Factory), invalidator,
+            new SqliteAreaRepository(_f.Database.Factory), new SqliteProjectSectionRepository(_f.Database.Factory),
+            invalidator,
             new ResourceLayoutReconciler(
                 _f.Projects, _f.Files, reconcilerResources ?? _f.Resources, bytes, _f, _f.Groups),
             dataPaths: _f);
@@ -352,6 +353,26 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
 
         AssertRefusedWithNothingWritten(_file.Id, target.Id,
             "Lantern Works is marked Done. Set it to Active or Paused first.");
+    }
+
+    [Fact]
+    public void AFileHoldingAWritingSectionsNote_IsRefused_BeforeAnyFolderIsReserved_AndNothingIsWritten()
+    {
+        Document();
+        var service = _f.CreateService();
+        var first = service.CreateWritingSection(_project.Id, "Ship log");
+        service.CreateWritingSection(_project.Id, "Harbor diary");
+        var named = Row(Assert.NotNull(first.NoteResourceId));
+        Assert.Equal(_file.Id, named.FileId);
+        named.SetCustomTitle("Captain's draft", _f.Now);
+        _f.Resources.Update(named);
+        var target = Target();
+
+        // The first section in display order names the refusal; the reservation never ran.
+        AssertRefusedWithNothingWritten(_file.Id, target.Id,
+            "'Captain's draft' is the note for the 'Ship log' section, so it can't move to another project.");
+        Assert.Equal(_project.Id, _f.Files.GetById(_file.Id)?.ProjectId);
+        Assert.False(Directory.Exists(Path.Combine(_f.ResourcesDirectory, "Lantern Works", "Field Recordings")));
     }
 
     // ---- Row 2: crash before step 3 commits ----

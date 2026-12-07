@@ -1664,7 +1664,7 @@ public static class TestShell
             projectMutations
                 ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
-            completionRepository, exceptionStore, clock, groupRepo, areaRepo, aiService,
+            completionRepository, exceptionStore, clock, groupRepo, areaRepo, sectionRepo, aiService,
             dataPaths: new FakeAppDataPaths());
         // One shared sink: every guarded view model reports into it, and it is the same
         // instance the shell exposes as Failures — so a test can assert on the message a

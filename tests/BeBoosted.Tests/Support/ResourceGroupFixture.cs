@@ -110,7 +110,8 @@ public sealed class ResourceGroupFixture : IDisposable, IAppDataPaths, IClock
             new SqliteCalendarBlockRepository(Database.Factory),
             new SqliteOccurrenceCompletionRepository(Database.Factory),
             new SqliteOccurrenceExceptionRepository(Database.Factory), this, groupRows,
-            new SqliteAreaRepository(Database.Factory), invalidator, Reconciler(bytes, groups: groupRows), dataPaths: this);
+            new SqliteAreaRepository(Database.Factory), new SqliteProjectSectionRepository(Database.Factory),
+            invalidator, Reconciler(bytes, groups: groupRows), dataPaths: this);
     }
 
     /// <summary>A persisted group with a genuinely claimed folder segment.</summary>
