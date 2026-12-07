@@ -699,6 +699,9 @@ public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
     /// <summary>Mirrors section_items.section_id ON DELETE CASCADE.</summary>
     public InMemorySectionItemRepository? Items { get; set; }
 
+    /// <summary>Mirrors log_entries.section_id ON DELETE CASCADE.</summary>
+    public InMemoryLogEntryRepository? Logs { get; set; }
+
     public void Add(ProjectSection section) => _sections[section.Id] = Clone(section);
 
     public void Update(ProjectSection section)
@@ -727,7 +730,20 @@ public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
     public void Delete(ProjectSectionId id)
     {
         Items?.DeleteForSection(id);
+        Logs?.DeleteForSection(id);
         _sections.Remove(id);
+    }
+
+    /// <summary>Mirrors project_sections.note_resource_id ON DELETE SET NULL: nothing else, not even modified_at, changes.</summary>
+    internal void ClearNoteResource(ResourceId resourceId)
+    {
+        foreach (var section in _sections.Values.Where(s => s.NoteResourceId == resourceId).ToList())
+        {
+            _sections[section.Id] = ProjectSection.Rehydrate(
+                section.Id, section.ProjectId, section.Kind, section.Title, section.NumberLabel,
+                section.SortOrder, null, section.ResultUnit, section.HigherIsBetter,
+                section.CreatedAt, section.ModifiedAt);
+        }
     }
 
     internal void DeleteForProject(ProjectId projectId)
@@ -751,7 +767,8 @@ public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
     private static ProjectSection Clone(ProjectSection section)
         => ProjectSection.Rehydrate(
             section.Id, section.ProjectId, section.Kind, section.Title, section.NumberLabel,
-            section.SortOrder, section.CreatedAt, section.ModifiedAt);
+            section.SortOrder, section.NoteResourceId, section.ResultUnit, section.HigherIsBetter,
+            section.CreatedAt, section.ModifiedAt);
 }
 
 public sealed class InMemorySectionItemRepository : ISectionItemRepository
@@ -760,6 +777,9 @@ public sealed class InMemorySectionItemRepository : ISectionItemRepository
 
     /// <summary>Mirrors tasks.section_item_id ON DELETE SET NULL.</summary>
     public InMemoryTaskRepository? Tasks { get; set; }
+
+    /// <summary>Mirrors item_attachments.item_id ON DELETE CASCADE.</summary>
+    public InMemoryItemAttachmentRepository? Attachments { get; set; }
 
     public void Add(SectionItem item) => _items[item.Id] = Clone(item);
 
@@ -789,6 +809,7 @@ public sealed class InMemorySectionItemRepository : ISectionItemRepository
     public void Delete(SectionItemId id)
     {
         Tasks?.ClearSectionItem(id);
+        Attachments?.DeleteForItem(id);
         _items.Remove(id);
     }
 
@@ -814,6 +835,73 @@ public sealed class InMemorySectionItemRepository : ISectionItemRepository
         => SectionItem.Rehydrate(
             item.Id, item.SectionId, item.Title, item.Status, item.Number, item.Spec,
             item.SortOrder, item.DoneAt, item.CreatedAt, item.ModifiedAt);
+}
+
+public sealed class InMemoryLogEntryRepository : ILogEntryRepository
+{
+    private readonly Dictionary<LogEntryId, LogEntry> _entries = [];
+
+    public void Add(LogEntry entry) => _entries[entry.Id] = Clone(entry);
+
+    public void Update(LogEntry entry)
+    {
+        if (!_entries.ContainsKey(entry.Id))
+        {
+            throw new DomainException("That entry no longer exists.");
+        }
+
+        _entries[entry.Id] = Clone(entry);
+    }
+
+    public void Delete(LogEntryId id) => _entries.Remove(id);
+
+    internal void DeleteForSection(ProjectSectionId sectionId)
+    {
+        foreach (var entry in _entries.Values.Where(e => e.SectionId == sectionId).ToList())
+        {
+            _entries.Remove(entry.Id);
+        }
+    }
+
+    public LogEntry? GetById(LogEntryId id)
+        => _entries.GetValueOrDefault(id) is { } entry ? Clone(entry) : null;
+
+    public IReadOnlyList<LogEntry> GetForSection(ProjectSectionId sectionId)
+        => _entries.Values
+            .Where(e => e.SectionId == sectionId)
+            .OrderByDescending(e => e.LoggedOn).ThenByDescending(e => e.CreatedAt)
+            .Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static LogEntry Clone(LogEntry entry)
+        => LogEntry.Rehydrate(
+            entry.Id, entry.SectionId, entry.LoggedOn, entry.Title, entry.Result, entry.Note,
+            entry.CreatedAt, entry.ModifiedAt);
+}
+
+public sealed class InMemoryItemAttachmentRepository : IItemAttachmentRepository
+{
+    private readonly List<ItemAttachment> _rows = [];
+
+    public void Add(ItemAttachment attachment)
+    {
+        if (_rows.Any(r => r.ItemId == attachment.ItemId && r.ResourceId == attachment.ResourceId))
+        {
+            throw new InvalidOperationException("That card is already attached to that item.");
+        }
+
+        _rows.Add(attachment);
+    }
+
+    public void Remove(SectionItemId itemId, ResourceId resourceId)
+        => _rows.RemoveAll(r => r.ItemId == itemId && r.ResourceId == resourceId);
+
+    internal void DeleteForItem(SectionItemId itemId) => _rows.RemoveAll(r => r.ItemId == itemId);
+
+    internal void DeleteForResource(ResourceId resourceId) => _rows.RemoveAll(r => r.ResourceId == resourceId);
+
+    public IReadOnlyList<ItemAttachment> GetForItem(SectionItemId itemId)
+        => _rows.Where(r => r.ItemId == itemId).OrderBy(r => r.SortOrder).ToList();
 }
 
 public sealed class InMemoryProjectFileRepository : IProjectFileRepository
@@ -977,6 +1065,12 @@ public sealed class InMemoryResourceRepository : IResourceRepository
     private readonly Dictionary<ResourceId, Resource> _resources = [];
     private readonly Dictionary<ResourceId, string> _indexText = [];
 
+    /// <summary>Mirrors item_attachments.resource_id ON DELETE CASCADE.</summary>
+    public InMemoryItemAttachmentRepository? Attachments { get; set; }
+
+    /// <summary>Mirrors project_sections.note_resource_id ON DELETE SET NULL.</summary>
+    public InMemoryProjectSectionRepository? Sections { get; set; }
+
     public void Add(Resource resource) => _resources[resource.Id] = Clone(resource);
 
     public void Update(Resource resource) => _resources[resource.Id] = Clone(resource);
@@ -985,6 +1079,8 @@ public sealed class InMemoryResourceRepository : IResourceRepository
     {
         _resources.Remove(id);
         _indexText.Remove(id);
+        Attachments?.DeleteForResource(id);
+        Sections?.ClearNoteResource(id);
     }
 
     public Resource? GetById(ResourceId id)

@@ -84,6 +84,35 @@ public interface ISectionItemRepository
     IReadOnlyList<SectionItem> GetForSection(ProjectSectionId sectionId);
 }
 
+/// <summary>Dated entries in a Log section. They go with their section, by ON DELETE CASCADE.</summary>
+public interface ILogEntryRepository
+{
+    void Add(LogEntry entry);
+
+    void Update(LogEntry entry);
+
+    void Delete(LogEntryId id);
+
+    LogEntry? GetById(LogEntryId id);
+
+    /// <summary>A section's entries, newest first.</summary>
+    IReadOnlyList<LogEntry> GetForSection(ProjectSectionId sectionId);
+}
+
+/// <summary>
+/// The cards attached to items. A row goes with its item or its card, by ON DELETE CASCADE;
+/// attaching never changes the card.
+/// </summary>
+public interface IItemAttachmentRepository
+{
+    void Add(ItemAttachment attachment);
+
+    void Remove(SectionItemId itemId, ResourceId resourceId);
+
+    /// <summary>An item's attachments in display order.</summary>
+    IReadOnlyList<ItemAttachment> GetForItem(SectionItemId itemId);
+}
+
 public interface IProjectFileRepository
 {
     void Add(ProjectFile file);

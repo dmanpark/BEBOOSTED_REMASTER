@@ -10,7 +10,7 @@ namespace BeBoosted.Infrastructure.Projects;
 public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
 {
     private const string Columns =
-        "id, project_id, kind, title, number_label, sort_order, created_at, modified_at";
+        "id, project_id, kind, title, number_label, sort_order, note_resource_id, result_unit, higher_is_better, created_at, modified_at";
 
     private readonly SqliteConnectionFactory _connectionFactory;
 
@@ -24,7 +24,7 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
         command.CommandText =
             $"""
             INSERT INTO project_sections ({Columns})
-            VALUES ($id, $projectId, $kind, $title, $numberLabel, $sortOrder, $createdAt, $modifiedAt);
+            VALUES ($id, $projectId, $kind, $title, $numberLabel, $sortOrder, $noteResourceId, $resultUnit, $higherIsBetter, $createdAt, $modifiedAt);
             """;
         Bind(command, section);
         command.ExecuteNonQuery();
@@ -37,7 +37,8 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
         command.CommandText =
             """
             UPDATE project_sections SET title = $title, number_label = $numberLabel,
-                sort_order = $sortOrder, modified_at = $modifiedAt
+                sort_order = $sortOrder, note_resource_id = $noteResourceId, result_unit = $resultUnit,
+                higher_is_better = $higherIsBetter, modified_at = $modifiedAt
             WHERE id = $id;
             """;
         Bind(command, section);
@@ -96,6 +97,10 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
         command.Parameters.AddWithValue("$title", section.Title);
         command.Parameters.AddWithValue("$numberLabel", (object?)section.NumberLabel ?? DBNull.Value);
         command.Parameters.AddWithValue("$sortOrder", section.SortOrder);
+        command.Parameters.AddWithValue(
+            "$noteResourceId", section.NoteResourceId is { } note ? note.ToString() : DBNull.Value);
+        command.Parameters.AddWithValue("$resultUnit", (object?)section.ResultUnit ?? DBNull.Value);
+        command.Parameters.AddWithValue("$higherIsBetter", section.HigherIsBetter ? 1 : 0);
         command.Parameters.AddWithValue("$createdAt", section.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$modifiedAt", section.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
     }
@@ -108,8 +113,11 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
             reader.GetString(3),
             reader.IsDBNull(4) ? null : reader.GetString(4),
             reader.GetInt32(5),
-            DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture));
+            reader.IsDBNull(6) ? null : ResourceId.Parse(reader.GetString(6)),
+            reader.IsDBNull(7) ? null : reader.GetString(7),
+            reader.GetInt32(8) != 0,
+            DateTimeOffset.Parse(reader.GetString(9), CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(reader.GetString(10), CultureInfo.InvariantCulture));
 }
 
 public sealed class SqliteSectionItemRepository : ISectionItemRepository

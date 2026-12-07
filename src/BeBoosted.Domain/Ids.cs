@@ -107,3 +107,12 @@ public readonly record struct SectionItemId(Guid Value)
 
     public override string ToString() => Value.ToString();
 }
+
+public readonly record struct LogEntryId(Guid Value)
+{
+    public static LogEntryId New() => new(Guid.NewGuid());
+
+    public static LogEntryId Parse(string value) => new(Guid.Parse(value));
+
+    public override string ToString() => Value.ToString();
+}

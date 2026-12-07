@@ -13,6 +13,9 @@ public sealed class ProjectSection
         string title,
         string? numberLabel,
         int sortOrder,
+        ResourceId? noteResourceId,
+        string? resultUnit,
+        bool higherIsBetter,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt)
     {
@@ -22,6 +25,9 @@ public sealed class ProjectSection
         Title = title;
         NumberLabel = numberLabel;
         SortOrder = sortOrder;
+        NoteResourceId = noteResourceId;
+        ResultUnit = resultUnit;
+        HigherIsBetter = higherIsBetter;
         CreatedAt = createdAt;
         ModifiedAt = modifiedAt;
     }
@@ -39,6 +45,15 @@ public sealed class ProjectSection
 
     public int SortOrder { get; private set; }
 
+    /// <summary>A Writing section's Note card, or null for none (the card was deleted, or this is not a Writing section).</summary>
+    public ResourceId? NoteResourceId { get; private set; }
+
+    /// <summary>A Log section's result unit ("kg"), or null for none.</summary>
+    public string? ResultUnit { get; private set; }
+
+    /// <summary>Which way a Log section's best result runs.</summary>
+    public bool HigherIsBetter { get; private set; }
+
     public DateTimeOffset CreatedAt { get; }
 
     public DateTimeOffset ModifiedAt { get; private set; }
@@ -53,7 +68,7 @@ public sealed class ProjectSection
 
         return new(
             ProjectSectionId.New(), projectId, kind, ValidateTitle(title), NormalizeLabel(numberLabel),
-            ValidateOrder(sortOrder), now, now);
+            ValidateOrder(sortOrder), null, null, true, now, now);
     }
 
     public static ProjectSection Rehydrate(
@@ -63,9 +78,14 @@ public sealed class ProjectSection
         string title,
         string? numberLabel,
         int sortOrder,
+        ResourceId? noteResourceId,
+        string? resultUnit,
+        bool higherIsBetter,
         DateTimeOffset createdAt,
         DateTimeOffset modifiedAt)
-        => new(id, projectId, kind, title, numberLabel, sortOrder, createdAt, modifiedAt);
+        => new(
+            id, projectId, kind, title, numberLabel, sortOrder, noteResourceId, resultUnit, higherIsBetter,
+            createdAt, modifiedAt);
 
     public void Rename(string title, DateTimeOffset now)
     {
@@ -76,6 +96,19 @@ public sealed class ProjectSection
     public void SetNumberLabel(string? numberLabel, DateTimeOffset now)
     {
         NumberLabel = NormalizeLabel(numberLabel);
+        ModifiedAt = now;
+    }
+
+    public void SetNoteResource(ResourceId? noteResourceId, DateTimeOffset now)
+    {
+        NoteResourceId = noteResourceId;
+        ModifiedAt = now;
+    }
+
+    public void SetResultFormat(string? resultUnit, bool higherIsBetter, DateTimeOffset now)
+    {
+        ResultUnit = NormalizeLabel(resultUnit);
+        HigherIsBetter = higherIsBetter;
         ModifiedAt = now;
     }
 

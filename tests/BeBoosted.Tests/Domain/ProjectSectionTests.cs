@@ -90,4 +90,45 @@ public sealed class ProjectSectionTests
         Assert.Throws<DomainException>(() => section.Reorder(-1, Now.AddMinutes(2)));
         Assert.Equal(0, section.SortOrder);
     }
+
+    [Fact]
+    public void Create_StartsWithNoNoteNoUnitAndHigherIsBetter()
+    {
+        var section = ProjectSection.Create(Project, SectionKind.Log, "Load tests", null, 0, Now);
+
+        Assert.Null(section.NoteResourceId);
+        Assert.Null(section.ResultUnit);
+        Assert.True(section.HigherIsBetter);
+    }
+
+    [Fact]
+    public void SetResultFormat_TrimsTheUnit_TreatsBlankAsNone_AndStampsModifiedAt()
+    {
+        var section = ProjectSection.Create(Project, SectionKind.Log, "Load tests", null, 0, Now);
+
+        section.SetResultFormat("  kg ", false, Now.AddMinutes(1));
+
+        Assert.Equal("kg", section.ResultUnit);
+        Assert.False(section.HigherIsBetter);
+        Assert.Equal(Now.AddMinutes(1), section.ModifiedAt);
+
+        section.SetResultFormat("   ", true, Now.AddMinutes(2));
+
+        Assert.Null(section.ResultUnit);
+        Assert.True(section.HigherIsBetter);
+    }
+
+    [Fact]
+    public void SetNoteResource_SetsAndClearsTheNote_AndStampsModifiedAt()
+    {
+        var section = ProjectSection.Create(Project, SectionKind.Writing, "Story", null, 0, Now);
+        var note = ResourceId.New();
+
+        section.SetNoteResource(note, Now.AddMinutes(1));
+        Assert.Equal(note, section.NoteResourceId);
+        Assert.Equal(Now.AddMinutes(1), section.ModifiedAt);
+
+        section.SetNoteResource(null, Now.AddMinutes(2));
+        Assert.Null(section.NoteResourceId);
+    }
 }
