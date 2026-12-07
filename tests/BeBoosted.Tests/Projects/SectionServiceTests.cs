@@ -789,6 +789,31 @@ public sealed class SectionServiceTests : IDisposable
         Assert.Equal(1, AttachmentRows());
     }
 
+    [Fact]
+    public void DeleteItem_KeepsItsLinkedTasksUnlinked_TakesItsAttachmentRows_AndLeavesItsCardsOnTheBoard()
+    {
+        var tracker = Tracker();
+        var glue = _service.CreateItem(tracker.Id, "Wood glue");
+        var task = LinkedTask("Buy wood glue", glue.Id);
+        var times = Card("Glue cure times");
+        var rubric = Card("Grading rubric");
+        _service.AttachCard(glue.Id, times.Id);
+        _service.AttachCard(glue.Id, rubric.Id);
+        var board = BoardRows();
+
+        _service.DeleteItem(glue.Id);
+
+        Assert.Null(_items.GetById(glue.Id));
+        var kept = _tasks.GetById(task.Id);
+        Assert.NotNull(kept);
+        Assert.Null(kept.SectionItemId);
+        Assert.Equal("Buy wood glue", kept.Title);
+        Assert.Equal(0, AttachmentRows());
+        Assert.NotNull(_f.Resources.GetById(times.Id));
+        Assert.NotNull(_f.Resources.GetById(rubric.Id));
+        Assert.Equal(board, BoardRows());
+    }
+
     /// <summary>Every row a Board is built from: Files, groups and resources (cards).</summary>
     private string BoardRows()
         => string.Join(

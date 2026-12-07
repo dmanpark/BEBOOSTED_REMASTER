@@ -627,4 +627,58 @@ public sealed class SequenceSectionViewModelTests
         Assert.Null(scene.Detail.Sequence);
         Assert.True(scene.Detail.IsBoardSelected);
     }
+
+    // ---- deleting a step (F4) ---------------------------------------------------------------
+
+    [Fact]
+    public void DeletingAStep_AsksInTheCopysWords_AndKeepChangesNothing()
+    {
+        var scene = OpenProcedure();
+        var counts = new Counts(scene);
+
+        Step(scene, "Glue the gussets").RequestDeleteCommand.Execute(null);
+
+        var prompt = scene.Detail.Confirmation;
+        Assert.NotNull(prompt);
+        Assert.Equal(
+            "Delete 'Glue the gussets'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.",
+            prompt.Message);
+        Assert.Equal(("Delete", "Keep"), (prompt.ConfirmLabel, prompt.KeepLabel));
+
+        scene.Detail.KeepPromptCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(4, scene.Sections.GetItems(scene.Procedure.Id).Count);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void DeletingAStep_OnConfirm_RemovesIt_AndTheStepsAfterItCloseTheGap()
+    {
+        var scene = OpenProcedure();
+        var counts = new Counts(scene);
+
+        Step(scene, "Glue the bottom chords").RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(
+            [("01", "Cut balsa strips to length"), ("02", "Glue the gussets"), ("03", "Assemble the side trusses")],
+            scene.Sequence.Steps.Select(s => (s.NumberText, s.Title)));
+        Assert.Equal(3, scene.Sections.GetItems(scene.Procedure.Id).Count);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void DeletingTheStepWhosePanelIsOpen_ClosesThePanel()
+    {
+        var scene = OpenProcedure();
+        var gussets = Step(scene, "Glue the gussets");
+        gussets.OpenCommand.Execute(null);
+        Assert.NotNull(scene.Detail.ItemPanel);
+
+        gussets.RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Null(scene.Detail.ItemPanel);
+    }
 }

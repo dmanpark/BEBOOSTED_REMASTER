@@ -27,6 +27,7 @@ public sealed partial class SequenceSectionViewModel : GuardedViewModelBase
     private readonly SectionService _sections;
     private readonly Action _announce;
     private readonly Action<TaskId> _editTask;
+    private readonly Action<ConfirmationPrompt, Action> _ask;
     private readonly HashSet<SectionItemId> _expanded = [];
     private IReadOnlyList<SequenceStepLink> _links;
 
@@ -36,12 +37,14 @@ public sealed partial class SequenceSectionViewModel : GuardedViewModelBase
         SectionService sections,
         INoticeSink notices,
         Action announce,
-        Action<TaskId> editTask)
+        Action<TaskId> editTask,
+        Action<ConfirmationPrompt, Action> ask)
         : base(notices)
     {
         _sections = sections;
         _announce = announce;
         _editTask = editTask;
+        _ask = ask;
         _links = links;
         Section = section;
         TryRead(Load, TrackerSectionViewModel.ReadFailedText);
@@ -159,6 +162,15 @@ public sealed partial class SequenceSectionViewModel : GuardedViewModelBase
             refresh: _announce);
     }
 
+    /// <summary>The row menu's Delete: asks as a Tracker's item does; the steps after it close the gap.</summary>
+    internal void RequestDelete(SequenceStepViewModel step)
+    {
+        var id = step.Id;
+        _ask(
+            TrackerSectionViewModel.DeleteItemPrompt(step.Title),
+            () => TryMutate(() => _sections.DeleteItem(id), refresh: _announce));
+    }
+
     public SequenceStepViewModel? FindStep(SectionItemId id) => Steps.FirstOrDefault(step => step.Id == id);
 
     internal bool IsExpanded(SectionItemId id) => _expanded.Contains(id);
@@ -263,6 +275,9 @@ public sealed partial class SequenceStepViewModel : ViewModelBase
 
     [RelayCommand]
     private void Open() => _owner.Select(this);
+
+    [RelayCommand]
+    private void RequestDelete() => _owner.RequestDelete(this);
 }
 
 /// <summary>One open task on a step's linked-task line; its title opens the task editor.</summary>

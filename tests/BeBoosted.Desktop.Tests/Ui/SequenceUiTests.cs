@@ -449,4 +449,35 @@ public sealed class SequenceUiTests
         menu.Close();
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void AStepsMenu_OffersDelete_WhichAsksOnTheCard_AndConfirmingRenumbersTheSteps()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        var row = Row(window, "Glue the bottom chords");
+        var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+        row.RaiseEvent(new ContextRequestedEventArgs());
+        Render(window);
+        Assert.True(menu.IsOpen);
+        Assert.Equal(
+            ["Delete"],
+            menu.Items.OfType<MenuItem>().Where(m => m.IsVisible).Select(m => m.Header as string ?? string.Empty));
+        var delete = Assert.Single(menu.Items.OfType<MenuItem>());
+        Assert.Equal("Delete step Glue the bottom chords", AutomationProperties.GetName(delete));
+        delete.Command!.Execute(delete.CommandParameter);
+        menu.Close();
+        Render(window);
+
+        var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
+        Assert.Contains(
+            "Delete 'Glue the bottom chords'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.",
+            VisibleTexts(card));
+        Click(window, Named<Button>(card, "ProjectPromptConfirmButton"));
+
+        Assert.Equal(["Cut balsa strips to length", "Glue the gussets", "Assemble the side trusses"], RowTitles(window));
+        Assert.Equal(
+            ["01", "02", "03"], Rows(window).Select(r => ((SequenceStepViewModel)r.DataContext!).NumberText));
+        window.Close();
+    }
 }

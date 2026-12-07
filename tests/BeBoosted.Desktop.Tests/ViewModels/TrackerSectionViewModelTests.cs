@@ -605,6 +605,86 @@ public sealed class TrackerSectionViewModelTests
         Assert.Equal(["Board", "Areas"], RailTitles(scene));
     }
 
+    // ---- deleting an item (F4) ---------------------------------------------------------------
+
+    [Fact]
+    public void DeletingAnItem_AsksInTheCopysWords_AndKeepChangesNothing()
+    {
+        var scene = Open();
+        scene.Select("Mobs");
+        var counts = new Counts(scene);
+
+        scene.Tracker.Rows[1].RequestDeleteCommand.Execute(null);
+
+        var prompt = scene.Detail.Confirmation;
+        Assert.NotNull(prompt);
+        Assert.Equal(
+            "Delete 'Mycelium Knight'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.",
+            prompt.Message);
+        Assert.Equal(("Delete", "Keep"), (prompt.ConfirmLabel, prompt.KeepLabel));
+
+        scene.Detail.KeepPromptCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(["Spore Crawler", "Mycelium Knight", "Puffcap"], Titles(scene.Tracker));
+        Assert.Equal(3, scene.Sections.GetItems(scene.Tracker.SectionId).Count);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void DeletingAnItem_OnConfirm_RemovesIt_KeepsItsTaskUnlinked_AndItsCards_ReloadingAndAnnouncingOnce()
+    {
+        var scene = Open();
+        scene.Select("Mobs");
+        var linked = scene.Tasks.GetAll().Single(t => t.Title == "Sketch the Spore Crawler");
+        var crawler = scene.Tracker.Rows[0];
+        Assert.Equal(crawler.Id, linked.SectionItemId);
+        var cards = Cards(scene);
+        var counts = new Counts(scene);
+
+        crawler.RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(["Mycelium Knight", "Puffcap"], Titles(scene.Tracker));
+        Assert.Equal(["Mycelium Knight", "Puffcap"], scene.Sections.GetItems(scene.Tracker.SectionId).Select(i => i.Title));
+        var task = scene.Tasks.GetById(linked.Id);
+        Assert.NotNull(task);
+        Assert.Null(task.SectionItemId);
+        Assert.Equal(cards, Cards(scene));
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void DeletingTheItemWhosePanelIsOpen_ClosesThePanel()
+    {
+        var scene = Open();
+        scene.Select("Mobs");
+        var knight = scene.Tracker.Rows[1];
+        knight.OpenCommand.Execute(null);
+        Assert.NotNull(scene.Detail.ItemPanel);
+
+        knight.RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Null(scene.Detail.ItemPanel);
+        Assert.All(scene.Tracker.Rows, row => Assert.False(row.IsSelected));
+    }
+
+    [Fact]
+    public void DeletingAnItemDeletedElsewhere_SaysSoInTheDomainsWords()
+    {
+        var scene = Open();
+        scene.Select("Mobs");
+        var knight = scene.Tracker.Rows[1];
+        knight.RequestDeleteCommand.Execute(null);
+        scene.Sections.DeleteItem(knight.Id);
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal("That item no longer exists.", scene.Shell.Failures.Message);
+        Assert.Equal(["Spore Crawler", "Puffcap"], Titles(scene.Tracker));
+    }
+
     // ---- reorder in the rail ----------------------------------------------------------------
 
     [Fact]

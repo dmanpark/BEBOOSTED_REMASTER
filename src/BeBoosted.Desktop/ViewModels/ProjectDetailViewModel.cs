@@ -674,7 +674,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         {
             if (Tracker?.SectionId != section.Id)
             {
-                var tracker = new TrackerSectionViewModel(section, _sections, _clock, _notices, _owner.NotifyTasksMutated);
+                var tracker = new TrackerSectionViewModel(
+                    section, _sections, _clock, _notices, _owner.NotifyTasksMutated, Ask);
                 tracker.ItemSelected += OpenItem;
                 Sequence = null;
                 Log = null;
@@ -687,7 +688,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             if (Sequence?.SectionId != steps.Id)
             {
                 var sequence = new SequenceSectionViewModel(
-                    steps, _stepLinks, _sections, _notices, _owner.NotifyTasksMutated, _owner.RequestTaskEdit);
+                    steps, _stepLinks, _sections, _notices, _owner.NotifyTasksMutated, _owner.RequestTaskEdit, Ask);
                 sequence.StepSelected += OpenItem;
                 Tracker = null;
                 Log = null;

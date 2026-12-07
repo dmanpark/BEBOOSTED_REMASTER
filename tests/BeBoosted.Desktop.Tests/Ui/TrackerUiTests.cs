@@ -501,4 +501,31 @@ public sealed class TrackerUiTests
         Assert.True(Named<BoardView>(Workspace(window), "ProjectCenter").IsEffectivelyVisible);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void AnItemsMenu_OffersDelete_WhichAsksOnTheCard_AndConfirmingRemovesTheRow()
+    {
+        var scene = ShowMobs();
+        var window = scene.Window;
+        var row = Row(window, "Mycelium Knight");
+        var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+        row.RaiseEvent(new ContextRequestedEventArgs());
+        Render(window);
+        Assert.True(menu.IsOpen);
+        Assert.Equal(["Delete"], MenuHeaders(menu));
+        var delete = Assert.Single(menu.Items.OfType<MenuItem>());
+        Assert.Equal("Delete item Mycelium Knight", AutomationProperties.GetName(delete));
+        delete.Command!.Execute(delete.CommandParameter);
+        menu.Close();
+        Render(window);
+
+        var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
+        Assert.Contains(
+            "Delete 'Mycelium Knight'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.",
+            VisibleTexts(card));
+        Click(window, Named<Button>(card, "ProjectPromptConfirmButton"));
+
+        Assert.Equal(["Spore Crawler", "Puffcap"], RowTitles(window));
+        window.Close();
+    }
 }

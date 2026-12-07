@@ -131,6 +131,12 @@
                       DragDrop.AllowDrop="True"
                       PointerPressed="OnRowPointerPressed" PointerMoved="OnRowPointerMoved"
                       PointerReleased="OnRowPointerReleased" PointerCaptureLost="OnRowPointerCaptureLost">
+                <Border.ContextMenu>
+                  <ContextMenu>
+                    <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
+                              AutomationProperties.Name="{Binding Title, StringFormat='Delete item {0}'}" />
+                  </ContextMenu>
+                </Border.ContextMenu>
                 <Grid ColumnDefinitions="44,*,90,24,120,70">
                   <Border x:Name="SelectedEdge" Grid.Column="0" Width="3" HorizontalAlignment="Left"
                           Margin="0,-9,0,-9" Background="{StaticResource BrushHighlighterLime}"

@@ -34,17 +34,24 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
     private readonly SectionService _sections;
     private readonly IClock _clock;
     private readonly Action _announce;
+    private readonly Action<ConfirmationPrompt, Action> _ask;
     private IReadOnlyList<SectionItem> _items = [];
     private IReadOnlyDictionary<SectionItemId, DateOnly> _lastWorked = new Dictionary<SectionItemId, DateOnly>();
     private IReadOnlyDictionary<SectionItemId, int> _cards = new Dictionary<SectionItemId, int>();
 
     internal TrackerSectionViewModel(
-        ProjectSection section, SectionService sections, IClock clock, INoticeSink notices, Action announce)
+        ProjectSection section,
+        SectionService sections,
+        IClock clock,
+        INoticeSink notices,
+        Action announce,
+        Action<ConfirmationPrompt, Action> ask)
         : base(notices)
     {
         _sections = sections;
         _clock = clock;
         _announce = announce;
+        _ask = ask;
         Section = section;
         Chips =
         [
@@ -237,6 +244,28 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
             refresh: _announce);
     }
 
+    /// <summary>The confirmation card's button for deleting an item or a step.</summary>
+    public const string DeleteItemConfirmLabel = "Delete";
+
+    /// <summary>The spec Copy table's "Delete an item or a step" sentence.</summary>
+    public static string DeleteItemText(string title)
+        => $"Delete '{title}'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.";
+
+    /// <summary>The page's confirmation card for deleting an item or a step, <c>Delete</c> beside <c>Keep</c>.</summary>
+    internal static ConfirmationPrompt DeleteItemPrompt(string title)
+        => new(DeleteItemText(title), DeleteItemConfirmLabel, IsTaskDeletion: false);
+
+    /// <summary>
+    /// The row menu's Delete: asks on the page's confirmation card, and confirming deletes the
+    /// item. The database unlinks its tasks and takes its attachment rows; the cards stay on the
+    /// Board. One reload and one announcement; Keep writes nothing.
+    /// </summary>
+    internal void RequestDelete(TrackerRowViewModel row)
+    {
+        var id = row.Id;
+        _ask(DeleteItemPrompt(row.Title), () => TryMutate(() => _sections.DeleteItem(id), refresh: _announce));
+    }
+
     public TrackerRowViewModel? FindRow(SectionItemId id) => Rows.FirstOrDefault(row => row.Id == id);
 
     internal void Select(TrackerRowViewModel row) => ItemSelected?.Invoke(row.Id);
@@ -319,4 +348,7 @@ public sealed partial class TrackerRowViewModel(
 
     [RelayCommand]
     private void Open() => owner.Select(this);
+
+    [RelayCommand]
+    private void RequestDelete() => owner.RequestDelete(this);
 }
