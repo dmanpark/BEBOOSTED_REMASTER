@@ -5,6 +5,7 @@ using BeBoosted.Application.Projects;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects.Sections;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace BeBoosted.Desktop.ViewModels;
 
@@ -13,7 +14,8 @@ namespace BeBoosted.Desktop.ViewModels;
 /// summary line under the header, <c>LATEST 28 kg · BEST 31 kg</c>, then an Add entry row
 /// prefilled with today's date, then the entries newest first, each with its date in mono, the
 /// title, the result in mono and the note on a second line. The summary is the latest and the
-/// best result only (owner decision "Log summary"): no trend, delta or streak. Every write goes
+/// best result only (owner decision "Log summary"): no trend, delta or streak. A row's menu edits
+/// the entry in place (one row at a time) or deletes it after asking. Every write goes
 /// through the guard and announces once; the page's refresh comes back through <see cref="Reload"/>.
 /// </summary>
 public sealed partial class LogSectionViewModel : GuardedViewModelBase
@@ -21,14 +23,24 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
     private readonly SectionService _sections;
     private readonly IClock _clock;
     private readonly Action _announce;
+    private readonly Action<ConfirmationPrompt, Action> _ask;
+
+    /// <summary>The entry whose row is in edit mode; it outlives the reloads its own saves cause.</summary>
+    private LogEntryId? _editingId;
 
     internal LogSectionViewModel(
-        ProjectSection section, SectionService sections, IClock clock, INoticeSink notices, Action announce)
+        ProjectSection section,
+        SectionService sections,
+        IClock clock,
+        INoticeSink notices,
+        Action announce,
+        Action<ConfirmationPrompt, Action> ask)
         : base(notices)
     {
         _sections = sections;
         _clock = clock;
         _announce = announce;
+        _ask = ask;
         Section = section;
         NewEntryDate = clock.Today;
         TryRead(Load, TrackerSectionViewModel.ReadFailedText);
@@ -141,8 +153,14 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
         var entries = _sections.GetLogEntries(Section.Id);
         var unit = Section.ResultUnit;
         var today = _clock.Today;
-        var rows = entries.Select(entry => new LogEntryRowViewModel(entry, unit, today)).ToList();
+        var rows = entries.Select(entry => new LogEntryRowViewModel(this, entry, unit, today)).ToList();
         SummaryText = SummaryTextFor(LogSummary.For(entries, Section.HigherIsBetter), unit);
+
+        // The row in edit mode stays in edit mode, with the stored values; an entry that has gone
+        // takes its edit mode with it.
+        EditingRow = rows.FirstOrDefault(row => row.Id == _editingId);
+        _editingId = EditingRow?.Id;
+        EditingRow?.BeginEditing();
 
         // One Reset per reload, not a Remove and an Add per entry.
         Entries.Clear();
@@ -150,6 +168,208 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
         {
             Entries.Add(row);
         }
+    }
+
+    // ---- editing and deleting an entry (F4) ----------------------------------------------------
+
+    /// <summary>The confirmation card's button for deleting an entry.</summary>
+    public const string DeleteEntryConfirmLabel = "Delete";
+
+    /// <summary>The spec Copy table's "Delete a Log entry" sentence.</summary>
+    public static string DeleteEntryText(string title) => $"Delete '{title}'? Nothing else is deleted.";
+
+    /// <summary>The row in edit mode, or null while every row shows its entry.</summary>
+    public LogEntryRowViewModel? EditingRow { get; private set; }
+
+    /// <summary>
+    /// The row menu's Delete: asks on the page's confirmation card, and confirming deletes only
+    /// that entry. LATEST and BEST come back with the reload. Keep writes nothing.
+    /// </summary>
+    internal void RequestDelete(LogEntryRowViewModel row)
+    {
+        var id = row.Id;
+        _ask(
+            new ConfirmationPrompt(DeleteEntryText(row.Title), DeleteEntryConfirmLabel, IsTaskDeletion: false),
+            () => TryMutate(() => _sections.DeleteLogEntry(id), refresh: _announce));
+    }
+
+    /// <summary>
+    /// The row menu's Edit: turns the row into its fields. Only one row edits at a time, so the
+    /// row already editing commits first; when that commit is refused it stays in edit mode and
+    /// the notice says why.
+    /// </summary>
+    internal void BeginEdit(LogEntryRowViewModel row)
+    {
+        var id = row.Id;
+        if (EditingRow is { } current && (current.Id == id || !CommitPending()))
+        {
+            return;
+        }
+
+        if (EditingRow is { } stillEditing)
+        {
+            stillEditing.IsEditing = false;
+        }
+
+        // A commit just made reloaded the rows: the one asked for is found again by its entry.
+        EditingRow = Entries.FirstOrDefault(entry => entry.Id == id);
+        _editingId = EditingRow?.Id;
+        EditingRow?.BeginEditing();
+    }
+
+    /// <summary>
+    /// Escape in the row: commits what was typed, as clicking away would, and returns the row to
+    /// display. A refused commit keeps the row in edit mode; the notice says why.
+    /// </summary>
+    public bool FinishEdit()
+    {
+        if (!CommitPending())
+        {
+            return false;
+        }
+
+        if (EditingRow is { } row)
+        {
+            row.IsEditing = false;
+        }
+
+        EditingRow = null;
+        _editingId = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Commits the title, the result and the note, each as clicking away would (one reload and one
+    /// announcement per change, none when nothing changed). A save reloads the rows with the
+    /// stored values, so what was typed in the other fields is held and set again before each
+    /// commit. Returns false when a commit was refused.
+    /// </summary>
+    public bool CommitPending()
+    {
+        if (EditingRow is not { } row)
+        {
+            return true;
+        }
+
+        var result = row.EditResult;
+        var note = row.EditNote;
+        var titleSaved = CommitEditTitle();
+        if (EditingRow is { } afterTitle)
+        {
+            afterTitle.EditResult = result;
+            afterTitle.EditNote = note;
+        }
+
+        var resultSaved = CommitEditResult();
+        if (EditingRow is { } afterResult)
+        {
+            afterResult.EditNote = note;
+        }
+
+        var noteSaved = CommitEditNote();
+        return titleSaved && resultSaved && noteSaved;
+    }
+
+    /// <summary>Saves the edited title when it changed. A blank one is refused and put back from the store.</summary>
+    public bool CommitEditTitle()
+    {
+        if (EditingRow is not { } row || row.EditTitle.Trim() == row.Entry.Title)
+        {
+            return true;
+        }
+
+        var entry = row.Entry;
+        var title = row.EditTitle;
+        return TryMutate(
+            () => _sections.UpdateLogEntry(entry.Id, entry.LoggedOn, title, entry.Result, entry.Note),
+            refresh: _announce);
+    }
+
+    /// <summary>
+    /// Saves the edited result when the number changed; empty clears it. Text that isn't a number
+    /// is refused (<c>Enter a number.</c>) and put back from the store.
+    /// </summary>
+    public bool CommitEditResult()
+    {
+        if (EditingRow is not { } row)
+        {
+            return true;
+        }
+
+        var entry = row.Entry;
+        var text = row.EditResult.Trim();
+        double? result = null;
+        var parsed = true;
+        if (text.Length > 0)
+        {
+            parsed = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value);
+            result = value;
+        }
+
+        if (parsed && result == entry.Result)
+        {
+            row.EditResult = LogEntryRowViewModel.EditResultFor(entry.Result);
+            return true;
+        }
+
+        return TryMutate(
+            () =>
+            {
+                if (!parsed)
+                {
+                    throw new DomainException(ItemPanelViewModel.NotANumberText);
+                }
+
+                _sections.UpdateLogEntry(entry.Id, entry.LoggedOn, entry.Title, result, entry.Note);
+            },
+            refresh: _announce);
+    }
+
+    /// <summary>Saves the edited note when it changed; blank clears it.</summary>
+    public bool CommitEditNote()
+    {
+        if (EditingRow is not { } row)
+        {
+            return true;
+        }
+
+        var entry = row.Entry;
+        var note = row.EditNote.Trim();
+        if (note == (entry.Note ?? string.Empty))
+        {
+            return true;
+        }
+
+        return TryMutate(
+            () => _sections.UpdateLogEntry(
+                entry.Id, entry.LoggedOn, entry.Title, entry.Result, note.Length == 0 ? null : note),
+            refresh: _announce);
+    }
+
+    /// <summary>
+    /// The date picked in the edited row's picker, saved at once when it changed. What was typed
+    /// in the other fields and not yet committed stays in them.
+    /// </summary>
+    public bool SetEditDate(DateOnly date)
+    {
+        if (EditingRow is not { } row || date == row.Entry.LoggedOn)
+        {
+            return true;
+        }
+
+        var entry = row.Entry;
+        var (title, result, note) = (row.EditTitle, row.EditResult, row.EditNote);
+        var saved = TryMutate(
+            () => _sections.UpdateLogEntry(entry.Id, date, entry.Title, entry.Result, entry.Note),
+            refresh: _announce);
+        if (EditingRow is { } reloaded)
+        {
+            reloaded.EditTitle = title;
+            reloaded.EditResult = result;
+            reloaded.EditNote = note;
+        }
+
+        return saved;
     }
 
     /// <summary>
@@ -176,8 +396,9 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
     public static string ResultPlaceholderFor(string? unit, string? label) => unit ?? label ?? "Result";
 }
 
-/// <summary>One entry of a Log, as its row shows it.</summary>
-public sealed class LogEntryRowViewModel(LogEntry entry, string? unit, DateOnly today) : ViewModelBase
+/// <summary>One entry of a Log, as its row shows it, and its fields while the row is in edit mode.</summary>
+public sealed partial class LogEntryRowViewModel(
+    LogSectionViewModel owner, LogEntry entry, string? unit, DateOnly today) : ViewModelBase
 {
     public LogEntry Entry { get; } = entry;
 
@@ -196,4 +417,48 @@ public sealed class LogEntryRowViewModel(LogEntry entry, string? unit, DateOnly 
     public string Note => Entry.Note ?? string.Empty;
 
     public bool HasNote => Entry.Note is not null;
+
+    /// <summary>Whether the row shows its fields (<c>Entry date</c>, <c>Entry title</c>, <c>Result</c>, <c>Entry note</c>).</summary>
+    [ObservableProperty]
+    public partial bool IsEditing { get; internal set; }
+
+    [ObservableProperty]
+    public partial string EditTitle { get; set; } = string.Empty;
+
+    /// <summary>The result as typed, shown round-trip so a commit of the shown text changes nothing.</summary>
+    [ObservableProperty]
+    public partial string EditResult { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string EditNote { get; set; } = string.Empty;
+
+    /// <summary>The edited row's date in mono; a picked date saves at once, so it is the stored one.</summary>
+    public string EditDateText => DateText;
+
+    public string EditDateName => $"Entry date {EditDateText}";
+
+    /// <summary>The date picker opens on the entry's date.</summary>
+    public DateTimeOffset PickerDate => new(Entry.LoggedOn.ToDateTime(TimeOnly.MinValue));
+
+    public string EditName => $"Edit entry {Title}";
+
+    public string DeleteName => $"Delete entry {Title}";
+
+    public static string EditResultFor(double? result)
+        => result is { } value ? value.ToString("R", CultureInfo.InvariantCulture) : string.Empty;
+
+    /// <summary>Puts the row in edit mode with the stored values in its fields.</summary>
+    internal void BeginEditing()
+    {
+        EditTitle = Entry.Title;
+        EditResult = EditResultFor(Entry.Result);
+        EditNote = Entry.Note ?? string.Empty;
+        IsEditing = true;
+    }
+
+    [RelayCommand]
+    private void Edit() => owner.BeginEdit(this);
+
+    [RelayCommand]
+    private void RequestDelete() => owner.RequestDelete(this);
 }

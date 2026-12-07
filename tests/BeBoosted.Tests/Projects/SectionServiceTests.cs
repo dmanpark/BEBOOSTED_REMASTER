@@ -569,6 +569,94 @@ public sealed class SectionServiceTests : IDisposable
     }
 
     [Fact]
+    public void UpdateLogEntry_SavesItsDateTitleResultAndNote()
+    {
+        var log = Log();
+        var entry = _service.AddLogEntry(log.Id, new DateOnly(2026, 11, 5), "Test 1 · prototype", 12, "No gussets yet.");
+        _f.Now = _f.Now.AddMinutes(4);
+
+        var updated = _service.UpdateLogEntry(
+            entry.Id, new DateOnly(2026, 11, 6), " Test 1 · prototype B ", 14.5, "  ");
+
+        var stored = _logs.GetById(entry.Id);
+        Assert.NotNull(stored);
+        Assert.Equal(
+            (new DateOnly(2026, 11, 6), "Test 1 · prototype B", (double?)14.5, (string?)null, _f.Now),
+            (stored.LoggedOn, stored.Title, stored.Result, stored.Note, stored.ModifiedAt));
+        Assert.Equal(stored.Title, updated.Title);
+        Assert.Equal(log.Id, stored.SectionId);
+    }
+
+    [Fact]
+    public void UpdateLogEntry_ClearsTheResult_AndKeepsANote()
+    {
+        var log = Log();
+        var entry = _service.AddLogEntry(log.Id, _f.Today, "Test 2 · single truss", 19, null);
+
+        _service.UpdateLogEntry(entry.Id, _f.Today, "Test 2 · single truss", null, " Held at 19 kg. ");
+
+        var stored = _logs.GetById(entry.Id);
+        Assert.NotNull(stored);
+        Assert.Equal(((double?)null, "Held at 19 kg."), (stored.Result, stored.Note));
+    }
+
+    [Fact]
+    public void UpdateLogEntry_WithABlankTitle_IsRefused_AndChangesNothing()
+    {
+        var log = Log();
+        var entry = _service.AddLogEntry(log.Id, _f.Today, "Test 1 · prototype", 12, null);
+
+        var error = Assert.Throws<DomainException>(
+            () => _service.UpdateLogEntry(entry.Id, _f.Today.AddDays(-1), "  ", 30, "note"));
+
+        Assert.Equal("A log entry needs a title.", error.Message);
+        var stored = _logs.GetById(entry.Id);
+        Assert.NotNull(stored);
+        Assert.Equal((_f.Today, "Test 1 · prototype", (double?)12, (string?)null), (stored.LoggedOn, stored.Title, stored.Result, stored.Note));
+    }
+
+    [Fact]
+    public void UpdateLogEntry_WithAResultThatIsNotFinite_IsRefused()
+    {
+        var log = Log();
+        var entry = _service.AddLogEntry(log.Id, _f.Today, "Test 1 · prototype", 12, null);
+
+        var error = Assert.Throws<DomainException>(
+            () => _service.UpdateLogEntry(entry.Id, _f.Today, "Test 1 · prototype", double.PositiveInfinity, null));
+
+        Assert.Equal("A number must be a finite value.", error.Message);
+        Assert.Equal(12, _logs.GetById(entry.Id)?.Result);
+    }
+
+    [Fact]
+    public void DeleteLogEntry_DeletesOnlyThatEntry()
+    {
+        var log = Log();
+        var first = _service.AddLogEntry(log.Id, _f.Today.AddDays(-2), "Test 1 · prototype", 12, null);
+        _service.AddLogEntry(log.Id, _f.Today, "Test 2 · single truss", 19, null);
+
+        _service.DeleteLogEntry(first.Id);
+
+        Assert.Null(_logs.GetById(first.Id));
+        Assert.Equal(["Test 2 · single truss"], _service.GetLogEntries(log.Id).Select(e => e.Title));
+        Assert.Single(_service.GetSections(_f.Project.Id));
+    }
+
+    [Fact]
+    public void EditingOrDeletingALogEntry_ThatNoLongerExists_SaysSo()
+    {
+        var gone = LogEntryId.New();
+        Action[] edits =
+        [
+            () => _service.UpdateLogEntry(gone, _f.Today, "Test 1", 12, null),
+            () => _service.DeleteLogEntry(gone),
+        ];
+
+        Assert.All(edits, edit => Assert.Equal(
+            "That entry no longer exists.", Assert.Throws<DomainException>(edit).Message));
+    }
+
+    [Fact]
     public void SetSectionLogFormat_ChangesTheLabelUnitAndDirection()
     {
         var log = Log();

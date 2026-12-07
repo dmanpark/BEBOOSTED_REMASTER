@@ -8,7 +8,8 @@
        mono LOG beside it, the mono summary line under it (LATEST and BEST only, and none while no
        entry has a result), the Add entry row with today's date, then the entries newest first:
        the date in mono, the title with the note on a second line, the result in mono at the
-       right. No trend line, chart, delta, percentage or streak (owner decision "Log summary"). -->
+       right. No trend line, chart, delta, percentage or streak (owner decision "Log summary").
+       A row's menu offers Edit, which turns the row into its fields in place, and Delete. -->
 
   <DockPanel Margin="24,22,24,0">
     <!-- ================= Header ================= -->
@@ -69,21 +70,63 @@
         <ItemsControl x:Name="LogRows" ItemsSource="{Binding Entries}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:LogEntryRowViewModel">
-              <Border x:Name="LogRow" Padding="0,14"
+              <Border x:Name="LogRow" Padding="0,14" Background="Transparent"
                       BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,0,1">
-                <Grid ColumnDefinitions="110,*,Auto">
-                  <TextBlock x:Name="EntryDate" Grid.Column="0" Classes="mono" Text="{Binding DateText}"
-                             FontSize="{StaticResource TextSizeBody}" VerticalAlignment="Top" Margin="0,2,0,0" />
-                  <StackPanel Grid.Column="1" Spacing="5">
-                    <TextBlock x:Name="EntryTitle" Text="{Binding Title}" FontWeight="SemiBold"
-                               FontSize="{StaticResource TextSizeBodyLarge}" TextWrapping="Wrap" />
-                    <TextBlock x:Name="EntryNote" Classes="secondary" Text="{Binding Note}"
-                               IsVisible="{Binding HasNote}" TextWrapping="Wrap" />
-                  </StackPanel>
-                  <TextBlock x:Name="EntryResult" Grid.Column="2" Classes="mono" Text="{Binding ResultText}"
-                             FontSize="{StaticResource TextSizeBody}" HorizontalAlignment="Right"
-                             VerticalAlignment="Top" Margin="16,2,0,0" />
-                </Grid>
+                <Border.ContextMenu>
+                  <ContextMenu>
+                    <MenuItem Header="Edit" Command="{Binding EditCommand}"
+                              AutomationProperties.Name="{Binding EditName}" />
+                    <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
+                              AutomationProperties.Name="{Binding DeleteName}" />
+                  </ContextMenu>
+                </Border.ContextMenu>
+                <Panel>
+                  <Grid x:Name="LogDisplayRow" ColumnDefinitions="110,*,Auto" IsVisible="{Binding !IsEditing}">
+                    <TextBlock x:Name="EntryDate" Grid.Column="0" Classes="mono" Text="{Binding DateText}"
+                               FontSize="{StaticResource TextSizeBody}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                    <StackPanel Grid.Column="1" Spacing="5">
+                      <TextBlock x:Name="EntryTitle" Text="{Binding Title}" FontWeight="SemiBold"
+                                 FontSize="{StaticResource TextSizeBodyLarge}" TextWrapping="Wrap" />
+                      <TextBlock x:Name="EntryNote" Classes="secondary" Text="{Binding Note}"
+                                 IsVisible="{Binding HasNote}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock x:Name="EntryResult" Grid.Column="2" Classes="mono" Text="{Binding ResultText}"
+                               FontSize="{StaticResource TextSizeBody}" HorizontalAlignment="Right"
+                               VerticalAlignment="Top" Margin="16,2,0,0" />
+                  </Grid>
+
+                  <!-- Edit mode: the add row's fields, in place. Each field saves on Enter or when
+                       it loses focus; Escape saves what was typed and returns the row to display.
+                       A picked date saves at once. -->
+                  <Grid x:Name="LogEditRow" ColumnDefinitions="Auto,*,110" RowDefinitions="Auto,Auto"
+                        IsVisible="{Binding IsEditing}">
+                    <Button x:Name="EditEntryDateButton" Grid.Column="0" Padding="12,6" VerticalAlignment="Stretch"
+                            ToolTip.Tip="Entry date" AutomationProperties.Name="{Binding EditDateName}">
+                      <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Classes="mono" Text="{Binding EditDateText}" FontSize="{StaticResource TextSizeBody}"
+                                   VerticalAlignment="Center" />
+                        <Path Classes="icon" Data="{StaticResource IconCalendar}" Width="14" Height="14"
+                              StrokeThickness="1.4" Stroke="{StaticResource BrushPencilGray}" VerticalAlignment="Center" />
+                      </StackPanel>
+                      <Button.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard" Opening="OnEditDateFlyoutOpening">
+                          <DatePickerPresenter x:Name="EditEntryDatePicker" Width="296"
+                                               Confirmed="OnEditDateConfirmed" Dismissed="OnEntryDateDismissed" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+                    <TextBox x:Name="EditEntryTitle" Grid.Column="1" Margin="12,0,0,0" Text="{Binding EditTitle}"
+                             AutomationProperties.Name="Entry title"
+                             KeyDown="OnEditKeyDown" LostFocus="OnEditLostFocus" />
+                    <TextBox x:Name="EditEntryResult" Grid.Column="2" Margin="12,0,0,0" Text="{Binding EditResult}"
+                             FontFamily="{DynamicResource FontMono}" PlaceholderText="Result"
+                             AutomationProperties.Name="Result"
+                             KeyDown="OnEditKeyDown" LostFocus="OnEditLostFocus" />
+                    <TextBox x:Name="EditEntryNote" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="12,8,0,0"
+                             Text="{Binding EditNote}" PlaceholderText="Note" AutomationProperties.Name="Entry note"
+                             KeyDown="OnEditKeyDown" LostFocus="OnEditLostFocus" />
+                  </Grid>
+                </Panel>
               </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

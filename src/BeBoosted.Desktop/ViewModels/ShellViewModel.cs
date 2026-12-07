@@ -767,7 +767,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
     /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox, then the
-    /// project page's confirmation card, then a selection of cards on the project Board. One press closes one thing. A File open on the
+    /// project page's confirmation card, then the item panel, a Writing section's editor or a Log row
+    /// in edit mode, then a selection of cards on the project Board. One press closes one thing. A File open on the
     /// Desk does not get a step of its own.
     /// </summary>
     [RelayCommand]
@@ -848,6 +849,15 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             && Projects.Detail is { Writing: { IsEditing: true } writing })
         {
             writing.FinishEditing();
+            return;
+        }
+
+        // Beside it too: a Log row in edit mode. Escape saves what was typed and returns the row
+        // to display; a refused save keeps the row in edit mode, with the notice (F4).
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Log: { EditingRow: not null } log })
+        {
+            log.FinishEdit();
             return;
         }
 

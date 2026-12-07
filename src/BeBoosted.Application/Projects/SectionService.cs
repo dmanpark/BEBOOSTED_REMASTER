@@ -125,6 +125,29 @@ public sealed class SectionService(
         return entry;
     }
 
+    /// <summary>
+    /// Saves an entry's date, title, result and note together, validated as a new entry's are
+    /// (a title, a finite result; a blank note stores none). A refusal writes nothing.
+    /// </summary>
+    public LogEntry UpdateLogEntry(
+        LogEntryId id, DateOnly loggedOn, string title, double? result, string? note)
+    {
+        var entry = RequireEntry(id);
+        var now = clock.Now;
+        entry.Rename(title, now);
+        entry.SetResult(result, now);
+        entry.SetLoggedOn(loggedOn, now);
+        entry.SetNote(note, now);
+        logs.Update(entry);
+        return entry;
+    }
+
+    /// <summary>Deletes the one entry; nothing else goes with it.</summary>
+    public void DeleteLogEntry(LogEntryId id) => logs.Delete(RequireEntry(id).Id);
+
+    private LogEntry RequireEntry(LogEntryId id)
+        => logs.GetById(id) ?? throw new DomainException("That entry no longer exists.");
+
     // ---- Items ----
 
     /// <summary>A section's items in display order.</summary>

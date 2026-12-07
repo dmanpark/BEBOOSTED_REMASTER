@@ -2,11 +2,16 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using BeBoosted.Desktop.ViewModels;
 
 namespace BeBoosted.Desktop.Views;
 
-/// <summary>A Log's summary, its Add entry row and its entries. The row's date opens the app's date picker.</summary>
+/// <summary>
+/// A Log's summary, its Add entry row and its entries. The row's date opens the app's date picker.
+/// A row in edit mode saves each field on Enter or when it loses focus; the shell's Escape saves it and returns it to display.
+/// </summary>
 public partial class LogSectionView : UserControl
 {
     public LogSectionView() => InitializeComponent();
@@ -56,4 +61,106 @@ public partial class LogSectionView : UserControl
     }
 
     private void OnEntryDateDismissed(object? sender, EventArgs e) => ProjectsView.CloseFlyout(sender);
+
+    // ---- a row in edit mode (F4) ---------------------------------------------------------------
+
+    /// <summary>The field of the row in edit mode that raised the event, or null for any other.</summary>
+    private TextBox? EditField(object? sender)
+        => sender is TextBox { DataContext: LogEntryRowViewModel row } box && ReferenceEquals(row, Log?.EditingRow)
+            ? box
+            : null;
+
+    private static bool CommitField(LogSectionViewModel log, string? field) => field switch
+    {
+        "EditEntryTitle" => log.CommitEditTitle(),
+        "EditEntryResult" => log.CommitEditResult(),
+        "EditEntryNote" => log.CommitEditNote(),
+        _ => true,
+    };
+
+    /// <summary>
+    /// Enter saves the field and keeps the row in edit mode. Escape is the shell's: it saves what
+    /// was typed and returns the row to display (<see cref="ShellViewModel"/>'s Escape step).
+    /// </summary>
+    private void OnEditKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && Log is { } log && EditField(sender) is { } box)
+        {
+            e.Handled = true;
+            CommitKeepingFocus(log, () => CommitField(log, box.Name), box.Name);
+        }
+    }
+
+    /// <summary>
+    /// Leaving a field saves it. The save waits until focus has landed, so a save that rebuilds the
+    /// rows can put focus back on the field of the edited row that took it.
+    /// </summary>
+    private void OnEditLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (Log is not { } log || EditField(sender) is not { } box)
+        {
+            return;
+        }
+
+        var field = box.Name;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(Log, log) && log.EditingRow is { } row && ReferenceEquals(row, box.DataContext))
+            {
+                var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as TextBox;
+                CommitKeepingFocus(log, () => CommitField(log, field), EditField(focused)?.Name);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Runs a save; when it rebuilt the rows and the row is still in edit mode, focus goes back to
+    /// <paramref name="field"/> of the rebuilt row once it is laid out.
+    /// </summary>
+    private void CommitKeepingFocus(LogSectionViewModel log, Func<bool> commit, string? field)
+    {
+        var before = log.EditingRow;
+        commit();
+        if (field is null || log.EditingRow is not { } after || ReferenceEquals(before, after))
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                var box = this.GetVisualDescendants().OfType<TextBox>()
+                    .FirstOrDefault(t => t.Name == field && ReferenceEquals(t.DataContext, after));
+                if (box is not null)
+                {
+                    box.Focus();
+                    box.CaretIndex = box.Text?.Length ?? 0;
+                }
+            },
+            DispatcherPriority.Background);
+    }
+
+    /// <summary>The edited row's picker opens on the entry's date.</summary>
+    private void OnEditDateFlyoutOpening(object? sender, EventArgs e)
+    {
+        if (Log?.EditingRow is { } row && sender is Flyout { Content: Control content })
+        {
+            var picker = content as DatePickerPresenter
+                ?? content.GetLogicalDescendants().OfType<DatePickerPresenter>().FirstOrDefault();
+            if (picker is not null)
+            {
+                picker.Date = row.PickerDate;
+            }
+        }
+    }
+
+    /// <summary>A picked date saves at once.</summary>
+    private void OnEditDateConfirmed(object? sender, EventArgs e)
+    {
+        if (Log is { } log && sender is DatePickerPresenter picker)
+        {
+            ProjectsView.CloseFlyout(sender);
+            log.SetEditDate(DateOnly.FromDateTime(picker.Date.Date));
+        }
+    }
 }

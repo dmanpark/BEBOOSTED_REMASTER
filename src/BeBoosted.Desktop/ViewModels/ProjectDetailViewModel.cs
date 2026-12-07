@@ -703,7 +703,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 Tracker = null;
                 Sequence = null;
                 Writing = null;
-                Log = new LogSectionViewModel(entries, _sections, _clock, _notices, _owner.NotifyTasksMutated);
+                Log = new LogSectionViewModel(entries, _sections, _clock, _notices, _owner.NotifyTasksMutated, Ask);
             }
         }
         else if (value?.Section is { Kind: SectionKind.Writing } writing)

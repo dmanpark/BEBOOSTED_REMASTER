@@ -390,4 +390,147 @@ public sealed class LogUiTests
         Assert.Contains("LATEST 28 lb · BEST 12 lb", VisibleTexts(Log(window)));
         window.Close();
     }
+
+    // ---- a row's menu: Edit and Delete (F4) -----------------------------------------------------
+
+    private static MenuItem OpenRowMenu(Window window, string title, string header)
+    {
+        var row = Row(window, title);
+        var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+        row.RaiseEvent(new ContextRequestedEventArgs());
+        Render(window);
+        Assert.True(menu.IsOpen);
+        var item = Assert.Single(menu.Items.OfType<MenuItem>(), m => (m.Header as string) == header);
+        item.Command!.Execute(item.CommandParameter);
+        menu.Close();
+        Render(window);
+        return item;
+    }
+
+    private static Control EditRow(Window window, string title)
+        => Named<Grid>(Row(window, title), "LogEditRow");
+
+    private static TextBox EditBox(Window window, string title, string name)
+        => Assert.Single(
+            EditRow(window, title).GetVisualDescendants().OfType<TextBox>(),
+            t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == name);
+
+    [AvaloniaFact]
+    public void AnEntrysMenu_OffersEditAndDelete()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        var row = Row(window, "Test 2 · single truss");
+        var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+
+        row.RaiseEvent(new ContextRequestedEventArgs());
+        Render(window);
+
+        Assert.True(menu.IsOpen);
+        Assert.Equal(
+            ["Edit", "Delete"],
+            menu.Items.OfType<MenuItem>().Where(m => m.IsVisible).Select(m => m.Header as string ?? string.Empty));
+        Assert.Equal(
+            ["Edit entry Test 2 · single truss", "Delete entry Test 2 · single truss"],
+            menu.Items.OfType<MenuItem>().Select(m => AutomationProperties.GetName(m)));
+        menu.Close();
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Delete_FromAnEntrysMenu_AsksOnTheCard_AndConfirmingRemovesTheEntry_AndTheSummaryFollows()
+    {
+        var scene = Show();
+        var window = scene.Window;
+
+        OpenRowMenu(window, "Test 3 · full bridge v1", "Delete");
+
+        var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
+        Assert.Contains("Delete 'Test 3 · full bridge v1'? Nothing else is deleted.", VisibleTexts(card));
+        Click(window, Named<Button>(card, "ProjectPromptConfirmButton"));
+
+        Assert.Equal(["Test 4 · full bridge v2", "Test 2 · single truss", "Test 1 · prototype"], RowTitles(window));
+        Assert.Contains("LATEST 28 kg · BEST 28 kg", VisibleTexts(Log(window)));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Edit_TurnsTheRowIntoItsFourFields_InPlace_WithTheirAccessibleNames()
+    {
+        var scene = Show();
+        var window = scene.Window;
+
+        OpenRowMenu(window, "Test 3 · full bridge v1", "Edit");
+
+        Assert.False(Named<Grid>(Row(window, "Test 3 · full bridge v1"), "LogDisplayRow").IsEffectivelyVisible);
+        var edit = EditRow(window, "Test 3 · full bridge v1");
+        Assert.True(edit.IsEffectivelyVisible);
+        var date = VisibleButton(edit, "Entry date AUG 4");
+        Assert.Contains("AUG 4", VisibleTexts(date));
+        Assert.Equal("Test 3 · full bridge v1", EditBox(window, "Test 3 · full bridge v1", "Entry title").Text);
+        Assert.Equal("31", EditBox(window, "Test 3 · full bridge v1", "Result").Text);
+        Assert.Equal(
+            "Deflected about 6 mm before failure.", EditBox(window, "Test 3 · full bridge v1", "Entry note").Text);
+
+        // The other rows still show their entries.
+        Assert.False(EditRow(window, "Test 4 · full bridge v2").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Enter_InAnEditedResult_SavesIt_TheSummaryFollows_AndTheRowStaysInEditMode()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        OpenRowMenu(window, "Test 4 · full bridge v2", "Edit");
+        var result = EditBox(window, "Test 4 · full bridge v2", "Result");
+        Click(window, result);
+        result.SelectAll();
+        window.KeyTextInput("35");
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: null);
+        Render(window);
+
+        Assert.Equal(35, scene.Sections.GetLogEntries(scene.LoadTests.Id)[0].Result);
+        Assert.Contains("LATEST 35 kg · BEST 35 kg", VisibleTexts(Log(window)));
+        Assert.True(EditRow(window, "Test 4 · full bridge v2").IsEffectivelyVisible);
+        Assert.True(EditBox(window, "Test 4 · full bridge v2", "Result").IsFocused);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Escape_InAnEditedField_SavesWhatWasTyped_AndReturnsTheRowToDisplay()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        OpenRowMenu(window, "Test 2 · single truss", "Edit");
+        var title = EditBox(window, "Test 2 · single truss", "Entry title");
+        Click(window, title);
+        title.CaretIndex = title.Text?.Length ?? 0;
+        window.KeyTextInput(", braced");
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, keySymbol: null);
+        Render(window);
+
+        Assert.Equal("Test 2 · single truss, braced", scene.Sections.GetLogEntries(scene.LoadTests.Id)[2].Title);
+        var row = Row(window, "Test 2 · single truss, braced");
+        Assert.True(Named<Grid>(row, "LogDisplayRow").IsEffectivelyVisible);
+        Assert.False(Named<Grid>(row, "LogEditRow").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Escape_WithABlankTitle_IsRefused_AndTheRowStaysInEditMode()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        OpenRowMenu(window, "Test 2 · single truss", "Edit");
+        var title = EditBox(window, "Test 2 · single truss", "Entry title");
+        Click(window, title);
+        title.Text = "  ";
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, keySymbol: null);
+        Render(window);
+
+        Assert.Equal("A log entry needs a title.", scene.Shell.Failures.Message);
+        Assert.True(EditRow(window, "Test 2 · single truss").IsEffectivelyVisible);
+        window.Close();
+    }
 }

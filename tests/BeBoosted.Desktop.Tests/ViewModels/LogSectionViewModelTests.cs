@@ -531,4 +531,253 @@ public sealed class LogSectionViewModelTests
         Assert.Null(scene.Detail.Log);
         Assert.True(scene.Detail.IsBoardSelected);
     }
+
+    // ---- editing and deleting an entry (F4) ---------------------------------------------------
+
+    private static LogEntryRowViewModel Row(Scene scene, string title) => scene.Log.Entries.Single(e => e.Title == title);
+
+    private static LogEntryRowViewModel Row(Scene scene, LogEntryId id) => scene.Log.Entries.Single(e => e.Id == id);
+
+    private static LogEntry StoredEntry(Scene scene, LogEntryId id)
+        => scene.Sections.GetLogEntries(scene.LoadTests.Id).Single(e => e.Id == id);
+
+    [Fact]
+    public void DeletingAnEntry_AsksInTheCopysWords_AndKeepChangesNothing()
+    {
+        var scene = OpenLoadTests();
+        var counts = new Counts(scene);
+
+        Row(scene, "Test 2 · single truss").RequestDeleteCommand.Execute(null);
+
+        var prompt = scene.Detail.Confirmation;
+        Assert.NotNull(prompt);
+        Assert.Equal("Delete 'Test 2 · single truss'? Nothing else is deleted.", prompt.Message);
+        Assert.Equal(("Delete", "Keep"), (prompt.ConfirmLabel, prompt.KeepLabel));
+
+        scene.Detail.KeepPromptCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(4, scene.Sections.GetLogEntries(scene.LoadTests.Id).Count);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void DeletingAnEntry_OnConfirm_RemovesOnlyIt_ReloadingAndAnnouncingOnce()
+    {
+        var scene = OpenLoadTests();
+        var counts = new Counts(scene);
+
+        Row(scene, "Test 2 · single truss").RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(
+            ["Test 4 · full bridge v2", "Test 3 · full bridge v1", "Test 1 · prototype"], Titles(scene.Log));
+        Assert.Equal(3, scene.Sections.GetLogEntries(scene.LoadTests.Id).Count);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void DeletingTheBestEntry_RecomputesBest()
+    {
+        var scene = OpenLoadTests();
+        Assert.Equal("LATEST 28 kg · BEST 31 kg", scene.Log.SummaryText);
+
+        Row(scene, "Test 3 · full bridge v1").RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal("LATEST 28 kg · BEST 28 kg", scene.Log.SummaryText);
+    }
+
+    [Fact]
+    public void DeletingTheLatestEntry_RecomputesLatest()
+    {
+        var scene = OpenLoadTests();
+
+        Row(scene, "Test 4 · full bridge v2").RequestDeleteCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal("LATEST 31 kg · BEST 31 kg", scene.Log.SummaryText);
+    }
+
+    [Fact]
+    public void DeletingAnEntryDeletedElsewhere_SaysSo()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.RequestDeleteCommand.Execute(null);
+        scene.Sections.DeleteLogEntry(row.Id);
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal("That entry no longer exists.", scene.Shell.Failures.Message);
+        Assert.Equal(3, scene.Log.Entries.Count);
+    }
+
+    [Fact]
+    public void Edit_TurnsTheRowIntoItsFields_WithTheStoredValues()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 3 · full bridge v1");
+        Assert.False(row.IsEditing);
+
+        row.EditCommand.Execute(null);
+
+        Assert.True(row.IsEditing);
+        Assert.Equal("Test 3 · full bridge v1", row.EditTitle);
+        Assert.Equal("31", row.EditResult);
+        Assert.Equal("Deflected about 6 mm before failure.", row.EditNote);
+        Assert.Equal("AUG 4", row.EditDateText);
+        Assert.Equal("Entry date AUG 4", row.EditDateName);
+        Assert.Single(scene.Log.Entries, e => e.IsEditing);
+    }
+
+    [Fact]
+    public void ACommitThatChangesNothing_WritesNothing()
+    {
+        var scene = OpenLoadTests();
+        Row(scene, "Test 3 · full bridge v1").EditCommand.Execute(null);
+        var counts = new Counts(scene);
+
+        Assert.True(scene.Log.CommitEditTitle());
+        Assert.True(scene.Log.CommitEditResult());
+        Assert.True(scene.Log.CommitEditNote());
+
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void EditingTheResult_SavesIt_RecomputesTheSummary_AndTheRowStaysInEditMode()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 4 · full bridge v2");
+        row.EditCommand.Execute(null);
+        var counts = new Counts(scene);
+
+        row.EditResult = "35";
+        Assert.True(scene.Log.CommitEditResult());
+
+        Assert.Equal(35, StoredEntry(scene, row.Id).Result);
+        Assert.Equal("LATEST 35 kg · BEST 35 kg", scene.Log.SummaryText);
+        Assert.True(Row(scene, row.Id).IsEditing);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void EditingTheDate_MovesTheEntry_AndRecomputesLatest()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 1 · prototype");
+        row.EditCommand.Execute(null);
+
+        Assert.True(scene.Log.SetEditDate(Today));
+
+        Assert.Equal(Today, StoredEntry(scene, row.Id).LoggedOn);
+        Assert.Equal("Test 1 · prototype", scene.Log.Entries[0].Title);
+        Assert.Equal("LATEST 12 kg · BEST 31 kg", scene.Log.SummaryText);
+        Assert.True(Row(scene, row.Id).IsEditing);
+    }
+
+    [Fact]
+    public void Escape_CommitsThePendingEdits_AndReturnsTheRowToDisplay()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditTitle = "Test 2 · single truss, braced";
+        row.EditResult = "21";
+        row.EditNote = "Cross-bracing added.";
+
+        Assert.True(scene.Log.FinishEdit());
+
+        var stored = StoredEntry(scene, row.Id);
+        Assert.Equal(
+            ("Test 2 · single truss, braced", (double?)21, (string?)"Cross-bracing added."),
+            (stored.Title, stored.Result, stored.Note));
+        Assert.DoesNotContain(scene.Log.Entries, e => e.IsEditing);
+        Assert.Equal("21 kg", Row(scene, row.Id).ResultText);
+    }
+
+    [Fact]
+    public void ABlankTitle_IsRefused_AndTheRowStaysInEditMode()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditTitle = "  ";
+
+        Assert.False(scene.Log.CommitEditTitle());
+
+        Assert.Equal("A log entry needs a title.", scene.Shell.Failures.Message);
+        Assert.Equal("Test 2 · single truss", StoredEntry(scene, row.Id).Title);
+        Assert.True(Row(scene, row.Id).IsEditing);
+    }
+
+    [Fact]
+    public void Escape_WithAResultThatIsNotANumber_IsRefused_AndTheRowStaysInEditMode()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditResult = "about 20";
+
+        Assert.False(scene.Log.FinishEdit());
+
+        Assert.Equal("Enter a number.", scene.Shell.Failures.Message);
+        Assert.Equal(19, StoredEntry(scene, row.Id).Result);
+        Assert.True(Row(scene, row.Id).IsEditing);
+    }
+
+    [Fact]
+    public void OpeningAnotherRowsEdit_CommitsTheFirst_AndOnlyOneRowEdits()
+    {
+        var scene = OpenLoadTests();
+        var first = Row(scene, "Test 2 · single truss");
+        first.EditCommand.Execute(null);
+        first.EditNote = "Held well.";
+
+        Row(scene, "Test 1 · prototype").EditCommand.Execute(null);
+
+        Assert.Equal("Held well.", StoredEntry(scene, first.Id).Note);
+        var editing = Assert.Single(scene.Log.Entries, e => e.IsEditing);
+        Assert.Equal("Test 1 · prototype", editing.Title);
+    }
+
+    [Fact]
+    public void OpeningAnotherRowsEdit_WhenTheFirstCannotSave_KeepsTheFirstEditing()
+    {
+        var scene = OpenLoadTests();
+        var first = Row(scene, "Test 2 · single truss");
+        first.EditCommand.Execute(null);
+        first.EditTitle = " ";
+
+        Row(scene, "Test 1 · prototype").EditCommand.Execute(null);
+
+        Assert.Equal("A log entry needs a title.", scene.Shell.Failures.Message);
+        var editing = Assert.Single(scene.Log.Entries, e => e.IsEditing);
+        Assert.Equal(first.Id, editing.Id);
+    }
+
+    [Fact]
+    public void TheShellsEscape_CommitsTheEditedRow_AndAFailedCommitKeepsItEditing()
+    {
+        var scene = OpenLoadTests();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var row = Row(scene, "Test 1 · prototype");
+        row.EditCommand.Execute(null);
+        row.EditResult = "not a number";
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Equal("Enter a number.", scene.Shell.Failures.Message);
+        var stillEditing = Row(scene, row.Id);
+        Assert.True(stillEditing.IsEditing);
+
+        stillEditing.EditResult = "14";
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Equal(14, StoredEntry(scene, row.Id).Result);
+        Assert.Null(scene.Log.EditingRow);
+        Assert.DoesNotContain(scene.Log.Entries, e => e.IsEditing);
+        Assert.NotNull(scene.Detail.Log);
+    }
 }
