@@ -27,6 +27,7 @@ public sealed class SectionServiceTests : IDisposable
     private readonly SqliteProjectSectionRepository _sections;
     private readonly SqliteSectionItemRepository _items;
     private readonly SqliteTaskRepository _tasks;
+    private readonly SqliteLogEntryRepository _logs;
     private readonly CalendarService _calendar;
     private readonly SectionService _service;
 
@@ -36,12 +37,13 @@ public sealed class SectionServiceTests : IDisposable
         _sections = new SqliteProjectSectionRepository(factory);
         _items = new SqliteSectionItemRepository(factory);
         _tasks = new SqliteTaskRepository(factory);
+        _logs = new SqliteLogEntryRepository(factory);
         var blocks = new SqliteCalendarBlockRepository(factory);
         _calendar = new CalendarService(
             blocks, new SqliteOccurrenceCompletionRepository(factory), new SqliteCalendarMutations(factory),
             _tasks, _f, new SqliteSessionNoteRepository(factory), new SqliteOccurrenceExceptionRepository(factory));
         _service = new SectionService(
-            _f.Projects, _sections, _items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f);
+            _f.Projects, _sections, _items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f, _logs);
     }
 
     private ProjectSection Tracker(string title = "Materials", string? label = "Qty")
@@ -482,6 +484,116 @@ public sealed class SectionServiceTests : IDisposable
     public void GetLastWorked_ForASectionThatNoLongerExists_SaysSo()
     {
         var error = Assert.Throws<DomainException>(() => _service.GetLastWorked(ProjectSectionId.New()));
+
+        Assert.Equal("That section no longer exists.", error.Message);
+    }
+
+    // ---- Logs (Task D3) ----
+
+    private ProjectSection Log(string? unit = "kg", bool higherIsBetter = true)
+        => _service.CreateSection(_f.Project.Id, SectionKind.Log, "Load tests", "Failure load", unit, higherIsBetter);
+
+    [Fact]
+    public void CreateSection_ForALog_StoresItsLabelUnitAndDirection()
+    {
+        var log = Log(unit: " kg ", higherIsBetter: false);
+
+        var stored = Assert.Single(_sections.GetForProject(_f.Project.Id));
+        Assert.Equal(log.Id, stored.Id);
+        Assert.Equal(
+            (SectionKind.Log, "Load tests", "Failure load", "kg", false),
+            (stored.Kind, stored.Title, stored.NumberLabel, stored.ResultUnit, stored.HigherIsBetter));
+    }
+
+    [Fact]
+    public void CreateSection_WithoutAUnitOrDirection_HasNoUnit_AndHigherIsBetter()
+    {
+        _service.CreateSection(_f.Project.Id, SectionKind.Log, "Backtests", "Sharpe");
+
+        var stored = Assert.Single(_sections.GetForProject(_f.Project.Id));
+        Assert.Equal(((string?)null, true), (stored.ResultUnit, stored.HigherIsBetter));
+    }
+
+    [Fact]
+    public void AddLogEntry_StoresIt_AndTheEntriesComeNewestFirst()
+    {
+        var log = Log();
+
+        _service.AddLogEntry(log.Id, new DateOnly(2026, 11, 5), "Test 1 · prototype", 12, "No gussets yet.");
+        _service.AddLogEntry(log.Id, new DateOnly(2026, 11, 26), "Test 4 · full bridge v2", 28, null);
+        _service.AddLogEntry(log.Id, new DateOnly(2026, 11, 19), "Test 3 · full bridge v1", null, null);
+
+        var entries = _service.GetLogEntries(log.Id);
+        Assert.Equal(
+            ["Test 4 · full bridge v2", "Test 3 · full bridge v1", "Test 1 · prototype"],
+            entries.Select(e => e.Title));
+        Assert.Equal([28, null, 12], entries.Select(e => e.Result));
+        Assert.Equal("No gussets yet.", entries[^1].Note);
+    }
+
+    [Fact]
+    public void AddLogEntry_WithABlankTitle_IsRefused_AndWritesNothing()
+    {
+        var log = Log();
+
+        var error = Assert.Throws<DomainException>(
+            () => _service.AddLogEntry(log.Id, _f.Today, "  ", 28, null));
+
+        Assert.Equal("A log entry needs a title.", error.Message);
+        Assert.Empty(_service.GetLogEntries(log.Id));
+    }
+
+    [Fact]
+    public void AddLogEntry_ToATracker_IsRefused()
+    {
+        var tracker = Tracker();
+
+        var error = Assert.Throws<DomainException>(
+            () => _service.AddLogEntry(tracker.Id, _f.Today, "Test 1", 12, null));
+
+        Assert.Equal("Only a Log holds entries.", error.Message);
+        Assert.Empty(_logs.GetForSection(tracker.Id));
+    }
+
+    [Fact]
+    public void AddLogEntry_ToASectionThatNoLongerExists_SaysSo()
+    {
+        var log = Log();
+        _service.DeleteSection(log.Id);
+
+        var error = Assert.Throws<DomainException>(
+            () => _service.AddLogEntry(log.Id, _f.Today, "Test 1", 12, null));
+
+        Assert.Equal("That section no longer exists.", error.Message);
+    }
+
+    [Fact]
+    public void SetSectionLogFormat_ChangesTheLabelUnitAndDirection()
+    {
+        var log = Log();
+
+        _service.SetSectionLogFormat(log.Id, "Deflection", " mm ", higherIsBetter: false);
+
+        var stored = Assert.Single(_sections.GetForProject(_f.Project.Id));
+        Assert.Equal(("Deflection", "mm", false), (stored.NumberLabel, stored.ResultUnit, stored.HigherIsBetter));
+    }
+
+    [Fact]
+    public void SetSectionLogFormat_WithBlanks_ClearsTheLabelAndUnit()
+    {
+        var log = Log();
+
+        _service.SetSectionLogFormat(log.Id, " ", "", higherIsBetter: true);
+
+        var stored = Assert.Single(_sections.GetForProject(_f.Project.Id));
+        Assert.Equal(((string?)null, (string?)null, true), (stored.NumberLabel, stored.ResultUnit, stored.HigherIsBetter));
+    }
+
+    [Fact]
+    public void SetSectionLogFormat_ForASectionThatNoLongerExists_SaysSo()
+    {
+        var error = Assert.Throws<DomainException>(
+            () => _service.SetSectionLogFormat(ProjectSectionId.New(), "Sharpe", null, higherIsBetter: true));
 
         Assert.Equal("That section no longer exists.", error.Message);
     }

@@ -20,15 +20,21 @@ public sealed class SectionService(
     ITaskRepository tasks,
     ICalendarBlockRepository blocks,
     ISessionOutcomeLedger ledger,
-    IClock clock)
+    IClock clock,
+    ILogEntryRepository logs)
 {
     // ---- Sections ----
 
     /// <summary>A project's sections in display order.</summary>
     public IReadOnlyList<ProjectSection> GetSections(ProjectId projectId) => sections.GetForProject(projectId);
 
-    /// <summary>A new section goes after the project's last one.</summary>
-    public ProjectSection CreateSection(ProjectId projectId, SectionKind kind, string title, string? numberLabel)
+    /// <summary>
+    /// A new section goes after the project's last one. A Log also takes its result's unit and
+    /// direction (<paramref name="resultUnit"/>, <paramref name="higherIsBetter"/>), written in the same row.
+    /// </summary>
+    public ProjectSection CreateSection(
+        ProjectId projectId, SectionKind kind, string title, string? numberLabel, string? resultUnit = null,
+        bool higherIsBetter = true)
     {
         if (projects.GetById(projectId) is null)
         {
@@ -39,6 +45,11 @@ public sealed class SectionService(
         var section = ProjectSection.Create(
             projectId, kind, title, numberLabel, existing.Count == 0 ? 0 : existing.Max(s => s.SortOrder) + 1,
             clock.Now);
+        if (kind == SectionKind.Log)
+        {
+            section.SetResultFormat(resultUnit, higherIsBetter, clock.Now);
+        }
+
         sections.Add(section);
         return section;
     }
@@ -78,6 +89,37 @@ public sealed class SectionService(
     /// resources (the Board's cards) are never touched.
     /// </summary>
     public void DeleteSection(ProjectSectionId id) => sections.Delete(RequireSection(id).Id);
+
+    /// <summary>A Log's result label ("Failure load"), unit ("kg") and direction, written together; blanks clear.</summary>
+    public ProjectSection SetSectionLogFormat(
+        ProjectSectionId id, string? numberLabel, string? resultUnit, bool higherIsBetter)
+    {
+        var section = RequireSection(id);
+        var now = clock.Now;
+        section.SetNumberLabel(numberLabel, now);
+        section.SetResultFormat(resultUnit, higherIsBetter, now);
+        sections.Update(section);
+        return section;
+    }
+
+    // ---- Log entries ----
+
+    /// <summary>A Log's entries, newest first.</summary>
+    public IReadOnlyList<LogEntry> GetLogEntries(ProjectSectionId sectionId) => logs.GetForSection(sectionId);
+
+    /// <summary>Adds a dated entry to a Log. Only a Log holds entries; the result and note are optional.</summary>
+    public LogEntry AddLogEntry(
+        ProjectSectionId sectionId, DateOnly loggedOn, string title, double? result, string? note)
+    {
+        if (RequireSection(sectionId).Kind != SectionKind.Log)
+        {
+            throw new DomainException("Only a Log holds entries.");
+        }
+
+        var entry = LogEntry.Create(sectionId, loggedOn, title, result, note, clock.Now);
+        logs.Add(entry);
+        return entry;
+    }
 
     // ---- Items ----
 

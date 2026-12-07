@@ -1513,7 +1513,7 @@ public static class TestShell
         IProjectRepository projects, ITaskRepository tasks, ICalendarBlockRepository blocks, IClock clock)
         => new(
             projects, new InMemoryProjectSectionRepository(), new InMemorySectionItemRepository(), tasks, blocks,
-            new InMemorySessionOutcomeLedger(), clock);
+            new InMemorySessionOutcomeLedger(), clock, new InMemoryLogEntryRepository());
 
     /// <summary>
     /// The exception store <paramref name="service"/> was built with (it keeps it private),
@@ -1610,7 +1610,7 @@ public static class TestShell
         // Migration 0024's cascades: a section takes its log entries, an item or a card takes its
         // attachment rows, and a card's delete clears a Writing section's note.
         var attachmentRepo = itemRepo.Attachments ?? resourceRepo.Attachments ?? new InMemoryItemAttachmentRepository();
-        sectionRepo.Logs ??= new InMemoryLogEntryRepository();
+        var logRepo = sectionRepo.Logs ??= new InMemoryLogEntryRepository();
         itemRepo.Attachments = attachmentRepo;
         resourceRepo.Attachments = attachmentRepo;
         resourceRepo.Sections = sectionRepo;
@@ -1652,7 +1652,7 @@ public static class TestShell
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();
         var sectionService = new SectionService(
-            projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock);
+            projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock, logRepo);
         var shell = new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo, sectionService,

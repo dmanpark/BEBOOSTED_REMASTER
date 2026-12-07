@@ -36,7 +36,8 @@ public sealed class CompletionOfferTests : IDisposable
             _tasks, _f, new SqliteSessionNoteRepository(factory), new SqliteOccurrenceExceptionRepository(factory),
             sectionItems: items, sections: sections);
         _service = new SectionService(
-            _f.Projects, sections, items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f);
+            _f.Projects, sections, items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f,
+            new SqliteLogEntryRepository(factory));
     }
 
     private SectionItem Item(string title, SectionKind kind = SectionKind.Tracker, ItemStatus status = ItemStatus.Planned)

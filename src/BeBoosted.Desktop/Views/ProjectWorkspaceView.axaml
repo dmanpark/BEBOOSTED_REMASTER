@@ -15,6 +15,8 @@
     <StreamGeometry x:Key="RailIconTracker">M2.5,4.5 A2,2 0 1 1 6.5,4.5 A2,2 0 1 1 2.5,4.5 Z M8.5,4.5 L14,4.5 M2.5,10.5 L6.5,10.5 M8.5,10.5 L14,10.5</StreamGeometry>
     <!-- A Sequence's: three short steps down a line, each with its rule, as numbered rows read. -->
     <StreamGeometry x:Key="RailIconSequence">M2.5,2.5 L4.5,2.5 M2.5,7.5 L4.5,7.5 M2.5,12.5 L4.5,12.5 M7.5,2.5 L14,2.5 M7.5,7.5 L14,7.5 M7.5,12.5 L14,12.5</StreamGeometry>
+    <!-- A Log's: a flask, as frame D2's rail draws it, for a section of tests and their results. -->
+    <StreamGeometry x:Key="RailIconLog">M5,1.5 L11,1.5 M6.5,1.5 L6.5,6 L2.5,13.5 L13.5,13.5 L9.5,6 L9.5,1.5 M4.5,10 L11.5,10</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -329,8 +331,8 @@
               <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewSectionOpening">
                 <StackPanel x:Name="NewSectionForm" Width="280" Spacing="10" Margin="4">
                   <TextBlock Text="New section" FontWeight="SemiBold" />
-                  <!-- The kinds, one line each: Tracker and Sequence. The chosen one is washed lime
-                       and checked; Tracker is chosen when the flyout opens. -->
+                  <!-- The kinds, one line each: Tracker, Sequence and Log. The chosen one is washed
+                       lime and checked; Tracker is chosen when the flyout opens. -->
                   <ItemsControl x:Name="NewSectionKindList" ItemsSource="{Binding NewSectionKinds}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
@@ -356,11 +358,23 @@
                     <TextBox x:Name="NewSectionNameField" Text="{Binding NewSectionName}"
                              AutomationProperties.Name="Section name" KeyDown="OnNewSectionKeyDown" />
                   </StackPanel>
-                  <!-- Only a Tracker has a number label. -->
+                  <!-- A Tracker's number and a Log's result have a label; a Sequence has none. -->
                   <StackPanel Spacing="6" IsVisible="{Binding ShowsNewSectionLabel}">
                     <TextBlock Classes="metaLabel" Text="Number label" />
                     <TextBox Text="{Binding NewSectionLabel}" AutomationProperties.Name="Number label"
                              KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <!-- Only a Log has a unit and a direction for its best result. -->
+                  <StackPanel Spacing="6" IsVisible="{Binding ShowsNewSectionLogFields}">
+                    <TextBlock Classes="metaLabel" Text="Unit" />
+                    <TextBox Text="{Binding NewSectionUnit}" AutomationProperties.Name="Unit"
+                             KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <StackPanel Spacing="4" IsVisible="{Binding ShowsNewSectionLogFields}">
+                    <RadioButton Content="Higher is better" AutomationProperties.Name="Higher is better"
+                                 IsChecked="{Binding NewSectionHigherIsBetter, Mode=TwoWay}" />
+                    <RadioButton Content="Lower is better" AutomationProperties.Name="Lower is better"
+                                 IsChecked="{Binding NewSectionLowerIsBetter, Mode=TwoWay}" />
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                     <Button Content="Cancel" Click="OnCancelNewSectionClick"
@@ -412,19 +426,35 @@
                             <TextBox Text="{Binding LabelText}" AutomationProperties.Name="Number label"
                                      KeyDown="OnSectionLabelsKeyDown" />
                           </StackPanel>
+                          <!-- A Log's result also has a unit and a direction. -->
+                          <StackPanel Spacing="6" IsVisible="{Binding IsLog}">
+                            <TextBlock Classes="metaLabel" Text="Unit" />
+                            <TextBox Text="{Binding UnitText}" AutomationProperties.Name="Unit"
+                                     KeyDown="OnSectionLabelsKeyDown" />
+                          </StackPanel>
+                          <StackPanel Spacing="4" IsVisible="{Binding IsLog}">
+                            <RadioButton Content="Higher is better" AutomationProperties.Name="Higher is better"
+                                         IsChecked="{Binding HigherIsBetter, Mode=TwoWay}" />
+                            <RadioButton Content="Lower is better" AutomationProperties.Name="Lower is better"
+                                         IsChecked="{Binding LowerIsBetter, Mode=TwoWay}" />
+                          </StackPanel>
                           <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
-                                  Click="OnSectionLabelsSaveClick" AutomationProperties.Name="Save number label" />
+                                  Click="OnSectionLabelsSaveClick" AutomationProperties.Name="{Binding SaveLabelsName}" />
                         </StackPanel>
                       </Panel>
                     </Flyout>
                   </FlyoutBase.AttachedFlyout>
-                  <!-- The kind glyph: a Tracker's, a status circle beside rows; a Sequence's, steps down a line. -->
+                  <!-- The kind glyph: a Tracker's, a status circle beside rows; a Sequence's, steps
+                       down a line; a Log's, a flask. -->
                   <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconTracker}"
                         Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
                         VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsTracker}" />
                   <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconSequence}"
                         Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
                         VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsSequence}" />
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconLog}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsLog}" />
                   <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
                              FontWeight="Medium" Margin="4,2" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
@@ -435,13 +465,16 @@
       </Border>
 
       <!-- ================= Center ================= -->
-      <!-- The selected entry: the Board, a Tracker or a Sequence. -->
+      <!-- The selected entry: the Board, a Tracker, a Sequence or a Log. -->
       <views:BoardView x:Name="ProjectCenter" Grid.Column="1" IsVisible="{Binding IsBoardSelected}" />
       <Panel Grid.Column="1" IsVisible="{Binding IsTrackerSelected}">
         <views:TrackerSectionView x:Name="TrackerCenter" DataContext="{Binding Tracker}" />
       </Panel>
       <Panel Grid.Column="1" IsVisible="{Binding IsSequenceSelected}">
         <views:SequenceSectionView x:Name="SequenceCenter" DataContext="{Binding Sequence}" />
+      </Panel>
+      <Panel Grid.Column="1" IsVisible="{Binding IsLogSelected}">
+        <views:LogSectionView x:Name="LogCenter" DataContext="{Binding Log}" />
       </Panel>
 
       <!-- ================= Right column ================= -->

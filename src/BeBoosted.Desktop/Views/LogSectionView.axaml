@@ -1,0 +1,87 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.LogSectionView"
+             x:DataType="vm:LogSectionViewModel">
+
+  <!-- A Log in the project page's center (spec "Sections", Log view; frame D2): the title with a
+       mono LOG beside it, the mono summary line under it (LATEST and BEST only, and none while no
+       entry has a result), the Add entry row with today's date, then the entries newest first:
+       the date in mono, the title with the note on a second line, the result in mono at the
+       right. No trend line, chart, delta, percentage or streak (owner decision "Log summary"). -->
+
+  <DockPanel Margin="24,22,24,0">
+    <!-- ================= Header ================= -->
+    <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,16">
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <TextBlock x:Name="LogTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeSectionTitle}"
+                   FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" MaxWidth="420" />
+        <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" VerticalAlignment="Center" Margin="0,4,0,0" />
+      </StackPanel>
+      <TextBlock x:Name="LogSummary" Classes="mono" Text="{Binding SummaryText}" IsVisible="{Binding HasSummary}"
+                 FontSize="{StaticResource TextSizeBody}" LetterSpacing="0.8" />
+    </StackPanel>
+
+    <!-- ================= Add entry ================= -->
+    <!-- The date (today until another is picked), the title, the result under the section's
+         unit, and Add. Enter in either field adds the entry; Escape clears the row's text. -->
+    <Grid x:Name="AddEntryRow" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,110,Auto" Margin="0,0,0,18">
+      <Button x:Name="EntryDateButton" Grid.Column="0" Padding="12,6" VerticalAlignment="Stretch"
+              ToolTip.Tip="Entry date" AutomationProperties.Name="{Binding NewEntryDateName}">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <TextBlock Classes="mono" Text="{Binding NewEntryDateText}" FontSize="{StaticResource TextSizeBody}"
+                     VerticalAlignment="Center" />
+          <Path Classes="icon" Data="{StaticResource IconCalendar}" Width="14" Height="14"
+                StrokeThickness="1.4" Stroke="{StaticResource BrushPencilGray}" VerticalAlignment="Center" />
+        </StackPanel>
+        <Button.Flyout>
+          <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard" Opening="OnEntryDateFlyoutOpening">
+            <DatePickerPresenter x:Name="EntryDatePicker" Width="296"
+                                 Confirmed="OnEntryDateConfirmed" Dismissed="OnEntryDateDismissed" />
+          </Flyout>
+        </Button.Flyout>
+      </Button>
+      <TextBox x:Name="AddEntryTitle" Grid.Column="1" Margin="12,0,0,0" Text="{Binding NewEntryTitle}"
+               PlaceholderText="Add entry" AutomationProperties.Name="Entry title"
+               KeyDown="OnAddEntryKeyDown" />
+      <TextBox x:Name="AddEntryResult" Grid.Column="2" Margin="12,0,0,0" Text="{Binding NewEntryResult}"
+               FontFamily="{DynamicResource FontMono}"
+               PlaceholderText="{Binding ResultPlaceholder}" AutomationProperties.Name="Result"
+               KeyDown="OnAddEntryKeyDown" />
+      <Button x:Name="AddEntryButton" Grid.Column="3" Margin="12,0,0,0" Padding="16,6"
+              VerticalAlignment="Stretch" VerticalContentAlignment="Center"
+              Click="OnAddEntryClick" AutomationProperties.Name="Add entry">
+        <TextBlock Text="Add" />
+      </Button>
+    </Grid>
+
+    <!-- ================= Entries ================= -->
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <Border BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,1,0,0" Margin="0,0,0,28">
+        <ItemsControl x:Name="LogRows" ItemsSource="{Binding Entries}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:LogEntryRowViewModel">
+              <Border x:Name="LogRow" Padding="0,14"
+                      BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="110,*,Auto">
+                  <TextBlock x:Name="EntryDate" Grid.Column="0" Classes="mono" Text="{Binding DateText}"
+                             FontSize="{StaticResource TextSizeBody}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                  <StackPanel Grid.Column="1" Spacing="5">
+                    <TextBlock x:Name="EntryTitle" Text="{Binding Title}" FontWeight="SemiBold"
+                               FontSize="{StaticResource TextSizeBodyLarge}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="EntryNote" Classes="secondary" Text="{Binding Note}"
+                               IsVisible="{Binding HasNote}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <TextBlock x:Name="EntryResult" Grid.Column="2" Classes="mono" Text="{Binding ResultText}"
+                             FontSize="{StaticResource TextSizeBody}" HorizontalAlignment="Right"
+                             VerticalAlignment="Top" Margin="16,2,0,0" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

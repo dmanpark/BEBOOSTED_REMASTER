@@ -131,7 +131,8 @@ public sealed class DailyListViewModelTests
         var sectionRepo = new InMemoryProjectSectionRepository();
         var itemRepo = new InMemorySectionItemRepository { Tasks = tasks };
         sectionRepo.Items = itemRepo;
-        sectionRepo.Logs = new InMemoryLogEntryRepository();
+        var logRepo = new InMemoryLogEntryRepository();
+        sectionRepo.Logs = logRepo;
         itemRepo.Attachments = new InMemoryItemAttachmentRepository();
         var service = new CalendarService(
             blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions,
@@ -144,7 +145,7 @@ public sealed class DailyListViewModelTests
         projects.Sections = sectionRepo;
         var itemPort = new RefusingItemUpdates(itemRepo);
         var sections = new SectionService(
-            projects, sectionRepo, itemPort, tasks, blockPort, new InMemorySessionOutcomeLedger(), clock);
+            projects, sectionRepo, itemPort, tasks, blockPort, new InMemorySessionOutcomeLedger(), clock, logRepo);
         var calendar = TestShell.CreateCalendarViewModel(
             new InMemorySettingsStore(), clock, tasks, blocks, projects, service, planning, ranks,
             notices: notices, sections: sections);

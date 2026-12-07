@@ -138,6 +138,11 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(IsSequenceSelected))]
     public partial SequenceSectionViewModel? Sequence { get; private set; }
 
+    /// <summary>The Log the center shows, or null while another entry is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLogSelected))]
+    public partial LogSectionViewModel? Log { get; private set; }
+
     /// <summary>The open item panel over the right column, or null when none is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsItemPanelOpen))]
@@ -150,6 +155,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     public bool IsTrackerSelected => Tracker is not null;
 
     public bool IsSequenceSelected => Sequence is not null;
+
+    public bool IsLogSelected => Log is not null;
 
     public string Name => Project.Name;
 
@@ -410,22 +417,43 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     // ---- sections: the rail, + Section, and the rail's menu (Slice C) ---------------------
 
     /// <summary>
-    /// The kinds + Section offers, one line each in the Copy table's words: Tracker and Sequence,
-    /// the kinds with a view. Log and Writing join with theirs.
+    /// The kinds + Section offers, one line each in the Copy table's words: Tracker, Sequence and
+    /// Log, the kinds with a view. Writing joins with its own.
     /// </summary>
     public IReadOnlyList<NewSectionKindViewModel> NewSectionKinds
         => field ??= [
             new NewSectionKindViewModel(this, SectionKind.Tracker, "Tracker · Named items with a status"),
             new NewSectionKindViewModel(this, SectionKind.Sequence, "Sequence · Steps in order"),
+            new NewSectionKindViewModel(this, SectionKind.Log, "Log · Dated entries with a result"),
         ];
 
     /// <summary>The kind + Section will create; Tracker until another line is chosen.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsNewSectionLabel))]
+    [NotifyPropertyChangedFor(nameof(ShowsNewSectionLogFields))]
     public partial SectionKind NewSectionKind { get; set; } = SectionKind.Tracker;
 
-    /// <summary>Only a Tracker has a number label to ask for.</summary>
-    public bool ShowsNewSectionLabel => NewSectionKind == SectionKind.Tracker;
+    /// <summary>A Tracker's number and a Log's result each have a label to ask for.</summary>
+    public bool ShowsNewSectionLabel => NewSectionKind is SectionKind.Tracker or SectionKind.Log;
+
+    /// <summary>Only a Log asks for its result's unit and direction.</summary>
+    public bool ShowsNewSectionLogFields => NewSectionKind == SectionKind.Log;
+
+    /// <summary>A new Log's result unit ("kg"); optional.</summary>
+    [ObservableProperty]
+    public partial string NewSectionUnit { get; set; } = string.Empty;
+
+    /// <summary>Which way a new Log's best result runs; higher until Lower is chosen.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewSectionLowerIsBetter))]
+    public partial bool NewSectionHigherIsBetter { get; set; } = true;
+
+    /// <summary>The other side of <see cref="NewSectionHigherIsBetter"/>, for the direction's second choice.</summary>
+    public bool NewSectionLowerIsBetter
+    {
+        get => !NewSectionHigherIsBetter;
+        set => NewSectionHigherIsBetter = !value;
+    }
 
     partial void OnNewSectionKindChanged(SectionKind value)
     {
@@ -448,21 +476,26 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     {
         NewSectionName = string.Empty;
         NewSectionLabel = string.Empty;
+        NewSectionUnit = string.Empty;
+        NewSectionHigherIsBetter = true;
         NewSectionKind = SectionKind.Tracker;
     }
 
     /// <summary>
     /// Creates a section of the chosen kind at the end of the rail and shows it; a Sequence takes
-    /// no number label, whatever was typed before Sequence was chosen. A refused name keeps what
-    /// was typed and the flyout open; the notice says why.
+    /// no number label, and only a Log takes a unit and direction, whatever was typed before the
+    /// kind was chosen. A refused name keeps what was typed and the flyout open; the notice says why.
     /// </summary>
     public bool TryCreateSection()
     {
         ProjectSectionId? created = null;
         var kind = NewSectionKind;
         var label = ShowsNewSectionLabel ? NewSectionLabel : null;
+        var unit = ShowsNewSectionLogFields ? NewSectionUnit : null;
+        var higherIsBetter = !ShowsNewSectionLogFields || NewSectionHigherIsBetter;
         if (!TryMutate(
-                () => created = _sections.CreateSection(Project.Id, kind, NewSectionName, label).Id,
+                () => created = _sections.CreateSection(
+                    Project.Id, kind, NewSectionName, label, unit, higherIsBetter).Id,
                 refresh: _owner.NotifyTasksMutated))
         {
             return false;
@@ -484,6 +517,25 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     internal bool SetSectionLabel(ProjectRailEntryViewModel entry, string label)
         => entry.SectionId is { } id
             && TryMutate(() => _sections.SetSectionNumberLabel(id, label), refresh: _owner.NotifyTasksMutated);
+
+    /// <summary>A Log's Edit labels: its result label, unit and direction, in one write.</summary>
+    internal bool SetLogLabels(ProjectRailEntryViewModel entry, string label, string unit, bool higherIsBetter)
+        => entry.SectionId is { } id
+            && TryMutate(
+                () => _sections.SetSectionLogFormat(id, label, unit, higherIsBetter),
+                refresh: _owner.NotifyTasksMutated);
+
+    /// <summary>
+    /// A Log's delete sentence: its entries counted, the singular for one, and the empty
+    /// section's own sentence. Log entries link to no task and no card, so nothing else is said.
+    /// </summary>
+    internal static string DeleteLogText(string title, int entries) => entries switch
+    {
+        0 => $"Delete '{title}'? It's empty, so nothing else goes with it.",
+        1 => $"Delete '{title}'? Its 1 entry goes with it.",
+        _ => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture, $"Delete '{title}'? Its {entries} entries go with it."),
+    };
 
     /// <summary>
     /// The delete sentence in the owner's wording (2026-12-03): single quotes as the app's other
@@ -513,14 +565,18 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             return;
         }
 
-        var items = 0;
-        if (!TryRead(() => items = _sections.GetItems(id).Count, TrackerSectionViewModel.ReadFailedText))
+        var isLog = entry.IsLog;
+        var count = 0;
+        if (!TryRead(
+                () => count = isLog ? _sections.GetLogEntries(id).Count : _sections.GetItems(id).Count,
+                TrackerSectionViewModel.ReadFailedText))
         {
             return;
         }
 
+        var message = isLog ? DeleteLogText(entry.Title, count) : DeleteSectionText(entry.Title, count);
         Ask(
-            new ConfirmationPrompt(DeleteSectionText(entry.Title, items), DeleteSectionConfirmLabel, IsTaskDeletion: false),
+            new ConfirmationPrompt(message, DeleteSectionConfirmLabel, IsTaskDeletion: false),
             () => TryMutate(() => _sections.DeleteSection(id), refresh: _owner.NotifyTasksMutated));
     }
 
@@ -571,6 +627,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 var tracker = new TrackerSectionViewModel(section, _sections, _clock, _notices, _owner.NotifyTasksMutated);
                 tracker.ItemSelected += OpenItem;
                 Sequence = null;
+                Log = null;
                 Tracker = tracker;
             }
         }
@@ -582,13 +639,24 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                     steps, _stepLinks, _sections, _notices, _owner.NotifyTasksMutated, _owner.RequestTaskEdit);
                 sequence.StepSelected += OpenItem;
                 Tracker = null;
+                Log = null;
                 Sequence = sequence;
+            }
+        }
+        else if (value?.Section is { Kind: SectionKind.Log } entries)
+        {
+            if (Log?.SectionId != entries.Id)
+            {
+                Tracker = null;
+                Sequence = null;
+                Log = new LogSectionViewModel(entries, _sections, _clock, _notices, _owner.NotifyTasksMutated);
             }
         }
         else
         {
             Tracker = null;
             Sequence = null;
+            Log = null;
         }
     }
 
@@ -596,6 +664,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();
 
     partial void OnSequenceChanged(SequenceSectionViewModel? value) => CloseItemPanel();
+
+    partial void OnLogChanged(LogSectionViewModel? value) => CloseItemPanel();
 
     /// <summary>The section the center shows, when it holds items: the item panel opens on its items.</summary>
     private ProjectSection? ShownItemSection => Tracker?.Section ?? Sequence?.Section;
@@ -675,7 +745,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     private void RefreshSections()
     {
         var sections = _sections.GetSections(Project.Id)
-            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence).ToList();
+            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence or SectionKind.Log).ToList();
         var ids = sections.Select(s => s.Id).ToHashSet();
         var selected = SelectedRailEntry;
         if (selected is { SectionId: { } selectedId } && !ids.Contains(selectedId))
@@ -709,6 +779,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         {
             sequence.Reload(freshSteps, _stepLinks);
             shown = freshSteps;
+        }
+        else if (Log is { } log && sections.FirstOrDefault(s => s.Id == log.SectionId) is { } freshLog)
+        {
+            log.Reload(freshLog);
         }
 
         // The open panel reloads with the page, once; an item deleted meanwhile closes it.
@@ -1452,8 +1526,29 @@ public sealed partial class ProjectRailEntryViewModel : ViewModelBase
 
     public bool IsSequence => Section?.Kind == SectionKind.Sequence;
 
-    /// <summary>Only a Tracker has a label to edit; a Sequence's menu leaves Edit labels out.</summary>
-    public bool HasLabels => IsTracker;
+    public bool IsLog => Section?.Kind == SectionKind.Log;
+
+    /// <summary>The Edit labels field for a Log's unit.</summary>
+    [ObservableProperty]
+    public partial string UnitText { get; set; } = string.Empty;
+
+    /// <summary>The Edit labels choice of a Log's direction.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LowerIsBetter))]
+    public partial bool HigherIsBetter { get; set; } = true;
+
+    /// <summary>The other side of <see cref="HigherIsBetter"/>, for the direction's second choice.</summary>
+    public bool LowerIsBetter
+    {
+        get => !HigherIsBetter;
+        set => HigherIsBetter = !value;
+    }
+
+    /// <summary>The Save button's accessible name: a Log's form saves three fields, a Tracker's one.</summary>
+    public string SaveLabelsName => IsLog ? "Save labels" : "Save number label";
+
+    /// <summary>A Tracker and a Log have labels to edit; a Sequence's menu leaves Edit labels out.</summary>
+    public bool HasLabels => IsTracker || IsLog;
 
     /// <summary>The section's number label, or empty.</summary>
     public string NumberLabel => Section?.NumberLabel ?? string.Empty;
@@ -1481,11 +1576,20 @@ public sealed partial class ProjectRailEntryViewModel : ViewModelBase
 
     public void BeginRename() => RenameTitle = Title;
 
-    public void BeginEditLabels() => LabelText = NumberLabel;
+    /// <summary>Edit labels opens on the stored label and, for a Log, its unit and direction.</summary>
+    public void BeginEditLabels()
+    {
+        LabelText = NumberLabel;
+        UnitText = Section?.ResultUnit ?? string.Empty;
+        HigherIsBetter = Section?.HigherIsBetter ?? true;
+    }
 
     public bool TryCommitRename() => _owner?.RenameSection(this, RenameTitle) == true;
 
-    public bool TryCommitLabels() => _owner?.SetSectionLabel(this, LabelText) == true;
+    public bool TryCommitLabels()
+        => IsLog
+            ? _owner?.SetLogLabels(this, LabelText, UnitText, HigherIsBetter) == true
+            : _owner?.SetSectionLabel(this, LabelText) == true;
 
     [RelayCommand]
     private void RequestDelete() => _owner?.RequestDeleteSection(this);
