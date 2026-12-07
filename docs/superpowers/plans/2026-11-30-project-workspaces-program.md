@@ -423,5 +423,5 @@ Creating one creates a Note in the project's first ordinary File, or in a new Fi
 # Program close
 
 - [x] Update `docs/implementation/BEBOOSTED_IMPLEMENTATION_REPORT.md` with what shipped.
-- [ ] Draft the Amended block for `2026-08-11-beboosted-remaster-design.md` (projects become workspaces; Files stay the storage unit; the progress-metric exclusion stands). **STOP** for the owner's approval of its wording before committing it.
+- [x] Draft the Amended block for `2026-08-11-beboosted-remaster-design.md` (projects become workspaces; Files stay the storage unit; the progress-metric exclusion stands). **STOP** for the owner's approval of its wording before committing it.
 - [x] Full gate on the program branch. Report the counts.

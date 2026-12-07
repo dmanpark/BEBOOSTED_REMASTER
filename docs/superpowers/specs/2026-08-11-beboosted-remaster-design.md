@@ -6,6 +6,13 @@
 
 **Target:** Desktop-first, local-first application
 
+**Amended 2026-12-07.** The owner approved Project Workspaces (`docs/superpowers/specs/2026-11-30-project-workspaces-design.md`) on 2026-11-30. Where the two differ, that spec supersedes the text below; the body is left as approved.
+- **Projects become narrow workspaces** (Information architecture, item 3; Domain model, "Project"; Core workflows, 6; Main screens, "Project"): superseded. A project is no longer a broad, "deliberately simple" commitment holding only tasks, blocks and Files. It is meant to be narrow (one bridge, one game), and areas group projects on the index. A project opens on a Board of the cards from all its Files, which replaces the File shelf, and holds the sections the owner adds: Tracker, Sequence, Log and Writing. A project has a status (Active, Paused, Done), an optional target date and an optional area. A task can link to a Tracker item or a Sequence step, and a card can attach to one. Built in `5350c89..a8ed518`, migrations 0021 to 0025.
+- **The calendar stays first.** Projects remains its own destination and never shares the window with the calendar.
+- **Files stay the storage and sync unit** (Domain model, "Project File"): unchanged. Every document belongs to one File, and Drive and folder links stay per File. A File can now move to another project and cards can move between Files; their bytes follow through the existing layout reconciler.
+- **Notes can be long and edited in place** (Domain model, "Resource", "Short note"): superseded for Writing sections. A Writing section's note is edited in the Writing view (Edit / Done) and saved through the existing note update, which re-indexes it and flags answers that cite it for review.
+- **The progress-metric exclusion stands** (Deliberate exclusions, "Project progress percentages or project-health scores"; Success criteria): not amended. Sections show item statuses, session counts and log results, never a percentage, ring, bar or score. No item changes status on its own, and there is no dashboard and no streak.
+
 ## Product definition
 
 BeBoosted is a calm, chatbot-assisted calendar planner that turns a universal inbox into a realistic daily or weekly schedule. The calendar is the product's primary working surface. AI helps capture, compare, prioritize, and schedule work, but begins in a review-first mode and always explains its decisions.
