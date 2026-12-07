@@ -12,6 +12,7 @@ using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
 
 namespace BeBoosted.Desktop.Tests.Ui;
@@ -54,12 +55,15 @@ public sealed class ProjectWorkspacesSliceDCaptureTests
     }
 
     /// <summary>The whole sample set, on <paramref name="project"/>'s page at the named rail entry.</summary>
-    private static Scene Open(int width, int height, Func<SeededWorkspace, Project> project, string? railEntry)
+    private static Scene Open(
+        int width, int height, Func<SeededWorkspace, Project> project, string? railEntry,
+        InMemoryResourceRepository? resources = null)
     {
         var storageRoot = Directory.CreateDirectory(
             Path.Combine(Path.GetTempPath(), $"beboosted-capture-storage-{Guid.NewGuid():N}")).FullName;
         var shell = TestShell.Create(
-            tasks: new InMemoryTaskRepository(), resourceStorage: new FakeResourceStorage(storageRoot));
+            tasks: new InMemoryTaskRepository(), resourceStorage: new FakeResourceStorage(storageRoot),
+            resources: resources);
         var seeded = TestShell.SeedWorkspaces(shell);
         var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();
@@ -293,6 +297,169 @@ public sealed class ProjectWorkspacesSliceDCaptureTests
         }
 
         Capture(scene.Window, directory, "D6-section-flyout-1100x720.png");
+        scene.Close();
+    }
+
+    private static Control LogRow(Window window, string title)
+        => Assert.Single(
+            Named<LogSectionView>(Workspace(window), "LogCenter").GetVisualDescendants().OfType<Control>(),
+            c => c.Name == "LogRow" && c.IsEffectivelyVisible && c.DataContext is LogEntryRowViewModel { Title: var shown } && shown == title);
+
+    private static Control TrackerRow(Window window, string title)
+        => Assert.Single(
+            Named<TrackerSectionView>(Workspace(window), "TrackerCenter").GetVisualDescendants().OfType<Control>(),
+            c => c.Name == "TrackerRow" && c.IsEffectivelyVisible && c.DataContext is TrackerRowViewModel { Title: var shown } && shown == title);
+
+    /// <summary>Opens a row's context menu and runs the named item, as the menu would.</summary>
+    private static void RunRowMenuItem(Window window, Control row, string header)
+    {
+        var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+        row.RaiseEvent(new ContextRequestedEventArgs());
+        Render(window);
+        Assert.True(menu.IsOpen);
+        var item = Assert.Single(menu.Items.OfType<MenuItem>(), m => (m.Header as string) == header);
+        item.Command!.Execute(item.CommandParameter);
+        menu.Close();
+        Render(window);
+    }
+
+    private const string Typed = "Character A found the knight asleep.";
+
+    /// <summary>Story in editing mode through its Edit button, a sentence typed after the seeded prose.</summary>
+    private static Scene EditStory(int width, int height, InMemoryResourceRepository? resources = null)
+    {
+        var scene = Open(width, height, s => s.Overgrome, "Story", resources);
+        Click(scene.Window, VisibleButton(Workspace(scene.Window), "Edit Story"));
+        var editor = Named<TextBox>(Workspace(scene.Window), "WritingEditor");
+        Assert.True(editor.IsFocused);
+        editor.CaretIndex = editor.Text?.Length ?? 0;
+        scene.Window.KeyTextInput(" " + Typed);
+        Render(scene.Window);
+        return scene;
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheWritingSectionInEditing()
+    {
+        var directory = OutputDirectory();
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        {
+            var scene = EditStory(width, height);
+            var writing = Named<WritingSectionView>(Workspace(scene.Window), "WritingCenter");
+            var editor = Named<TextBox>(writing, "WritingEditor");
+            Assert.True(editor.IsEffectivelyVisible);
+            Assert.StartsWith("Placeholder story text.", editor.Text, StringComparison.Ordinal);
+            Assert.EndsWith(Typed, editor.Text, StringComparison.Ordinal);
+            Assert.Equal("Done", VisibleButton(writing, "Done editing Story").Content);
+            Assert.Equal("WRITING · EDITED AUG 11", Named<TextBlock>(writing, "WritingMeta").Text);
+            Assert.False(Named<NoteReaderView>(writing, "WritingReader").IsEffectivelyVisible);
+
+            Capture(scene.Window, directory, $"D7-writing-editing-{width}x{height}.png");
+            scene.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheLogNoteField()
+    {
+        var directory = OutputDirectory();
+        foreach (var (width, height) in new[] { (1440, 960), (1280, 800) })
+        {
+            var scene = Open(width, height, s => s.PhysicsBridge, "Load tests");
+            var log = Named<LogSectionView>(Workspace(scene.Window), "LogCenter");
+            var note = Named<TextBox>(log, "AddEntryNote");
+            Assert.True(note.IsEffectivelyVisible);
+            Assert.Equal("Note", note.PlaceholderText);
+            Named<TextBox>(log, "AddEntryTitle").Text = "Test 5 · full bridge v3";
+            Click(scene.Window, note);
+            scene.Window.KeyTextInput("Held until the clamp slipped.");
+            Render(scene.Window);
+            Assert.Equal("Held until the clamp slipped.", note.Text);
+
+            var titles = log.GetVisualDescendants().OfType<Control>()
+                .Where(c => c.Name == "LogRow" && c.IsEffectivelyVisible)
+                .OrderBy(c => c.TranslatePoint(default, scene.Window)!.Value.Y)
+                .Select(c => ((LogEntryRowViewModel)c.DataContext!).Title);
+            Assert.Equal(
+                ["Test 4 · full bridge v2", "Test 3 · full bridge v1", "Test 2 · single truss", "Test 1 · prototype"],
+                titles);
+
+            Capture(scene.Window, directory, $"D8-log-note-field-{width}x{height}.png");
+            scene.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void CaptureALogEntryInEditMode()
+    {
+        var directory = OutputDirectory();
+        var scene = Open(1440, 960, s => s.PhysicsBridge, "Load tests");
+        RunRowMenuItem(scene.Window, LogRow(scene.Window, "Test 3 · full bridge v1"), "Edit");
+
+        var edit = Named<Grid>(LogRow(scene.Window, "Test 3 · full bridge v1"), "LogEditRow");
+        Assert.True(edit.IsEffectivelyVisible);
+        var names = edit.GetVisualDescendants().OfType<TextBox>().Where(t => t.IsEffectivelyVisible)
+            .Select(t => AutomationProperties.GetName(t));
+        Assert.Equal(["Entry title", "Result", "Entry note"], names);
+        Assert.Single(edit.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Entry date AUG 4");
+
+        Capture(scene.Window, directory, "D9-log-entry-editing-1440x960.png");
+        scene.Close();
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheDeleteItemConfirmation()
+    {
+        var directory = OutputDirectory();
+        var scene = Open(1100, 720, s => s.Overgrome, "Mobs");
+        RunRowMenuItem(scene.Window, TrackerRow(scene.Window, "Mycelium Knight"), "Delete");
+
+        var card = Visible<Border>(scene.Window, "ProjectConfirmationCard");
+        var cardText = VisibleText(card);
+        Assert.Contains(
+            "Delete 'Mycelium Knight'? Tasks linked to it stay, unlinked. Attached cards stay on the Board.", cardText);
+        Assert.Contains("Delete", cardText);
+        Assert.Contains("Keep", cardText);
+
+        Capture(scene.Window, directory, "D10-delete-item-confirmation-1100x720.png");
+        scene.Close();
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheLeaveWithoutSavingPrompt()
+    {
+        var directory = OutputDirectory();
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStory(1100, 720, resources);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        Render(scene.Window);
+
+        var card = Visible<Border>(scene.Window, "ProjectConfirmationCard");
+        Assert.Contains("Leave without saving? Your edits to 'Story' will be lost.", VisibleText(card));
+        Assert.Equal("Leave", Named<Button>(card, "ProjectPromptConfirmButton").Content);
+        Assert.Equal("Stay", Named<Button>(card, "ProjectPromptKeepButton").Content);
+
+        Capture(scene.Window, directory, "D11-leave-without-saving-1100x720.png");
+        scene.Close();
+    }
+
+    [AvaloniaFact]
+    public void CaptureTheRemoveWritingNoteConfirmation()
+    {
+        var directory = OutputDirectory();
+        var scene = Open(1100, 720, s => s.Overgrome, null);
+        scene.Detail.Board.Cards.Single(c => c.Title == "Story").RemoveCommand.Execute(null);
+        Render(scene.Window);
+
+        var card = Visible<Border>(scene.Window, "ProjectConfirmationCard");
+        var cardText = VisibleText(card);
+        Assert.Contains(
+            "Remove 'Story' from this File? It's the note for the 'Story' section, which will be empty.", cardText);
+
+        Capture(scene.Window, directory, "D12-remove-writing-note-1100x720.png");
         scene.Close();
     }
 }
