@@ -34,7 +34,7 @@ public sealed class CompletionOfferToastTests
     private static Scene ShowToday()
     {
         var shell = TestShell.Create(tasks: new InMemoryTaskRepository());
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         shell.Calendar.UndoToastTime = UndoToastTimes.Held;
         var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
         window.Show();

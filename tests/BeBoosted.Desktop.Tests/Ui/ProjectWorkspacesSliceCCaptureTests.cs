@@ -43,7 +43,7 @@ public sealed class ProjectWorkspacesSliceCCaptureTests
     private static Scene OpenOvergrome(int width, int height, string? railEntry)
     {
         var shell = TestShell.Create(tasks: new InMemoryTaskRepository());
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();
         shell.NavigateCommand.Execute(AppSection.Projects);
@@ -183,7 +183,7 @@ public sealed class ProjectWorkspacesSliceCCaptureTests
     private static Scene ShowToday()
     {
         var shell = TestShell.Create(tasks: new InMemoryTaskRepository());
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         shell.Calendar.UndoToastTime = UndoToastTimes.Held;
         var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
         window.Show();

@@ -1470,6 +1470,14 @@ public static class TestShell
     internal static BeBoosted.Desktop.Seeding.SeededWorkspace SeedWorkspaces(ShellViewModel shell)
         => BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(
             ProjectServiceOf(shell), SectionServiceOf(shell), CalendarServiceOf(shell));
+
+    /// <summary>
+    /// The sample set as it stood after Slice C, for the tests and captures written against it
+    /// before Slice D added sections, Files and attachments to the same projects.
+    /// </summary>
+    internal static BeBoosted.Desktop.Seeding.SeededWorkspace SeedWorkspacesThroughSliceC(ShellViewModel shell)
+        => BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(
+            ProjectServiceOf(shell), SectionServiceOf(shell), CalendarServiceOf(shell), throughSliceC: true);
 #endif
 
     /// <summary>

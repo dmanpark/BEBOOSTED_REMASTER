@@ -40,7 +40,7 @@ public sealed class WritingSectionViewModelTests
     private static Scene Open(Func<SeededWorkspace, ProjectId> project)
     {
         var shell = TestShell.Create();
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         shell.Projects.OpenProject(project(seeded));
         return new Scene(shell, seeded);
     }

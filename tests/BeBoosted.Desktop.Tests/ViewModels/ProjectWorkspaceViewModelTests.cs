@@ -101,7 +101,7 @@ public sealed class ProjectWorkspaceViewModelTests
     {
         var tasks = new InMemoryTaskRepository();
         var shell = TestShell.Create(tasks: tasks);
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         shell.NavigateCommand.Execute(AppSection.Projects);
         shell.Projects.OpenProject(seeded.Overgrome.Id);
         return new OfferScene(shell, TestShell.SectionServiceOf(shell), seeded, tasks);

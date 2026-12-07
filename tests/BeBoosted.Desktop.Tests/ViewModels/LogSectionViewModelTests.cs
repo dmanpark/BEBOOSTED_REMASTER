@@ -40,7 +40,7 @@ public sealed class LogSectionViewModelTests
     private static Scene Open(bool higherIsBetter = true, string? unit = "kg")
     {
         var shell = TestShell.Create();
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var sections = TestShell.SectionServiceOf(shell);
         var log = sections.CreateSection(
             seeded.PhysicsBridge.Id, SectionKind.Log, "Load tests", "Failure load", unit, higherIsBetter);

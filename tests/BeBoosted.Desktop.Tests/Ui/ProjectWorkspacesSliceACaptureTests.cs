@@ -61,7 +61,7 @@ public sealed class ProjectWorkspacesSliceACaptureTests
         // The injectable debounce: the search runs as soon as the text changes.
         shell.Projects.BoardSearchDelay = _ => Task.CompletedTask;
         var service = TestShell.ProjectServiceOf(shell);
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         foreach (var title in extraFiles)
         {
             service.CreateFile(seeded.PhysicsBridge.Id, title, null);

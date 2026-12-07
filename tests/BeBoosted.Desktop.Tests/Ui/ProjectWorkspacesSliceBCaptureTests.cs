@@ -61,7 +61,7 @@ public sealed class ProjectWorkspacesSliceBCaptureTests
         var storageRoot = Directory.CreateDirectory(
             Path.Combine(Path.GetTempPath(), $"beboosted-capture-storage-{Guid.NewGuid():N}")).FullName;
         var shell = TestShell.Create(resourceStorage: new FakeResourceStorage(storageRoot));
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
 
         var window = new MainWindow { DataContext = shell, Width = width, Height = height };
         window.Show();

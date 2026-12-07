@@ -37,7 +37,7 @@ public sealed class TrackerSectionViewModelTests
         var tasks = new InMemoryTaskRepository();
         var resources = new InMemoryResourceRepository();
         var shell = TestShell.Create(tasks: tasks, resources: resources);
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var target = project == "Overgrome" ? seeded.Overgrome : seeded.PhysicsBridge;
         shell.Projects.OpenProject(target.Id);
         return new Scene(shell, TestShell.SectionServiceOf(shell), seeded, tasks, resources);

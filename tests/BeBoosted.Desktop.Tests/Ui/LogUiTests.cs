@@ -38,7 +38,7 @@ public sealed class LogUiTests
     private static Scene Show(bool select = true, bool withResults = true)
     {
         var shell = TestShell.Create();
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var sections = TestShell.SectionServiceOf(shell);
         var log = sections.CreateSection(seeded.PhysicsBridge.Id, SectionKind.Log, "Load tests", "Failure load", "kg");
         sections.AddLogEntry(log.Id, Today.AddDays(-21), "Test 1 · prototype", withResults ? 12 : null, "No gussets yet.");

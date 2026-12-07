@@ -43,7 +43,7 @@ public sealed class SequenceSectionViewModelTests
     private static Scene Open()
     {
         var shell = TestShell.Create();
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var sections = TestShell.SectionServiceOf(shell);
         var procedure = sections.CreateSection(seeded.PhysicsBridge.Id, SectionKind.Sequence, "Build procedure", null);
         var cut = sections.CreateItem(procedure.Id, "Cut balsa strips to length");

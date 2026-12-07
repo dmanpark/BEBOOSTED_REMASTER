@@ -46,7 +46,7 @@ public sealed class ProjectsIndexUiTests
         var areas = new InMemoryAreaRepository();
         var shell = TestShell.Create(projects: projects, areas: areas);
         var service = TestShell.ProjectServiceOf(shell);
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         arrange?.Invoke(service, seeded);
         shell.Projects.ReloadList();
 

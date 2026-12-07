@@ -53,6 +53,7 @@ public sealed class WorkspaceSeedTests
                 AssertTheSections(
                     seeded, sections, provider.GetRequiredService<ITaskRepository>(),
                     provider.GetRequiredService<ISessionOutcomeLedger>(), today);
+                AssertTheSliceDSample(seeded, sections, files, resources, provider.GetRequiredService<ITaskRepository>(), today);
 
                 foreach (var file in new[] { seeded.Reference, seeded.Photos })
                 {
@@ -107,6 +108,7 @@ public sealed class WorkspaceSeedTests
 
         AssertTheSample(seeded, projects, files, resources, areas, groups, TestShell.DesignDate);
         AssertTheSections(seeded, TestShell.SectionServiceOf(shell), tasks, ledger, TestShell.DesignDate);
+        AssertTheSliceDSample(seeded, TestShell.SectionServiceOf(shell), files, resources, tasks, TestShell.DesignDate);
     }
 
     private static void AssertTheSample(
@@ -122,7 +124,6 @@ public sealed class WorkspaceSeedTests
             ["Econ Unit 4 Review", "Overgrome", "Physics Bridge", "Science Notes", "Stock Bot"],
             projects.GetAll().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal("Physics Bridge", seeded.PhysicsBridge.Name);
-        Assert.Empty(files.GetForProject(seeded.Overgrome.Id));
         Assert.Empty(files.GetForProject(seeded.StockBot.Id));
         Assert.Empty(files.GetForProject(seeded.EconReview.Id));
 
@@ -178,10 +179,12 @@ public sealed class WorkspaceSeedTests
     {
         Assert.Equal(
             [("Materials", SectionKind.Tracker, "Qty")],
-            sections.GetSections(seeded.PhysicsBridge.Id).Select(s => (s.Title, s.Kind, s.NumberLabel)));
+            sections.GetSections(seeded.PhysicsBridge.Id).Where(s => s.Kind == SectionKind.Tracker)
+                .Select(s => (s.Title, s.Kind, s.NumberLabel)));
         Assert.Equal(
             [("Areas", SectionKind.Tracker, (string?)null), ("Mobs", SectionKind.Tracker, "HP")],
-            sections.GetSections(seeded.Overgrome.Id).Select(s => (s.Title, s.Kind, s.NumberLabel)));
+            sections.GetSections(seeded.Overgrome.Id).Where(s => s.Kind == SectionKind.Tracker)
+                .Select(s => (s.Title, s.Kind, s.NumberLabel)));
         Assert.Equal(seeded.Materials.Id, sections.GetSections(seeded.PhysicsBridge.Id)[0].Id);
 
         Assert.Equal(
@@ -214,7 +217,7 @@ public sealed class WorkspaceSeedTests
                 ("Glue the gussets", "Gusset plates"),
                 ("Sketch the Spore Crawler", "Spore Crawler"),
             ],
-            all.Where(t => t.SectionItemId is not null)
+            all.Where(t => t.SectionItemId is not null && itemTitles.ContainsKey(t.SectionItemId.Value))
                 .Select(t => (t.Title, itemTitles[t.SectionItemId!.Value]))
                 .OrderBy(pair => pair.Title, StringComparer.Ordinal));
 
@@ -229,6 +232,96 @@ public sealed class WorkspaceSeedTests
         Assert.Equal(1, rows.Count(r => r.Outcome == BlockOutcome.DidntHappen));
         Assert.Equal(11, all.Sum(t => ledger.GetForTask(t.Id).Count));
     }
+
+    /// <summary>
+    /// Slice D: Physics Bridge's Sequence "Build procedure" (8 steps, 3 done, one with spec text
+    /// and the open lab-report task linked, one with the Gusset template card attached) and Log
+    /// "Load tests" (Failure load, kg, 4 entries, one note); Overgrome's Writing "Story", its Note
+    /// in an ordinary File, and two concept-art cards attached to a Mobs item; Stock Bot's Tracker
+    /// "Indicators" and Log "Backtests" (Sharpe, no unit).
+    /// </summary>
+    private static void AssertTheSliceDSample(
+        SeededWorkspace seeded, SectionService sections, IProjectFileRepository files, IResourceRepository resources,
+        ITaskRepository tasks, DateOnly today)
+    {
+        var sliceD = seeded.SliceD ?? throw new InvalidOperationException("The seed stopped at Slice C.");
+        Assert.Equal(
+            [
+                ("Materials", SectionKind.Tracker), ("Build procedure", SectionKind.Sequence),
+                ("Load tests", SectionKind.Log),
+            ],
+            sections.GetSections(seeded.PhysicsBridge.Id).Select(s => (s.Title, s.Kind)));
+        Assert.Equal(
+            [("Areas", SectionKind.Tracker), ("Mobs", SectionKind.Tracker), ("Story", SectionKind.Writing)],
+            sections.GetSections(seeded.Overgrome.Id).Select(s => (s.Title, s.Kind)));
+        Assert.Equal(
+            [("Indicators", SectionKind.Tracker), ("Backtests", SectionKind.Log)],
+            sections.GetSections(seeded.StockBot.Id).Select(s => (s.Title, s.Kind)));
+
+        // Build procedure: 8 steps, the first 3 done, one with spec text and a linked open task,
+        // one with a card from the project's own Board.
+        var procedure = Section(sections, seeded.PhysicsBridge, "Build procedure");
+        Assert.Equal(sliceD.BuildProcedure.Id, procedure.Id);
+        var steps = sections.GetItems(procedure.Id);
+        Assert.Equal(8, steps.Count);
+        Assert.Equal(
+            [true, true, true, false, false, false, false, false],
+            steps.Select(step => step.Status == ItemStatus.Done));
+        var specced = Assert.Single(steps, step => step.Spec is not null);
+        var linked = Assert.Single(tasks.GetAll(), task => task.SectionItemId == specced.Id);
+        Assert.False(linked.IsCompleted);
+        Assert.Equal(seeded.PhysicsBridge.Id, linked.ProjectId);
+        var withCard = Assert.Single(steps, step => sections.GetAttachedCards(step.Id).Count > 0);
+        var card = Assert.Single(sections.GetAttachedCards(withCard.Id));
+        Assert.Equal(seeded.PhysicsBridge.Id, files.GetById(card.FileId)?.ProjectId);
+
+        // Load tests: Failure load in kg, higher is better, 4 entries on distinct recent dates, one note.
+        var loadTests = Section(sections, seeded.PhysicsBridge, "Load tests");
+        Assert.Equal(("Failure load", "kg", true), (loadTests.NumberLabel, loadTests.ResultUnit, loadTests.HigherIsBetter));
+        Assert.Equal(sliceD.LoadTests.Id, loadTests.Id);
+        var loads = sections.GetLogEntries(loadTests.Id);
+        Assert.Equal(4, loads.Count);
+        Assert.Equal(4, loads.Select(e => e.LoggedOn).Distinct().Count());
+        Assert.All(loads, e => Assert.InRange(e.LoggedOn, today.AddDays(-35), today));
+        Assert.All(loads, e => Assert.NotNull(e.Result));
+        Assert.Single(loads, e => e.Note is not null);
+
+        // Story: a Writing section whose Note holds placeholder prose in an ordinary File.
+        var story = Section(sections, seeded.Overgrome, "Story");
+        Assert.Equal(sliceD.Story.Id, story.Id);
+        var note = resources.GetById(story.NoteResourceId ?? throw new InvalidOperationException("No note."))
+            ?? throw new InvalidOperationException("The Note is gone.");
+        Assert.Equal(ResourceKind.Note, note.Kind);
+        Assert.False(string.IsNullOrWhiteSpace(note.Content));
+        var noteFile = files.GetById(note.FileId) ?? throw new InvalidOperationException("No File.");
+        Assert.Equal(seeded.Overgrome.Id, noteFile.ProjectId);
+        Assert.False(noteFile.IsLinked);
+
+        // Overgrome's concept art: image cards, two of them attached to one Mobs item.
+        var art = files.GetForProject(seeded.Overgrome.Id)
+            .SelectMany(f => resources.GetForFile(f.Id))
+            .Where(r => r.Kind == ResourceKind.Image)
+            .ToList();
+        Assert.True(art.Count >= 2);
+        Assert.All(art, r => Assert.Equal(sliceD.ConceptArt.Id, r.FileId));
+        var mobs = sections.GetItems(seeded.Mobs.Id);
+        var mobWithCards = Assert.Single(mobs, mob => sections.GetAttachedCards(mob.Id).Count > 0);
+        var attached = sections.GetAttachedCards(mobWithCards.Id);
+        Assert.Equal(2, attached.Count);
+        Assert.All(attached, a => Assert.Contains(art, r => r.Id == a.Id));
+
+        // Stock Bot: a couple of indicators, and Backtests in Sharpe with no unit.
+        var indicators = Section(sections, seeded.StockBot, "Indicators");
+        Assert.Equal(sliceD.Indicators.Id, indicators.Id);
+        Assert.InRange(sections.GetItems(indicators.Id).Count, 2, 4);
+        var backtests = Section(sections, seeded.StockBot, "Backtests");
+        Assert.Equal(sliceD.Backtests.Id, backtests.Id);
+        Assert.Equal(("Sharpe", (string?)null), (backtests.NumberLabel, backtests.ResultUnit));
+        Assert.InRange(sections.GetLogEntries(backtests.Id).Count, 2, 3);
+    }
+
+    private static ProjectSection Section(SectionService sections, Project project, string title)
+        => Assert.Single(sections.GetSections(project.Id), s => s.Title == title);
 
     /// <summary>
     /// Slice B: School first, then Personal; each sample project in its area with its status.

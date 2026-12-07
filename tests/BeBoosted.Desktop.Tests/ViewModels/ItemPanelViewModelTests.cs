@@ -40,7 +40,7 @@ public sealed class ItemPanelViewModelTests
     {
         var tasks = new InMemoryTaskRepository();
         var shell = TestShell.Create(tasks: tasks);
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         shell.NavigateCommand.Execute(AppSection.Projects);
         shell.Projects.OpenProject(seeded.Overgrome.Id);
         var scene = new Scene(shell, TestShell.SectionServiceOf(shell), seeded, tasks);

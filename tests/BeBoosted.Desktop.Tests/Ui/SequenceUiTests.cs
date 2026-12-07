@@ -39,7 +39,7 @@ public sealed class SequenceUiTests
     private static Scene Show(bool select = true)
     {
         var shell = TestShell.Create();
-        var seeded = TestShell.SeedWorkspaces(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var sections = TestShell.SectionServiceOf(shell);
         var calendar = TestShell.CalendarServiceOf(shell);
         var procedure = sections.CreateSection(seeded.PhysicsBridge.Id, SectionKind.Sequence, "Build procedure", null);
