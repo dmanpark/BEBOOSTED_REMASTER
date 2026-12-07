@@ -23,7 +23,9 @@ public static class CompletionOfferText
 /// Where a task completed, which decides where its completion offer goes (the owner's ruling,
 /// 2026-12-04): a Calendar surface (Today's list, Week, and the task editor opened from them)
 /// shows it on the Calendar's toast; the project page (its rows, and the task editor opened from
-/// them) under the completed row; anywhere else (the Inbox, the Horizon, the Desk) nowhere.
+/// them) under the completed row; anywhere else (the Inbox, the Desk) nowhere. The Horizon
+/// drawer sits on the Calendar screen, so the editor opened from it is a Calendar surface too
+/// (the owner's ruling, 2026-12-07).
 /// </summary>
 public enum CompletionOfferPlace
 {

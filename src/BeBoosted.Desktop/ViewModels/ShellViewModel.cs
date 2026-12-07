@@ -53,7 +53,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // section shows: the move's undo toast lives there.
         Horizon = new HorizonViewModel(
             desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate,
-            id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.None),
+            id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.Calendar),
             MoveDeadline, () => IsCalendarActive);
         Inbox = inbox;
         Projects = projects;

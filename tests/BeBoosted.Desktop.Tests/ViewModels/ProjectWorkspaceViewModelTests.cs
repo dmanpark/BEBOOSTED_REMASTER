@@ -369,4 +369,54 @@ public sealed class ProjectWorkspaceViewModelTests
         Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
         Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
     }
+
+    /// <summary>Gives "Sketch the Spore Crawler" a deadline so the Horizon lists it; returns its Horizon row.</summary>
+    private static HorizonDeadlineViewModel ShowSketchOnTheHorizon(OfferScene scene)
+    {
+        var sketch = scene.Tasks.GetAll().Single(t => t.Title == "Sketch the Spore Crawler");
+        TestShell.CalendarServiceOf(scene.Shell).UpdateTaskDetails(sketch.Id, new TaskDetailsRequest(
+            sketch.Title, sketch.ProjectId, TestShell.DesignDate.AddDays(2), sketch.EstimatedDuration, sketch.SectionItemId));
+        scene.Shell.Horizon.Reload();
+        return scene.Shell.Horizon.FindDeadline(sketch.Id) ?? throw new InvalidOperationException("Not on the Horizon.");
+    }
+
+    /// <summary>
+    /// The owner's ruling (2026-12-07): the Horizon drawer is on the Calendar screen, so a
+    /// completion in the editor opened from it is a Calendar completion and offers on the toast.
+    /// </summary>
+    [Fact]
+    public void TheEditorOpenedFromTheHorizon_OffersOnTheCalendarToast()
+    {
+        var scene = OpenOvergrome();
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        ShowSketchOnTheHorizon(scene).OpenCommand.Execute(null);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+
+        editor.SaveCommand.Execute(null);
+
+        Assert.True(scene.Tasks.GetAll().Single(t => t.Title == "Sketch the Spore Crawler").IsCompleted);
+        Assert.True(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Equal("Mark \"Spore Crawler\" done", scene.Shell.Calendar.ToastActionText);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+    }
+
+    /// <summary>The toast never appears while another screen shows, whatever opened the editor.</summary>
+    [Fact]
+    public void TheEditorOpenedFromTheHorizon_SetsNoToast_WhileAnotherScreenShows()
+    {
+        var scene = OpenOvergrome();
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        var deadline = ShowSketchOnTheHorizon(scene);
+        deadline.OpenCommand.Execute(null);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+
+        editor.SaveCommand.Execute(null);
+
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(scene.Shell.Calendar.ToastActionText);
+    }
 }
