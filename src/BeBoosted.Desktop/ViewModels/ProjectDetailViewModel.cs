@@ -729,8 +729,9 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// <summary>
     /// The page is being left (another project, the project list, or another section of the app):
     /// a Writing section's editor saves what was typed in it (E3).
+    /// Returns false when that save failed.
     /// </summary>
-    internal void SaveBeforeLeaving() => Writing?.SaveIfDirty();
+    internal bool SaveBeforeLeaving() => Writing?.SaveIfDirty() ?? true;
 
     /// <summary>Another section, or the Board, closes the item panel: it belongs to the section it opened from.</summary>
     partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();

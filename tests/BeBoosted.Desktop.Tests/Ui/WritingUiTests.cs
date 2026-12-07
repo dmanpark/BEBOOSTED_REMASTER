@@ -285,6 +285,44 @@ public sealed class WritingUiTests
     }
 
     [AvaloniaFact]
+    public void Escape_WithTheInboxOpen_ClosesOnlyTheInbox_AndTheNextEscapeLeavesEditing()
+    {
+        var scene = TypeIntoStory();
+        var window = scene.Window;
+        scene.Shell.IsInboxOpen = true;
+        Render(window);
+
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Render(window);
+
+        Assert.False(scene.Shell.IsInboxOpen);
+        Assert.True(Editor(window).IsEffectivelyVisible);
+        Assert.Equal(Typed, Editor(window).Text);
+
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Render(window);
+
+        Assert.Equal(Typed, StoredText(scene));
+        Assert.False(Editor(window).IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void TheAutosaveTimer_RunsOnlyWhileEditing()
+    {
+        var scene = ShowStory();
+        var window = scene.Window;
+        Assert.False(Writing(window).IsAutosaveRunning);
+
+        Click(window, VisibleButton(Writing(window), "Edit Story"));
+        Assert.True(Writing(window).IsAutosaveRunning);
+
+        Click(window, VisibleButton(Writing(window), "Done editing Story"));
+        Assert.False(Writing(window).IsAutosaveRunning);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void ClickingAnotherSection_SavesWhatWasTyped()
     {
         var scene = TypeIntoStory();

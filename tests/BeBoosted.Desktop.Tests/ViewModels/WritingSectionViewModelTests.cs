@@ -395,6 +395,106 @@ public sealed class WritingSectionViewModelTests
         Assert.Equal(Revised, scene.Shell.Projects.FindResource(noteId)?.Content);
     }
 
+    // ---- fix round 1: the shell's Escape and failed saves on leaving ---------------------------
+
+    /// <summary>Story in editing mode with the Projects section on screen.</summary>
+    private static Scene EditStoryOnScreen(InMemoryResourceRepository? resources = null)
+    {
+        var scene = EditStory(resources);
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        return scene;
+    }
+
+    [Fact]
+    public void ShellEscape_WithTheInboxOpen_ClosesOnlyTheInbox_ThenLeavesEditingWithTheTextSaved()
+    {
+        var scene = EditStoryOnScreen();
+        scene.Shell.IsInboxOpen = true;
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.False(scene.Shell.IsInboxOpen);
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Prose, StoredText(scene));
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.False(scene.Writing.IsEditing);
+        Assert.Equal(Revised, StoredText(scene));
+    }
+
+    [Fact]
+    public void ShellEscape_WhenTheSaveFails_StaysInEditing_WithTheTextAndTheNotice()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void LeavingProjects_WhenTheSaveFails_StaysOnProjects_WithTheNoticeAndTheText()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+    }
+
+    [Fact]
+    public void OpeningAnotherProject_WhenTheSaveFails_StaysOnThePage()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStory(resources);
+        var detail = scene.Detail;
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.Projects.OpenProject(scene.Seeded.PhysicsBridge.Id);
+
+        Assert.Same(detail, scene.Detail);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+        Assert.Equal(Revised, scene.Writing.EditText);
+    }
+
+    [Fact]
+    public void GoingBack_WhenTheSaveFails_StaysOnThePage()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStory(resources);
+        var detail = scene.Detail;
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Shell.Projects.CloseDetailCommand.Execute(null);
+
+        Assert.Same(detail, scene.Shell.Projects.Detail);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+        Assert.Equal(Revised, scene.Writing.EditText);
+    }
+
+    [Fact]
+    public void SelectingAnotherSection_WhenTheSaveFails_StillMoves_AndSaysWhy()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStory(resources);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+
+        scene.Detail.SelectedRailEntry = scene.Entry("Areas");
+
+        Assert.True(scene.Detail.IsTrackerSelected);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+    }
+
     [Fact]
     public void Escape_SavesAndReturnsToReading()
     {

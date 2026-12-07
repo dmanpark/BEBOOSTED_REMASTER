@@ -217,20 +217,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowDragHint))]
     public partial AppSection ActiveSection { get; private set; } = AppSection.Calendar;
 
-    /// <summary>
-    /// Leaving the Calendar dismisses a completion offer on its toast (fix round 1 of C6); leaving
-    /// Projects saves what a Writing section's editor holds (E3).
-    /// </summary>
+    /// <summary>Leaving the Calendar dismisses a completion offer on its toast (fix round 1 of C6).</summary>
     partial void OnActiveSectionChanged(AppSection oldValue, AppSection newValue)
     {
         if (oldValue == AppSection.Calendar && newValue != AppSection.Calendar)
         {
             Calendar.DismissCompletionOffer();
-        }
-
-        if (oldValue == AppSection.Projects && newValue != AppSection.Projects)
-        {
-            Projects.OnLeft();
         }
     }
 
@@ -269,6 +261,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [RelayCommand]
     private void Navigate(AppSection section)
     {
+        // Leaving Projects saves what a Writing section's editor holds (E3), before anything
+        // changes: a save that fails keeps the person on Projects with its notice and their text.
+        if (ActiveSection == AppSection.Projects && section != AppSection.Projects && !Projects.OnLeft())
+        {
+            return;
+        }
+
         // The Desk sits over the section; going anywhere from the rail leaves it.
         CloseDesk();
         ActiveSection = section;
@@ -803,6 +802,15 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             && Projects.Detail is { IsItemPanelOpen: true } withPanel)
         {
             withPanel.CloseItemPanelKeepingEdits();
+            return;
+        }
+
+        // Beside it (a Writing section closes the panel): a Writing section's editor. Escape
+        // saves what changed and goes back to reading; a failed save stays in editing (E3).
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Writing: { IsEditing: true } writing })
+        {
+            writing.FinishEditing();
             return;
         }
 

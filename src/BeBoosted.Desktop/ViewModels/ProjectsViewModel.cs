@@ -393,8 +393,13 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
 
     public void OpenProject(ProjectId id)
     {
-        // Leaving the open project page keeps what its Writing editor holds (E3).
-        Detail?.SaveBeforeLeaving();
+        // Leaving the open project page keeps what its Writing editor holds (E3); a save that
+        // fails stays on the page, with its notice and the typed text.
+        if (Detail is { } leaving && !leaving.SaveBeforeLeaving())
+        {
+            return;
+        }
+
         if (_projects.GetById(id) is { } project)
         {
             Detail = new ProjectDetailViewModel(
@@ -669,10 +674,11 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// The shell has taken this section off screen (the counterpart of <see cref="OnShown"/>): a
+    /// The shell is about to take this section off screen (the counterpart of <see cref="OnShown"/>): a
     /// Writing section's editor on the open project page saves what was typed in it (E3).
+    /// Returns false when that save failed; the notice says why.
     /// </summary>
-    public void OnLeft() => Detail?.SaveBeforeLeaving();
+    public bool OnLeft() => Detail?.SaveBeforeLeaving() ?? true;
 
     [RelayCommand]
     internal void CloseFile()
@@ -701,7 +707,11 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     [RelayCommand]
     internal void CloseDetail()
     {
-        Detail?.SaveBeforeLeaving();
+        if (Detail is { } leaving && !leaving.SaveBeforeLeaving())
+        {
+            return;
+        }
+
         ClearDetail();
         ReloadList();
     }
