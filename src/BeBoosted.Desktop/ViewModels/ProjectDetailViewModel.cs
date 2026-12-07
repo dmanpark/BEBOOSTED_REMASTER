@@ -733,6 +733,43 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// </summary>
     internal bool SaveBeforeLeaving() => Writing?.SaveIfDirty() ?? true;
 
+    /// <summary>The leave prompt's buttons (spec Copy table, "Leaving after a save failed twice").</summary>
+    internal const string LeaveConfirmLabel = "Leave";
+
+    internal const string StayLabel = "Stay";
+
+    /// <summary>
+    /// A leave the person asked for (the rail, another project, Back; F3): saves a Writing
+    /// section's editor first. The first failed save stays put with its notice; a later one, with
+    /// nothing saved, finished or typed since, asks on this page's card. <c>Stay</c> changes
+    /// nothing; <c>Leave</c> drops the unsaved text, with no write, and runs <paramref name="leave"/>.
+    /// Returns true when the page can be left now.
+    /// </summary>
+    internal bool LeaveOrAsk(Action leave)
+    {
+        if (Writing is not { } writing || writing.SaveToLeave(out var askToLeave))
+        {
+            return true;
+        }
+
+        if (askToLeave)
+        {
+            Ask(
+                new ConfirmationPrompt(
+                    $"Leave without saving? Your edits to '{writing.Title}' will be lost.",
+                    LeaveConfirmLabel,
+                    IsTaskDeletion: false)
+                { KeepLabel = StayLabel },
+                () =>
+                {
+                    writing.DiscardEdits();
+                    leave();
+                });
+        }
+
+        return false;
+    }
+
     /// <summary>Another section, or the Board, closes the item panel: it belongs to the section it opened from.</summary>
     partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();
 

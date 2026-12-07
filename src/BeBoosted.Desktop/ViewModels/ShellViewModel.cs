@@ -259,7 +259,17 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     public bool IsSettingsActive => ActiveSection == AppSection.Settings;
 
     [RelayCommand]
-    private void Navigate(AppSection section) => TryNavigate(section);
+    private void Navigate(AppSection section)
+    {
+        // The rail asks before dropping a Writing editor's text whose save keeps failing (F3).
+        if (ActiveSection == AppSection.Projects && section != AppSection.Projects
+            && !Projects.LeaveOrAsk(() => Navigate(section)))
+        {
+            return;
+        }
+
+        TryNavigate(section);
+    }
 
     /// <summary>
     /// Shows <paramref name="section"/>. Returns false when it stayed where it was: leaving
@@ -748,7 +758,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     /// </summary>
     internal void OpenFileInProjects(ProjectId projectId, ProjectFileId fileId)
     {
-        if (TryNavigate(AppSection.Projects) && Projects.OpenProject(projectId))
+        if (TryNavigate(AppSection.Projects) && Projects.OpenProject(projectId, askToLeave: false))
         {
             Projects.OpenFile(fileId);
         }
@@ -756,8 +766,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
-    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox, then a
-    /// selection of cards on the project Board. One press closes one thing. A File open on the
+    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox, then the
+    /// project page's confirmation card, then a selection of cards on the project Board. One press closes one thing. A File open on the
     /// Desk does not get a step of its own.
     /// </summary>
     [RelayCommand]
@@ -815,7 +825,16 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             return;
         }
 
-        // Under every surface above: the item panel over the project page's right column.
+        // Under every surface above: the project page's confirmation card. Escape is its Keep
+        // (Stay, on the leave prompt, F3): it closes the card and changes nothing.
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Confirmation: not null } prompted)
+        {
+            prompted.KeepPromptCommand.Execute(null);
+            return;
+        }
+
+        // Under the card: the item panel over the project page's right column.
         if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
             && Projects.Detail is { IsItemPanelOpen: true } withPanel)
         {

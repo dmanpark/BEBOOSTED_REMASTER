@@ -295,7 +295,8 @@
                    FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
           <Border Classes="focusRing">
-            <Button Name="ProjectPromptKeepButton" Content="Keep"
+            <Button Name="ProjectPromptKeepButton"
+                    Content="{Binding Confirmation.KeepLabel, FallbackValue='Keep'}"
                     Command="{Binding KeepPromptCommand}" />
           </Border>
           <Border Classes="focusRing">

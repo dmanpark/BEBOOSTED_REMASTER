@@ -12,6 +12,7 @@ using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
+using BeBoosted.Domain;
 using BeBoosted.Domain.Projects.Sections;
 using BoardView = BeBoosted.Desktop.Views.BoardView;
 using Path = Avalonia.Controls.Shapes.Path;
@@ -32,9 +33,9 @@ public sealed class WritingUiTests
         public ProjectDetailViewModel Detail => Shell.Projects.Detail ?? throw new InvalidOperationException("No detail.");
     }
 
-    private static Scene Show()
+    private static Scene Show(InMemoryResourceRepository? resources = null)
     {
-        var shell = TestShell.Create();
+        var shell = TestShell.Create(resources: resources);
         var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
         var window = new MainWindow { DataContext = shell, Width = 1440, Height = 960 };
         window.Show();
@@ -45,9 +46,9 @@ public sealed class WritingUiTests
     }
 
     /// <summary>Creates "Story" through the + Section flyout, choosing Writing.</summary>
-    private static Scene ShowStory()
+    private static Scene ShowStory(InMemoryResourceRepository? resources = null)
     {
-        var scene = Show();
+        var scene = Show(resources);
         var window = scene.Window;
         Click(window, VisibleButton(Named<Border>(Workspace(window), "SectionRail"), "Add a section"));
         Click(window, PopupButton(window, "Writing · One long note"));
@@ -203,9 +204,9 @@ public sealed class WritingUiTests
     }
 
     /// <summary>Story in editing mode through its Edit button, with <see cref="Typed"/> typed over the Note.</summary>
-    private static Scene TypeIntoStory()
+    private static Scene TypeIntoStory(InMemoryResourceRepository? resources = null)
     {
-        var scene = ShowStory();
+        var scene = ShowStory(resources);
         var window = scene.Window;
         Click(window, VisibleButton(Writing(window), "Edit Story"));
         var editor = Editor(window);
@@ -369,6 +370,34 @@ public sealed class WritingUiTests
         Assert.Contains("This section's note was deleted.", texts);
         Assert.Contains("WRITING", texts);
         Assert.False(Named<NoteReaderView>(Writing(window), "WritingReader").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    // ---- F3: leaving after a save keeps failing ------------------------------------------------
+
+    [AvaloniaFact]
+    public void ASecondFailedLeave_ShowsTheLeavePromptOnThePageCard_WithLeaveAndStay()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = TypeIntoStory(resources);
+        var window = scene.Window;
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        Render(window);
+
+        var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
+        Assert.True(card.IsEffectivelyVisible);
+        Assert.Contains("Leave without saving? Your edits to 'Story' will be lost.", VisibleTexts(card));
+        Assert.Equal("Stay", Named<Button>(card, "ProjectPromptKeepButton").Content);
+        Assert.Equal("Leave", Named<Button>(card, "ProjectPromptConfirmButton").Content);
+
+        Click(window, Named<Button>(card, "ProjectPromptKeepButton"));
+
+        Assert.False(card.IsEffectivelyVisible);
+        Assert.True(Editor(window).IsEffectivelyVisible);
+        Assert.Equal(Typed, Editor(window).Text);
         window.Close();
     }
 }

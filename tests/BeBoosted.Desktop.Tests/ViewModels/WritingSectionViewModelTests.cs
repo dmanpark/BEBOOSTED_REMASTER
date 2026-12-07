@@ -705,6 +705,167 @@ public sealed class WritingSectionViewModelTests
         Assert.False(scene.Writing.IsEditing);
     }
 
+    // ---- F3: leaving after a save keeps failing ------------------------------------------------
+
+    private const string LeavePrompt = "Leave without saving? Your edits to 'Story' will be lost.";
+
+    private static DomainException Jammed() => new("The vault door is jammed.");
+
+    /// <summary>
+    /// Story being edited on screen, after one leave through <paramref name="leave"/> was refused
+    /// by a failed save, and a second leave whose save fails again: the page asks.
+    /// </summary>
+    private static Scene AskedToLeave(InMemoryResourceRepository resources, Action<Scene> leave)
+    {
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = Jammed();
+        leave(scene);
+        Assert.Null(scene.Detail.Confirmation);
+
+        resources.NextUpdateFailure = Jammed();
+        leave(scene);
+        return scene;
+    }
+
+    private static void LeaveForTheCalendar(Scene scene) => scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+    [Fact]
+    public void TheFirstFailedLeave_StaysWithTheNotice_AndDoesNotAsk()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = Jammed();
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.Equal("The vault door is jammed.", scene.Shell.Failures.Message);
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(Revised, scene.Writing.EditText);
+    }
+
+    [Fact]
+    public void ASecondLeave_WhenTheSaveFailsAgain_AsksOnThePageCard_AndStayChangesNothing()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = AskedToLeave(resources, LeaveForTheCalendar);
+
+        var prompt = scene.Detail.Confirmation;
+        Assert.NotNull(prompt);
+        Assert.Equal(LeavePrompt, prompt.Message);
+        Assert.Equal("Leave", prompt.ConfirmLabel);
+        Assert.Equal("Stay", prompt.KeepLabel);
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+
+        scene.Detail.KeepPromptCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+        Assert.Equal(Prose, StoredText(scene));
+    }
+
+    [Fact]
+    public void ShellEscape_OnTheLeavePrompt_IsStay()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = AskedToLeave(resources, LeaveForTheCalendar);
+        Assert.NotNull(scene.Detail.Confirmation);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.True(scene.Writing.IsEditing);
+        Assert.Equal(Revised, scene.Writing.EditText);
+        Assert.Equal(Prose, StoredText(scene));
+    }
+
+    [Fact]
+    public void Leave_OnTheRail_DiscardsTheEdits_AndGoesToTheCalendar_WithNoFurtherSave()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = AskedToLeave(resources, LeaveForTheCalendar);
+        var writing = scene.Writing;
+        resources.NextUpdateFailure = Jammed();
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(AppSection.Calendar, scene.Shell.ActiveSection);
+        Assert.NotNull(resources.NextUpdateFailure);
+        Assert.Equal(Prose, StoredText(scene));
+        Assert.False(writing.IsEditing);
+        Assert.True(writing.IsReading);
+        Assert.Equal(Prose, string.Concat(scene.Reader.NoteSegments.Select(s => s.Text)));
+    }
+
+    [Fact]
+    public void Leave_WhenOpeningAnotherProject_DiscardsTheEdits_AndOpensIt_WithNoFurtherSave()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = AskedToLeave(resources, s => s.Shell.Projects.OpenProject(s.Seeded.PhysicsBridge.Id));
+        var noteId = NoteIdOf(scene);
+        Assert.Equal(LeavePrompt, scene.Detail.Confirmation?.Message);
+        Assert.Equal(scene.Seeded.Overgrome.Id, scene.Detail.Project.Id);
+        resources.NextUpdateFailure = Jammed();
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Equal(scene.Seeded.PhysicsBridge.Id, scene.Detail.Project.Id);
+        Assert.NotNull(resources.NextUpdateFailure);
+        Assert.Equal(Prose, scene.Shell.Projects.FindResource(noteId)?.Content);
+    }
+
+    [Fact]
+    public void Leave_WhenGoingBack_DiscardsTheEdits_AndClosesThePage_WithNoFurtherSave()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = AskedToLeave(resources, s => s.Shell.Projects.CloseDetailCommand.Execute(null));
+        var noteId = NoteIdOf(scene);
+        Assert.Equal(LeavePrompt, scene.Detail.Confirmation?.Message);
+        resources.NextUpdateFailure = Jammed();
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Null(scene.Shell.Projects.Detail);
+        Assert.NotNull(resources.NextUpdateFailure);
+        Assert.Equal(Prose, scene.Shell.Projects.FindResource(noteId)?.Content);
+    }
+
+    [Fact]
+    public void ASecondLeave_WhenTheSaveNowSucceeds_LeavesWithNoPrompt()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = Jammed();
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+        Assert.Equal(AppSection.Calendar, scene.Shell.ActiveSection);
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(Revised, StoredText(scene));
+    }
+
+    [Fact]
+    public void AnEditAfterTheFirstFailure_MakesTheNextFailureAFirstOneAgain()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = EditStoryOnScreen(resources);
+        resources.NextUpdateFailure = Jammed();
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        scene.Writing.EditText = Revised + " The end.";
+        resources.NextUpdateFailure = Jammed();
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(Revised + " The end.", scene.Writing.EditText);
+    }
+
     // ---- delete ------------------------------------------------------------------------------
 
     [Fact]

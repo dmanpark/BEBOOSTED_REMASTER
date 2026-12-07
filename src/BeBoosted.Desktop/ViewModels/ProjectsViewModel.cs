@@ -107,7 +107,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     {
         if (_resources.GetById(resourceId) is not { } resource
             || _files.GetById(resource.FileId) is not { } file
-            || !OpenProject(file.ProjectId))
+            || !OpenProject(file.ProjectId, askToLeave: false))
         {
             // Nothing to show, or the page on screen could not be left (its Writing save
             // failed): nothing opens over it.
@@ -403,9 +403,17 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     /// its Writing editor holds (E3), and a save that fails stays on the page with its notice and
     /// the typed text; a project that is gone opens nothing.
     /// </summary>
-    public bool OpenProject(ProjectId id)
+    public bool OpenProject(ProjectId id) => OpenProject(id, askToLeave: true);
+
+    /// <summary>
+    /// Opens the project's page. With <paramref name="askToLeave"/>, a page whose Writing save keeps
+    /// failing asks before its edits are dropped (F3); without it (a citation, the Desk's Open in
+    /// Projects, which open more than the page) a failed save only refuses.
+    /// </summary>
+    internal bool OpenProject(ProjectId id, bool askToLeave)
     {
-        if (Detail is { } leaving && !leaving.SaveBeforeLeaving())
+        if (Detail is { } leaving
+            && !(askToLeave ? leaving.LeaveOrAsk(() => OpenProject(id)) : leaving.SaveBeforeLeaving()))
         {
             return false;
         }
@@ -703,6 +711,12 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     /// </summary>
     public bool OnLeft() => Detail?.SaveBeforeLeaving() ?? true;
 
+    /// <summary>
+    /// The rail is taking the person off Projects: as <see cref="OnLeft"/>, except that a save that
+    /// keeps failing asks before the edits are dropped, and Leave runs <paramref name="leave"/> (F3).
+    /// </summary>
+    internal bool LeaveOrAsk(Action leave) => Detail?.LeaveOrAsk(leave) ?? true;
+
     [RelayCommand]
     internal void CloseFile()
     {
@@ -730,7 +744,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     [RelayCommand]
     internal void CloseDetail()
     {
-        if (Detail is { } leaving && !leaving.SaveBeforeLeaving())
+        if (Detail is { } leaving && !leaving.LeaveOrAsk(CloseDetail))
         {
             return;
         }

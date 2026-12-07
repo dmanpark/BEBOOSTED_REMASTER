@@ -180,7 +180,45 @@ public sealed partial class WritingSectionViewModel : GuardedViewModelBase
         }
 
         IsEditing = false;
+        _leaveFailed = false;
         return true;
+    }
+
+    /// <summary>
+    /// A leave (the rail, another project, Back) was refused because its save failed, and nothing
+    /// has been saved, finished or typed since (F3). Cleared by a successful save, Done and any edit.
+    /// </summary>
+    private bool _leaveFailed;
+
+    partial void OnEditTextChanged(string value) => _leaveFailed = false;
+
+    /// <summary>
+    /// A leave's save (F3). Returns true when the page can be left. On a failed save,
+    /// <paramref name="askToLeave"/> is true when an earlier leave had already failed with nothing
+    /// saved, finished or typed since: the page then asks before discarding the edits.
+    /// </summary>
+    internal bool SaveToLeave(out bool askToLeave)
+    {
+        askToLeave = false;
+        if (SaveIfDirty())
+        {
+            return true;
+        }
+
+        askToLeave = _leaveFailed;
+        _leaveFailed = true;
+        return false;
+    }
+
+    /// <summary>
+    /// The leave prompt's Leave (F3): the unsaved text is dropped, with no write, and the section
+    /// goes back to reading the stored Note.
+    /// </summary>
+    internal void DiscardEdits()
+    {
+        EditText = _savedText;
+        IsEditing = false;
+        _leaveFailed = false;
     }
 
     /// <summary>
@@ -202,6 +240,7 @@ public sealed partial class WritingSectionViewModel : GuardedViewModelBase
             {
                 _projects.UpdateNote(id, text);
                 _savedText = text;
+                _leaveFailed = false;
             },
             refresh: _announce);
     }
