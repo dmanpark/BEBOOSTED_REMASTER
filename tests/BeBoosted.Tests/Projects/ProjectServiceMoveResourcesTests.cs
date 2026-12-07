@@ -643,7 +643,7 @@ public sealed class ProjectServiceMoveResourcesTests : IDisposable
     {
         public void Execute(
             Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-                IResourceGroupRepository, IAreaRepository> mutation)
+                IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
         {
             inner.Execute(mutation);
             afterCommit();

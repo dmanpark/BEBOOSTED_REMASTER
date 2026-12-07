@@ -481,7 +481,7 @@ public sealed class ProjectsIndexUiTests
 
         public void Execute(
             Action<IProjectRepository, IProjectFileRepository, IResourceRepository, BeBoosted.Application.Tasks.ITaskRepository,
-                IResourceGroupRepository, IAreaRepository> mutation)
+                IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
         {
             if (Fail)
             {

@@ -318,7 +318,10 @@ public sealed class LogSectionViewModelTests
         var detail = Open().Detail;
 
         Assert.Equal(
-            ["Tracker · Named items with a status", "Sequence · Steps in order", "Log · Dated entries with a result"],
+            [
+                "Tracker · Named items with a status", "Sequence · Steps in order",
+                "Log · Dated entries with a result", "Writing · One long note",
+            ],
             detail.NewSectionKinds.Select(k => k.Label));
         Assert.False(detail.ShowsNewSectionLogFields);
     }

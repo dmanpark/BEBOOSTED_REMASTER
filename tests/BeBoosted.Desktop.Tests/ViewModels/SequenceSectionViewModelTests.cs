@@ -441,11 +441,14 @@ public sealed class SequenceSectionViewModelTests
     {
         var detail = Open().Detail;
 
-        // Log joined in Task D3 (LogSectionViewModelTests covers it).
+        // Log joined in Task D3 and Writing in D4 (their own test classes cover them).
         Assert.Equal(
-            ["Tracker · Named items with a status", "Sequence · Steps in order", "Log · Dated entries with a result"],
+            [
+                "Tracker · Named items with a status", "Sequence · Steps in order",
+                "Log · Dated entries with a result", "Writing · One long note",
+            ],
             detail.NewSectionKinds.Select(k => k.Label));
-        Assert.Equal([true, false, false], detail.NewSectionKinds.Select(k => k.IsSelected));
+        Assert.Equal([true, false, false, false], detail.NewSectionKinds.Select(k => k.IsSelected));
         Assert.Equal(SectionKind.Tracker, detail.NewSectionKind);
         Assert.True(detail.ShowsNewSectionLabel);
     }
@@ -462,7 +465,7 @@ public sealed class SequenceSectionViewModelTests
         scene.Detail.NewSectionLabel = "Ignored";
 
         Assert.Equal(SectionKind.Sequence, scene.Detail.NewSectionKind);
-        Assert.Equal([false, true, false], scene.Detail.NewSectionKinds.Select(k => k.IsSelected));
+        Assert.Equal([false, true, false, false], scene.Detail.NewSectionKinds.Select(k => k.IsSelected));
         Assert.False(scene.Detail.ShowsNewSectionLabel);
         Assert.True(scene.Detail.TryCreateSection());
 

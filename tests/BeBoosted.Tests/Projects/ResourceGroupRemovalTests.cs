@@ -295,7 +295,7 @@ public sealed class ResourceGroupRemovalTests
 
         public void Execute(
             Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-                IResourceGroupRepository, IAreaRepository> mutation)
+                IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -310,7 +310,8 @@ public sealed class ResourceGroupRemovalTests
                 resourceRepo,
                 new SqliteTaskRepository(connection, transaction),
                 new SqliteResourceGroupRepository(connection, transaction),
-                new SqliteAreaRepository(connection, transaction));
+                new SqliteAreaRepository(connection, transaction),
+                new SqliteProjectSectionRepository(connection, transaction));
             transaction.Commit();
         }
     }

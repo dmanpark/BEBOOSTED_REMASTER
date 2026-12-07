@@ -118,7 +118,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The section rail's entries: the Board first, then the project's sections in their order.
-    /// Trackers and Sequences are listed, the kinds with a view; Log and Writing join with theirs.
+    /// Every kind is listed: Trackers, Sequences, Logs and Writing sections.
     /// Entries keep their instances across refreshes, so the rail's selection survives a write.
     /// </summary>
     public ObservableCollection<ProjectRailEntryViewModel> RailEntries { get; } = [];
@@ -143,6 +143,11 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(IsLogSelected))]
     public partial LogSectionViewModel? Log { get; private set; }
 
+    /// <summary>The Writing section the center shows, or null while another entry is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWritingSelected))]
+    public partial WritingSectionViewModel? Writing { get; private set; }
+
     /// <summary>The open item panel over the right column, or null when none is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsItemPanelOpen))]
@@ -157,6 +162,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     public bool IsSequenceSelected => Sequence is not null;
 
     public bool IsLogSelected => Log is not null;
+
+    public bool IsWritingSelected => Writing is not null;
 
     public string Name => Project.Name;
 
@@ -417,14 +424,14 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     // ---- sections: the rail, + Section, and the rail's menu (Slice C) ---------------------
 
     /// <summary>
-    /// The kinds + Section offers, one line each in the Copy table's words: Tracker, Sequence and
-    /// Log, the kinds with a view. Writing joins with its own.
+    /// The kinds + Section offers, one line each in the Copy table's words: all four.
     /// </summary>
     public IReadOnlyList<NewSectionKindViewModel> NewSectionKinds
         => field ??= [
             new NewSectionKindViewModel(this, SectionKind.Tracker, "Tracker · Named items with a status"),
             new NewSectionKindViewModel(this, SectionKind.Sequence, "Sequence · Steps in order"),
             new NewSectionKindViewModel(this, SectionKind.Log, "Log · Dated entries with a result"),
+            new NewSectionKindViewModel(this, SectionKind.Writing, "Writing · One long note"),
         ];
 
     /// <summary>The kind + Section will create; Tracker until another line is chosen.</summary>
@@ -484,18 +491,22 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// <summary>
     /// Creates a section of the chosen kind at the end of the rail and shows it; a Sequence takes
     /// no number label, and only a Log takes a unit and direction, whatever was typed before the
-    /// kind was chosen. A refused name keeps what was typed and the flyout open; the notice says why.
+    /// kind was chosen. A Writing section takes no label either: it is made with its Note (and,
+    /// when the project has no ordinary File, a File called "Notes") in one unit.
+    /// A refused name keeps what was typed and the flyout open; the notice says why.
     /// </summary>
     public bool TryCreateSection()
     {
         ProjectSectionId? created = null;
         var kind = NewSectionKind;
+        var name = NewSectionName;
         var label = ShowsNewSectionLabel ? NewSectionLabel : null;
         var unit = ShowsNewSectionLogFields ? NewSectionUnit : null;
         var higherIsBetter = !ShowsNewSectionLogFields || NewSectionHigherIsBetter;
         if (!TryMutate(
-                () => created = _sections.CreateSection(
-                    Project.Id, kind, NewSectionName, label, unit, higherIsBetter).Id,
+                () => created = kind == SectionKind.Writing
+                    ? _service.CreateWritingSection(Project.Id, name).Id
+                    : _sections.CreateSection(Project.Id, kind, name, label, unit, higherIsBetter).Id,
                 refresh: _owner.NotifyTasksMutated))
         {
             return false;
@@ -550,6 +561,21 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             $"Delete '{title}'? Its {items} items go with it. Tasks linked to them stay, unlinked. Board cards stay."),
     };
 
+    /// <summary>
+    /// A Writing section's delete sentence: its Note stays, so nothing is said to go with it.
+    /// It names the Note's File, or, once the Note is already gone, says nothing else is deleted.
+    /// </summary>
+    internal static string DeleteWritingText(string title, string? noteFile) => noteFile is { } file
+        ? $"Delete '{title}'? Its note stays in {file}."
+        : $"Delete '{title}'? Nothing else is deleted.";
+
+    /// <summary>The title of the File holding a Writing section's Note, or null when there is no Note.</summary>
+    private string? NoteFileTitle(ProjectSectionId id)
+        => _sections.GetSections(Project.Id).FirstOrDefault(s => s.Id == id)?.NoteResourceId is { } noteId
+            && _owner.FindResource(noteId) is { } note
+                ? _files.GetById(note.FileId)?.Title
+                : null;
+
     /// <summary>The confirmation card's button for a section delete.</summary>
     public const string DeleteSectionConfirmLabel = "Delete section";
 
@@ -566,15 +592,29 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         }
 
         var isLog = entry.IsLog;
+        var isWriting = entry.IsWriting;
         var count = 0;
+        string? noteFile = null;
         if (!TryRead(
-                () => count = isLog ? _sections.GetLogEntries(id).Count : _sections.GetItems(id).Count,
+                () =>
+                {
+                    if (isWriting)
+                    {
+                        noteFile = NoteFileTitle(id);
+                    }
+                    else
+                    {
+                        count = isLog ? _sections.GetLogEntries(id).Count : _sections.GetItems(id).Count;
+                    }
+                },
                 TrackerSectionViewModel.ReadFailedText))
         {
             return;
         }
 
-        var message = isLog ? DeleteLogText(entry.Title, count) : DeleteSectionText(entry.Title, count);
+        var message = isWriting
+            ? DeleteWritingText(entry.Title, noteFile)
+            : isLog ? DeleteLogText(entry.Title, count) : DeleteSectionText(entry.Title, count);
         Ask(
             new ConfirmationPrompt(message, DeleteSectionConfirmLabel, IsTaskDeletion: false),
             () => TryMutate(() => _sections.DeleteSection(id), refresh: _owner.NotifyTasksMutated));
@@ -628,6 +668,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 tracker.ItemSelected += OpenItem;
                 Sequence = null;
                 Log = null;
+                Writing = null;
                 Tracker = tracker;
             }
         }
@@ -640,6 +681,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
                 sequence.StepSelected += OpenItem;
                 Tracker = null;
                 Log = null;
+                Writing = null;
                 Sequence = sequence;
             }
         }
@@ -649,7 +691,19 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             {
                 Tracker = null;
                 Sequence = null;
+                Writing = null;
                 Log = new LogSectionViewModel(entries, _sections, _clock, _notices, _owner.NotifyTasksMutated);
+            }
+        }
+        else if (value?.Section is { Kind: SectionKind.Writing } writing)
+        {
+            if (Writing?.SectionId != writing.Id)
+            {
+                Tracker = null;
+                Sequence = null;
+                Log = null;
+                Writing = new WritingSectionViewModel(
+                    writing, _owner.FindResource, noteId => _owner.NoteReaderFor(Project, noteId), _clock, _notices);
             }
         }
         else
@@ -657,6 +711,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             Tracker = null;
             Sequence = null;
             Log = null;
+            Writing = null;
         }
     }
 
@@ -666,6 +721,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     partial void OnSequenceChanged(SequenceSectionViewModel? value) => CloseItemPanel();
 
     partial void OnLogChanged(LogSectionViewModel? value) => CloseItemPanel();
+
+    partial void OnWritingChanged(WritingSectionViewModel? value) => CloseItemPanel();
 
     /// <summary>The section the center shows, when it holds items: the item panel opens on its items.</summary>
     private ProjectSection? ShownItemSection => Tracker?.Section ?? Sequence?.Section;
@@ -745,7 +802,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     private void RefreshSections()
     {
         var sections = _sections.GetSections(Project.Id)
-            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence or SectionKind.Log).ToList();
+            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence or SectionKind.Log or SectionKind.Writing)
+            .ToList();
         var ids = sections.Select(s => s.Id).ToHashSet();
         var selected = SelectedRailEntry;
         if (selected is { SectionId: { } selectedId } && !ids.Contains(selectedId))
@@ -783,6 +841,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         else if (Log is { } log && sections.FirstOrDefault(s => s.Id == log.SectionId) is { } freshLog)
         {
             log.Reload(freshLog);
+        }
+        else if (Writing is { } writing && sections.FirstOrDefault(s => s.Id == writing.SectionId) is { } freshWriting)
+        {
+            writing.Reload(freshWriting);
         }
 
         // The open panel reloads with the page, once; an item deleted meanwhile closes it.
@@ -1528,6 +1590,8 @@ public sealed partial class ProjectRailEntryViewModel : ViewModelBase
 
     public bool IsLog => Section?.Kind == SectionKind.Log;
 
+    public bool IsWriting => Section?.Kind == SectionKind.Writing;
+
     /// <summary>The Edit labels field for a Log's unit.</summary>
     [ObservableProperty]
     public partial string UnitText { get; set; } = string.Empty;
@@ -1547,7 +1611,7 @@ public sealed partial class ProjectRailEntryViewModel : ViewModelBase
     /// <summary>The Save button's accessible name: a Log's form saves three fields, a Tracker's one.</summary>
     public string SaveLabelsName => IsLog ? "Save labels" : "Save number label";
 
-    /// <summary>A Tracker and a Log have labels to edit; a Sequence's menu leaves Edit labels out.</summary>
+    /// <summary>A Tracker and a Log have labels to edit; a Sequence's or a Writing section's menu leaves Edit labels out.</summary>
     public bool HasLabels => IsTracker || IsLog;
 
     /// <summary>The section's number label, or empty.</summary>

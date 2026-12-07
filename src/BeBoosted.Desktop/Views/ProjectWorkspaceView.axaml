@@ -17,6 +17,8 @@
     <StreamGeometry x:Key="RailIconSequence">M2.5,2.5 L4.5,2.5 M2.5,7.5 L4.5,7.5 M2.5,12.5 L4.5,12.5 M7.5,2.5 L14,2.5 M7.5,7.5 L14,7.5 M7.5,12.5 L14,12.5</StreamGeometry>
     <!-- A Log's: a flask, as frame D2's rail draws it, for a section of tests and their results. -->
     <StreamGeometry x:Key="RailIconLog">M5,1.5 L11,1.5 M6.5,1.5 L6.5,6 L2.5,13.5 L13.5,13.5 L9.5,6 L9.5,1.5 M4.5,10 L11.5,10</StreamGeometry>
+    <!-- A Writing section's: a paragraph, three lines of text, the last one short. -->
+    <StreamGeometry x:Key="RailIconWriting">M2.5,3.5 L13.5,3.5 M2.5,7.5 L13.5,7.5 M2.5,11.5 L9,11.5</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -331,7 +333,7 @@
               <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewSectionOpening">
                 <StackPanel x:Name="NewSectionForm" Width="280" Spacing="10" Margin="4">
                   <TextBlock Text="New section" FontWeight="SemiBold" />
-                  <!-- The kinds, one line each: Tracker, Sequence and Log. The chosen one is washed
+                  <!-- The kinds, one line each: Tracker, Sequence, Log and Writing. The chosen one is washed
                        lime and checked; Tracker is chosen when the flyout opens. -->
                   <ItemsControl x:Name="NewSectionKindList" ItemsSource="{Binding NewSectionKinds}">
                     <ItemsControl.ItemsPanel>
@@ -455,6 +457,9 @@
                   <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconLog}"
                         Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
                         VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsLog}" />
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconWriting}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsWriting}" />
                   <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
                              FontWeight="Medium" Margin="4,2" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
@@ -465,7 +470,7 @@
       </Border>
 
       <!-- ================= Center ================= -->
-      <!-- The selected entry: the Board, a Tracker, a Sequence or a Log. -->
+      <!-- The selected entry: the Board, a Tracker, a Sequence, a Log or a Writing section. -->
       <views:BoardView x:Name="ProjectCenter" Grid.Column="1" IsVisible="{Binding IsBoardSelected}" />
       <Panel Grid.Column="1" IsVisible="{Binding IsTrackerSelected}">
         <views:TrackerSectionView x:Name="TrackerCenter" DataContext="{Binding Tracker}" />
@@ -475,6 +480,9 @@
       </Panel>
       <Panel Grid.Column="1" IsVisible="{Binding IsLogSelected}">
         <views:LogSectionView x:Name="LogCenter" DataContext="{Binding Log}" />
+      </Panel>
+      <Panel Grid.Column="1" IsVisible="{Binding IsWritingSelected}">
+        <views:WritingSectionView x:Name="WritingCenter" DataContext="{Binding Writing}" />
       </Panel>
 
       <!-- ================= Right column ================= -->

@@ -24,7 +24,7 @@ public sealed class FailAfterMutation(SqliteConnectionFactory factory) : IProjec
 {
     public void Execute(
         Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-            IResourceGroupRepository, IAreaRepository> mutation)
+            IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
     {
         using var connection = factory.Open();
         using var transaction = connection.BeginTransaction();
@@ -34,7 +34,8 @@ public sealed class FailAfterMutation(SqliteConnectionFactory factory) : IProjec
             new SqliteResourceRepository(connection, transaction),
             new SqliteTaskRepository(connection, transaction),
             new SqliteResourceGroupRepository(connection, transaction),
-            new SqliteAreaRepository(connection, transaction));
+            new SqliteAreaRepository(connection, transaction),
+            new SqliteProjectSectionRepository(connection, transaction));
         throw new InvalidOperationException("after the mutation, before the commit");
     }
 }

@@ -754,7 +754,7 @@ public sealed class GuardedCallSiteTests
     {
         public void Execute(
             Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-                IResourceGroupRepository, IAreaRepository> mutation)
+                IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
             => throw new SqliteException(
                 "SQLite Error 13: 'database or disk is full'. "
                 + @"DELETE FROM project_files WHERE id = $id; C:\Users\someone\AppData\beboosted.db",

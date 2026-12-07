@@ -460,7 +460,7 @@ public sealed class InMemoryCalendarMutations(
 /// <summary>
 /// Passes the shared in-memory repositories straight through — no transaction and no
 /// rollback, so atomicity itself is proven against real SQLite in BeBoosted.Tests. Without an
-/// area store of its own it gets a fresh, empty one.
+/// area or section store of its own it gets a fresh, empty one.
 /// </summary>
 public sealed class InMemoryProjectMutations(
     IProjectRepository projects,
@@ -468,14 +468,16 @@ public sealed class InMemoryProjectMutations(
     IResourceRepository resources,
     ITaskRepository tasks,
     IResourceGroupRepository groups,
-    IAreaRepository? areas = null) : IProjectMutations
+    IAreaRepository? areas = null,
+    IProjectSectionRepository? sections = null) : IProjectMutations
 {
     private readonly IAreaRepository _areas = areas ?? new InMemoryAreaRepository();
+    private readonly IProjectSectionRepository _sections = sections ?? new InMemoryProjectSectionRepository();
 
     public void Execute(
         Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-            IResourceGroupRepository, IAreaRepository> mutation)
-        => mutation(projects, files, resources, tasks, groups, _areas);
+            IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
+        => mutation(projects, files, resources, tasks, groups, _areas, _sections);
 }
 
 /// <summary>
@@ -497,7 +499,7 @@ public sealed class FailingProjectMutations(string message = "The database is bu
 {
     public void Execute(
         Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-            IResourceGroupRepository, IAreaRepository> mutation)
+            IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
         => throw new DomainException(message);
 }
 
@@ -1628,7 +1630,7 @@ public static class TestShell
         var projectService = new ProjectService(
             projectRepo, fileRepo, resourceRepo, storage,
             projectMutations
-                ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo),
+                ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
             completionRepository, exceptionStore, clock, groupRepo, areaRepo, aiService,
             dataPaths: new FakeAppDataPaths());
@@ -1643,12 +1645,12 @@ public static class TestShell
             driveHost.Connection, driveHost.Client,
             new BeBoosted.Application.Drive.DriveSyncService(
                 driveHost.Client, driveHost.Connection, projectRepo, fileRepo, resourceRepo, groupRepo,
-                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo),
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
                 storage, clock),
             new BeBoosted.Application.Linked.FolderSyncService(
                 folderSource ?? new BeBoosted.Infrastructure.Linked.LocalFolderSource(),
                 projectRepo, fileRepo, resourceRepo, groupRepo,
-                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo),
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();
         var sectionService = new SectionService(

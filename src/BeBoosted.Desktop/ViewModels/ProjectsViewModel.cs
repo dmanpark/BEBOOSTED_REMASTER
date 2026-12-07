@@ -416,6 +416,24 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     }
 
     /// <summary>
+    /// A Writing section's reader: the Note's File's reading surface, selected at the Note, for
+    /// the project page's center rather than Frame 06 (it never becomes <see cref="FileDetail"/>).
+    /// Null when the Note or its File is gone.
+    /// </summary>
+    internal FileDetailViewModel? NoteReaderFor(Project project, ResourceId noteId)
+    {
+        if (_resources.GetById(noteId) is not { } note || _files.GetById(note.FileId) is not { } file)
+        {
+            return null;
+        }
+
+        var reader = new FileDetailViewModel(
+            this, project, file, _service, _opener, _ai, _drive.Sync, _clock, _drive.FolderSync);
+        reader.SelectResource(noteId);
+        return reader;
+    }
+
+    /// <summary>
     /// Opens a Board card: its File's reading surface (Frame 06), selected at the card. The
     /// project detail stays as it was underneath, so Back finds the Board's chip, query and
     /// scroll where they were.

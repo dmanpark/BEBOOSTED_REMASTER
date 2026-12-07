@@ -12,14 +12,27 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
     private const string Columns =
         "id, project_id, kind, title, number_label, sort_order, note_resource_id, result_unit, higher_is_better, created_at, modified_at";
 
-    private readonly SqliteConnectionFactory _connectionFactory;
+    private readonly SqliteConnectionFactory? _connectionFactory;
+    private readonly SqliteConnection? _sharedConnection;
+    private readonly SqliteTransaction? _transaction;
 
     public SqliteProjectSectionRepository(SqliteConnectionFactory connectionFactory)
         => _connectionFactory = connectionFactory;
 
+    /// <summary>Binds every operation to one shared connection and transaction (a project mutation's unit).</summary>
+    internal SqliteProjectSectionRepository(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        _sharedConnection = connection;
+        _transaction = transaction;
+    }
+
+    private SqliteSession OpenSession() => _sharedConnection is not null
+        ? new SqliteSession(_sharedConnection, _transaction, ownsConnection: false)
+        : new SqliteSession(_connectionFactory!.Open(), null, ownsConnection: true);
+
     public void Add(ProjectSection section)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
             $"""
@@ -32,7 +45,7 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
 
     public void Update(ProjectSection section)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
             """
@@ -49,13 +62,16 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
     }
 
     public void SaveOrder(IReadOnlyList<ProjectSection> sections)
+        // A reorder is its own transaction (SectionOrder's); no project unit reorders sections.
         => SectionOrder.Write(
-            _connectionFactory, "project_sections", "That section no longer exists.",
+            _connectionFactory
+                ?? throw new InvalidOperationException("Sections are not reordered inside a project mutation."),
+            "project_sections", "That section no longer exists.",
             sections.Select(s => (s.Id.ToString(), s.SortOrder, s.ModifiedAt)));
 
     public void Delete(ProjectSectionId id)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText = "DELETE FROM project_sections WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id.ToString());
@@ -64,7 +80,7 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
 
     public ProjectSection? GetById(ProjectSectionId id)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText = $"SELECT {Columns} FROM project_sections WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id.ToString());
@@ -74,7 +90,7 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
 
     public IReadOnlyList<ProjectSection> GetForProject(ProjectId projectId)
     {
-        using var session = new SqliteSession(_connectionFactory.Open(), null, ownsConnection: true);
+        using var session = OpenSession();
         using var command = session.CreateCommand();
         command.CommandText =
             $"SELECT {Columns} FROM project_sections WHERE project_id = $projectId ORDER BY sort_order, created_at;";

@@ -231,28 +231,6 @@
       <Setter Property="Background" Value="{StaticResource BrushLimeWash}" />
     </Style>
 
-    <!-- A margin annotation card (mockup F1). In a style rather than on the element so the
-         focused card's edge can darken — a local BorderBrush would win over :focus. -->
-    <Style Selector="Border.annotationCard">
-      <Setter Property="Background" Value="{StaticResource BrushPaperWhite}" />
-      <Setter Property="BorderBrush" Value="{StaticResource BrushBorderStrong}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
-      <Setter Property="Padding" Value="14,12" />
-      <Setter Property="Focusable" Value="True" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Border.annotationCard:focus">
-      <Setter Property="BorderBrush" Value="{StaticResource BrushGraphite}" />
-    </Style>
-    <!-- Open source · Remove: mono labels in pencil gray, as drawn. On the TextBlock, not the
-         Button: the base TextBlock style would otherwise paint them in graphite. -->
-    <Style Selector="TextBlock.annotationAction">
-      <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
-      <Setter Property="FontSize" Value="{StaticResource TextSizeSmall}" />
-      <Setter Property="Foreground" Value="{StaticResource BrushPencilGray}" />
-    </Style>
-
     <!-- The name Tab actually lands on. AutomationProperties.Name on the Expander names its
          Group peer, which is right and still there, but the focusable element is the header
          toggle inside the template — and an unnamed toggle reports its content's ToString(),
@@ -753,135 +731,12 @@
                   </Border>
                 </StackPanel>
 
-                <!-- note reading, with its margin column. The column (280) shows only while
-                     the note has annotations or a pinned passage, so an unannotated note keeps
-                     the whole width, exactly as before. The text and the column read the File's
-                     margin-question state, not the row's: Refresh replaces every row. -->
-                <Grid IsVisible="{Binding IsNote}" ColumnDefinitions="*,Auto">
-                  <Border Grid.Column="0"
-                          Background="#FFFFFF" BorderBrush="{StaticResource BrushRuleMedium}"
-                          BorderThickness="1" CornerRadius="{StaticResource RadiusControl}"
-                          Padding="22,18">
-                    <!-- Inlines are built in code-behind from NoteSegments, so a highlighted
-                         passage is a lime-wash Run and the runs concatenate to the content
-                         exactly: selection indices are content indices. SelectableTextBlock is
-                         not matched by the TextBlock styles, so the serif and the ink are set
-                         here as well as the class. -->
-                    <SelectableTextBlock x:Name="NoteText" Classes="serif"
-                                         FontFamily="{StaticResource FontSerif}"
-                                         Foreground="{StaticResource BrushGraphite}"
-                                         SelectionBrush="{StaticResource BrushHighlighterLime}"
-                                         FontSize="{StaticResource TextSizeBodyLarge}" LineHeight="22"
-                                         TextWrapping="Wrap"
-                                         DataContext="{Binding #ReadingPane.DataContext}"
-                                         x:DataType="vm:FileDetailViewModel"
-                                         AttachedToVisualTree="OnNoteTextAttached"
-                                         DetachedFromVisualTree="OnNoteTextDetached">
-                      <!-- The theme's own menu offers Copy alone; this keeps it as it was and
-                           adds the margin question beside it. -->
-                      <SelectableTextBlock.ContextFlyout>
-                        <MenuFlyout>
-                          <MenuItem Header="Copy"
-                                    Command="{Binding $parent[SelectableTextBlock].Copy}"
-                                    IsEnabled="{Binding $parent[SelectableTextBlock].CanCopy}"
-                                    InputGesture="{x:Static TextBox.CopyGesture}" />
-                          <MenuItem Header="Ask about this" Command="{Binding AskAboutThisCommand}" />
-                        </MenuFlyout>
-                      </SelectableTextBlock.ContextFlyout>
-                    </SelectableTextBlock>
-                  </Border>
-
-                  <Grid Grid.Column="1" x:Name="AnnotationColumn" Width="280" Margin="16,0,0,0"
-                        RowDefinitions="*,Auto"
-                        DataContext="{Binding #ReadingPane.DataContext}"
-                        x:DataType="vm:FileDetailViewModel"
-                        IsVisible="{Binding HasAnnotationColumn}">
-                    <!-- Each card is moved level with its passage's first line by code-behind
-                         (a top margin per container), pushed down so none overlap. -->
-                    <ItemsControl Grid.Row="0" x:Name="AnnotationCards" VerticalAlignment="Top"
-                                  ItemsSource="{Binding Annotations}"
-                                  AttachedToVisualTree="OnAnnotationCardsAttached"
-                                  DetachedFromVisualTree="OnAnnotationCardsDetached">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:AnnotationCardViewModel">
-                          <Border x:Name="AnnotationCard" Classes="annotationCard"
-                                  AutomationProperties.AccessibilityView="Content"
-                                  AutomationProperties.Name="{Binding AccessibleHeader}"
-                                  PointerPressed="OnAnnotationCardPressed">
-                            <StackPanel Spacing="10">
-                              <Border BorderBrush="{StaticResource BrushRuleMedium}"
-                                      BorderThickness="0,0,0,1" Padding="0,0,0,7">
-                                <TextBlock Classes="mono" Text="{Binding HeaderText}"
-                                           FontSize="{StaticResource TextSizeMeta}"
-                                           FontWeight="SemiBold" LetterSpacing="0.8" />
-                              </Border>
-                              <TextBlock Text="{Binding AnswerText}" TextWrapping="Wrap"
-                                         FontSize="{StaticResource TextSizeBody}" LineHeight="20" />
-                              <!-- Chat's citation chips, in lime wash. -->
-                              <ItemsControl ItemsSource="{Binding Citations}"
-                                            IsVisible="{Binding HasCitations}">
-                                <ItemsControl.ItemsPanel>
-                                  <ItemsPanelTemplate>
-                                    <WrapPanel />
-                                  </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                  <DataTemplate x:DataType="vm:CitationChipViewModel">
-                                    <Button Height="24" Padding="8,0" Margin="0,0,6,6"
-                                            Background="{StaticResource BrushLimeWash}"
-                                            BorderBrush="{StaticResource BrushLimeWash}"
-                                            Command="{Binding OpenCommand}"
-                                            AutomationProperties.Name="{Binding Label, StringFormat='Open source {0}'}">
-                                      <TextBlock Classes="mono" Text="{Binding Label}"
-                                                 FontSize="{StaticResource TextSizeMeta}" />
-                                    </Button>
-                                  </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                              </ItemsControl>
-                              <Border BorderBrush="{StaticResource BrushRuleMedium}"
-                                      BorderThickness="0,1,0,0" Padding="0,8,0,0">
-                                <DockPanel>
-                                  <Button DockPanel.Dock="Right" Classes="link"
-                                          Command="{Binding RemoveCommand}"
-                                          AutomationProperties.Name="Remove">
-                                    <TextBlock Classes="annotationAction" Text="Remove" />
-                                  </Button>
-                                  <Button Classes="link" HorizontalAlignment="Left"
-                                          Command="{Binding OpenSourceCommand}"
-                                          IsVisible="{Binding HasCitations}"
-                                          AutomationProperties.Name="Open source">
-                                    <TextBlock Classes="annotationAction" Text="Open source" />
-                                  </Button>
-                                </DockPanel>
-                              </Border>
-                            </StackPanel>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-
-                    <!-- The question field at the column's foot. No idle button, as drawn:
-                         Enter asks, Escape unpins; while asking it is disabled and says so.
-                         Asking… is the field's inner right content, so it takes its own width
-                         and the question's text ends before it rather than running under it. -->
-                    <TextBox Grid.Row="1" Margin="0,12,0,0"
-                             x:Name="QuestionField" Text="{Binding QuestionText}"
-                             PlaceholderText="Ask about the selected passage…"
-                             IsEnabled="{Binding !IsAsking}"
-                             AutomationProperties.Name="Ask about the selected passage…"
-                             AttachedToVisualTree="OnQuestionFieldAttached"
-                             DetachedFromVisualTree="OnQuestionFieldDetached">
-                      <TextBox.KeyBindings>
-                        <KeyBinding Gesture="Enter" Command="{Binding SubmitQuestionCommand}" />
-                        <KeyBinding Gesture="Escape" Command="{Binding UnpinCommand}" />
-                      </TextBox.KeyBindings>
-                      <TextBox.InnerRightContent>
-                        <TextBlock Classes="meta" Text="Asking…" VerticalAlignment="Center"
-                                   Margin="6,0,10,0" IsVisible="{Binding IsAsking}" />
-                      </TextBox.InnerRightContent>
-                    </TextBox>
-                  </Grid>
-                </Grid>
+                <!-- note reading, with its margin column: the shared reading surface
+                     (NoteReaderView), which a Writing section's center uses too. It reads the
+                     File's margin-question state, not the row's: Refresh replaces every row. -->
+                <Panel IsVisible="{Binding IsNote}">
+                  <views:NoteReaderView x:Name="FileNoteReader" DataContext="{Binding #ReadingPane.DataContext}" />
+                </Panel>
 
                 <!-- link -->
                 <StackPanel IsVisible="{Binding IsLink}" Spacing="10">

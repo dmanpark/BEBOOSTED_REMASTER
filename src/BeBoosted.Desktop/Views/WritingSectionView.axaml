@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             xmlns:views="using:BeBoosted.Desktop.Views"
+             x:Class="BeBoosted.Desktop.Views.WritingSectionView"
+             x:DataType="vm:WritingSectionViewModel">
+
+  <!-- A Writing section in the project page's center (spec "Sections", Writing view; frame D3):
+       the title in the serif, a mono WRITING · EDITED line, then the section's Note in the existing
+       note reading surface (NoteReaderView, the very one Frame 06 shows), margin questions (F1)
+       included. "Ask about this" is the reading pane's own button, on the reader's own command.
+       A Note deleted elsewhere leaves one plain line instead. -->
+
+  <DockPanel Margin="24,22,24,0">
+    <!-- ================= Header ================= -->
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,0,0,16">
+      <StackPanel Spacing="6">
+        <TextBlock x:Name="WritingTitle" Classes="serif" Text="{Binding Title}"
+                   FontFamily="{StaticResource FontSerif}"
+                   FontSize="{StaticResource TextSizePrompt}" FontWeight="Medium"
+                   TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="WritingMeta" Classes="metaLabel" Text="{Binding MetaText}" />
+      </StackPanel>
+      <!-- Not focusable, as in the reading pane: a focusable button would take the note's
+           selection away on the very press meant to pin it. -->
+      <Button Grid.Column="1" VerticalAlignment="Center" Content="Ask about this" Height="26" Padding="10,0"
+              Focusable="False" FontSize="{StaticResource TextSizeSmall}"
+              IsVisible="{Binding HasNote}"
+              Command="{Binding Reader.AskAboutThisCommand}"
+              AutomationProperties.Name="Ask about this" />
+    </Grid>
+
+    <TextBlock DockPanel.Dock="Top" x:Name="WritingNoteGone" Classes="secondary"
+               Text="{x:Static vm:WritingSectionViewModel.NoteGoneText}"
+               IsVisible="{Binding IsNoteGone}" TextWrapping="Wrap" />
+
+    <!-- ================= The Note ================= -->
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasNote}">
+      <views:NoteReaderView x:Name="WritingReader" Margin="0,0,0,28" DataContext="{Binding Reader}" />
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

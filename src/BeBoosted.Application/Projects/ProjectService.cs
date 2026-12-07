@@ -5,6 +5,7 @@ using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Application.Projects;
@@ -274,16 +275,77 @@ public sealed class ProjectService(
 
     public ProjectFile CreateFile(ProjectId projectId, string title, string? description)
     {
-        var project = Require(projectId);
-        var file = ProjectFile.Create(projectId, title, description, clock.Now);
-
-        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
-        var claimed = SiblingFileSegments(projectId, exclude: null);
-        var reserved = storage.ReserveFolderSegment(project.FolderSegment, preferred, claimed);
-        file.RelocateTo(reserved, clock.Now);
-
+        var file = NewFile(Require(projectId), title, description);
         files.Add(file);
         return file;
+    }
+
+    /// <summary>A validated File with its claimed folder segment (reserved on disk), not yet written.</summary>
+    private ProjectFile NewFile(Project project, string title, string? description)
+    {
+        var file = ProjectFile.Create(project.Id, title, description, clock.Now);
+
+        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
+        var claimed = SiblingFileSegments(project.Id, exclude: null);
+        var reserved = storage.ReserveFolderSegment(project.FolderSegment, preferred, claimed);
+        file.RelocateTo(reserved, clock.Now);
+        return file;
+    }
+
+    /// <summary>The File a Writing section's Note goes in when the project has no ordinary File.</summary>
+    public const string WritingNotesFileTitle = "Notes";
+
+    /// <summary>
+    /// A Writing section (D4): the section and its Note, written as one unit. The Note, titled
+    /// like the section and empty, goes in the project's first ordinary File (one linked to
+    /// neither Drive nor a folder, in the Files' display order); when there is none, a File
+    /// called "Notes" is made for it through <see cref="NewFile"/>, its folder segment reserved
+    /// as <see cref="CreateFile"/> reserves one, and written in the same unit. A failure leaves
+    /// no section, no Note and no new File row (an empty reserved folder may stay on disk, as
+    /// it does when <see cref="CreateFile"/> itself fails). The Note is indexed once the unit
+    /// commits: the indexer writes through its own connection, which would wait on this unit's
+    /// write lock if it ran inside it.
+    /// </summary>
+    public ProjectSection CreateWritingSection(ProjectId projectId, string title)
+    {
+        var project = Require(projectId);
+
+        // Validated before anything is reserved or written; its place is read inside the unit.
+        var section = ProjectSection.Create(projectId, SectionKind.Writing, title, null, 0, clock.Now);
+        ProjectFile? newFile = null;
+        var file = files.GetForProject(projectId).FirstOrDefault(f => !f.IsLinked);
+        if (file is null)
+        {
+            newFile = NewFile(project, WritingNotesFileTitle, null);
+            file = newFile;
+        }
+
+        var note = NewNote(file.Id, section.Title, string.Empty);
+        section.SetNoteResource(note.Id, clock.Now);
+
+        mutations.Execute((_, fileRepo, resourceRepo, _, _, _, sectionRepo) =>
+        {
+            if (newFile is not null)
+            {
+                fileRepo.Add(newFile);
+            }
+
+            resourceRepo.Add(note);
+            var existing = sectionRepo.GetForProject(projectId);
+            if (existing.Count > 0)
+            {
+                section.Reorder(existing.Max(s => s.SortOrder) + 1, clock.Now);
+            }
+
+            sectionRepo.Add(section);
+        });
+
+        AfterCommit(() =>
+        {
+            indexer.Index(note);
+            resources.Update(note);
+        });
+        return section;
     }
 
     /// <summary>Creates a File that mirrors a Google Drive folder.</summary>
@@ -1003,9 +1065,13 @@ public sealed class ProjectService(
     }
 
     public Resource AddNote(ProjectFileId fileId, string title, string content)
+        => AddAndIndex(NewNote(fileId, title, content));
+
+    /// <summary>A validated note for an ordinary File, not yet written.</summary>
+    private Resource NewNote(ProjectFileId fileId, string title, string content)
     {
         RequireUnlinked(fileId);
-        return AddAndIndex(Resource.CreateNote(fileId, title, content, clock.Now));
+        return Resource.CreateNote(fileId, title, content, clock.Now);
     }
 
     /// <summary>Imports a document or image: bytes are copied into app-controlled storage.</summary>

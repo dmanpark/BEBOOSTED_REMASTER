@@ -718,7 +718,7 @@ public sealed class ProjectServiceTests : IDisposable
         var mutations = new SqliteProjectMutations(_database.Factory);
 
         Assert.Throws<InvalidOperationException>(() =>
-            mutations.Execute((_, fileRepo, resourceRepo, _, _, _) =>
+            mutations.Execute((_, fileRepo, resourceRepo, _, _, _, _) =>
             {
                 resourceRepo.Delete(link.Id);
                 fileRepo.Delete(file.Id);
