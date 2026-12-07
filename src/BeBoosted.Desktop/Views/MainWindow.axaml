@@ -359,14 +359,19 @@
                   Command="{Binding Calendar.UndoNewestEntryCommand}"
                   AutomationProperties.Name="Undo" />
           <!-- The completion offer (Slice C) in Undo's place, in Undo's style: Mark "Spore Crawler"
-               done. Its toast has no Undo, since unticking the task already reverses it. -->
+               done. Its toast has no Undo, since unticking the task already reverses it. A long item
+               title trims with an ellipsis inside the button's cap, its tooltip the whole text. -->
           <Button Grid.Column="1" Margin="14,0,0,0" Name="ToastAction"
-                  Content="{Binding Calendar.ToastActionText}" Height="26" Padding="12,0" FontWeight="SemiBold"
+                  Height="26" Padding="12,0" FontWeight="SemiBold" MaxWidth="280"
                   Background="{StaticResource BrushHighlighterLime}"
                   BorderBrush="{StaticResource BrushHighlighterLime}"
                   IsVisible="{Binding Calendar.IsToastActionAvailable}"
                   Command="{Binding Calendar.TakeToastActionCommand}"
-                  AutomationProperties.Name="{Binding Calendar.ToastActionText}" />
+                  ToolTip.Tip="{Binding Calendar.ToastActionText}"
+                  AutomationProperties.Name="{Binding Calendar.ToastActionText}">
+            <TextBlock Text="{Binding Calendar.ToastActionText}" TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" />
+          </Button>
           <!-- The ×: the drawers' close control, its hit area 32×32. The negative margins let the
                hit area reach into the toast's padding, so a one-line toast keeps Undo's height
                (26), and the toast its size and place. It keeps the icon style's rounding, so its

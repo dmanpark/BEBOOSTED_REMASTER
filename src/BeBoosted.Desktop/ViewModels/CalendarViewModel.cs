@@ -1594,11 +1594,13 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
     private CompletionOffer? _toastOffer;
 
     /// <summary>
-    /// The toast's action: takes the completion offer it shows, once. The item becomes Done through
-    /// the same <see cref="SectionService.SetItemStatus"/> call the item panel makes, guarded: one
-    /// reload and one announcement when it saved; a refusal's sentence reaches the notice sink as
-    /// written. The toast goes either way. With no offer showing (it timed out, or was taken) it
-    /// does nothing.
+    /// The toast's action: takes the completion offer it shows, once. The offer is checked again
+    /// first: when it no longer applies (the task reopened, the item set Done or Dropped or deleted
+    /// elsewhere, another open task linked to it) nothing is written and nothing is said. Otherwise
+    /// the item becomes Done through the same <see cref="SectionService.SetItemStatus"/> call the
+    /// item panel makes, guarded: one reload and one announcement when it saved; a refusal's
+    /// sentence reaches the notice sink as written. The toast goes either way. With no offer
+    /// showing (it timed out, was dismissed, or was taken) it does nothing.
     /// </summary>
     [RelayCommand]
     private void TakeToastAction()
@@ -1609,6 +1611,11 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         }
 
         ExpireUndoToast();
+        if (!StillApplies(_sections, offer))
+        {
+            return;
+        }
+
         var taken = false;
         TryMutate(
             () =>
@@ -1636,6 +1643,37 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
         // The action is in place before the toast shows, so nothing reads it as a plain notice.
         IsUndoAvailable = false;
         ShowToast(CompletionOfferText.Notice(offer), offer);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="offer"/> is still what <see cref="SectionService.OfferFor"/> offers
+    /// for its task: the same item, still eligible. A failed read says no.
+    /// </summary>
+    internal static bool StillApplies(SectionService sections, CompletionOffer offer)
+        => ReadCompletionOffer(sections, offer.TaskId) is { } fresh && fresh.ItemId == offer.ItemId;
+
+    /// <summary>
+    /// Leaving the Calendar dismisses a toast carrying the completion offer (the shell calls it);
+    /// coming back never brings it back. A toast with no offer is left as it is.
+    /// </summary>
+    internal void DismissCompletionOffer()
+    {
+        if (_toastOffer is not null)
+        {
+            ExpireUndoToast();
+        }
+    }
+
+    /// <summary>
+    /// On every rebuild: a toast whose offer no longer applies (its task reopened, from Today's
+    /// row, a Week block, the editor or anywhere else) is dismissed.
+    /// </summary>
+    private void DismissAStaleOffer()
+    {
+        if (_toastOffer is { } offer && !StillApplies(_sections, offer))
+        {
+            ExpireUndoToast();
+        }
     }
 
     /// <summary>A completion saved in the task editor is offered where the editor was opened from.</summary>
@@ -2106,6 +2144,8 @@ public sealed partial class CalendarViewModel : GuardedViewModelBase
 
     public void Reload()
     {
+        DismissAStaleOffer();
+
         // A read below that fails leaves the bar empty, never the previous range's.
         ApplyWeekAllocation([]);
         var (from, to) = ViewKind == CalendarViewKind.Week

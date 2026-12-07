@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Application.Settings;
@@ -87,7 +88,11 @@ public sealed class CompletionOfferToastTests
         Assert.Contains(Visible<TextBlock>(toast), block => block.Text == "Completed \"Sketch the Spore Crawler\".");
         var buttons = Visible<Button>(toast).Where(button => button.Name != "UndoToastDismiss").ToList();
         var action = Assert.Single(buttons);
-        Assert.Equal("Mark \"Spore Crawler\" done", action.Content);
+        // Review M2: the label trims with an ellipsis, and its tooltip carries the whole text.
+        var label = Assert.Single(Visible<TextBlock>(action));
+        Assert.Equal("Mark \"Spore Crawler\" done", label.Text);
+        Assert.Equal(TextTrimming.CharacterEllipsis, label.TextTrimming);
+        Assert.Equal("Mark \"Spore Crawler\" done", ToolTip.GetTip(action));
         Assert.Equal("Mark \"Spore Crawler\" done", PeerName(action));
         Assert.DoesNotContain(Visible<Button>(toast), button => PeerName(button) == "Undo");
         Assert.Equal(ItemStatus.InProgress, scene.Crawler().Status);

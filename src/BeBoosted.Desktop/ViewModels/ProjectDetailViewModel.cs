@@ -742,9 +742,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
         // A change elsewhere rebuilt the rows: a standing offer goes back under its row while it
         // still applies, read afresh, and is dropped once it does not.
+        // The read is guarded as the completion's own is: a failure offers nothing and throws nothing.
         if (_offer is { } standing)
         {
-            _offer = _sections.OfferFor(standing.TaskId);
+            _offer = CalendarViewModel.ReadCompletionOffer(_sections, standing.TaskId);
             ShowOffer();
         }
 
@@ -1039,9 +1040,17 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// <summary>The completion offer standing under a just-completed row; null when none stands.</summary>
     private CompletionOffer? _offer;
 
-    /// <summary>Puts the standing offer, if any, under its row; a row no longer listed drops it.</summary>
+    /// <summary>
+    /// Puts the standing offer, if any, under its row, and clears every other row's button: one
+    /// inline offer at a time. A row no longer listed drops it.
+    /// </summary>
     private void ShowOffer()
     {
+        foreach (var listed in Tasks.Where(listed => listed.HasOffer))
+        {
+            listed.HideOffer();
+        }
+
         if (_offer is not { } offer)
         {
             return;
@@ -1061,7 +1070,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// <see cref="SectionService.SetItemStatus"/> call the item panel makes, guarded, with one
     /// reload and one announcement when it saved; a refusal's sentence reaches the notice sink as
     /// written and the page is rebuilt without the offer. An offer already taken or withdrawn
-    /// does nothing.
+    /// does nothing, and one that no longer applies when checked again is cleared, writing and
+    /// saying nothing.
     /// </summary>
     private void TakeOffer(CompletionOffer offer)
     {
@@ -1070,7 +1080,14 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             return;
         }
 
+        // Checked again first: an offer that no longer applies writes nothing and says nothing.
         _offer = null;
+        if (!CalendarViewModel.StillApplies(_sections, offer))
+        {
+            ShowOffer();
+            return;
+        }
+
         var taken = false;
         TryMutate(
             () =>
@@ -1496,6 +1513,13 @@ public sealed partial class ProjectTaskRowViewModel(
     {
         _takeOffer = take;
         OfferText = text;
+    }
+
+    /// <summary>The page clears this row's button when another row's offer takes its place.</summary>
+    internal void HideOffer()
+    {
+        _takeOffer = null;
+        OfferText = null;
     }
 
     /// <summary>The inline text button: takes the offer, through the page.</summary>

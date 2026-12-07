@@ -473,8 +473,10 @@
                             Margin="28,4,0,4"
                             IsVisible="{Binding HasOffer}"
                             Command="{Binding TakeOfferCommand}"
+                            ToolTip.Tip="{Binding OfferText}"
                             AutomationProperties.Name="{Binding OfferText}">
-                      <TextBlock Classes="secondary" Text="{Binding OfferText}" />
+                      <TextBlock Classes="secondary" Text="{Binding OfferText}"
+                                 TextTrimming="CharacterEllipsis" />
                     </Button>
                   </StackPanel>
                 </DataTemplate>

@@ -217,6 +217,15 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowDragHint))]
     public partial AppSection ActiveSection { get; private set; } = AppSection.Calendar;
 
+    /// <summary>Leaving the Calendar dismisses a completion offer on its toast (fix round 1 of C6).</summary>
+    partial void OnActiveSectionChanged(AppSection oldValue, AppSection newValue)
+    {
+        if (oldValue == AppSection.Calendar && newValue != AppSection.Calendar)
+        {
+            Calendar.DismissCompletionOffer();
+        }
+    }
+
     /// <summary>The Inbox is a drawer over the current calendar surface, never a full page.</summary>
     [ObservableProperty]
     public partial bool IsInboxOpen { get; set; }

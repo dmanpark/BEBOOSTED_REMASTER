@@ -1,6 +1,7 @@
 using Avalonia.Media;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Projects;
+using BeBoosted.Application.Settings;
 using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
@@ -170,7 +171,7 @@ public sealed class ProjectWorkspaceViewModelTests
     }
 
     [Fact]
-    public void TakingTheOffer_ForAnItemDeletedMeanwhile_SaysSoAsWritten()
+    public void TakingTheOffer_ForAnItemDeletedMeanwhile_WritesNothing_AndSaysNothing()
     {
         var scene = OpenOvergrome();
         scene.Complete("Sketch the Spore Crawler");
@@ -179,8 +180,91 @@ public sealed class ProjectWorkspaceViewModelTests
 
         offered.TakeOfferCommand.Execute(null);
 
-        Assert.Equal("That item no longer exists.", scene.Shell.Failures.Message);
+        Assert.Null(scene.Shell.Failures.Message);
         Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+    }
+
+    /// <summary>Fix round 1: taking checks the offer again; an item Dropped elsewhere stays Dropped.</summary>
+    [Fact]
+    public void TakingTheOffer_AfterTheItemWasDroppedElsewhere_WritesNothing_AndSaysNothing()
+    {
+        var scene = OpenOvergrome();
+        scene.Complete("Sketch the Spore Crawler");
+        var offered = scene.Row("Sketch the Spore Crawler");
+        scene.Sections.SetItemStatus(scene.Item("Spore Crawler").Id, ItemStatus.Dropped);
+        var announcements = 0;
+        scene.Shell.Calendar.DataChanged += () => announcements++;
+
+        offered.TakeOfferCommand.Execute(null);
+
+        Assert.Equal(ItemStatus.Dropped, scene.Item("Spore Crawler").Status);
+        Assert.Null(scene.Shell.Failures.Message);
+        Assert.Equal(0, announcements);
+        Assert.DoesNotContain(scene.Detail.Tasks, r => r.HasOffer);
+    }
+
+    /// <summary>
+    /// Fix round 1: one inline offer at a time. A completion saved in the editor opened from the
+    /// page offers under its own row and clears the older row's button.
+    /// </summary>
+    [Fact]
+    public void ANewerOffer_ClearsTheOlderRowsButton()
+    {
+        var scene = OpenOvergrome();
+        TestShell.CalendarServiceOf(scene.Shell).CreateTask(new TaskDetailsRequest(
+            "Model the Mycelium Knight", scene.Seeded.Overgrome.Id, null, null, scene.Item("Mycelium Knight").Id));
+        scene.Detail.Refresh();
+        scene.Complete("Sketch the Spore Crawler");
+        Assert.True(scene.Row("Sketch the Spore Crawler").HasOffer);
+
+        scene.Row("Model the Mycelium Knight").EditCommand.Execute(null);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Shell.Calendar.ActiveTaskEditor);
+        editor.IsCompleted = true;
+        editor.SaveCommand.Execute(null);
+
+        var offered = Assert.Single(scene.Detail.Tasks, r => r.HasOffer);
+        Assert.Equal("Model the Mycelium Knight", offered.Title);
+        Assert.Equal("Mark \"Mycelium Knight\" done", offered.OfferText);
+    }
+
+    /// <summary>Fix round 1: leaving the Calendar dismisses an offer toast; coming back does not bring it back.</summary>
+    [Fact]
+    public void LeavingTheCalendar_DismissesTheOfferToast_AndReturningDoesNotRearmIt()
+    {
+        var scene = OpenOvergrome();
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        scene.Shell.Calendar.ViewKind = CalendarViewKind.Today;
+        scene.Shell.Calendar.Reload();
+        scene.Shell.Calendar.Daily.UnscheduledRows.Single(r => r.Title == "Sketch the Spore Crawler")
+            .ToggleDoneCommand.Execute(null);
+        Assert.True(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.NotNull(scene.Shell.Calendar.ToastActionText);
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(scene.Shell.Calendar.ToastActionText);
+
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(scene.Shell.Calendar.ToastActionText);
+        Assert.Equal(ItemStatus.InProgress, scene.Item("Spore Crawler").Status);
+    }
+
+    /// <summary>Review M3: the Calendar's toast is never set while another screen shows.</summary>
+    [Fact]
+    public void TheCalendarsToast_IsNeverSet_WhileAnotherScreenShows()
+    {
+        var scene = OpenOvergrome();
+        var sketch = scene.Tasks.GetAll().Single(t => t.Title == "Sketch the Spore Crawler");
+        TestShell.CalendarServiceOf(scene.Shell).CompleteTask(sketch.Id);
+        Assert.True(scene.Shell.IsProjectsActive);
+
+        scene.Shell.Calendar.OfferCompletion(sketch.Id);
+
+        Assert.False(scene.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(scene.Shell.Calendar.ToastActionText);
     }
 
     [Fact]

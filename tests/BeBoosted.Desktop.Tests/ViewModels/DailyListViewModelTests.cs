@@ -32,7 +32,8 @@ public sealed class DailyListViewModelTests
         InMemoryPlanningProposalRepository Proposals,
         FakeClock Clock,
         CalendarService Service,
-        SectionService Sections)
+        SectionService Sections,
+        RefusingItemUpdates Items)
     {
         public DailyListViewModel Daily => Calendar.Daily;
     }
@@ -87,6 +88,33 @@ public sealed class DailyListViewModelTests
         public IReadOnlySet<TaskId> GetTaskIdsWithPendingBlocks() => inner.GetTaskIdsWithPendingBlocks();
     }
 
+    /// <summary>Delegates to the shared item store; the next Update throws while armed.</summary>
+    private sealed class RefusingItemUpdates(InMemorySectionItemRepository inner) : ISectionItemRepository
+    {
+        public bool RefuseNextUpdate { get; set; }
+
+        public void Add(SectionItem item) => inner.Add(item);
+
+        public void Update(SectionItem item)
+        {
+            if (RefuseNextUpdate)
+            {
+                RefuseNextUpdate = false;
+                throw new DomainException("The tracker refused that change.");
+            }
+
+            inner.Update(item);
+        }
+
+        public void SaveOrder(IReadOnlyList<SectionItem> items) => inner.SaveOrder(items);
+
+        public void Delete(SectionItemId id) => inner.Delete(id);
+
+        public SectionItem? GetById(SectionItemId id) => inner.GetById(id);
+
+        public IReadOnlyList<SectionItem> GetForSection(ProjectSectionId sectionId) => inner.GetForSection(sectionId);
+    }
+
     private static Context Create(FailingBlockRepository? failingBlocks = null, INoticeSink? notices = null)
     {
         var clock = new FakeClock(Date);
@@ -112,13 +140,14 @@ public sealed class DailyListViewModelTests
             mutations, clock);
         var projects = new InMemoryProjectRepository();
         projects.Sections = sectionRepo;
+        var itemPort = new RefusingItemUpdates(itemRepo);
         var sections = new SectionService(
-            projects, sectionRepo, itemRepo, tasks, blockPort, new InMemorySessionOutcomeLedger(), clock);
+            projects, sectionRepo, itemPort, tasks, blockPort, new InMemorySessionOutcomeLedger(), clock);
         var calendar = TestShell.CreateCalendarViewModel(
             new InMemorySettingsStore(), clock, tasks, blocks, projects, service, planning, ranks,
             notices: notices, sections: sections);
         return new Context(
-            calendar, tasks, blocks, projects, ranks, proposals, clock, service, sections);
+            calendar, tasks, blocks, projects, ranks, proposals, clock, service, sections, itemPort);
     }
 
     private static TaskItem AddTask(
@@ -1639,8 +1668,12 @@ public sealed class DailyListViewModelTests
         Assert.Equal(0, announcements);
     }
 
+    /// <summary>
+    /// Fix round 1: taking the offer checks it again first. An item deleted since the toast
+    /// showed is no longer offered: nothing is written, the offer goes, and nothing is said.
+    /// </summary>
     [Fact]
-    public void TakingTheOffer_ForAnItemDeletedMeanwhile_SaysSoAsWritten()
+    public void TakingTheOffer_ForAnItemDeletedMeanwhile_WritesNothing_AndSaysNothing()
     {
         var notices = new FailureNotice();
         var context = Create(notices: notices);
@@ -1652,9 +1685,95 @@ public sealed class DailyListViewModelTests
 
         context.Calendar.TakeToastActionCommand.Execute(null);
 
-        Assert.Equal("That item no longer exists.", notices.Message);
+        Assert.Null(notices.Message);
         Assert.Equal(0, announcements);
         Assert.Null(context.Calendar.ToastActionText);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+    }
+
+    /// <summary>Fix round 1: an item set Dropped elsewhere since the toast showed is left Dropped.</summary>
+    [Fact]
+    public void TakingTheOffer_AfterTheItemWasDroppedElsewhere_WritesNothing_AndSaysNothing()
+    {
+        var notices = new FailureNotice();
+        var context = Create(notices: notices);
+        var (sketch, crawler) = AddLinkedTask(context);
+        Complete(context, sketch);
+        var announcements = 0;
+        context.Calendar.DataChanged += () => announcements++;
+        context.Sections.SetItemStatus(crawler.Id, ItemStatus.Dropped);
+
+        context.Calendar.TakeToastActionCommand.Execute(null);
+
+        Assert.Equal(ItemStatus.Dropped, StatusOf(context, crawler));
+        Assert.Null(notices.Message);
+        Assert.Equal(0, announcements);
+        Assert.Null(context.Calendar.ToastActionText);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+    }
+
+    /// <summary>A refusal while taking a still-valid offer reaches the notice sink as written.</summary>
+    [Fact]
+    public void TakingTheOffer_WhenTheSaveIsRefused_SaysSoAsWritten()
+    {
+        var notices = new FailureNotice();
+        var context = Create(notices: notices);
+        var (sketch, crawler) = AddLinkedTask(context);
+        Complete(context, sketch);
+        var announcements = 0;
+        context.Calendar.DataChanged += () => announcements++;
+        context.Items.RefuseNextUpdate = true;
+
+        context.Calendar.TakeToastActionCommand.Execute(null);
+
+        Assert.Equal("The tracker refused that change.", notices.Message);
+        Assert.Equal(ItemStatus.InProgress, StatusOf(context, crawler));
+        Assert.Equal(0, announcements);
+        Assert.Null(context.Calendar.ToastActionText);
+    }
+
+    /// <summary>Fix round 1: unticking the task within the toast's time dismisses its offer.</summary>
+    [Fact]
+    public void ReopeningTheTask_DismissesTheOffer_AndTakingWritesNothing()
+    {
+        var context = Create();
+        var (sketch, crawler) = AddLinkedTask(context);
+        Complete(context, sketch);
+        Assert.NotNull(context.Calendar.ToastActionText);
+
+        context.Daily.CompletedRows.Single(r => r.TaskId == sketch.Id).ReopenCommand.Execute(null);
+
+        Assert.False(context.Tasks.GetById(sketch.Id)!.IsCompleted);
+        Assert.False(context.Calendar.IsUndoToastVisible);
+        Assert.Null(context.Calendar.ToastActionText);
+        context.Calendar.TakeToastActionCommand.Execute(null);
+        Assert.Equal(ItemStatus.InProgress, StatusOf(context, crawler));
+    }
+
+    /// <summary>
+    /// Fix round 1: unticking a session made done by its task (a Week block's checkbox) reopens
+    /// the task, and that dismisses the offer too.
+    /// </summary>
+    [Fact]
+    public void ReopeningTheTaskThroughItsSession_DismissesTheOffer()
+    {
+        var context = Create();
+        var (sketch, crawler) = AddLinkedTask(context);
+        var session = CalendarBlock.CreateTaskSession(
+            sketch.Id, Date, new TimeOnly(16, 0), new TimeOnly(17, 0), context.Clock.Now);
+        context.Blocks.Add(session);
+        // Completed as a whole (as the editor does), its session renders done with it.
+        context.Service.CompleteTask(sketch.Id);
+        context.Calendar.Reload();
+        context.Calendar.OfferCompletion(sketch.Id);
+        Assert.NotNull(context.Calendar.ToastActionText);
+
+        context.Calendar.ReopenSession(session.Id);
+
+        Assert.False(context.Tasks.GetById(sketch.Id)!.IsCompleted);
+        Assert.Null(context.Calendar.ToastActionText);
+        context.Calendar.TakeToastActionCommand.Execute(null);
+        Assert.Equal(ItemStatus.InProgress, StatusOf(context, crawler));
     }
 
     /// <summary>Unticking reverses a completion; it is never an offer path.</summary>
