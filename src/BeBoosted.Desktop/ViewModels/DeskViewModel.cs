@@ -25,7 +25,8 @@ public sealed record DeskSources(
     IResourceRepository Resources,
     IAiProvenanceRepository Provenance,
     ProjectService ProjectService,
-    IFileRevealService Opener);
+    IFileRevealService Opener,
+    SectionService Sections);
 
 /// <summary>
 /// The Desk: a focused overlay for one session — one-off, or one occurrence of a series. It
@@ -155,6 +156,12 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
 
     /// <summary>The task's project Files, in the order Projects lists them.</summary>
     public ObservableCollection<DeskFolioViewModel> Materials { get; } = [];
+
+    /// <summary>The cards attached to the item the task links to, in the item's order: first in MATERIALS.</summary>
+    public ObservableCollection<DeskAttachedViewModel> Attached { get; } = [];
+
+    [ObservableProperty]
+    public partial bool HasAttached { get; private set; }
 
     /// <summary>The resources the task's AI provenance names that still exist, File and all.</summary>
     public ObservableCollection<DeskCitedViewModel> Cited { get; } = [];
@@ -325,6 +332,15 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
     }
 
     [RelayCommand]
+    private void OpenAttached(DeskAttachedViewModel? attached)
+    {
+        if (attached is not null)
+        {
+            ShowFile(attached.Card.FileId);
+        }
+    }
+
+    [RelayCommand]
     private void Close() => _onClosed(this);
 
     // ---- Refresh ----
@@ -411,6 +427,19 @@ public sealed partial class DeskViewModel : GuardedViewModelBase
 
     private void RefreshMaterials(Project? project)
     {
+        // The item the task links to lends its attached cards first; a task with no item, as
+        // before Slice D, shows nothing more.
+        Attached.Clear();
+        if (_task?.SectionItemId is { } itemId)
+        {
+            foreach (var card in _sources.Sections.GetAttachedCards(itemId))
+            {
+                Attached.Add(new DeskAttachedViewModel(card, OpenAttachedCommand));
+            }
+        }
+
+        HasAttached = Attached.Count > 0;
+
         Materials.Clear();
         if (project is not null)
         {
@@ -502,6 +531,23 @@ public sealed class DeskFolioViewModel(
     public string OpenActionName => $"Open File {Title}";
 
     public IRelayCommand<DeskFolioViewModel> OpenCommand { get; } = open;
+}
+
+/// <summary>
+/// A card attached to the task's item, listed first in MATERIALS with its kind label in mono, as the
+/// Board's card words it; choosing it reads its File in the right column.
+/// </summary>
+public sealed class DeskAttachedViewModel(AttachedCard card, IRelayCommand<DeskAttachedViewModel> open) : ViewModelBase
+{
+    public AttachedCard Card { get; } = card;
+
+    public string Title => Card.Title;
+
+    public string KindLabel => AttachedCardViewModel.KindLabelFor(Card);
+
+    public string OpenActionName => $"Open {Title}";
+
+    public IRelayCommand<DeskAttachedViewModel> OpenCommand { get; } = open;
 }
 
 /// <summary>A resource the task's provenance cites, listed above the folios with the lime-wash chip.</summary>

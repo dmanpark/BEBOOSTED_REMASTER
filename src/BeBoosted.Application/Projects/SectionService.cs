@@ -3,14 +3,15 @@ using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Projects;
 using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Application.Projects;
 
 /// <summary>
-/// A project's sections and their items, a task's link to an item, and an item's evidence
-/// from the session ledger. An item's status changes only through <see cref="SetItemStatus"/>;
+/// A project's sections and their items, a task's link to an item, the Board cards attached to
+/// an item, and an item's evidence from the session ledger. An item's status changes only through <see cref="SetItemStatus"/>;
 /// nothing here changes it on the owner's behalf.
 /// </summary>
 public sealed class SectionService(
@@ -21,7 +22,10 @@ public sealed class SectionService(
     ICalendarBlockRepository blocks,
     ISessionOutcomeLedger ledger,
     IClock clock,
-    ILogEntryRepository logs)
+    ILogEntryRepository logs,
+    IResourceRepository resources,
+    IProjectFileRepository files,
+    IItemAttachmentRepository attachments)
 {
     // ---- Sections ----
 
@@ -211,6 +215,106 @@ public sealed class SectionService(
         return task;
     }
 
+    // ---- Attached cards ----
+
+    /// <summary>The item's attached cards, in the order it shows them.</summary>
+    public IReadOnlyList<AttachedCard> GetAttachedCards(SectionItemId itemId)
+        => [.. attachments.GetForItem(itemId)
+            .Select(attachment => resources.GetById(attachment.ResourceId))
+            .OfType<Resource>()
+            .Select(AttachedCard.From)];
+
+    /// <summary>
+    /// For the Tracker's CARDS column: each item of the section with how many cards it has
+    /// attached. Items with none are absent.
+    /// </summary>
+    public IReadOnlyDictionary<SectionItemId, int> GetAttachedCounts(ProjectSectionId sectionId)
+    {
+        var counts = new Dictionary<SectionItemId, int>();
+        foreach (var item in items.GetForSection(sectionId))
+        {
+            var count = attachments.GetForItem(item.Id).Count;
+            if (count > 0)
+            {
+                counts[item.Id] = count;
+            }
+        }
+
+        return counts;
+    }
+
+    /// <summary>
+    /// What Attach card offers for the item: the cards on its project's Board, from every File,
+    /// in the Board's order (pinned first in pin order, then newest first), leaving out the
+    /// cards already attached to it. A card already attached is never offered twice.
+    /// </summary>
+    public IReadOnlyList<AttachedCard> GetAttachableCards(SectionItemId itemId)
+    {
+        var projectId = ProjectOf(RequireItem(itemId));
+        var attached = attachments.GetForItem(itemId).Select(a => a.ResourceId).ToHashSet();
+        var cards = files.GetForProject(projectId)
+            .SelectMany(file => resources.GetForFile(file.Id))
+            .Where(card => !attached.Contains(card.Id))
+            .ToList();
+        return
+        [
+            .. cards.Where(c => c.PinnedAt is not null).OrderBy(c => c.PinnedAt).ThenBy(c => c.AddedAt)
+                .Concat(cards.Where(c => c.PinnedAt is null).OrderByDescending(c => c.AddedAt))
+                .Select(AttachedCard.From),
+        ];
+    }
+
+    /// <summary>
+    /// Attaches a card to the item, after the cards it already has. The card must be on the
+    /// item's own project's Board: an attachment never crosses projects. Attaching a card the item
+    /// already has writes nothing.
+    /// </summary>
+    public void AttachCard(SectionItemId itemId, ResourceId resourceId)
+    {
+        var projectId = ProjectOf(RequireItem(itemId));
+        var card = resources.GetById(resourceId)
+            ?? throw new DomainException("That resource no longer exists.");
+        if (files.GetById(card.FileId)?.ProjectId != projectId)
+        {
+            throw new DomainException("A card can attach only to an item in its own project.");
+        }
+
+        // A card already attached writes nothing: the (item, card) pair is the table's key, and
+        // the database's refusal of a second row must never reach the owner.
+        var existing = attachments.GetForItem(itemId);
+        if (existing.Any(a => a.ResourceId == resourceId))
+        {
+            return;
+        }
+
+        attachments.Add(new ItemAttachment(
+            itemId, resourceId, existing.Count == 0 ? 0 : existing.Max(a => a.SortOrder) + 1));
+    }
+
+    /// <summary>Detaches a card from the item. The card itself stays on the Board.</summary>
+    public void DetachCard(SectionItemId itemId, ResourceId resourceId)
+        => attachments.Remove(RequireItem(itemId).Id, resourceId);
+
+    /// <summary>
+    /// For a File move's confirmation: how many of the File's cards are attached to items in
+    /// its project, each counted once. Those are the cards the move would detach.
+    /// </summary>
+    public int CountAttachedCards(ProjectFileId fileId)
+    {
+        var file = files.GetById(fileId) ?? throw new DomainException("That file no longer exists.");
+        var cards = resources.GetForFile(fileId).Select(r => r.Id).ToHashSet();
+        return sections.GetForProject(file.ProjectId)
+            .SelectMany(section => items.GetForSection(section.Id))
+            .SelectMany(item => attachments.GetForItem(item.Id))
+            .Select(a => a.ResourceId)
+            .Where(cards.Contains)
+            .Distinct()
+            .Count();
+    }
+
+    private ProjectId ProjectOf(SectionItem item)
+        => (sections.GetById(item.SectionId) ?? throw new DomainException("That item no longer exists.")).ProjectId;
+
     // ---- The completion offer ----
 
     /// <summary>
@@ -346,6 +450,23 @@ public sealed class SectionService(
 
     private TaskItem RequireTask(TaskId id)
         => tasks.GetById(id) ?? throw new DomainException("That task no longer exists.");
+}
+
+/// <summary>
+/// A Board card as an item shows it attached (the item panel's ATTACHED, a Sequence step's chip, the
+/// Desk's MATERIALS) or offers it under Attach card: its display title, its kind, and a document's
+/// extension in capitals (<c>PDF</c>), as the Board's own card reads them.
+/// </summary>
+public sealed record AttachedCard(
+    ResourceId Id, ProjectFileId FileId, ResourceKind Kind, string Title, string? Extension)
+{
+    public static AttachedCard From(Resource card)
+        => new(
+            card.Id, card.FileId, card.Kind, card.DisplayTitle,
+            card.Kind == ResourceKind.Document
+                && Path.GetExtension(card.OriginalFileName ?? string.Empty).TrimStart('.') is { Length: > 0 } extension
+                    ? extension.ToUpperInvariant()
+                    : null);
 }
 
 /// <summary>

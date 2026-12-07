@@ -173,6 +173,24 @@ public sealed class SequenceSectionViewModelTests
     }
 
     [Fact]
+    public void CheckingAStep_LeavesItsLinkedTaskOpen()
+    {
+        var scene = Open();
+        var step = scene.Stored("Glue the bottom chords");
+        var task = scene.Calendar.CreateTask(new TaskDetailsRequest(
+            "Glue chords", scene.Seeded.PhysicsBridge.Id, null, null, step.Id));
+        scene.Select("Build procedure");
+
+        Step(scene, "Glue the bottom chords").ToggleDoneCommand.Execute(null);
+
+        Assert.Equal(ItemStatus.Done, scene.Stored("Glue the bottom chords").Status);
+        var stored = TestShell.CalendarServiceOf(scene.Shell).GetTask(task.Id);
+        Assert.False(stored?.IsCompleted);
+        Assert.Equal(step.Id, stored?.SectionItemId);
+        Assert.Equal(["Glue chords"], Step(scene, "Glue the bottom chords").LinkedTasks.Select(t => t.Title));
+    }
+
+    [Fact]
     public void CheckingAStepDeletedElsewhere_SaysSo_AndTheStepGoes()
     {
         var scene = OpenProcedure();
@@ -306,6 +324,45 @@ public sealed class SequenceSectionViewModelTests
         Assert.False(chords.CanExpand);
         chords.ToggleExpandedCommand.Execute(null);
         Assert.False(chords.IsExpanded);
+    }
+
+    // ---- attached cards as chips (Slice D) ----------------------------------------------------
+
+    private static BeBoosted.Domain.Projects.Resource ReferenceCard(Scene scene, string title)
+        => TestShell.ProjectServiceOf(scene.Shell).GetResources(scene.Seeded.Reference.Id).Single(r => r.Title == title);
+
+    [Fact]
+    public void AStepsAttachedCards_ShowAsChips_WithTheirKindAndTitle_InTheStepsOrder()
+    {
+        var scene = Open();
+        var gussets = scene.Stored("Glue the gussets");
+        scene.Sections.AttachCard(gussets.Id, ReferenceCard(scene, "Gusset template").Id);
+        scene.Sections.AttachCard(gussets.Id, ReferenceCard(scene, "Glue cure times").Id);
+
+        scene.Select("Build procedure");
+
+        var step = Step(scene, "Glue the gussets");
+        Assert.True(step.HasAttached);
+        Assert.Equal(
+            [("PDF", "Gusset template"), ("NOTE", "Glue cure times")],
+            step.Attached.Select(c => (c.KindLabel, c.Title)));
+        Assert.All(scene.Sequence.Steps.Where(s => s.Title != "Glue the gussets"), s => Assert.False(s.HasAttached));
+    }
+
+    [Fact]
+    public void RemovingAnAttachedCardFromTheBoard_TakesItsChipAway()
+    {
+        var scene = Open();
+        var gussets = scene.Stored("Glue the gussets");
+        scene.Sections.AttachCard(gussets.Id, ReferenceCard(scene, "Glue cure times").Id);
+        scene.Select("Build procedure");
+        Assert.True(Step(scene, "Glue the gussets").HasAttached);
+
+        scene.Detail.Board.Cards.Single(c => c.Title == "Glue cure times").RemoveCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.False(Step(scene, "Glue the gussets").HasAttached);
+        Assert.Empty(Step(scene, "Glue the gussets").Attached);
     }
 
     [Fact]

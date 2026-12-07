@@ -153,6 +153,43 @@ public sealed class DeskUiTests
     // ---- Opening ----
 
     [AvaloniaFact]
+    public void ATaskLinkedToAnItem_ShowsItsAttachedCardsFirstInMaterials_KindInMono_AboveTheCitedRow()
+    {
+        var scene = Show(CalendarViewKind.Today);
+        var sections = TestShell.SectionServiceOf(scene.Shell);
+        var projects = TestShell.ProjectServiceOf(scene.Shell);
+        var task = scene.Tasks.GetById(scene.Session.TaskId!.Value)!;
+        var projectId = task.ProjectId!.Value;
+        var essay = projects.GetFiles(projectId).Single(f => f.Title == "Essay prep");
+        var thesis = projects.GetResources(essay.Id).Single();
+        var tracker = sections.CreateSection(projectId, BeBoosted.Domain.Projects.Sections.SectionKind.Tracker, "Chapters", null);
+        var item = sections.CreateItem(tracker.Id, "Chapters 11 to 20");
+        sections.AttachCard(item.Id, thesis.Id);
+        task.LinkItem(item.Id, task.ModifiedAt);
+        scene.Tasks.Update(task);
+
+        scene.Shell.OpenDesk(scene.Session.Id, Today);
+        Render(scene.Window);
+
+        var desk = DeskView(scene.Window);
+        var attached = Assert.Single(
+            desk.GetVisualDescendants().OfType<ItemsControl>(), c => c.Name == "DeskAttachedCards");
+        Assert.True(attached.IsEffectivelyVisible);
+        var row = Assert.Single(
+            attached.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetName(b) == "Open Thesis ideas");
+        var texts = row.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).ToList();
+        Assert.Equal(["NOTE", "Thesis ideas"], texts.Select(t => t.Text));
+        Assert.Contains("IBM Plex Mono", texts[0].FontFamily.ToString(), StringComparison.Ordinal);
+        Assert.True(texts[0].FontSize >= 11);
+        var cited = Assert.Single(
+            desk.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Jane Eyre — Ch. 9–12 notes");
+        Assert.True(
+            row.TranslatePoint(default, scene.Window)!.Value.Y < cited.TranslatePoint(default, scene.Window)!.Value.Y);
+        scene.Window.Close();
+    }
+
+    [AvaloniaFact]
     public void D_OnAFocusedTodaySessionRow_OpensItsDesk_WithFocusOnTheBottomBarsCheckbox()
     {
         var scene = Show(CalendarViewKind.Today);

@@ -29,7 +29,7 @@ public sealed class ProjectServiceWritingSectionTests : IDisposable
         _sectionService = new SectionService(
             _f.Projects, _sections, new SqliteSectionItemRepository(factory), new SqliteTaskRepository(factory),
             new SqliteCalendarBlockRepository(factory), new SqliteSessionOutcomeLedger(factory), _f,
-            new SqliteLogEntryRepository(factory));
+            new SqliteLogEntryRepository(factory), _f.Resources, _f.Files, new SqliteItemAttachmentRepository(factory));
     }
 
     /// <summary>A project of its own with no Files at all.</summary>

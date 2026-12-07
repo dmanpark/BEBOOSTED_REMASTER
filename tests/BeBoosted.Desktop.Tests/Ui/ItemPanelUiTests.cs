@@ -314,4 +314,62 @@ public sealed class ItemPanelUiTests
         Assert.False(geometry.FillContains(new Point(7.5, 4.5)));
         scene.Window.Close();
     }
+    // ---- ATTACHED and Attach card (Slice D) ------------------------------------------------------
+
+    [AvaloniaFact]
+    public void AttachCard_PicksFromThisProjectsBoard_AndTheCardShowsAsATile_WithItsDetachButton()
+    {
+        var scene = ShowSporeCrawler();
+        var window = scene.Window;
+        var projects = TestShell.ProjectServiceOf(scene.Shell);
+        var art = projects.CreateFile(scene.Detail.Project.Id, "Concept art", null);
+        projects.AddNote(art.Id, "Knight moveset", "Bash, parry.");
+        Click(window, VisibleButton(Workspace(window), "Open Mycelium Knight"));
+        var panel = Panel(window);
+        Assert.Contains("No cards attached.", VisibleTextBlocks(panel).Select(t => t.Text));
+
+        var attach = VisibleButton(panel, "Attach card");
+        Assert.True(attach.IsEffectivelyEnabled);
+        Click(window, attach);
+        var flyout = Assert.IsType<Flyout>(attach.Flyout);
+        Assert.True(flyout.IsOpen);
+        var choice = Assert.Single(
+            Assert.IsAssignableFrom<Control>(flyout.Content).GetVisualDescendants().OfType<Button>(),
+            b => AutomationProperties.GetName(b) == "Attach Knight moveset");
+        Assert.IsAssignableFrom<Avalonia.Automation.Provider.IInvokeProvider>(
+            Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(choice)).Invoke();
+        Render(window);
+
+        Assert.False(flyout.IsOpen);
+        Assert.Equal(["Knight moveset"], scene.Detail.ItemPanel!.Attached.Select(c => c.Title));
+        panel = Panel(window);
+        var tiles = Named<ItemsControl>(panel, "ItemAttachedCards");
+        Assert.True(tiles.IsEffectivelyVisible);
+        var texts = VisibleTextBlocks(tiles);
+        Assert.Equal(["NOTE", "Knight moveset"], texts.Select(t => t.Text));
+        Assert.Contains("IBM Plex Mono", texts[0].FontFamily.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Newsreader", texts[1].FontFamily.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("No cards attached.", VisibleTextBlocks(panel).Select(t => t.Text));
+        Assert.False(VisibleButton(panel, "Attach card").IsEffectivelyEnabled);
+        Assert.Equal("1", TrackerCards(window, "Mycelium Knight"));
+
+        Click(window, VisibleButton(panel, "Detach Knight moveset"));
+
+        Assert.Contains("No cards attached.", VisibleTextBlocks(Panel(window)).Select(t => t.Text));
+        Assert.Equal("0", TrackerCards(window, "Mycelium Knight"));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void AProjectWithNoCards_LeavesAttachCardDisabled()
+    {
+        var scene = ShowSporeCrawler();
+
+        Assert.False(VisibleButton(Panel(scene.Window), "Attach card").IsEffectivelyEnabled);
+        scene.Window.Close();
+    }
+
+    /// <summary>What a Tracker row's CARDS cell shows.</summary>
+    private static string? TrackerCards(Window window, string title)
+        => VisibleTextBlocks(Row(window, title)).Last().Text;
 }

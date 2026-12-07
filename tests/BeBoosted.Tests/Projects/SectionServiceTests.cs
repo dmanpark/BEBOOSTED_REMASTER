@@ -43,7 +43,8 @@ public sealed class SectionServiceTests : IDisposable
             blocks, new SqliteOccurrenceCompletionRepository(factory), new SqliteCalendarMutations(factory),
             _tasks, _f, new SqliteSessionNoteRepository(factory), new SqliteOccurrenceExceptionRepository(factory));
         _service = new SectionService(
-            _f.Projects, _sections, _items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f, _logs);
+            _f.Projects, _sections, _items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f, _logs,
+            _f.Resources, _f.Files, new SqliteItemAttachmentRepository(factory));
     }
 
     private ProjectSection Tracker(string title = "Materials", string? label = "Qty")
@@ -596,6 +597,196 @@ public sealed class SectionServiceTests : IDisposable
             () => _service.SetSectionLogFormat(ProjectSectionId.New(), "Sharpe", null, higherIsBetter: true));
 
         Assert.Equal("That section no longer exists.", error.Message);
+    }
+
+    // ---- Attached cards (Slice D) ----
+
+    /// <summary>A note on the fixture project's Board, a minute after the last one so the Board's order is fixed.</summary>
+    private Resource Card(string title, ProjectFileId? fileId = null)
+    {
+        _f.Now = _f.Now.AddMinutes(1);
+        return _f.CreateService().AddNote(fileId ?? _f.File.Id, title, "Body.");
+    }
+
+    private Resource PdfCard(string title)
+    {
+        _f.Now = _f.Now.AddMinutes(1);
+        return _f.CreateService().ImportFile(
+            _f.File.Id, ResourceKind.Document, _f.SourceFile("gusset_template.pdf", "%PDF-1.4"), title);
+    }
+
+    private SectionItem Item(string title = "Balsa strips") => _service.CreateItem(Tracker().Id, title);
+
+    private int AttachmentRows() => DatabaseDump.Rows(_f.Database.Factory, "item_attachments").Count();
+
+    [Fact]
+    public void AttachCard_AttachesCardsInTheOrderAttached_WithTheirKindAndExtension()
+    {
+        var item = Item();
+        var glue = Card("Glue cure times");
+        var template = PdfCard("Gusset template");
+
+        _service.AttachCard(item.Id, template.Id);
+        _service.AttachCard(item.Id, glue.Id);
+
+        Assert.Equal(
+            [
+                new AttachedCard(template.Id, _f.File.Id, ResourceKind.Document, "Gusset template", "PDF"),
+                new AttachedCard(glue.Id, _f.File.Id, ResourceKind.Note, "Glue cure times", null),
+            ],
+            _service.GetAttachedCards(item.Id));
+    }
+
+    [Fact]
+    public void AttachCard_TheSameCardTwice_WritesItOnce()
+    {
+        var item = Item();
+        var glue = Card("Glue cure times");
+        _service.AttachCard(item.Id, glue.Id);
+
+        _service.AttachCard(item.Id, glue.Id);
+
+        Assert.Single(_service.GetAttachedCards(item.Id));
+        Assert.Equal(1, AttachmentRows());
+    }
+
+    [Fact]
+    public void AttachCard_FromAnotherProjectsBoard_IsRefused_AndWritesNothing()
+    {
+        var item = Item();
+        var garden = OtherProject();
+        var beds = _f.CreateService().CreateFile(garden.Id, "Beds", null);
+        var seeds = Card("Seed list", beds.Id);
+
+        var error = Assert.Throws<DomainException>(() => _service.AttachCard(item.Id, seeds.Id));
+
+        Assert.Equal("A card can attach only to an item in its own project.", error.Message);
+        Assert.Equal(0, AttachmentRows());
+    }
+
+    [Fact]
+    public void AttachCard_ACardThatNoLongerExists_SaysSo()
+    {
+        var item = Item();
+
+        var error = Assert.Throws<DomainException>(() => _service.AttachCard(item.Id, ResourceId.New()));
+
+        Assert.Equal("That resource no longer exists.", error.Message);
+        Assert.Equal(0, AttachmentRows());
+    }
+
+    [Fact]
+    public void AttachCard_ToAnItemThatNoLongerExists_SaysSo()
+    {
+        var glue = Card("Glue cure times");
+
+        var error = Assert.Throws<DomainException>(() => _service.AttachCard(SectionItemId.New(), glue.Id));
+
+        Assert.Equal("That item no longer exists.", error.Message);
+        Assert.Equal(0, AttachmentRows());
+    }
+
+    [Fact]
+    public void GetAttachableCards_OffersEveryFilesCards_InBoardOrder_LeavingOutAttachedOnesAndOtherProjects()
+    {
+        var item = Item();
+        var photos = _f.CreateService().CreateFile(_f.Project.Id, "Photos", null);
+        Card("Glue cure times");
+        Card("Joint test", photos.Id);
+        var rubric = Card("Grading rubric");
+        var pinned = Card("Spec sheet");
+        _f.CreateService().PinResource(pinned.Id);
+        var garden = OtherProject();
+        Card("Seed list", _f.CreateService().CreateFile(garden.Id, "Beds", null).Id);
+        _service.AttachCard(item.Id, rubric.Id);
+
+        var offered = _service.GetAttachableCards(item.Id);
+
+        // Pinned first, then newest first, as the Board lists them; the attached rubric is left out.
+        Assert.Equal(["Spec sheet", "Joint test", "Glue cure times"], offered.Select(c => c.Title));
+        Assert.Equal(photos.Id, offered[1].FileId);
+        Assert.DoesNotContain(offered, c => c.Id == rubric.Id);
+    }
+
+    [Fact]
+    public void DetachCard_RemovesOnlyThatCard()
+    {
+        var item = Item();
+        var glue = Card("Glue cure times");
+        var rubric = Card("Grading rubric");
+        _service.AttachCard(item.Id, glue.Id);
+        _service.AttachCard(item.Id, rubric.Id);
+
+        _service.DetachCard(item.Id, glue.Id);
+
+        Assert.Equal([rubric.Id], _service.GetAttachedCards(item.Id).Select(c => c.Id));
+    }
+
+    [Fact]
+    public void DetachCard_FromAnItemThatNoLongerExists_SaysSo()
+    {
+        var error = Assert.Throws<DomainException>(() => _service.DetachCard(SectionItemId.New(), ResourceId.New()));
+
+        Assert.Equal("That item no longer exists.", error.Message);
+    }
+
+    [Fact]
+    public void GetAttachedCounts_CountsEachItemsCards_AndLeavesOutItemsWithNone()
+    {
+        var tracker = Tracker();
+        var balsa = _service.CreateItem(tracker.Id, "Balsa strips");
+        var glue = _service.CreateItem(tracker.Id, "Wood glue");
+        _service.CreateItem(tracker.Id, "Pins");
+        var times = Card("Glue cure times");
+        var rubric = Card("Grading rubric");
+        _service.AttachCard(balsa.Id, times.Id);
+        _service.AttachCard(balsa.Id, rubric.Id);
+        _service.AttachCard(glue.Id, times.Id);
+
+        var counts = _service.GetAttachedCounts(tracker.Id);
+
+        Assert.Equal(2, counts.Count);
+        Assert.Equal(2, counts[balsa.Id]);
+        Assert.Equal(1, counts[glue.Id]);
+    }
+
+    [Fact]
+    public void CountAttachedCards_CountsTheFilesCardsAttachedInItsProject_EachOnce()
+    {
+        var tracker = Tracker();
+        var balsa = _service.CreateItem(tracker.Id, "Balsa strips");
+        var glue = _service.CreateItem(tracker.Id, "Wood glue");
+        var photos = _f.CreateService().CreateFile(_f.Project.Id, "Photos", null);
+        var times = Card("Glue cure times");
+        var rubric = Card("Grading rubric");
+        Card("Unattached");
+        var joint = Card("Joint test", photos.Id);
+        _service.AttachCard(balsa.Id, times.Id);
+        _service.AttachCard(glue.Id, times.Id);
+        _service.AttachCard(glue.Id, rubric.Id);
+        _service.AttachCard(glue.Id, joint.Id);
+
+        Assert.Equal(2, _service.CountAttachedCards(_f.File.Id));
+        Assert.Equal(1, _service.CountAttachedCards(photos.Id));
+    }
+
+    [Fact]
+    public void DeletingACardOrAnItem_TakesItsAttachments()
+    {
+        var tracker = Tracker();
+        var balsa = _service.CreateItem(tracker.Id, "Balsa strips");
+        var glue = _service.CreateItem(tracker.Id, "Wood glue");
+        var times = Card("Glue cure times");
+        var rubric = Card("Grading rubric");
+        _service.AttachCard(balsa.Id, times.Id);
+        _service.AttachCard(balsa.Id, rubric.Id);
+        _service.AttachCard(glue.Id, rubric.Id);
+
+        _f.CreateService().DeleteResource(rubric.Id);
+        _service.DeleteItem(glue.Id);
+
+        Assert.Equal([times.Id], _service.GetAttachedCards(balsa.Id).Select(c => c.Id));
+        Assert.Equal(1, AttachmentRows());
     }
 
     /// <summary>Every row a Board is built from: Files, groups and resources (cards).</summary>

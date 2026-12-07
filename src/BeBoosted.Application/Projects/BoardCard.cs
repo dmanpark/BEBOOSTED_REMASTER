@@ -35,5 +35,14 @@ public sealed record BoardView(IReadOnlyList<BoardCard> Pinned, IReadOnlyList<Bo
 /// What a card move reports for its notice: how many cards moved, and how many of their
 /// documents are still outside their new folder (in use by another program, or waiting on a
 /// reconcile that failed or was deferred). The move has succeeded either way.
+/// <see cref="Detached"/> is how many of the cards left their project and, in the same unit,
+/// were detached from the items they were attached to there.
 /// </summary>
-public sealed record CardMoveResult(int Moved, int Waiting);
+public sealed record CardMoveResult(int Moved, int Waiting, int Detached = 0);
+
+/// <summary>
+/// What a File move reports: how many of its documents are still outside its new folder (see
+/// <see cref="CardMoveResult"/>), and how many of its cards were detached, in the move's own
+/// unit, from items in the project it left.
+/// </summary>
+public sealed record FileMoveResult(int Waiting, int Detached);

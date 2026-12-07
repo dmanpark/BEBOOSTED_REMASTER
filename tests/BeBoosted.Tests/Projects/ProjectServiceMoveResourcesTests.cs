@@ -638,6 +638,46 @@ public sealed class ProjectServiceMoveResourcesTests : IDisposable
         Assert.Equal("in use", Read(Row(locked.Id)));
     }
 
+    // ---- Attachments (Slice D): a card leaving its project is detached in the same unit ----
+
+    [Fact]
+    public void CardsLeavingTheProject_AreDetachedFromItsItems_AndEachDetachedCardCountsOnce()
+    {
+        var rig = new AttachmentRig(_f);
+        var chart = Note("Harbor chart");
+        var log = Note("Tide log");
+        var loose = Note("Loose sketch");
+        var stays = Note("Hydrophone manual");
+        var buoy = rig.Item(_project, "Buoy array");
+        var pier = rig.Item(_project, "Pier survey");
+        rig.Attach(buoy, chart);
+        rig.Attach(pier, chart);
+        rig.Attach(pier, log);
+        rig.Attach(pier, stays);
+
+        var result = Service().MoveResources([chart.Id, log.Id, loose.Id], _targetFile.Id, null);
+
+        Assert.Equal(new CardMoveResult(3, 0, 2), result);
+        Assert.Empty(rig.AttachedTo(buoy));
+        Assert.Equal([stays.Id], rig.AttachedTo(pier));
+    }
+
+    [Fact]
+    public void CardsMovingBetweenFilesOfTheSameProject_KeepTheirAttachments()
+    {
+        var rig = new AttachmentRig(_f);
+        var sibling = _f.CreateService().CreateFile(_project.Id, "Instruments", null);
+        var chart = Note("Harbor chart");
+        var buoy = rig.Item(_project, "Buoy array");
+        rig.Attach(buoy, chart);
+
+        var result = Service().MoveResources([chart.Id], sibling.Id, null);
+
+        Assert.Equal(new CardMoveResult(1, 0, 0), result);
+        Assert.Equal(sibling.Id, Row(chart.Id).FileId);
+        Assert.Equal([chart.Id], rig.AttachedTo(buoy));
+    }
+
     /// <summary>Commits through the real unit, then runs <paramref name="afterCommit"/>.</summary>
     private sealed class FaultAfterCommit(IProjectMutations inner, Action afterCommit) : IProjectMutations
     {

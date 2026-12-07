@@ -1100,6 +1100,140 @@ public sealed class BoardViewModelTests
         Assert.DoesNotContain(scene.Board.Cards, c => c.Title is "Spec sheet" or "Truss notes");
     }
 
+    // ---- Attachments (Slice D): a move out of the project detaches -------------------------
+
+    /// <summary>A Tracker "Materials" in Physics Bridge with two items; attaches the named Reference cards to them.</summary>
+    private static (BeBoosted.Domain.Projects.Sections.SectionItem Balsa, BeBoosted.Domain.Projects.Sections.SectionItem Glue) AttachReferenceCards(
+        Scene scene, params (string Card, bool ToBoth)[] cards)
+    {
+        var sections = TestShell.SectionServiceOf(scene.Shell);
+        var materials = sections.CreateSection(
+            scene.Project.Id, BeBoosted.Domain.Projects.Sections.SectionKind.Tracker, "Materials", "Qty");
+        var balsa = sections.CreateItem(materials.Id, "Balsa strips");
+        var glue = sections.CreateItem(materials.Id, "Wood glue");
+        foreach (var (title, toBoth) in cards)
+        {
+            var id = scene.Service.GetResources(scene.Reference.Id).Single(r => r.Title == title).Id;
+            sections.AttachCard(balsa.Id, id);
+            if (toBoth)
+            {
+                sections.AttachCard(glue.Id, id);
+            }
+        }
+
+        return (balsa, glue);
+    }
+
+    [Fact]
+    public void MoveFileTo_WithCardsAttachedToItems_AsksWithTheAttachmentsLine_AndOnConfirmDetachesThem()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var (balsa, glue) = AttachReferenceCards(scene, ("Truss notes", true), ("Spec sheet", false));
+        var chip = scene.Board.Chips.Single(c => c.Title == "Reference");
+
+        chip.PrepareMenu();
+        Entry(chip.MoveFileTargets, "Garden Plan").MoveCommand.Execute(null);
+
+        Assert.Equal(
+            "Move \"Reference\" to Garden Plan? Its documents move with it. 2 cards attached to items in Physics Bridge will be detached.",
+            scene.Detail.Confirmation?.Message);
+
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        var sections = TestShell.SectionServiceOf(scene.Shell);
+        Assert.Equal(others.GardenPlan.Id, scene.Service.GetFile(scene.Reference.Id)!.ProjectId);
+        Assert.Empty(sections.GetAttachedCards(balsa.Id));
+        Assert.Empty(sections.GetAttachedCards(glue.Id));
+    }
+
+    [Fact]
+    public void Frame06sMoveFileTo_WithOneAttachedCard_SaysSoInTheSingular()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        AttachReferenceCards(scene, ("Truss notes", true));
+        var file = OpenFrame06(scene, "Reference");
+
+        file.PrepareMoveMenu();
+        Entry(file.MoveFileTargets, "Choir Tour").MoveCommand.Execute(null);
+
+        Assert.Equal(
+            "Move \"Reference\" to Choir Tour? Its documents move with it. 1 card attached to items in Physics Bridge will be detached.",
+            file.Confirmation?.Message);
+    }
+
+    [Fact]
+    public void MoveFileTo_AFileDeletedSinceTheMenuOpened_SaysSo_AndAsksNothing()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        var chip = scene.Board.Chips.Single(c => c.Title == "Reference");
+        chip.PrepareMenu();
+        scene.Service.DeleteFile(scene.Reference.Id);
+
+        Entry(chip.MoveFileTargets, "Garden Plan").MoveCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal("That file no longer exists.", scene.Shell.Failures.Message);
+    }
+
+    [Fact]
+    public void MovingCardsToAnotherProject_DetachesThemFromThisProjectsItems_AndTheNoticeSaysHowMany()
+    {
+        var scene = Open();
+        var others = AddOtherProjects(scene);
+        var programme = scene.Service.CreateFile(others.ChoirTour.Id, "Programme", null);
+        var (balsa, _) = AttachReferenceCards(scene, ("Truss notes", true), ("Truss calculator", false));
+        scene.Detail.Refresh();
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        scene.Board.ToggleSelection(Card(scene, "Truss calculator"));
+
+        scene.Board.PrepareSelectionMenu();
+        var another = Entry(scene.Board.SelectionMoveTargets, "Another project…");
+        Entry(Entry(another.Children, "Choir Tour").Children, "Programme").MoveCommand.Execute(null);
+
+        Assert.Equal(
+            "Moved 2 cards to Programme in Choir Tour. 2 cards were detached from items in Physics Bridge.",
+            scene.Shell.Failures.Message);
+        Assert.Empty(TestShell.SectionServiceOf(scene.Shell).GetAttachedCards(balsa.Id));
+    }
+
+    [Fact]
+    public void MovingOneAttachedCardToAnotherProject_SaysSoInTheSingular()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        AttachReferenceCards(scene, ("Truss notes", true));
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+        var counts = new Counts(scene);
+
+        scene.Board.PrepareSelectionMenu();
+        var another = Entry(scene.Board.SelectionMoveTargets, "Another project…");
+        Entry(Entry(another.Children, "Garden Plan").Children, "New File…").MoveCommand.Execute(null);
+        scene.Board.MoveNewFileTitle = "Soil notes";
+        Assert.True(scene.Board.TryMoveToNewFile());
+
+        Assert.Equal(
+            "Moved 1 card to Soil notes in Garden Plan. 1 card was detached from items in Physics Bridge.",
+            scene.Shell.Failures.Message);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void MovingAnAttachedCardToAnotherFileOfThisProject_KeepsItAttached_AndSaysNothingAboutIt()
+    {
+        var scene = Open();
+        var (balsa, _) = AttachReferenceCards(scene, ("Truss notes", false));
+        scene.Board.ToggleSelection(Card(scene, "Truss notes"));
+
+        scene.Board.PrepareSelectionMenu();
+        Entry(scene.Board.SelectionMoveTargets, "Photos").MoveCommand.Execute(null);
+
+        Assert.Equal("Moved 1 card to Photos in Physics Bridge.", scene.Shell.Failures.Message);
+        Assert.Single(TestShell.SectionServiceOf(scene.Shell).GetAttachedCards(balsa.Id));
+    }
+
     [Theory]
     [InlineData(1, "1 document is in use and will move the next time BeBoosted starts.")]
     [InlineData(2, "2 documents are in use and will move the next time BeBoosted starts.")]

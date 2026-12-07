@@ -6,8 +6,9 @@
 
   <!-- The item panel (spec "Sections", item panel; frame C2): 360px over the project page's
        right column. The editable title with ×, the segmented status (a Sequence step's done
-       flag instead), the number under the section's label (none for a step), SPEC, SESSIONS, LINKED TASKS with each task's own sessions, and ATTACHED
-       (empty until Slice D). Each field saves on Enter or when it loses focus; a status saves on
+       flag instead), the number under the section's label (none for a step), SPEC, SESSIONS, LINKED TASKS with each task's own sessions, and ATTACHED:
+       the item's Board cards as small tiles, each with its detach ×, and + Attach card, which
+       picks from the project's Board. Each field saves on Enter or when it loses focus; a status saves on
        click. The status the owner set and the evidence sit side by side and may disagree:
        nothing here measures progress. -->
 
@@ -147,12 +148,73 @@
           <TextBlock Classes="secondary" Text="No linked tasks." IsVisible="{Binding !HasLinkedTasks}" />
         </StackPanel>
 
-        <!-- ================= Attached (Slice D) ================= -->
-        <StackPanel Spacing="4">
+        <!-- ================= Attached ================= -->
+        <StackPanel Spacing="8">
           <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
             <TextBlock Classes="metaLabel" Text="ATTACHED" />
           </Border>
-          <TextBlock x:Name="ItemAttachedEmpty" Classes="secondary" Text="No cards attached." />
+          <!-- The item's cards, two to a row as in C2: the Board card's kind label in mono over the
+               title in Newsreader, with × to detach (the card stays on the Board). -->
+          <ItemsControl x:Name="ItemAttachedCards" ItemsSource="{Binding Attached}" IsVisible="{Binding HasAttached}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Columns="2" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:AttachedCardViewModel">
+                <Border Margin="0,0,8,8" Padding="10,8,4,10" MinHeight="64"
+                        Background="{StaticResource BrushPaperWhite}"
+                        BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusControl}">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="icon" Width="22" Height="22" VerticalAlignment="Top"
+                            Command="{Binding ChooseCommand}"
+                            AutomationProperties.Name="{Binding DetachName}" ToolTip.Tip="{Binding DetachName}">
+                      <Path Classes="icon" Data="{StaticResource IconClose}" Width="9" Height="9" />
+                    </Button>
+                    <StackPanel Spacing="6">
+                      <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" />
+                      <TextBlock Classes="serif" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock x:Name="ItemAttachedEmpty" Classes="secondary" Text="No cards attached."
+                     IsVisible="{Binding !HasAttached}" />
+          <!-- + Attach card: the project's Board cards this item doesn't have yet. -->
+          <Button x:Name="AttachCardButton" HorizontalAlignment="Left" Height="30"
+                  IsEnabled="{Binding CanAttach}" AutomationProperties.Name="Attach card">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Classes="icon" Data="{StaticResource IconPlus}" Width="11" Height="11" StrokeThickness="1.6" />
+              <TextBlock Text="Attach card" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                <ScrollViewer MaxHeight="320" Width="280" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl x:Name="AttachCardChoices" ItemsSource="{Binding AttachChoices}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:AttachedCardViewModel">
+                        <Button Classes="link" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="6,6" Command="{Binding ChooseCommand}" Click="OnAttachChoiceClick"
+                                AutomationProperties.Name="{Binding AttachName}">
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Classes="metaLabel" Text="{Binding KindLabel}"
+                                       Margin="10,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Classes="serif" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                          </DockPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

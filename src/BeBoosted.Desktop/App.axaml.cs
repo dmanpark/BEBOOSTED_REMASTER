@@ -227,7 +227,8 @@ public partial class App : Avalonia.Application
             sp.GetRequiredService<IResourceRepository>(),
             sp.GetRequiredService<IAiProvenanceRepository>(),
             sp.GetRequiredService<ProjectService>(),
-            sp.GetRequiredService<IFileRevealService>()));
+            sp.GetRequiredService<IFileRevealService>(),
+            sp.GetRequiredService<SectionService>()));
         services.AddSingleton<DriveSettingsViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<ShellViewModel>();

@@ -390,6 +390,11 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
         var text = string.Create(
             CultureInfo.InvariantCulture,
             $"Moved {result.Moved} card{(result.Moved == 1 ? string.Empty : "s")} to {fileTitle} in {projectName}.");
+        if (result.Detached > 0)
+        {
+            text = $"{text} {ProjectsViewModel.DetachedText(result.Detached, _page.Name)}";
+        }
+
         _notices.Report(result.Waiting > 0 ? $"{text} {ProjectsViewModel.WaitingText(result.Waiting)}" : text);
     }
 
@@ -627,9 +632,13 @@ public sealed partial class BoardViewModel : GuardedViewModelBase
                 fileId,
                 _projectId,
                 chip.Title,
-                target => _page.Ask(
-                    ProjectsViewModel.MoveFilePrompt(chip.Title, target),
-                    () => _owner.MoveFile(fileId, chip.Title, target)))
+                target =>
+                {
+                    if (_owner.MoveFilePrompt(fileId, chip.Title, target) is { } prompt)
+                    {
+                        _page.Ask(prompt, () => _owner.MoveFile(fileId, chip.Title, target));
+                    }
+                })
             : [];
 
     /// <summary>Whether a chip's Move File to… may be chosen: somewhere to go, and not syncing.</summary>

@@ -488,8 +488,10 @@ public sealed class ProjectService(
     /// Returns how many of the File's documents are still outside its new folder — locked by
     /// another program, or waiting on a reconcile that failed or was deferred. The move has
     /// succeeded either way; they stay openable where they are and move on a later reconcile.
+    /// It also returns how many of the File's cards were detached from items in the source
+    /// project: an attachment never crosses projects, so the commit deletes those rows.
     /// </summary>
-    public int MoveFile(ProjectFileId fileId, ProjectId targetProjectId)
+    public FileMoveResult MoveFile(ProjectFileId fileId, ProjectId targetProjectId)
     {
         // 1. Refuse unsafe shapes before writing anything — before the reservation too,
         // since reserving creates a directory.
@@ -526,12 +528,17 @@ public sealed class ProjectService(
 
         // 3. The commit point. The Project and the segment change together in one row
         // update; group rows don't change, because a group's segment is relative to its
-        // File's folder, and tasks are untouched because a task's project is its own.
+        // File's folder, and tasks are untouched because a task's project is its own. An
+        // attachment never crosses projects, so the same unit detaches this File's cards from
+        // the source project's items: both commit, or neither does.
         var now = clock.Now;
-        mutations.Execute((_, fileRepo, _, _, _) =>
+        var detached = 0;
+        mutations.Execute((_, fileRepo, resourceRepo, _, _, _, sectionRepo) =>
         {
             file.MoveTo(target, reserved, now);
             fileRepo.Update(file);
+            detached = sectionRepo.DetachCards(
+                source.Id, [.. resourceRepo.GetForFile(file.Id).Select(resource => resource.Id)]);
         });
 
         // 4. Bytes follow, best-effort. Through AfterCommit, as RenameGroup does: the File
@@ -543,7 +550,8 @@ public sealed class ProjectService(
 
         // 5. What didn't move, for the notice. No identity changes, so no provenance
         // invalidation: every resource id, and so every citation, still resolves.
-        return file.IsLinked ? 0 : CountOutsideFolder(file, ResourceLayout.FolderFor(target, file));
+        return new FileMoveResult(
+            file.IsLinked ? 0 : CountOutsideFolder(file, ResourceLayout.FolderFor(target, file)), detached);
     }
 
     /// <summary>
@@ -556,7 +564,8 @@ public sealed class ProjectService(
     ///
     /// Every card is validated before anything is written, and one refusal refuses the batch.
     /// Returns how many cards moved and how many of their documents are still outside their new
-    /// folder; the move has succeeded either way, and those converge on a later reconcile.
+    /// folder; the move has succeeded either way, and those converge on a later reconcile. Also
+    /// how many of the cards left their project and were detached from its items in the same unit.
     /// </summary>
     public CardMoveResult MoveResources(
         IReadOnlyCollection<ResourceId> ids, ProjectFileId targetFileId, ResourceGroupId? targetGroupId)
@@ -629,13 +638,35 @@ public sealed class ProjectService(
         // 2. The commit point: every row in one unit, so a failure part-way moves no card.
         // A card already where it is asked to go is left unwritten, but still counted and
         // still reconciled below, as MoveResourceToGroup treats a repeat as its recovery path.
+        // A card leaving its project is detached from that project's items in the same unit;
+        // one moving between Files of its own project keeps its attachments.
+        var leaving = new Dictionary<ProjectId, List<ResourceId>>();
+        foreach (var card in cards)
+        {
+            if (sourceFiles[card.FileId]?.ProjectId is { } from && from != target.Id)
+            {
+                if (!leaving.TryGetValue(from, out var departing))
+                {
+                    leaving[from] = departing = [];
+                }
+
+                departing.Add(card.Id);
+            }
+        }
+
         var now = clock.Now;
-        mutations.Execute((_, _, resourceRepo, _, _) =>
+        var detached = 0;
+        mutations.Execute((_, _, resourceRepo, _, _, _, sectionRepo) =>
         {
             foreach (var card in cards.Where(c => c.FileId != targetFileId || c.GroupId != targetGroupId))
             {
                 card.MoveToFile(targetFileId, targetGroupId, now);
                 resourceRepo.Update(card);
+            }
+
+            foreach (var (from, departing) in leaving)
+            {
+                detached += sectionRepo.DetachCards(from, departing);
             }
         });
 
@@ -646,7 +677,7 @@ public sealed class ProjectService(
 
         // 4. What didn't move, for the notice.
         var folder = ResourceLayout.FolderFor(target, targetFile, group);
-        return new CardMoveResult(cards.Count, CountNotIn(cards.Select(c => c.Id), folder));
+        return new CardMoveResult(cards.Count, CountNotIn(cards.Select(c => c.Id), folder), detached);
     }
 
     /// <summary>

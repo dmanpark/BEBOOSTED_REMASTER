@@ -524,6 +524,120 @@ public sealed class ItemPanelViewModelTests
         Assert.Same(panel, scene.Detail.ItemPanel);
     }
 
+    // ---- ATTACHED and Attach card (Slice D) ----------------------------------------------------
+
+    /// <summary>A File on Overgrome's Board, "Concept art", holding two notes.</summary>
+    private static (BeBoosted.Domain.Projects.Resource Concept, BeBoosted.Domain.Projects.Resource Moveset) AddOvergromeCards(Scene scene)
+    {
+        var projects = TestShell.ProjectServiceOf(scene.Shell);
+        var art = projects.CreateFile(scene.Seeded.Overgrome.Id, "Concept art", null);
+        return (projects.AddNote(art.Id, "Knight concept v3", "Shield up."), projects.AddNote(art.Id, "Knight moveset", "Bash, parry."));
+    }
+
+    private static SectionItemId Knight(Scene scene) => scene.Tracker.Rows.Single(r => r.Title == "Mycelium Knight").Id;
+
+    [Fact]
+    public void AnItemWithNoCards_HasNoneAttached_AndAttachCardOffersOnlyThisProjectsBoardCards()
+    {
+        var scene = OpenMobs();
+        AddOvergromeCards(scene);
+
+        var panel = scene.Open("Mycelium Knight");
+
+        Assert.Empty(panel.Attached);
+        Assert.False(panel.HasAttached);
+        Assert.True(panel.CanAttach);
+        Assert.Equal(["Knight concept v3", "Knight moveset"], panel.AttachChoices.Select(c => c.Title).Order());
+        Assert.All(panel.AttachChoices, c => Assert.Equal("NOTE", c.KindLabel));
+        Assert.Equal("Attach Knight moveset", panel.AttachChoices.Single(c => c.Title == "Knight moveset").AttachName);
+    }
+
+    [Fact]
+    public void AttachingACard_ShowsItAttached_CountsItInTheCardsColumn_AndOffersItNoMore_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = OpenMobs();
+        AddOvergromeCards(scene);
+        var panel = scene.Open("Mycelium Knight");
+        var counts = new Counts(scene);
+
+        panel.AttachChoices.Single(c => c.Title == "Knight moveset").ChooseCommand.Execute(null);
+
+        Assert.Equal(["Knight moveset"], scene.Panel.Attached.Select(c => c.Title));
+        Assert.Equal(["NOTE"], scene.Panel.Attached.Select(c => c.KindLabel));
+        Assert.True(scene.Panel.HasAttached);
+        Assert.Equal(["Knight concept v3"], scene.Panel.AttachChoices.Select(c => c.Title));
+        Assert.Equal("1", scene.Tracker.Rows.Single(r => r.Title == "Mycelium Knight").CardsText);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void OnceEveryCardIsAttached_AttachCardHasNothingToOffer()
+    {
+        var scene = OpenMobs();
+        var (concept, _) = AddOvergromeCards(scene);
+        scene.Sections.AttachCard(Knight(scene), concept.Id);
+        var panel = scene.Open("Mycelium Knight");
+
+        panel.AttachChoices.Single().ChooseCommand.Execute(null);
+
+        Assert.Empty(scene.Panel.AttachChoices);
+        Assert.False(scene.Panel.CanAttach);
+        Assert.Equal(2, scene.Panel.Attached.Count);
+    }
+
+    [Fact]
+    public void DetachingACard_TakesItOffTheItem_LeavesItOnTheBoard_AndOffersItAgain_WithOneReloadAndOneAnnouncement()
+    {
+        var scene = OpenMobs();
+        var (concept, moveset) = AddOvergromeCards(scene);
+        scene.Sections.AttachCard(Knight(scene), concept.Id);
+        scene.Sections.AttachCard(Knight(scene), moveset.Id);
+        var panel = scene.Open("Mycelium Knight");
+        var counts = new Counts(scene);
+        var attached = panel.Attached.Single(c => c.Title == "Knight concept v3");
+        Assert.Equal(["Knight concept v3", "Knight moveset"], panel.Attached.Select(c => c.Title));
+        Assert.Equal("Detach Knight concept v3", attached.DetachName);
+
+        attached.ChooseCommand.Execute(null);
+
+        Assert.Equal(["Knight moveset"], scene.Panel.Attached.Select(c => c.Title));
+        Assert.Equal(["Knight concept v3"], scene.Panel.AttachChoices.Select(c => c.Title));
+        Assert.Contains(
+            TestShell.ProjectServiceOf(scene.Shell).GetResources(concept.FileId), r => r.Id == concept.Id);
+        Assert.Equal((1, 1), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
+    public void AttachingACardDeletedElsewhere_SaysSo_AndAttachesNothing()
+    {
+        var scene = OpenMobs();
+        var (_, moveset) = AddOvergromeCards(scene);
+        var panel = scene.Open("Mycelium Knight");
+        TestShell.ProjectServiceOf(scene.Shell).DeleteResource(moveset.Id);
+
+        panel.AttachChoices.Single(c => c.Title == "Knight moveset").ChooseCommand.Execute(null);
+
+        Assert.Equal("That resource no longer exists.", scene.Shell.Failures.Message);
+        Assert.Empty(scene.Sections.GetAttachedCards(Knight(scene)));
+    }
+
+    [Fact]
+    public void RemovingAnAttachedCardFromTheBoard_LeavesNoDanglingCard_InThePanelOrTheCardsColumn()
+    {
+        var scene = OpenMobs();
+        AddOvergromeCards(scene);
+        var panel = scene.Open("Mycelium Knight");
+        panel.AttachChoices.Single(c => c.Title == "Knight moveset").ChooseCommand.Execute(null);
+        Assert.Equal("1", scene.Tracker.Rows.Single(r => r.Title == "Mycelium Knight").CardsText);
+
+        scene.Detail.Board.Cards.Single(c => c.Title == "Knight moveset").RemoveCommand.Execute(null);
+        scene.Detail.ConfirmPromptCommand.Execute(null);
+
+        Assert.Empty(scene.Panel.Attached);
+        Assert.DoesNotContain(scene.Panel.AttachChoices, c => c.Title == "Knight moveset");
+        Assert.Equal("0", scene.Tracker.Rows.Single(r => r.Title == "Mycelium Knight").CardsText);
+    }
+
     // ---- the Tracker's label (C3 carried) -------------------------------------------------------
 
     [Fact]

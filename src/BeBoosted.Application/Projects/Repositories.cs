@@ -58,6 +58,14 @@ public interface IProjectSectionRepository
 
     /// <summary>A project's sections in display order.</summary>
     IReadOnlyList<ProjectSection> GetForProject(ProjectId projectId);
+
+    /// <summary>
+    /// Deletes the <c>item_attachments</c> rows that tie any of <paramref name="resourceIds"/> to
+    /// an item in one of <paramref name="projectId"/>'s sections, and returns how many distinct
+    /// cards lost one. Here, on the sections repository, because it is the one a project
+    /// mutation's unit already binds: a move detaches its cards in the same unit that moves them.
+    /// </summary>
+    int DetachCards(ProjectId projectId, IReadOnlyCollection<ResourceId> resourceIds);
 }
 
 /// <summary>

@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using BeBoosted.Desktop.ViewModels;
 
 namespace BeBoosted.Desktop.Views;
@@ -27,6 +28,14 @@ public partial class ItemPanelView : UserControl
     private void OnSpecKeyDown(object? sender, KeyEventArgs e) => OnEnter(e, panel => panel.CommitSpec());
 
     private void OnSpecLostFocus(object? sender, RoutedEventArgs e) => Panel?.CommitSpec();
+
+    /// <summary>
+    /// A card chosen under Attach card is attached by its command; the menu closes behind it. The
+    /// close is posted: Click is raised before the command runs, and closing first would take the
+    /// choice out of the tree, and its command binding with it, before the command ran.
+    /// </summary>
+    private void OnAttachChoiceClick(object? sender, RoutedEventArgs e)
+        => Dispatcher.UIThread.Post(() => AttachCardButton.Flyout?.Hide());
 
     private void OnEnter(KeyEventArgs e, Action<ItemPanelViewModel> commit)
     {

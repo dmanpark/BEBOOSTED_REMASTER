@@ -324,6 +324,40 @@ public sealed class SequenceUiTests
         window.Close();
     }
 
+    // ---- attached cards (Slice D) -------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void AStepsAttachedCard_IsAChipAtTheRowsEnd_BeforeTheChevron_KindInMono_TitleInNewsreader()
+    {
+        var scene = Show(select: false);
+        var window = scene.Window;
+        var template = TestShell.ProjectServiceOf(scene.Shell).GetResources(scene.Seeded.Reference.Id)
+            .Single(r => r.Title == "Gusset template");
+        scene.Sections.AttachCard(scene.Stored("Glue the gussets").Id, template.Id);
+        scene.Detail.Refresh();
+        Click(window, RailEntry(window, "Build procedure"));
+
+        var row = Row(window, "Glue the gussets");
+        var chip = Assert.Single(
+            row.GetVisualDescendants().OfType<Border>(), b => b.Name == "StepAttachedChip" && b.IsEffectivelyVisible);
+        var texts = VisibleTextBlocks(chip);
+        Assert.Equal(["PDF", "Gusset template"], texts.Select(t => t.Text));
+        Assert.Contains("IBM Plex Mono", texts[0].FontFamily.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Newsreader", texts[1].FontFamily.ToString(), StringComparison.Ordinal);
+        Assert.All(texts, t => Assert.True(t.FontSize >= 11, $"\"{t.Text}\" is {t.FontSize}px"));
+
+        // At the row's end, after the title and before D2's expand chevron.
+        var chevron = Named<Button>(row, "StepExpand");
+        var title = Assert.Single(VisibleTextBlocks(row), t => t.Name == "StepTitle");
+        var chipLeft = chip.TranslatePoint(default, window)!.Value.X;
+        Assert.True(chipLeft > title.TranslatePoint(new Point(title.Bounds.Width, 0), window)!.Value.X);
+        Assert.True(chipLeft + chip.Bounds.Width <= chevron.TranslatePoint(default, window)!.Value.X);
+        Assert.DoesNotContain(
+            Row(window, "Glue the bottom chords").GetVisualDescendants().OfType<Border>(),
+            b => b.Name == "StepAttachedChip" && b.IsEffectivelyVisible);
+        window.Close();
+    }
+
     // ---- the item panel ------------------------------------------------------------------------------
 
     [AvaloniaFact]

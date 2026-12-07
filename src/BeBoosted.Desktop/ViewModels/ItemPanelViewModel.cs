@@ -15,8 +15,9 @@ namespace BeBoosted.Desktop.ViewModels;
 /// flag in its place, and no number), number and spec text, each saved when committed with one
 /// reload and one announcement. Beside the status the owner set, the panel
 /// shows the evidence from the session ledger and each linked task's own sessions; the two are
-/// allowed to disagree, and nothing here changes one to match the other. ATTACHED stays empty
-/// until Slice D.
+/// allowed to disagree, and nothing here changes one to match the other. ATTACHED lists the
+/// Board cards attached to the item, each with its detach button, and Attach card picks from the
+/// project's Board, leaving out the cards the item already has.
 /// </summary>
 public sealed partial class ItemPanelViewModel : GuardedViewModelBase
 {
@@ -33,7 +34,7 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
     private ProjectSection _section;
 
     private ItemPanelViewModel(
-        SectionItem item, ProjectSection section, ItemEvidence evidence, SectionService sections,
+        SectionItem item, ProjectSection section, Snapshot snapshot, SectionService sections,
         INoticeSink notices, Action announce, Action close)
         : base(notices)
     {
@@ -43,7 +44,15 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         _item = item;
         _section = section;
         StatusOptions = [.. Enum.GetValues<ItemStatus>().Select(s => new ItemStatusOptionViewModel(this, s))];
-        Show(evidence);
+        Show(snapshot);
+    }
+
+    /// <summary>Everything the panel reads beside the item, read together so a failed read changes nothing.</summary>
+    private sealed record Snapshot(
+        ItemEvidence Evidence, IReadOnlyList<AttachedCard> Attached, IReadOnlyList<AttachedCard> Attachable)
+    {
+        public static Snapshot Read(SectionService sections, SectionItemId id)
+            => new(sections.GetEvidence(id), sections.GetAttachedCards(id), sections.GetAttachableCards(id));
     }
 
     /// <summary>Reads the item and its evidence and builds the panel; a failed read throws to the caller's guard.</summary>
@@ -51,8 +60,7 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         SectionItemId id, ProjectSection section, SectionService sections, INoticeSink notices, Action announce, Action close)
     {
         var item = FindItem(sections, section.Id, id);
-        var evidence = sections.GetEvidence(id);
-        return new ItemPanelViewModel(item, section, evidence, sections, notices, announce, close);
+        return new ItemPanelViewModel(item, section, Snapshot.Read(sections, id), sections, notices, announce, close);
     }
 
     public SectionItemId ItemId => _item.Id;
@@ -99,6 +107,17 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
     public ObservableCollection<LinkedTaskRowViewModel> LinkedTasks { get; } = [];
 
     public bool HasLinkedTasks => LinkedTasks.Count > 0;
+
+    /// <summary>ATTACHED: the item's cards in its order, each with its detach button.</summary>
+    public ObservableCollection<AttachedCardViewModel> Attached { get; } = [];
+
+    public bool HasAttached => Attached.Count > 0;
+
+    /// <summary>What Attach card offers: the project's Board cards not attached to this item yet.</summary>
+    public ObservableCollection<AttachedCardViewModel> AttachChoices { get; } = [];
+
+    /// <summary>Attach card is enabled while the Board holds a card this item doesn't have.</summary>
+    public bool CanAttach => AttachChoices.Count > 0;
 
     public string CloseName => $"Close {_item.Title}";
 
@@ -243,6 +262,24 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
     [RelayCommand]
     private void Close() => _close();
 
+    /// <summary>Attaches the chosen card, after the item's others: one reload and one announcement.</summary>
+    internal void Attach(AttachedCardViewModel card)
+    {
+        if (!IsClosed)
+        {
+            TryMutate(() => _sections.AttachCard(_item.Id, card.Id), refresh: _announce);
+        }
+    }
+
+    /// <summary>Detaches the card from this item; the card stays on the Board. One reload and one announcement.</summary>
+    internal void Detach(AttachedCardViewModel card)
+    {
+        if (!IsClosed)
+        {
+            TryMutate(() => _sections.DetachCard(_item.Id, card.Id), refresh: _announce);
+        }
+    }
+
     /// <summary>The page has closed the panel.</summary>
     internal void MarkClosed() => IsClosed = true;
 
@@ -257,7 +294,7 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
             return false;
         }
 
-        var evidence = _sections.GetEvidence(item.Id);
+        var snapshot = Snapshot.Read(_sections, item.Id);
         _item = item;
         _section = section;
         OnPropertyChanged(nameof(Status));
@@ -269,12 +306,13 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         OnPropertyChanged(nameof(NumberLabel));
         OnPropertyChanged(nameof(NumberFieldName));
         OnPropertyChanged(nameof(CloseName));
-        Show(evidence);
+        Show(snapshot);
         return true;
     }
 
-    private void Show(ItemEvidence evidence)
+    private void Show(Snapshot snapshot)
     {
+        var evidence = snapshot.Evidence;
         Title = _item.Title;
         NumberText = NumberTextFor(_item.Number);
         SpecText = _item.Spec ?? string.Empty;
@@ -296,6 +334,21 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         }
 
         OnPropertyChanged(nameof(HasLinkedTasks));
+
+        Attached.Clear();
+        foreach (var card in snapshot.Attached)
+        {
+            Attached.Add(new AttachedCardViewModel(card, Detach));
+        }
+
+        AttachChoices.Clear();
+        foreach (var card in snapshot.Attachable)
+        {
+            AttachChoices.Add(new AttachedCardViewModel(card, Attach));
+        }
+
+        OnPropertyChanged(nameof(HasAttached));
+        OnPropertyChanged(nameof(CanAttach));
     }
 
     private static string NumberTextFor(double? number)

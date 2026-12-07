@@ -39,7 +39,7 @@ public sealed class TaskItemLinkTests : IDisposable
             sectionItems: _items, sections: _sections);
         _service = new SectionService(
             _f.Projects, _sections, _items, _tasks, blocks, new SqliteSessionOutcomeLedger(factory), _f,
-            new SqliteLogEntryRepository(factory));
+            new SqliteLogEntryRepository(factory), _f.Resources, _f.Files, new SqliteItemAttachmentRepository(factory));
     }
 
     private SectionItem Item(string title, ProjectId? projectId = null)

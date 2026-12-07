@@ -213,7 +213,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         Assert.Equal(Under("Harbor Lab", "Field Recordings", "Notes", "buoy-readings.txt"), Row(filed.Id).StoredPath);
         var target = Target();
 
-        var waiting = Service().MoveFile(_file.Id, target.Id);
+        var waiting = Service().MoveFile(_file.Id, target.Id).Waiting;
 
         Assert.Equal(0, waiting);
         var moved = _f.Files.GetById(_file.Id)!;
@@ -248,7 +248,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var poster = service.ImportFile(mover.Id, ResourceKind.Document, _f.SourceFile("poster.pdf", "mover's"));
         var kept = service.ImportFile(resident.Id, ResourceKind.Document, _f.SourceFile("poster.pdf", "resident's"));
 
-        var waiting = service.MoveFile(mover.Id, target.Id);
+        var waiting = service.MoveFile(mover.Id, target.Id).Waiting;
 
         Assert.Equal(0, waiting);
         Assert.Equal("Photos (2)", _f.Files.GetById(mover.Id)!.FolderSegment);
@@ -379,7 +379,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         Assert.Empty(_f.Files.GetForProject(target.Id));
 
         // Harmless: a retry reserves past it and the move completes.
-        Assert.Equal(0, Service().MoveFile(_file.Id, target.Id));
+        Assert.Equal(0, Service().MoveFile(_file.Id, target.Id).Waiting);
         Assert.Equal(Under("Lantern Works", "Field Recordings (2)", "buoy-readings.txt"), Row(document.Id).StoredPath);
         Assert.Equal("kept", Read(Row(document.Id)));
     }
@@ -396,7 +396,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
 
         // The reconcile throws; the move had already committed, so it still succeeds and
         // reports both documents as waiting.
-        var waiting = Service(reconcilerResources: dying).MoveFile(_file.Id, target.Id);
+        var waiting = Service(reconcilerResources: dying).MoveFile(_file.Id, target.Id).Waiting;
 
         Assert.Equal(2, waiting);
         Assert.Equal(target.Id, _f.Files.GetById(_file.Id)!.ProjectId);
@@ -425,7 +425,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var target = Target();
         var crashing = new SabotagedResources(_f.Resources) { FailUpdateOf = orphan.Id };
 
-        var waiting = Service(reconcilerResources: crashing).MoveFile(_file.Id, target.Id);
+        var waiting = Service(reconcilerResources: crashing).MoveFile(_file.Id, target.Id).Waiting;
 
         // Bytes at the new path, row at the old one, which no longer holds anything.
         Assert.Equal(1, waiting);
@@ -455,7 +455,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var storage = new RecordingStorage(_f.Storage);
         storage.Locked.Add(locked.StoredPath!);
 
-        var waiting = Service(storage).MoveFile(_file.Id, target.Id);
+        var waiting = Service(storage).MoveFile(_file.Id, target.Id).Waiting;
 
         Assert.Equal(1, waiting);
         Assert.Equal(Under("Harbor Lab", "Field Recordings", "harbor-chart.docx"), Row(locked.Id).StoredPath);
@@ -483,7 +483,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var target = Target();
         var storage = new RecordingStorage(_f.Storage);
         storage.Locked.Add(waitingDocument.StoredPath!);
-        Assert.Equal(1, Service(storage).MoveFile(_file.Id, target.Id));
+        Assert.Equal(1, Service(storage).MoveFile(_file.Id, target.Id).Waiting);
         storage.Locked.Clear();
 
         // A legacy Project the backfill can't claim holds the whole sweep back.
@@ -519,7 +519,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         storage.Locked.Add(locked.StoredPath!);
         var unreadable = new SabotagedResources(_f.Resources) { FaultReads = true };
 
-        var waiting = Service(storage, serviceResources: unreadable).MoveFile(_file.Id, target.Id);
+        var waiting = Service(storage, serviceResources: unreadable).MoveFile(_file.Id, target.Id).Waiting;
 
         Assert.Equal(0, waiting);
         Assert.Equal(target.Id, _f.Files.GetById(_file.Id)!.ProjectId);
@@ -537,7 +537,7 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         var target = Target();
         var storage = new RecordingStorage(_f.Storage);
 
-        var waiting = Service(storage).MoveFile(linked.Id, target.Id);
+        var waiting = Service(storage).MoveFile(linked.Id, target.Id).Waiting;
 
         Assert.Equal(0, waiting);
         var moved = _f.Files.GetById(linked.Id)!;
@@ -548,5 +548,33 @@ public sealed class ProjectServiceMoveFileTests : IDisposable
         // The one storage call is step 2's folder reservation, which every File holds,
         // linked or not. Nothing reads, moves, stores or deletes a byte.
         Assert.Equal(["Reserve Lantern Works Mirror Archive"], storage.Calls);
+    }
+
+    // ---- Attachments (Slice D): the commit detaches what would cross projects ----
+
+    [Fact]
+    public void MovingAFile_DetachesItsCardsFromItemsInTheSourceProject_AndCountsEachCardOnce()
+    {
+        var rig = new AttachmentRig(_f);
+        var chart = _f.CreateService().AddNote(_file.Id, "Harbor chart", "Soundings.");
+        var log = _f.CreateService().AddNote(_file.Id, "Tide log", "High water at dawn.");
+        _f.CreateService().AddNote(_file.Id, "Loose sketch", "Unattached.");
+        var otherFile = _f.CreateService().CreateFile(_project.Id, "Instruments", null);
+        var staying = _f.CreateService().AddNote(otherFile.Id, "Hydrophone manual", "Stays.");
+        var buoy = rig.Item(_project, "Buoy array");
+        var pier = rig.Item(_project, "Pier survey");
+        rig.Attach(buoy, chart);
+        rig.Attach(pier, chart);
+        rig.Attach(pier, log);
+        rig.Attach(pier, staying);
+        var target = Target();
+
+        var result = Service().MoveFile(_file.Id, target.Id);
+
+        // Two cards lost their items (the chart two rows, counted once); the card in a File that
+        // stays behind keeps its attachment.
+        Assert.Equal(new FileMoveResult(0, 2), result);
+        Assert.Empty(rig.AttachedTo(buoy));
+        Assert.Equal([staying.Id], rig.AttachedTo(pier));
     }
 }

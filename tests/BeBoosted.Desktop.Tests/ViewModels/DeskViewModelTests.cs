@@ -247,6 +247,69 @@ public sealed class DeskViewModelTests
         Assert.Equal(["Reading notes"], desk.Materials.Select(m => m.Title));
     }
 
+    // ---- The linked item's attached cards (Slice D) ----
+
+    [Fact]
+    public void ATaskLinkedToAnItem_ListsTheItemsAttachedCardsFirst_InItsOrder_ThenTheFilesAsToday()
+    {
+        var rig = new Rig();
+        var project = rig.AddProject("Physics Bridge");
+        var reference = rig.AddFile(project, "Reference");
+        var photos = rig.AddFile(project, "Photos");
+        var template = Resource.CreateStored(
+            reference.Id, ResourceKind.Document, "Gusset template", "gusset_template.pdf",
+            Path.Combine("bridge", "gusset_template.pdf"), rig.Now);
+        rig.Resources.Add(template);
+        var glue = rig.AddNote(reference, "Glue cure times", "PVA: clamp 30 min.");
+        rig.AddNote(photos, "Joint test", "Held.");
+        var sections = TestShell.SectionServiceOf(rig.Shell);
+        var procedure = sections.CreateSection(project.Id, SectionKind.Sequence, "Build procedure", null);
+        var step = sections.CreateItem(procedure.Id, "Glue the gussets");
+        sections.AttachCard(step.Id, glue.Id);
+        sections.AttachCard(step.Id, template.Id);
+        var task = rig.AddTask("Glue gussets", project);
+        task.LinkItem(step.Id, rig.Now);
+        rig.Tasks.Update(task);
+        var session = rig.AddSession(task, Today, Nine, HalfTen);
+
+        var desk = rig.Open(session, Today);
+
+        Assert.True(desk.HasAttached);
+        Assert.Equal(
+            [("NOTE", "Glue cure times"), ("PDF", "Gusset template")],
+            desk.Attached.Select(a => (a.KindLabel, a.Title)));
+        Assert.Equal("Open Glue cure times", desk.Attached[0].OpenActionName);
+        Assert.Equal(["Reference", "Photos"], desk.Materials.Select(m => m.Title));
+
+        desk.OpenAttachedCommand.Execute(desk.Attached[1]);
+
+        Assert.Equal(reference.Id, desk.OpenFile?.File.Id);
+    }
+
+    [Fact]
+    public void DetachingTheCardElsewhere_TakesItOffTheDesk_OnTheNextRefresh()
+    {
+        var rig = new Rig();
+        var project = rig.AddProject("Physics Bridge");
+        var reference = rig.AddFile(project, "Reference");
+        var glue = rig.AddNote(reference, "Glue cure times", "PVA: clamp 30 min.");
+        var sections = TestShell.SectionServiceOf(rig.Shell);
+        var tracker = sections.CreateSection(project.Id, SectionKind.Tracker, "Materials", "Qty");
+        var item = sections.CreateItem(tracker.Id, "Wood glue");
+        sections.AttachCard(item.Id, glue.Id);
+        var task = rig.AddTask("Buy glue", project);
+        task.LinkItem(item.Id, rig.Now);
+        rig.Tasks.Update(task);
+        var desk = rig.Open(rig.AddSession(task, Today, Nine, HalfTen), Today);
+        Assert.Single(desk.Attached);
+
+        sections.DetachCard(item.Id, glue.Id);
+        desk.Refresh();
+
+        Assert.Empty(desk.Attached);
+        Assert.False(desk.HasAttached);
+    }
+
     // ---- The right column: one File, read only ----
 
     [Fact]

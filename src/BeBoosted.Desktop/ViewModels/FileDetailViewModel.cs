@@ -597,8 +597,11 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         var fileId = File.Id;
         foreach (var target in _owner.MoveFileTargets(fileId, Project.Id, title, project =>
                  {
-                     Confirmation = ProjectsViewModel.MoveFilePrompt(title, project);
-                     _pendingConfirmedAction = () => _owner.MoveFile(fileId, title, project, leaving: _owner.LeaveFile);
+                     if (_owner.MoveFilePrompt(fileId, title, project) is { } prompt)
+                     {
+                         Confirmation = prompt;
+                         _pendingConfirmedAction = () => _owner.MoveFile(fileId, title, project, leaving: _owner.LeaveFile);
+                     }
                  }))
         {
             MoveFileTargets.Add(target);

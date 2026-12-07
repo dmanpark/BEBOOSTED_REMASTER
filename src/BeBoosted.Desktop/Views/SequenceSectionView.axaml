@@ -6,7 +6,9 @@
 
   <!-- A Sequence in the project page's center (spec "Sections", Sequence view; frame D1): the
        title with a mono SEQUENCE under it, then one row per step with its number in mono, the
-       Daily list's round checkbox and the title; a checked title recedes. A step with spec text
+       Daily list's round checkbox and the title; a checked title recedes. The step's attached
+       cards sit at the row's end as small chips (kind label in mono, title in Newsreader, as in
+       D1), before the expand chevron. A step with spec text
        or a linked task expands to show them under its title. An inline Add step row sits at the
        foot. Rows drag to reorder. Nothing here measures progress: no rings, bars or done-counts. -->
 
@@ -73,7 +75,7 @@
                       DragDrop.AllowDrop="True"
                       PointerPressed="OnRowPointerPressed" PointerMoved="OnRowPointerMoved"
                       PointerReleased="OnRowPointerReleased" PointerCaptureLost="OnRowPointerCaptureLost">
-                <Grid ColumnDefinitions="44,34,*,Auto">
+                <Grid ColumnDefinitions="44,34,*,Auto,Auto">
                   <Border x:Name="SelectedEdge" Grid.Column="0" Width="3" HorizontalAlignment="Left"
                           Margin="0,-11,0,-11" Background="{StaticResource BrushHighlighterLime}"
                           IsVisible="{Binding IsSelected}" />
@@ -116,8 +118,31 @@
                       </ItemsControl>
                     </StackPanel>
                   </StackPanel>
+                  <!-- The step's attached cards: chips at the row's end, before the chevron. -->
+                  <ItemsControl x:Name="StepAttachedChips" Grid.Column="3" ItemsSource="{Binding Attached}"
+                                IsVisible="{Binding HasAttached}" VerticalAlignment="Top" Margin="12,-3,0,0">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:AttachedCardViewModel">
+                        <Border x:Name="StepAttachedChip" Padding="8,3" MaxWidth="220"
+                                Background="{StaticResource BrushPaperWhite}"
+                                BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                                CornerRadius="{StaticResource RadiusControl}">
+                          <StackPanel Orientation="Horizontal" Spacing="7">
+                            <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" VerticalAlignment="Center" />
+                            <TextBlock Classes="serif" Text="{Binding Title}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
                   <!-- Shows or hides the spec text and linked tasks; only a step with either has one. -->
-                  <Button x:Name="StepExpand" Grid.Column="3" Classes="icon" VerticalAlignment="Top"
+                  <Button x:Name="StepExpand" Grid.Column="4" Classes="icon" VerticalAlignment="Top"
                           Margin="8,0,4,0" IsVisible="{Binding CanExpand}"
                           Command="{Binding ToggleExpandedCommand}"
                           AutomationProperties.Name="{Binding ExpandName}" ToolTip.Tip="{Binding ExpandName}">

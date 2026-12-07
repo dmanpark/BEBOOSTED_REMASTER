@@ -532,9 +532,51 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     internal bool CanMoveFile(ProjectFileId fileId, LinkedSourceKind? kind, int targets)
         => targets > 0 && !IsFileSyncing(fileId, kind);
 
-    /// <summary>The Copy table's confirmation for a File move.</summary>
-    internal static ConfirmationPrompt MoveFilePrompt(string title, Project target)
-        => new($"Move \"{title}\" to {target.Name}? Its documents move with it.", MoveConfirmLabel, IsTaskDeletion: false);
+    /// <summary>
+    /// The Copy table's confirmation for a File move, with its attachments line when any of the
+    /// File's cards are attached to items in its project. Null when that count could not be read:
+    /// the notice says so, and nothing is asked.
+    /// </summary>
+    internal ConfirmationPrompt? MoveFilePrompt(ProjectFileId fileId, string title, Project target)
+    {
+        var attached = 0;
+        string? source = null;
+        if (!TryRead(
+                () =>
+                {
+                    attached = _sections.CountAttachedCards(fileId);
+                    source = _files.GetById(fileId) is { } file ? _projects.GetById(file.ProjectId)?.Name : null;
+                },
+                "Couldn't read that File."))
+        {
+            return null;
+        }
+
+        var message = $"Move \"{title}\" to {target.Name}? Its documents move with it.";
+        return new(
+            attached > 0 && source is not null ? $"{message} {AttachmentsText(attached, source)}" : message,
+            MoveConfirmLabel,
+            IsTaskDeletion: false);
+    }
+
+    /// <summary>The Copy table's attachments line for a File move: singular for one card.</summary>
+    internal static string AttachmentsText(int cards, string project)
+        => cards == 1
+            ? $"1 card attached to items in {project} will be detached."
+            : string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"{cards} cards attached to items in {project} will be detached.");
+
+    /// <summary>
+    /// A card move's tail when cards left their project and were detached from its items. Not in
+    /// the Copy table: listed for the owner's approval with Slice D.
+    /// </summary>
+    internal static string DetachedText(int cards, string project)
+        => cards == 1
+            ? $"1 card was detached from items in {project}."
+            : string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"{cards} cards were detached from items in {project}.");
 
     /// <summary>The Copy table's tail for documents that could not move yet.</summary>
     internal static string WaitingText(int waiting)
@@ -554,7 +596,7 @@ public sealed partial class ProjectsViewModel : GuardedViewModelBase
     internal bool MoveFile(ProjectFileId fileId, string title, Project target, Action? leaving = null)
     {
         var waiting = 0;
-        if (!TryMutate(() => waiting = _service.MoveFile(fileId, target.Id)))
+        if (!TryMutate(() => waiting = _service.MoveFile(fileId, target.Id).Waiting))
         {
             return false;
         }

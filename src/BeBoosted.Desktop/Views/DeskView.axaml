@@ -184,7 +184,31 @@
             <TextBlock Classes="metaLabel" FontSize="{StaticResource TextSizeSmall}" Text="MATERIALS"
                        Margin="0,0,0,14" />
 
-            <!-- Cited first: the resources this task was made from. -->
+            <!-- First, the cards attached to the item this task links to, in the item's order:
+                 the Board card's kind label in mono beside the title. -->
+            <ItemsControl x:Name="DeskAttachedCards" ItemsSource="{Binding Attached}" IsVisible="{Binding HasAttached}"
+                          Margin="0,0,0,20">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="8" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:DeskAttachedViewModel">
+                  <Button Classes="citedRow" Command="{Binding OpenCommand}" CommandParameter="{Binding}"
+                          AutomationProperties.Name="{Binding OpenActionName}">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Right" Classes="metaLabel" Text="{Binding KindLabel}"
+                                 Margin="10,0,0,0" VerticalAlignment="Center" />
+                      <TextBlock Classes="serif" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                 FontSize="{StaticResource TextSizeBodyLarge}" VerticalAlignment="Center" />
+                    </DockPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Cited next: the resources this task was made from. -->
             <ItemsControl ItemsSource="{Binding Cited}" IsVisible="{Binding HasCited}" Margin="0,0,0,20">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>

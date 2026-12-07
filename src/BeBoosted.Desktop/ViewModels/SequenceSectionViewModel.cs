@@ -17,7 +17,8 @@ public sealed record SequenceStepLink(SectionItemId ItemId, TaskId TaskId, strin
 /// <summary>
 /// A Sequence section in the project page's center (spec "Sections", Sequence view; frame D1):
 /// its steps in order, each numbered in mono, with the Daily list's round checkbox, the title,
-/// and the spec text and linked-task line that expand under it. An inline row adds a step and
+/// its attached cards as chips at the row's end, and the spec text and linked-task line that
+/// expand under it. An inline row adds a step and
 /// steps drag to reorder. A step's check is its Done status, set only by the owner. Every write
 /// goes through the guard and announces once; the page's refresh comes back through <see cref="Reload"/>.
 /// </summary>
@@ -88,12 +89,14 @@ public sealed partial class SequenceSectionViewModel : GuardedViewModelBase
         Load();
     }
 
+    /// <summary>Reads the steps and their attached cards first, so a failed read leaves the rows as they were.</summary>
     private void Load()
     {
         var items = _sections.GetItems(Section.Id);
+        var attached = items.ToDictionary(item => item.Id, item => _sections.GetAttachedCards(item.Id));
         var steps = items
             .Select((item, index) => new SequenceStepViewModel(
-                this, item, index, [.. _links.Where(link => link.ItemId == item.Id)])
+                this, item, index, [.. _links.Where(link => link.ItemId == item.Id)], attached[item.Id])
             {
                 IsSelected = item.Id == SelectedItemId,
             })
@@ -183,12 +186,14 @@ public sealed partial class SequenceStepViewModel : ViewModelBase
     private readonly SequenceSectionViewModel _owner;
 
     internal SequenceStepViewModel(
-        SequenceSectionViewModel owner, SectionItem item, int index, IReadOnlyList<SequenceStepLink> links)
+        SequenceSectionViewModel owner, SectionItem item, int index, IReadOnlyList<SequenceStepLink> links,
+        IReadOnlyList<AttachedCard> attached)
     {
         _owner = owner;
         Item = item;
         NumberText = NumberFor(index);
         LinkedTasks = [.. links.Select(link => new SequenceLinkedTaskViewModel(owner, link))];
+        Attached = [.. attached.Select(card => new AttachedCardViewModel(card))];
         IsExpanded = CanExpand && owner.IsExpanded(item.Id);
     }
 
@@ -212,6 +217,11 @@ public sealed partial class SequenceStepViewModel : ViewModelBase
     public IReadOnlyList<SequenceLinkedTaskViewModel> LinkedTasks { get; }
 
     public bool HasLinkedTasks => LinkedTasks.Count > 0;
+
+    /// <summary>The cards attached to the step, as chips at the row's end: kind label and title (frame D1).</summary>
+    public IReadOnlyList<AttachedCardViewModel> Attached { get; }
+
+    public bool HasAttached => Attached.Count > 0;
 
     /// <summary>Only a step with spec text or a linked task has anything to show under it.</summary>
     public bool CanExpand => HasSpec || HasLinkedTasks;

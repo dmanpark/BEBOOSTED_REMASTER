@@ -765,6 +765,21 @@ public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
             .OrderBy(s => s.SortOrder).ThenBy(s => s.CreatedAt)
             .Select(Clone).ToList();
 
+    public int DetachCards(ProjectId projectId, IReadOnlyCollection<ResourceId> resourceIds)
+    {
+        if (Items is not { Attachments: { } attachments } items)
+        {
+            return 0;
+        }
+
+        var inProject = _sections.Values
+            .Where(s => s.ProjectId == projectId)
+            .SelectMany(s => items.GetForSection(s.Id))
+            .Select(i => i.Id)
+            .ToHashSet();
+        return attachments.RemoveWhere(a => inProject.Contains(a.ItemId) && resourceIds.Contains(a.ResourceId));
+    }
+
     /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
     private static ProjectSection Clone(ProjectSection section)
         => ProjectSection.Rehydrate(
@@ -901,6 +916,14 @@ public sealed class InMemoryItemAttachmentRepository : IItemAttachmentRepository
     internal void DeleteForItem(SectionItemId itemId) => _rows.RemoveAll(r => r.ItemId == itemId);
 
     internal void DeleteForResource(ResourceId resourceId) => _rows.RemoveAll(r => r.ResourceId == resourceId);
+
+    /// <summary>Removes the rows <paramref name="match"/> picks; returns how many distinct cards lost one.</summary>
+    internal int RemoveWhere(Func<ItemAttachment, bool> match)
+    {
+        var doomed = _rows.Where(match).ToList();
+        _rows.RemoveAll(doomed.Contains);
+        return doomed.Select(r => r.ResourceId).Distinct().Count();
+    }
 
     public IReadOnlyList<ItemAttachment> GetForItem(SectionItemId itemId)
         => _rows.Where(r => r.ItemId == itemId).OrderBy(r => r.SortOrder).ToList();
@@ -1515,7 +1538,8 @@ public static class TestShell
         IProjectRepository projects, ITaskRepository tasks, ICalendarBlockRepository blocks, IClock clock)
         => new(
             projects, new InMemoryProjectSectionRepository(), new InMemorySectionItemRepository(), tasks, blocks,
-            new InMemorySessionOutcomeLedger(), clock, new InMemoryLogEntryRepository());
+            new InMemorySessionOutcomeLedger(), clock, new InMemoryLogEntryRepository(),
+            new InMemoryResourceRepository(), new InMemoryProjectFileRepository(), new InMemoryItemAttachmentRepository());
 
     /// <summary>
     /// The exception store <paramref name="service"/> was built with (it keeps it private),
@@ -1654,7 +1678,8 @@ public static class TestShell
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();
         var sectionService = new SectionService(
-            projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock, logRepo);
+            projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock, logRepo,
+            resourceRepo, fileRepo, attachmentRepo);
         var shell = new ShellViewModel(
             new CalendarViewModel(
                 settings, clock, calendarService, repository, planning, projectRepo, sectionService,
@@ -1681,7 +1706,7 @@ public static class TestShell
             failureNotice,
             new DeskSources(
                 calendarService, deskTasks ?? repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
-                projectService, opener),
+                projectService, opener, sectionService),
             coverage);
         ProjectServices.AddOrUpdate(shell, projectService);
         WorkspaceServices.AddOrUpdate(

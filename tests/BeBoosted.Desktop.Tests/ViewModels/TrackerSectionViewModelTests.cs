@@ -120,6 +120,25 @@ public sealed class TrackerSectionViewModelTests
     }
 
     [Fact]
+    public void TheCardsColumn_CountsEachItemsAttachedCards()
+    {
+        var scene = Open("Physics Bridge");
+        var materials = scene.Sections.GetItems(scene.Seeded.Materials.Id);
+        var balsa = materials.Single(i => i.Title == "Balsa strips");
+        var glue = materials.Single(i => i.Title == "Wood glue");
+        var reference = TestShell.ProjectServiceOf(scene.Shell).GetResources(scene.Seeded.Reference.Id);
+        scene.Sections.AttachCard(balsa.Id, reference.Single(r => r.Title == "Balsa supplier").Id);
+        scene.Sections.AttachCard(balsa.Id, reference.Single(r => r.Title == "Spec sheet v2").Id);
+        scene.Sections.AttachCard(glue.Id, reference.Single(r => r.Title == "Glue cure times").Id);
+
+        scene.Select("Materials");
+
+        Assert.Equal(
+            [("Balsa strips", "2"), ("Wood glue", "1"), ("Gusset plates", "0"), ("Pins", "0")],
+            scene.Tracker.Rows.Select(r => (r.Title, r.CardsText)));
+    }
+
+    [Fact]
     public void ATrackerWithNoLabel_HeadsItsNumberColumnWithNothing()
     {
         var scene = Open();

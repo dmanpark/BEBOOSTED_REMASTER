@@ -108,6 +108,46 @@ public sealed class SqliteProjectSectionRepository : IProjectSectionRepository
         return sections;
     }
 
+    public int DetachCards(ProjectId projectId, IReadOnlyCollection<ResourceId> resourceIds)
+    {
+        if (resourceIds.Count == 0)
+        {
+            return 0;
+        }
+
+        using var session = OpenSession();
+        var names = resourceIds.Select((_, index) => $"$r{index}").ToList();
+        var inProject =
+            """
+            item_id IN (SELECT i.id FROM section_items i
+                JOIN project_sections s ON s.id = i.section_id WHERE s.project_id = $projectId)
+            """;
+        void BindAll(SqliteCommand command)
+        {
+            command.Parameters.AddWithValue("$projectId", projectId.ToString());
+            foreach (var (name, id) in names.Zip(resourceIds))
+            {
+                command.Parameters.AddWithValue(name, id.ToString());
+            }
+        }
+
+        int detached;
+        using (var count = session.CreateCommand())
+        {
+            count.CommandText =
+                $"SELECT COUNT(DISTINCT resource_id) FROM item_attachments WHERE resource_id IN ({string.Join(", ", names)}) AND {inProject};";
+            BindAll(count);
+            detached = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        using var delete = session.CreateCommand();
+        delete.CommandText =
+            $"DELETE FROM item_attachments WHERE resource_id IN ({string.Join(", ", names)}) AND {inProject};";
+        BindAll(delete);
+        delete.ExecuteNonQuery();
+        return detached;
+    }
+
     private static void Bind(SqliteCommand command, ProjectSection section)
     {
         command.Parameters.AddWithValue("$id", section.Id.ToString());

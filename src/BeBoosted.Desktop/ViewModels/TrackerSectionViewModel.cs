@@ -36,6 +36,7 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
     private readonly Action _announce;
     private IReadOnlyList<SectionItem> _items = [];
     private IReadOnlyDictionary<SectionItemId, DateOnly> _lastWorked = new Dictionary<SectionItemId, DateOnly>();
+    private IReadOnlyDictionary<SectionItemId, int> _cards = new Dictionary<SectionItemId, int>();
 
     internal TrackerSectionViewModel(
         ProjectSection section, SectionService sections, IClock clock, INoticeSink notices, Action announce)
@@ -118,13 +119,18 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
         Load();
     }
 
-    /// <summary>Reads the items and their last-worked dates first, so a failed read leaves the rows as they were.</summary>
+    /// <summary>
+    /// Reads the items, their last-worked dates and their attached-card counts first, so a failed
+    /// read leaves the rows as they were.
+    /// </summary>
     private void Load()
     {
         var items = _sections.GetItems(Section.Id);
         var lastWorked = _sections.GetLastWorked(Section.Id);
+        var cards = _sections.GetAttachedCounts(Section.Id);
         _items = items;
         _lastWorked = lastWorked;
+        _cards = cards;
         ApplyFilter();
     }
 
@@ -140,7 +146,8 @@ public sealed partial class TrackerSectionViewModel : GuardedViewModelBase
         var rows = _items
             .Where(Shows)
             .Select(item => new TrackerRowViewModel(
-                this, item, _lastWorked.TryGetValue(item.Id, out var date) ? date : null, today)
+                this, item, _lastWorked.TryGetValue(item.Id, out var date) ? date : null, today,
+                _cards.GetValueOrDefault(item.Id))
             {
                 IsSelected = item.Id == SelectedItemId,
             })
@@ -254,7 +261,7 @@ public sealed partial class TrackerFilterChipViewModel(
 
 /// <summary>One item of a Tracker, as its row shows it.</summary>
 public sealed partial class TrackerRowViewModel(
-    TrackerSectionViewModel owner, SectionItem item, DateOnly? lastWorked, DateOnly today) : ViewModelBase
+    TrackerSectionViewModel owner, SectionItem item, DateOnly? lastWorked, DateOnly today, int cards) : ViewModelBase
 {
     public SectionItem Item { get; } = item;
 
@@ -290,8 +297,8 @@ public sealed partial class TrackerRowViewModel(
     public string LastWorkedText
         => lastWorked is { } date ? ProjectsViewModel.FormatTargetDate(date, today) : "NOT YET";
 
-    /// <summary>Attached cards arrive in Slice D; until then every item has none.</summary>
-    public string CardsText => "0";
+    /// <summary>How many Board cards are attached to the item, in mono; <c>0</c> with none.</summary>
+    public string CardsText => cards.ToString(CultureInfo.InvariantCulture);
 
     public string OpenName => $"Open {Title}";
 
