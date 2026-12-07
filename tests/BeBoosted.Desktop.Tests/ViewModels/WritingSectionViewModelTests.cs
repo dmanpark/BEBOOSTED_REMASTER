@@ -16,7 +16,7 @@ namespace BeBoosted.Desktop.Tests.ViewModels;
 public sealed class WritingSectionViewModelTests
 {
     private const string Prose =
-        "Remus found the knight at the edge of the Rotwood. The knight guards the well, not because it gives water.";
+        "Character A found the knight at the edge of the Rotwood. The knight guards the well, not because it gives water.";
 
     private sealed record Scene(ShellViewModel Shell, SeededWorkspace Seeded)
     {
@@ -184,13 +184,13 @@ public sealed class WritingSectionViewModelTests
     {
         var scene = OpenStory();
         var reader = scene.Reader;
-        reader.SetTextSelection(0, 5);
+        reader.SetTextSelection(0, 11);
         reader.AskAboutThisCommand.Execute(null);
 
         scene.Detail.Refresh();
 
         Assert.Same(reader, scene.Reader);
-        Assert.Equal("Remus", scene.Reader.PinnedPassage?.Text);
+        Assert.Equal("Character A", scene.Reader.PinnedPassage?.Text);
     }
 
     [Fact]

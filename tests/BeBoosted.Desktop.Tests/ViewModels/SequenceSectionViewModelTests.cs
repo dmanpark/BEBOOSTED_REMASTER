@@ -410,6 +410,54 @@ public sealed class SequenceSectionViewModelTests
         Assert.Equal(("Buy clamps", string.Empty, false), (link.Title, link.SessionText, link.HasSession));
     }
 
+    [Fact]
+    public void ALinkedTasksSessionLine_IsTheDayInCapsThenTheCapitalisedTimeRange_ForSameAndCrossMeridiemSessions()
+    {
+        var scene = Open();
+        var step = scene.Stored("Glue the gussets");
+        var morning = scene.Calendar.CreateTask(new TaskDetailsRequest(
+            "Sand edges", scene.Seeded.PhysicsBridge.Id, null, null, step.Id));
+        var afternoon = scene.Calendar.CreateTask(new TaskDetailsRequest(
+            "Press panels", scene.Seeded.PhysicsBridge.Id, null, null, step.Id));
+        var day = TestShell.DesignDate.AddDays(2);
+        scene.Calendar.AddSession(morning.Id, new TaskScheduleRequest(day, new TimeOnly(11, 0), new TimeOnly(12, 30), null));
+        scene.Calendar.AddSession(afternoon.Id, new TaskScheduleRequest(day, new TimeOnly(15, 0), new TimeOnly(16, 30), null));
+        scene.Detail.Refresh();
+        scene.Select("Build procedure");
+
+        var lines = Step(scene, "Glue the gussets").LinkedTasks.ToDictionary(l => l.Title, l => l.SessionText);
+
+        var dayCaps = day.ToString("ddd", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant();
+        Assert.Equal($"{dayCaps} 11:00 AM – 12:30 PM", lines["Sand edges"]);
+        Assert.Equal($"{dayCaps} 3:00 – 4:30 PM", lines["Press panels"]);
+    }
+
+    [Fact]
+    public void TheNewSectionLabelField_IsNamedForTheChosenKind_NumberLabelForATracker_ResultLabelForALog()
+    {
+        var detail = Open().Detail;
+
+        Assert.Equal("Number label", detail.NewSectionLabelName);
+
+        detail.NewSectionKinds[2].SelectCommand.Execute(null);
+        Assert.Equal(SectionKind.Log, detail.NewSectionKind);
+        Assert.Equal("Result label", detail.NewSectionLabelName);
+
+        detail.NewSectionKinds[0].SelectCommand.Execute(null);
+        Assert.Equal("Number label", detail.NewSectionLabelName);
+    }
+
+    [Fact]
+    public void TheEditLabelsField_IsNamedResultLabelOnALogsRailEntry_AndNumberLabelOnATrackers()
+    {
+        var scene = Open();
+        scene.Sections.CreateSection(scene.Seeded.PhysicsBridge.Id, SectionKind.Log, "Load runs", "Failure load");
+        scene.Detail.Refresh();
+
+        Assert.Equal("Result label", scene.Entry("Load runs").LabelFieldName);
+        Assert.Equal("Number label", scene.Entry("Materials").LabelFieldName);
+    }
+
     // ---- the item panel ---------------------------------------------------------------------
 
     [Fact]

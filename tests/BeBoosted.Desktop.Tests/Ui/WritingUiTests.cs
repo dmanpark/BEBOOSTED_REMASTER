@@ -24,7 +24,7 @@ namespace BeBoosted.Desktop.Tests.Ui;
 /// </summary>
 public sealed class WritingUiTests
 {
-    private const string Prose = "Remus found the knight at the edge of the Rotwood.";
+    private const string Prose = "Character A found the knight at the edge of the Rotwood.";
 
     private sealed record Scene(MainWindow Window, ShellViewModel Shell, SeededWorkspace Seeded)
     {
@@ -178,7 +178,7 @@ public sealed class WritingUiTests
         var window = scene.Window;
         var reader = scene.Detail.Writing?.Reader ?? throw new InvalidOperationException("No reader.");
 
-        reader.SetTextSelection(0, 5);
+        reader.SetTextSelection(0, 11);
         reader.AskAboutThisCommand.Execute(null);
         Render(window);
 

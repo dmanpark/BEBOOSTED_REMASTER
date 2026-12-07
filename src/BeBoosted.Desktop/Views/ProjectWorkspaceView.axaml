@@ -362,8 +362,8 @@
                   </StackPanel>
                   <!-- A Tracker's number and a Log's result have a label; a Sequence has none. -->
                   <StackPanel Spacing="6" IsVisible="{Binding ShowsNewSectionLabel}">
-                    <TextBlock Classes="metaLabel" Text="Number label" />
-                    <TextBox Text="{Binding NewSectionLabel}" AutomationProperties.Name="Number label"
+                    <TextBlock Classes="metaLabel" Text="{Binding NewSectionLabelName}" />
+                    <TextBox Text="{Binding NewSectionLabel}" AutomationProperties.Name="{Binding NewSectionLabelName}"
                              KeyDown="OnNewSectionKeyDown" />
                   </StackPanel>
                   <!-- Only a Log has a unit and a direction for its best result. -->
@@ -424,8 +424,8 @@
                         <StackPanel x:Name="SectionLabelsForm" Width="264" Spacing="10" Margin="4" IsVisible="False">
                           <TextBlock Text="Edit labels" FontWeight="SemiBold" />
                           <StackPanel Spacing="6">
-                            <TextBlock Classes="metaLabel" Text="Number label" />
-                            <TextBox Text="{Binding LabelText}" AutomationProperties.Name="Number label"
+                            <TextBlock Classes="metaLabel" Text="{Binding LabelFieldName}" />
+                            <TextBox Text="{Binding LabelText}" AutomationProperties.Name="{Binding LabelFieldName}"
                                      KeyDown="OnSectionLabelsKeyDown" />
                           </StackPanel>
                           <!-- A Log's result also has a unit and a direction. -->

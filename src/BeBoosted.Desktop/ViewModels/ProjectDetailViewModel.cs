@@ -437,11 +437,15 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// <summary>The kind + Section will create; Tracker until another line is chosen.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsNewSectionLabel))]
+    [NotifyPropertyChangedFor(nameof(NewSectionLabelName))]
     [NotifyPropertyChangedFor(nameof(ShowsNewSectionLogFields))]
     public partial SectionKind NewSectionKind { get; set; } = SectionKind.Tracker;
 
     /// <summary>A Tracker's number and a Log's result each have a label to ask for.</summary>
     public bool ShowsNewSectionLabel => NewSectionKind is SectionKind.Tracker or SectionKind.Log;
+
+    /// <summary>The label field's caption and accessible name: a Log's is its result, a Tracker's its number.</summary>
+    public string NewSectionLabelName => NewSectionKind == SectionKind.Log ? "Result label" : "Number label";
 
     /// <summary>Only a Log asks for its result's unit and direction.</summary>
     public bool ShowsNewSectionLogFields => NewSectionKind == SectionKind.Log;
@@ -1610,6 +1614,9 @@ public sealed partial class ProjectRailEntryViewModel : ViewModelBase
 
     /// <summary>The Save button's accessible name: a Log's form saves three fields, a Tracker's one.</summary>
     public string SaveLabelsName => IsLog ? "Save labels" : "Save number label";
+
+    /// <summary>The Edit labels field's caption and accessible name: a Log's is its result, a Tracker's its number.</summary>
+    public string LabelFieldName => IsLog ? "Result label" : "Number label";
 
     /// <summary>A Tracker and a Log have labels to edit; a Sequence's or a Writing section's menu leaves Edit labels out.</summary>
     public bool HasLabels => IsTracker || IsLog;

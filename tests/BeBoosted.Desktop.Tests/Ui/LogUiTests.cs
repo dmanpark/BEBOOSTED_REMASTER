@@ -297,7 +297,8 @@ public sealed class LogUiTests
         Click(window, PopupButton(window, "Log · Dated entries with a result"));
 
         var texts = PopupTexts(window);
-        Assert.Contains("Number label", texts);
+        Assert.Contains("Result label", texts);
+        Assert.DoesNotContain("Number label", texts);
         Assert.Contains("Unit", texts);
         Assert.Contains("Higher is better", texts);
         Assert.Contains("Lower is better", texts);
@@ -331,7 +332,7 @@ public sealed class LogUiTests
         menu.Close();
         Render(window);
 
-        Assert.Equal("Failure load", PopupTextBox(window, "Number label").Text);
+        Assert.Equal("Failure load", PopupTextBox(window, "Result label").Text);
         Assert.Equal("kg", PopupTextBox(window, "Unit").Text);
         Assert.True(PopupRadio(window, "Higher is better").IsChecked);
         PopupTextBox(window, "Unit").Text = "lb";
