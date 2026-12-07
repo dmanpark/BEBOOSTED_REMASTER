@@ -1221,6 +1221,8 @@ on 2026-11-18, `feature/drive-linked-files` into `main` first (`62956fe`) and th
 `feature/reality-loop` (`2dcdd24`), each with `--no-ff`; the hashes are recorded by the
 commit after them on `main`. Nothing goes to GitHub without the owner's say (2026-11-16).
 
+---
+
 ## Project Workspaces (Slices A–D)
 
 ### Intended scope
