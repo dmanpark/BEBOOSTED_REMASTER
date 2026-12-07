@@ -140,6 +140,46 @@ public sealed class ItemPanelUiTests
         window.Close();
     }
 
+    private static double RightEdge(Visual v, Window window)
+        => v.TranslatePoint(new Point(v.Bounds.Width, 0), window)!.Value.X;
+
+    [AvaloniaTheory]
+    [InlineData(1440, 960)]
+    [InlineData(1280, 800)]
+    public void WithThePanelOpen_TheTrackerKeepsShowDroppedAndCards_BesideIt(int width, int height)
+    {
+        var scene = ShowSporeCrawler();
+        var window = scene.Window;
+        window.Width = width;
+        window.Height = height;
+        Render(window);
+
+        var panelLeft = Panel(window).TranslatePoint(default, window)!.Value.X;
+        var showDropped = Named<Button>(Workspace(window), "ShowDroppedButton");
+        var cards = Assert.Single(
+            VisibleTextBlocks(Workspace(window)), t => t.Text == "CARDS");
+
+        Assert.True(RightEdge(showDropped, window) <= panelLeft + 0.5, $"Show dropped ends {RightEdge(showDropped, window)}, panel at {panelLeft}");
+        Assert.True(RightEdge(cards, window) <= panelLeft + 0.5, $"CARDS ends {RightEdge(cards, window)}, panel at {panelLeft}");
+        Assert.True(RightEdge(Named<Control>(Workspace(window), "TrackerCenter"), window) <= panelLeft + 0.5);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void WithThePanelClosed_TheRightColumnIsBackAt280()
+    {
+        var scene = ShowSporeCrawler();
+        var window = scene.Window;
+        Click(window, VisibleButton(Panel(window), "Close Spore Crawler"));
+
+        Assert.Equal(280, Named<Border>(Workspace(window), "ProjectRightColumn").Bounds.Width);
+        Assert.Equal(
+            window.Bounds.Width,
+            RightEdge(Named<Border>(Workspace(window), "ProjectRightColumn"), window),
+            precision: 1);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void ThePanel_SetsNumbersDatesAndLabelsInMono_AndNothingUnder11px()
     {

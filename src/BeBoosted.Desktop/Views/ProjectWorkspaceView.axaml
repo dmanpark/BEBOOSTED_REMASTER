@@ -284,7 +284,9 @@
       </StackPanel>
     </Border>
 
-    <Grid ColumnDefinitions="220,*,280">
+    <!-- The last column is Auto: 280 from the right column, 360 while the item panel (same cell)
+         is open, so the middle column ends where the panel begins. -->
+    <Grid ColumnDefinitions="220,*,Auto">
 
       <!-- ================= Section rail ================= -->
       <!-- The Board first, then the sections in order, each with its kind glyph; + Section at the
@@ -408,7 +410,7 @@
       </Panel>
 
       <!-- ================= Right column ================= -->
-      <Border x:Name="ProjectRightColumn" Grid.Column="2" Width="280"
+      <Border x:Name="ProjectRightColumn" Grid.Column="2" Width="280" HorizontalAlignment="Right"
               BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="1,0,0,0">
         <ScrollViewer>
           <StackPanel Spacing="2" Margin="20,22,20,24">
@@ -497,8 +499,8 @@
       </Border>
 
       <!-- ================= Item panel ================= -->
-      <!-- 360px over the right column while an item is open (C4); × or Escape closes it. -->
-      <Panel Grid.Column="1" Grid.ColumnSpan="2" Width="360" HorizontalAlignment="Right"
+      <!-- 360px in the right column's place while an item is open (C4); × or Escape closes it. -->
+      <Panel Grid.Column="2" Width="360" HorizontalAlignment="Right"
              IsVisible="{Binding IsItemPanelOpen}">
         <views:ItemPanelView x:Name="ItemPanelHost" DataContext="{Binding ItemPanel}" />
       </Panel>
