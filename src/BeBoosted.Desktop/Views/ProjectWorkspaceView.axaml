@@ -13,6 +13,8 @@
     <!-- A Tracker's kind glyph in the rail: a circle beside two rows, centred on the column the
          lower row's first stroke spans (2.5 to 6.5). -->
     <StreamGeometry x:Key="RailIconTracker">M2.5,4.5 A2,2 0 1 1 6.5,4.5 A2,2 0 1 1 2.5,4.5 Z M8.5,4.5 L14,4.5 M2.5,10.5 L6.5,10.5 M8.5,10.5 L14,10.5</StreamGeometry>
+    <!-- A Sequence's: three short steps down a line, each with its rule, as numbered rows read. -->
+    <StreamGeometry x:Key="RailIconSequence">M2.5,2.5 L4.5,2.5 M2.5,7.5 L4.5,7.5 M2.5,12.5 L4.5,12.5 M7.5,2.5 L14,2.5 M7.5,7.5 L14,7.5 M7.5,12.5 L14,12.5</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -54,6 +56,25 @@
     <Style Selector="Button.projectCheck.checked">
       <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+
+    <!-- A kind line in + Section: a flat row, lime-washed once chosen. -->
+    <Style Selector="Button.sectionKind">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="10,7" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusSmall}" />
+    </Style>
+    <Style Selector="Button.sectionKind:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+    <Style Selector="Button.sectionKind.selected">
+      <Setter Property="Background" Value="{DynamicResource BrushLimeWash}" />
+    </Style>
+    <Style Selector="Button.sectionKind.selected:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushLimeWash}" />
     </Style>
 
     <!-- The overflow's actions: full-width rows, left-aligned, like a menu. -->
@@ -308,18 +329,25 @@
               <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewSectionOpening">
                 <StackPanel x:Name="NewSectionForm" Width="280" Spacing="10" Margin="4">
                   <TextBlock Text="New section" FontWeight="SemiBold" />
-                  <!-- The kinds, one line each. Only Tracker in Slice C; it is the one chosen. -->
-                  <ItemsControl ItemsSource="{Binding NewSectionKinds}">
+                  <!-- The kinds, one line each: Tracker and Sequence. The chosen one is washed lime
+                       and checked; Tracker is chosen when the flyout opens. -->
+                  <ItemsControl x:Name="NewSectionKindList" ItemsSource="{Binding NewSectionKinds}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Spacing="4" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="x:String">
-                        <Border Background="{StaticResource BrushLimeWash}" Padding="10,7"
-                                CornerRadius="{StaticResource RadiusSmall}">
+                      <DataTemplate x:DataType="vm:NewSectionKindViewModel">
+                        <Button Classes="sectionKind" Classes.selected="{Binding IsSelected}"
+                                Command="{Binding SelectCommand}" AutomationProperties.Name="{Binding Label}">
                           <DockPanel>
                             <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
-                                  Width="9" Height="9" StrokeThickness="1.8" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                                  Width="9" Height="9" StrokeThickness="1.8" VerticalAlignment="Center"
+                                  IsVisible="{Binding IsSelected}" />
+                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
                           </DockPanel>
-                        </Border>
+                        </Button>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
@@ -328,7 +356,8 @@
                     <TextBox x:Name="NewSectionNameField" Text="{Binding NewSectionName}"
                              AutomationProperties.Name="Section name" KeyDown="OnNewSectionKeyDown" />
                   </StackPanel>
-                  <StackPanel Spacing="6">
+                  <!-- Only a Tracker has a number label. -->
+                  <StackPanel Spacing="6" IsVisible="{Binding ShowsNewSectionLabel}">
                     <TextBlock Classes="metaLabel" Text="Number label" />
                     <TextBox Text="{Binding NewSectionLabel}" AutomationProperties.Name="Number label"
                              KeyDown="OnNewSectionKeyDown" />
@@ -360,7 +389,7 @@
                     <ContextMenu Opening="OnRailMenuOpening">
                       <MenuItem Header="Rename" Click="OnRailRenameClick"
                                 AutomationProperties.Name="{Binding Title, StringFormat='Rename section {0}'}" />
-                      <MenuItem Header="Edit labels" Click="OnRailEditLabelsClick"
+                      <MenuItem Header="Edit labels" Click="OnRailEditLabelsClick" IsVisible="{Binding HasLabels}"
                                 AutomationProperties.Name="{Binding Title, StringFormat='Edit the labels of {0}'}" />
                       <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
                                 AutomationProperties.Name="{Binding Title, StringFormat='Delete section {0}'}" />
@@ -389,10 +418,13 @@
                       </Panel>
                     </Flyout>
                   </FlyoutBase.AttachedFlyout>
-                  <!-- The kind glyph: a Tracker's, a status circle beside rows. -->
+                  <!-- The kind glyph: a Tracker's, a status circle beside rows; a Sequence's, steps down a line. -->
                   <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconTracker}"
                         Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
                         VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsTracker}" />
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconSequence}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsSequence}" />
                   <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
                              FontWeight="Medium" Margin="4,2" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
@@ -403,10 +435,13 @@
       </Border>
 
       <!-- ================= Center ================= -->
-      <!-- The selected entry: the Board, or a Tracker. -->
+      <!-- The selected entry: the Board, a Tracker or a Sequence. -->
       <views:BoardView x:Name="ProjectCenter" Grid.Column="1" IsVisible="{Binding IsBoardSelected}" />
       <Panel Grid.Column="1" IsVisible="{Binding IsTrackerSelected}">
         <views:TrackerSectionView x:Name="TrackerCenter" DataContext="{Binding Tracker}" />
+      </Panel>
+      <Panel Grid.Column="1" IsVisible="{Binding IsSequenceSelected}">
+        <views:SequenceSectionView x:Name="SequenceCenter" DataContext="{Binding Sequence}" />
       </Panel>
 
       <!-- ================= Right column ================= -->

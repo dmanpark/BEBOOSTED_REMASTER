@@ -1607,6 +1607,13 @@ public static class TestShell
         areaRepo.Projects = projectRepo;
         projectRepo.Sections = sectionRepo;
         sectionRepo.Items = itemRepo;
+        // Migration 0024's cascades: a section takes its log entries, an item or a card takes its
+        // attachment rows, and a card's delete clears a Writing section's note.
+        var attachmentRepo = itemRepo.Attachments ?? resourceRepo.Attachments ?? new InMemoryItemAttachmentRepository();
+        sectionRepo.Logs ??= new InMemoryLogEntryRepository();
+        itemRepo.Attachments = attachmentRepo;
+        resourceRepo.Attachments = attachmentRepo;
+        resourceRepo.Sections = sectionRepo;
         if (repository is InMemoryTaskRepository memoryTaskRepository)
         {
             itemRepo.Tasks = memoryTaskRepository;

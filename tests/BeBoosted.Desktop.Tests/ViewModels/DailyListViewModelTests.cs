@@ -131,6 +131,8 @@ public sealed class DailyListViewModelTests
         var sectionRepo = new InMemoryProjectSectionRepository();
         var itemRepo = new InMemorySectionItemRepository { Tasks = tasks };
         sectionRepo.Items = itemRepo;
+        sectionRepo.Logs = new InMemoryLogEntryRepository();
+        itemRepo.Attachments = new InMemoryItemAttachmentRepository();
         var service = new CalendarService(
             blockPort, completions, mutations, tasks, clock, mutations.Notes, mutations.Exceptions,
             sectionItems: itemRepo, sections: sectionRepo);

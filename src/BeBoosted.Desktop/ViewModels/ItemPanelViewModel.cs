@@ -10,9 +10,10 @@ using CommunityToolkit.Mvvm.Input;
 namespace BeBoosted.Desktop.ViewModels;
 
 /// <summary>
-/// The item panel (spec "Sections", item panel; frame C2): a Tracker item opened over the project
-/// page's right column. The owner edits its title, status, number and spec text, each saved when
-/// committed with one reload and one announcement. Beside the status the owner set, the panel
+/// The item panel (spec "Sections", item panel; frame C2): a Tracker item or a Sequence step
+/// opened over the project page's right column. The owner edits its title, status (a step's done
+/// flag in its place, and no number), number and spec text, each saved when committed with one
+/// reload and one announcement. Beside the status the owner set, the panel
 /// shows the evidence from the session ledger and each linked task's own sessions; the two are
 /// allowed to disagree, and nothing here changes one to match the other. ATTACHED stays empty
 /// until Slice D.
@@ -57,6 +58,19 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
     public SectionItemId ItemId => _item.Id;
 
     public ItemStatus Status => _item.Status;
+
+    /// <summary>A Sequence step: the done flag stands in for the segmented status, and there is no number.</summary>
+    public bool IsSequence => _section.Kind == SectionKind.Sequence;
+
+    public bool ShowsStatus => !IsSequence;
+
+    public bool ShowsNumber => !IsSequence;
+
+    /// <summary>A step's done flag: checked when its status is Done.</summary>
+    public bool IsDone => _item.Status == ItemStatus.Done;
+
+    /// <summary>The done flag's accessible name, as the step's checkbox in the list says it.</summary>
+    public string DoneName => SequenceStepViewModel.CheckNameFor(_item.Title, IsDone);
 
     /// <summary>The title field; committed with Enter or when the field loses focus.</summary>
     [ObservableProperty]
@@ -222,6 +236,10 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         return titleSaved && numberSaved && specSaved;
     }
 
+    /// <summary>A step's done flag: Done when unchecked, Planned when checked; the owner's own change.</summary>
+    [RelayCommand]
+    private void ToggleDone() => SetStatus(IsDone ? ItemStatus.Planned : ItemStatus.Done);
+
     [RelayCommand]
     private void Close() => _close();
 
@@ -243,6 +261,11 @@ public sealed partial class ItemPanelViewModel : GuardedViewModelBase
         _item = item;
         _section = section;
         OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(IsSequence));
+        OnPropertyChanged(nameof(ShowsStatus));
+        OnPropertyChanged(nameof(ShowsNumber));
+        OnPropertyChanged(nameof(IsDone));
+        OnPropertyChanged(nameof(DoneName));
         OnPropertyChanged(nameof(NumberLabel));
         OnPropertyChanged(nameof(NumberFieldName));
         OnPropertyChanged(nameof(CloseName));

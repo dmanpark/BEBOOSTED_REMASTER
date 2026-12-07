@@ -5,8 +5,8 @@
              x:DataType="vm:ItemPanelViewModel">
 
   <!-- The item panel (spec "Sections", item panel; frame C2): 360px over the project page's
-       right column. The editable title with ×, the segmented status, the number under the
-       section's label, SPEC, SESSIONS, LINKED TASKS with each task's own sessions, and ATTACHED
+       right column. The editable title with ×, the segmented status (a Sequence step's done
+       flag instead), the number under the section's label (none for a step), SPEC, SESSIONS, LINKED TASKS with each task's own sessions, and ATTACHED
        (empty until Slice D). Each field saves on Enter or when it loses focus; a status saves on
        click. The status the owner set and the evidence sit side by side and may disagree:
        nothing here measures progress. -->
@@ -29,6 +29,15 @@
     </Style>
     <Style Selector="TextBox.panelNumber">
       <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+    </Style>
+    <!-- The done flag's circle: the Daily list's round checkbox, lime with a graphite edge once checked. -->
+    <Style Selector="Border.doneFlag">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderStrong}" />
+    </Style>
+    <Style Selector="Border.doneFlag.checked">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
     </Style>
     <!-- A completed linked task recedes, struck through, as it does in the right column. -->
     <Style Selector="StackPanel.linkedDone">
@@ -57,7 +66,21 @@
         </DockPanel>
 
         <!-- ================= Status ================= -->
-        <Border Classes="segmentGroup" HorizontalAlignment="Stretch">
+        <!-- A Sequence step's done flag stands in for the segmented status: the step's round checkbox. -->
+        <Button x:Name="ItemDoneFlag" Classes="link" HorizontalAlignment="Left" IsVisible="{Binding IsSequence}"
+                Command="{Binding ToggleDoneCommand}"
+                AutomationProperties.Name="{Binding DoneName}" ToolTip.Tip="{Binding DoneName}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Border Classes="doneFlag" Classes.checked="{Binding IsDone}" Width="18" Height="18" CornerRadius="9"
+                    BorderThickness="1.5">
+              <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                    StrokeThickness="1.8" IsVisible="{Binding IsDone}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Text="Done" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Border Classes="segmentGroup" HorizontalAlignment="Stretch" IsVisible="{Binding ShowsStatus}">
           <ItemsControl x:Name="ItemStatusSegments" ItemsSource="{Binding StatusOptions}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
@@ -76,8 +99,8 @@
           </ItemsControl>
         </Border>
 
-        <!-- ================= Number ================= -->
-        <DockPanel>
+        <!-- ================= Number (a Tracker's; a step has none) ================= -->
+        <DockPanel IsVisible="{Binding ShowsNumber}">
           <TextBlock DockPanel.Dock="Left" Classes="metaLabel" Text="{Binding NumberLabel}"
                      MinWidth="56" Margin="0,0,12,0" VerticalAlignment="Center" />
           <TextBox x:Name="ItemNumberField" Classes="panelNumber" Text="{Binding NumberText}"

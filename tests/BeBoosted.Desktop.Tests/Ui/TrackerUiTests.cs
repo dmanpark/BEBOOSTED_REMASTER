@@ -383,7 +383,7 @@ public sealed class TrackerUiTests
     // ---- + Section ------------------------------------------------------------------------------
 
     [AvaloniaFact]
-    public void PlusSection_OffersTrackerOnly_AndCreatesATrackerThatOpens()
+    public void PlusSection_OffersTrackerAndSequence_AndCreatesATrackerThatOpens()
     {
         var scene = Show();
         var window = scene.Window;
@@ -391,7 +391,7 @@ public sealed class TrackerUiTests
 
         var popupTexts = PopupTexts(window);
         Assert.Contains("Tracker · Named items with a status", popupTexts);
-        Assert.DoesNotContain("Sequence · Steps in order", popupTexts);
+        Assert.Contains("Sequence · Steps in order", popupTexts);
         Assert.Contains("Section name", popupTexts);
         Assert.Contains("Number label", popupTexts);
 

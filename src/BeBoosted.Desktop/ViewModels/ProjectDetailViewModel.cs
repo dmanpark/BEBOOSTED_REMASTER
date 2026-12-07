@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Avalonia.Media;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Services;
@@ -117,7 +118,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     /// <summary>
     /// The section rail's entries: the Board first, then the project's sections in their order.
-    /// Only Trackers are listed in Slice C, the one kind with a view; Slice D adds the others.
+    /// Trackers and Sequences are listed, the kinds with a view; Log and Writing join with theirs.
     /// Entries keep their instances across refreshes, so the rail's selection survives a write.
     /// </summary>
     public ObservableCollection<ProjectRailEntryViewModel> RailEntries { get; } = [];
@@ -132,6 +133,11 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(IsTrackerSelected))]
     public partial TrackerSectionViewModel? Tracker { get; private set; }
 
+    /// <summary>The Sequence the center shows, or null while the Board or a Tracker is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSequenceSelected))]
+    public partial SequenceSectionViewModel? Sequence { get; private set; }
+
     /// <summary>The open item panel over the right column, or null when none is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsItemPanelOpen))]
@@ -142,6 +148,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     public bool IsBoardSelected => SelectedRailEntry is null || SelectedRailEntry.IsBoard;
 
     public bool IsTrackerSelected => Tracker is not null;
+
+    public bool IsSequenceSelected => Sequence is not null;
 
     public string Name => Project.Name;
 
@@ -401,8 +409,31 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     // ---- sections: the rail, + Section, and the rail's menu (Slice C) ---------------------
 
-    /// <summary>The kinds + Section offers, one line each in the Copy table's words. Only Tracker in Slice C.</summary>
-    public IReadOnlyList<string> NewSectionKinds { get; } = ["Tracker · Named items with a status"];
+    /// <summary>
+    /// The kinds + Section offers, one line each in the Copy table's words: Tracker and Sequence,
+    /// the kinds with a view. Log and Writing join with theirs.
+    /// </summary>
+    public IReadOnlyList<NewSectionKindViewModel> NewSectionKinds
+        => field ??= [
+            new NewSectionKindViewModel(this, SectionKind.Tracker, "Tracker · Named items with a status"),
+            new NewSectionKindViewModel(this, SectionKind.Sequence, "Sequence · Steps in order"),
+        ];
+
+    /// <summary>The kind + Section will create; Tracker until another line is chosen.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsNewSectionLabel))]
+    public partial SectionKind NewSectionKind { get; set; } = SectionKind.Tracker;
+
+    /// <summary>Only a Tracker has a number label to ask for.</summary>
+    public bool ShowsNewSectionLabel => NewSectionKind == SectionKind.Tracker;
+
+    partial void OnNewSectionKindChanged(SectionKind value)
+    {
+        foreach (var kind in NewSectionKinds)
+        {
+            kind.IsSelected = kind.Kind == value;
+        }
+    }
 
     /// <summary>The name typed into + Section.</summary>
     [ObservableProperty]
@@ -417,18 +448,21 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     {
         NewSectionName = string.Empty;
         NewSectionLabel = string.Empty;
+        NewSectionKind = SectionKind.Tracker;
     }
 
     /// <summary>
-    /// Creates a Tracker at the end of the rail and shows it. A refused name keeps what was typed
-    /// and the flyout open; the notice says why.
+    /// Creates a section of the chosen kind at the end of the rail and shows it; a Sequence takes
+    /// no number label, whatever was typed before Sequence was chosen. A refused name keeps what
+    /// was typed and the flyout open; the notice says why.
     /// </summary>
     public bool TryCreateSection()
     {
         ProjectSectionId? created = null;
+        var kind = NewSectionKind;
+        var label = ShowsNewSectionLabel ? NewSectionLabel : null;
         if (!TryMutate(
-                () => created = _sections.CreateSection(
-                    Project.Id, SectionKind.Tracker, NewSectionName, NewSectionLabel).Id,
+                () => created = _sections.CreateSection(Project.Id, kind, NewSectionName, label).Id,
                 refresh: _owner.NotifyTasksMutated))
         {
             return false;
@@ -520,7 +554,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             refresh: _owner.NotifyTasksMutated);
     }
 
-    /// <summary>A rail selection shows the Board, or builds the selected Tracker's view.</summary>
+    /// <summary>A rail selection shows the Board, or builds the selected Tracker's or Sequence's view.</summary>
     partial void OnSelectedRailEntryChanged(ProjectRailEntryViewModel? value)
     {
         // The rail's list moving its entries can push a passing selection back here; the
@@ -536,26 +570,58 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             {
                 var tracker = new TrackerSectionViewModel(section, _sections, _clock, _notices, _owner.NotifyTasksMutated);
                 tracker.ItemSelected += OpenItem;
+                Sequence = null;
                 Tracker = tracker;
+            }
+        }
+        else if (value?.Section is { Kind: SectionKind.Sequence } steps)
+        {
+            if (Sequence?.SectionId != steps.Id)
+            {
+                var sequence = new SequenceSectionViewModel(
+                    steps, _stepLinks, _sections, _notices, _owner.NotifyTasksMutated, _owner.RequestTaskEdit);
+                sequence.StepSelected += OpenItem;
+                Tracker = null;
+                Sequence = sequence;
             }
         }
         else
         {
             Tracker = null;
+            Sequence = null;
         }
     }
 
-    /// <summary>Another section, or the Board, closes the item panel: it belongs to the Tracker it opened from.</summary>
+    /// <summary>Another section, or the Board, closes the item panel: it belongs to the section it opened from.</summary>
     partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();
 
+    partial void OnSequenceChanged(SequenceSectionViewModel? value) => CloseItemPanel();
+
+    /// <summary>The section the center shows, when it holds items: the item panel opens on its items.</summary>
+    private ProjectSection? ShownItemSection => Tracker?.Section ?? Sequence?.Section;
+
+    /// <summary>Marks the row of the item whose panel is open, or clears the mark.</summary>
+    private void MarkSelectedItem(SectionItemId? id)
+    {
+        if (Tracker is { } tracker)
+        {
+            tracker.SelectedItemId = id;
+        }
+
+        if (Sequence is { } sequence)
+        {
+            sequence.SelectedItemId = id;
+        }
+    }
+
     /// <summary>
-    /// Opens the item panel on an item of the shown Tracker (C4), over the right column, and
-    /// marks its row. Opening the item already shown changes nothing. A failed read leaves the
-    /// panel as it was; the notice says why.
+    /// Opens the item panel on an item of the shown Tracker (C4) or a step of the shown Sequence,
+    /// over the right column, and marks its row. Opening the item already shown changes nothing.
+    /// A failed read leaves the panel as it was; the notice says why.
     /// </summary>
     internal void OpenItem(SectionItemId id)
     {
-        if (Tracker is not { } tracker || ItemPanel?.ItemId == id)
+        if (ShownItemSection is not { } section || ItemPanel?.ItemId == id)
         {
             return;
         }
@@ -563,7 +629,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         ItemPanelViewModel? panel = null;
         if (!TryRead(
                 () => panel = ItemPanelViewModel.Read(
-                    id, tracker.Section, _sections, _notices, _owner.NotifyTasksMutated, CloseItemPanelKeepingEdits),
+                    id, section, _sections, _notices, _owner.NotifyTasksMutated, CloseItemPanelKeepingEdits),
                 TrackerSectionViewModel.ReadFailedText))
         {
             return;
@@ -571,7 +637,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
         ItemPanel?.MarkClosed();
         ItemPanel = panel;
-        tracker.SelectedItemId = id;
+        MarkSelectedItem(id);
     }
 
     /// <summary>
@@ -598,20 +664,18 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
         panel.MarkClosed();
         ItemPanel = null;
-        if (Tracker is { } tracker)
-        {
-            tracker.SelectedItemId = null;
-        }
+        MarkSelectedItem(null);
     }
 
     /// <summary>
     /// Brings the rail up to the stored sections, keeping each entry's instance: gone ones leave,
     /// new ones arrive, the rest are updated and put in order behind the Board. A selected
-    /// section that is gone falls back to the Board; a selected Tracker reloads once.
+    /// section that is gone falls back to the Board; a selected Tracker or Sequence reloads once.
     /// </summary>
     private void RefreshSections()
     {
-        var sections = _sections.GetSections(Project.Id).Where(s => s.Kind == SectionKind.Tracker).ToList();
+        var sections = _sections.GetSections(Project.Id)
+            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence).ToList();
         var ids = sections.Select(s => s.Id).ToHashSet();
         var selected = SelectedRailEntry;
         if (selected is { SectionId: { } selectedId } && !ids.Contains(selectedId))
@@ -635,16 +699,57 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             SelectedRailEntry = selected;
         }
 
+        ProjectSection? shown = null;
         if (Tracker is { } tracker && sections.FirstOrDefault(s => s.Id == tracker.SectionId) is { } fresh)
         {
             tracker.Reload(fresh);
-
-            // The open panel reloads with the page, once; an item deleted meanwhile closes it.
-            if (ItemPanel is { } panel && !panel.Reload(fresh))
-            {
-                CloseItemPanel();
-            }
+            shown = fresh;
         }
+        else if (Sequence is { } sequence && sections.FirstOrDefault(s => s.Id == sequence.SectionId) is { } freshSteps)
+        {
+            sequence.Reload(freshSteps, _stepLinks);
+            shown = freshSteps;
+        }
+
+        // The open panel reloads with the page, once; an item deleted meanwhile closes it.
+        if (shown is not null && ItemPanel is { } panel && !panel.Reload(shown))
+        {
+            CloseItemPanel();
+        }
+    }
+
+    /// <summary>The open tasks linked to items of this project, with their next sessions, as of the last refresh.</summary>
+    private IReadOnlyList<SequenceStepLink> _stepLinks = [];
+
+    /// <summary>
+    /// Each open task that links to an item, with its next upcoming session in mono capitals
+    /// (<c>THU 3:00 – 4:30 PM</c>), for the Sequence's linked-task lines.
+    /// </summary>
+    private static List<SequenceStepLink> StepLinksFor(
+        IEnumerable<TaskItem> open, Dictionary<TaskId, List<ProjectScheduledBlock>> sessionsByTask)
+    {
+        var links = new List<SequenceStepLink>();
+        foreach (var task in open)
+        {
+            if (task.SectionItemId is not { } itemId)
+            {
+                continue;
+            }
+
+            var next = sessionsByTask.GetValueOrDefault(task.Id)?
+                .Where(s => s.State == ProjectBlockState.Upcoming)
+                .OrderBy(s => s.Date)
+                .ThenBy(s => s.StartTime)
+                .FirstOrDefault();
+            var text = next is null
+                ? null
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{next.Date:ddd} {SessionListBuilder.TimeRange(next.StartTime, next.EndTime)}").ToUpperInvariant();
+            links.Add(new SequenceStepLink(itemId, task.Id, task.Title, text));
+        }
+
+        return links;
     }
 
     private bool _refreshingRail;
@@ -738,6 +843,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         }
 
         Board.Refresh(files);
+        _stepLinks = StepLinksFor(open, sessionsByTask);
         RefreshSections();
 
         // A change elsewhere rebuilt the rows: a standing offer goes back under its row while it
@@ -1344,6 +1450,11 @@ public sealed partial class ProjectRailEntryViewModel : ViewModelBase
 
     public bool IsTracker => Section?.Kind == SectionKind.Tracker;
 
+    public bool IsSequence => Section?.Kind == SectionKind.Sequence;
+
+    /// <summary>Only a Tracker has a label to edit; a Sequence's menu leaves Edit labels out.</summary>
+    public bool HasLabels => IsTracker;
+
     /// <summary>The section's number label, or empty.</summary>
     public string NumberLabel => Section?.NumberLabel ?? string.Empty;
 
@@ -1570,4 +1681,19 @@ public sealed partial class FolioCardViewModel(ProjectDetailViewModel owner, Pro
 
     [RelayCommand]
     private void Open() => owner.OpenFile(File.Id);
+}
+
+/// <summary>One kind line in + Section; choosing it makes it the kind created.</summary>
+public sealed partial class NewSectionKindViewModel(ProjectDetailViewModel owner, SectionKind kind, string label)
+    : ViewModelBase
+{
+    public SectionKind Kind { get; } = kind;
+
+    public string Label { get; } = label;
+
+    [ObservableProperty]
+    public partial bool IsSelected { get; internal set; } = kind == SectionKind.Tracker;
+
+    [RelayCommand]
+    private void Select() => owner.NewSectionKind = Kind;
 }

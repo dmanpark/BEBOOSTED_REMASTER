@@ -201,4 +201,37 @@ public sealed class InMemoryLogAndAttachmentRepositoriesTests
         Assert.Equal("Story", read.Title);
         Assert.Equal(Now.AddMinutes(1), read.ModifiedAt);
     }
+    [Fact]
+    public void TheSharedShell_WiresTheLogAndAttachmentCascades()
+    {
+        var sections = new InMemoryProjectSectionRepository();
+        var items = new InMemorySectionItemRepository();
+        var resources = new InMemoryResourceRepository();
+        var shell = TestShell.Create(sections: sections, sectionItems: items, resources: resources);
+        var service = TestShell.SectionServiceOf(shell);
+        var project = TestShell.ProjectServiceOf(shell).CreateProject("Physics Bridge");
+        var log = service.CreateSection(project.Id, SectionKind.Log, "Load tests", null);
+        var tracker = service.CreateSection(project.Id, SectionKind.Tracker, "Materials", null);
+        var item = service.CreateItem(tracker.Id, "Balsa strips");
+        var card = AddCard();
+        var kept = AddCard("Grading rubric");
+
+        Assert.NotNull(sections.Logs);
+        Assert.NotNull(items.Attachments);
+        Assert.Same(items.Attachments, resources.Attachments);
+        Assert.Same(sections, resources.Sections);
+
+        sections.Logs.Add(LogEntry.Create(log.Id, new DateOnly(2026, 11, 20), "Run 1", 28.5, null, Now));
+        items.Attachments.Add(new ItemAttachment(item.Id, card.Id, 0));
+        items.Attachments.Add(new ItemAttachment(item.Id, kept.Id, 1));
+        resources.Add(card);
+        resources.Delete(card.Id);
+        Assert.Equal([kept.Id], items.Attachments.GetForItem(item.Id).Select(a => a.ResourceId));
+
+        service.DeleteSection(log.Id);
+        service.DeleteItem(item.Id);
+
+        Assert.Empty(sections.Logs.GetForSection(log.Id));
+        Assert.Empty(items.Attachments.GetForItem(item.Id));
+    }
 }

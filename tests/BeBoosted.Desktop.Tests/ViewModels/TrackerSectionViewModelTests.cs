@@ -381,10 +381,6 @@ public sealed class TrackerSectionViewModelTests
     // ---- + Section --------------------------------------------------------------------------
 
     [Fact]
-    public void NewSection_OffersTrackerOnly_InTheCopysWords()
-        => Assert.Equal(["Tracker · Named items with a status"], Open().Detail.NewSectionKinds);
-
-    [Fact]
     public void NewSection_CreatesATrackerAtTheEndOfTheRail_SelectsIt_AndAnnouncesOnce()
     {
         var scene = Open();
