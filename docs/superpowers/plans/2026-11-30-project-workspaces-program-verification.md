@@ -190,6 +190,23 @@ Owner rulings after the first close gate added: Copy table rows `2900373`; F1 mi
 | Captures | `ProjectWorkspacesSliceDCaptureTests` gained D7–D12 (Writing editing at both sizes, the Log note field at both sizes, a Log entry in edit mode, the delete-item card, the leave prompt, the Writing-note removal card). D2, D3, D5, D6 regenerated for the UI that changed since Slice D; D10 regenerated after the header fix. |
 | Memory | No run was killed. |
 
-Controller eye check: D7, D9, D10 (after the fix) and D11 match the Copy table. D11's failure banner shows the test's injected failure text, not app wording. Other 1100px captures that show a Tracker predate the header fix.
+Controller eye check: D7, D9, D10 (after the fix) and D11 match the Copy table. D11's failure banner shows the test's injected failure text, not app wording. (Correction, pre-merge pass: D10 is the only 1100px capture that shows a Tracker, so none predated the fix.)
 
 Gate: **green**.
+
+## Pre-merge pass (2026-12-07)
+
+Owner items before the merge: the File chip ruling corrected in the program record `d09f1ca`; a task editor opened from the Horizon drawer offers on the Calendar toast `67afb8b`; the Tracker captures retaken `c4538ba` (C1, C1 dropped, D4 and D10 came out byte-identical; C2 changed for the item panel's `ATTACHED` block); one branch-wide review of `a4e6bad` onward plus `67afb8b`, focused on Escape as Keep. It found 0 Critical and 2 Important issues, both fixed in `99d7b50`: Escape now keeps Frame 06's cards (delete group, Move File, Delete File, Remove with the Writing-note warning) and the index's area-delete card, and seven view-model tests press Escape through the shell. The controller reviewed the fix. Eight Minors are deferred (see the progress file).
+
+| Step | Result |
+|---|---|
+| `dotnet format --verify-no-changes` | exit 0 |
+| `dotnet build -warnaserror` | 0 warnings, 0 errors (Debug and Release) |
+| BeBoosted.Tests | 1849 passed, 0 failed |
+| BeBoosted.Desktop.Tests, non-Ui | 1844 passed, 0 failed (`-- xUnit.MaxParallelThreads=2`) |
+| BeBoosted.Desktop.Tests, Ui A–M | 374 passed, 0 failed, 15 skipped (389) |
+| BeBoosted.Desktop.Tests, Ui N–Z | 524 passed, 0 failed, 38 skipped (562) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%b-gate-premerge-ad013c99`. Main window after 5.8 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: `Applied migration 1 initial` … `Applied migration 25 section_indexes`. |
+| Memory | No run was killed. |
+
+Gate: **green** at `99d7b50`.
