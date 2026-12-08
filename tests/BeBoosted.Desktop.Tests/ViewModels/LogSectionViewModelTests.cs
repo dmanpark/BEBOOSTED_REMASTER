@@ -562,6 +562,29 @@ public sealed class LogSectionViewModelTests
     }
 
     [Fact]
+    public void ShellEscape_OnAnEntrysDeleteCard_OverARowInEditMode_ClosesOnlyTheCard()
+    {
+        var scene = OpenLoadTests();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditNote = "Held well.";
+        var counts = new Counts(scene);
+        row.RequestDeleteCommand.Execute(null);
+        Assert.NotNull(scene.Detail.Confirmation);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Equal(4, scene.Sections.GetLogEntries(scene.LoadTests.Id).Count);
+        Assert.Same(row, scene.Log.EditingRow);
+        Assert.True(row.IsEditing);
+        Assert.Equal("Held well.", row.EditNote);
+        Assert.Null(StoredEntry(scene, row.Id).Note);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
     public void DeletingAnEntry_OnConfirm_RemovesOnlyIt_ReloadingAndAnnouncingOnce()
     {
         var scene = OpenLoadTests();

@@ -864,6 +864,70 @@ public sealed class BoardViewModelTests
         Assert.Equal("Remove 'Truss calculator' from this File?", frame.Confirmation?.Message);
     }
 
+    // ---- Escape on Frame 06's card is Keep (G2) ------------------------------------------
+
+    [Fact]
+    public void ShellEscape_OnFrame06sRemoveCard_WithTheWritingNoteWarning_KeepsTheNote_AndTheFileStaysOpen()
+    {
+        var scene = Open();
+        scene.Service.CreateWritingSection(scene.Project.Id, "Bridge journal");
+        scene.Detail.Refresh();
+        var chip = scene.Board.Cards.Single(c => c.Title == "Bridge journal");
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        scene.Shell.Projects.OpenFile(chip.FileId);
+        var frame = scene.Shell.Projects.FileDetail ?? throw new InvalidOperationException("No File open.");
+        var counts = new Counts(scene);
+        frame.RequestDeleteResource(frame.Resources.Single(r => r.Title == "Bridge journal"));
+        Assert.Equal("Remove 'Bridge journal' from this File?" + NoteSentence, frame.Confirmation?.Message);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(frame.Confirmation);
+        Assert.Same(frame, scene.Shell.Projects.FileDetail);
+        Assert.Contains(frame.Resources, r => r.Title == "Bridge journal");
+        Assert.Contains(scene.Service.GetResources(chip.FileId), r => r.Title == "Bridge journal");
+        Assert.Equal(0, counts.Announcements);
+    }
+
+    [Fact]
+    public void ShellEscape_OnFrame06sMoveFileCard_KeepsTheFileWhereItIs_AndOpen()
+    {
+        var scene = Open();
+        AddOtherProjects(scene);
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var file = OpenFrame06(scene, "Photos");
+        var counts = new Counts(scene);
+        file.PrepareMoveMenu();
+        Entry(file.MoveFileTargets, "Choir Tour").MoveCommand.Execute(null);
+        Assert.Equal("Move", file.Confirmation?.ConfirmLabel);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(file.Confirmation);
+        Assert.Same(file, scene.Shell.Projects.FileDetail);
+        Assert.Equal(scene.Project.Id, scene.Service.GetFile(scene.Photos.Id)?.ProjectId);
+        Assert.Equal(0, counts.Announcements);
+    }
+
+    [Fact]
+    public void ShellEscape_OnFrame06sDeleteFileCard_KeepsTheFile_AndOpen()
+    {
+        var scene = Open();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var file = OpenFrame06(scene, "Photos");
+        var counts = new Counts(scene);
+        file.RequestDeleteCommand.Execute(null);
+        Assert.Equal("Delete File", file.Confirmation?.ConfirmLabel);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(file.Confirmation);
+        Assert.Same(file, scene.Shell.Projects.FileDetail);
+        Assert.NotNull(scene.Service.GetFile(scene.Photos.Id));
+        Assert.Equal(2, scene.Service.GetResources(scene.Photos.Id).Count);
+        Assert.Equal(0, counts.Announcements);
+    }
+
     // ---- Move File to… from Frame 06's header ---------------------------------------------
 
     private static FileDetailViewModel OpenFrame06(Scene scene, string chipTitle)

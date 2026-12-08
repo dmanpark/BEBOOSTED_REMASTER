@@ -653,6 +653,23 @@ public sealed class SequenceSectionViewModelTests
     }
 
     [Fact]
+    public void ShellEscape_OnAStepsDeleteCard_KeepsTheStep()
+    {
+        var scene = OpenProcedure();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        var counts = new Counts(scene);
+        Step(scene, "Glue the gussets").RequestDeleteCommand.Execute(null);
+        Assert.NotNull(scene.Detail.Confirmation);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Contains(scene.Sections.GetItems(scene.Procedure.Id), i => i.Title == "Glue the gussets");
+        Assert.Equal(4, scene.Sequence.Steps.Count);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
     public void DeletingAStep_OnConfirm_RemovesIt_AndTheStepsAfterItCloseTheGap()
     {
         var scene = OpenProcedure();

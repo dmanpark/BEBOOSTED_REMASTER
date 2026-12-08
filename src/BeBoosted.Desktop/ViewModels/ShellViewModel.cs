@@ -767,7 +767,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
     /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox, then the
-    /// project page's confirmation card, then the item panel, a Writing section's editor or a Log row
+    /// project page's confirmation card (or a project File's, or the Projects index's), then the item panel, a Writing section's editor or a Log row
     /// in edit mode, then a selection of cards on the project Board. One press closes one thing. A File open on the
     /// Desk does not get a step of its own.
     /// </summary>
@@ -832,6 +832,21 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             && Projects.Detail is { Confirmation: not null } prompted)
         {
             prompted.KeepPromptCommand.Execute(null);
+            return;
+        }
+
+        // The same rule on a File open inside a project (Frame 06): its card's Keep, and the
+        // File stays open.
+        if (ActiveSection == AppSection.Projects && Projects.FileDetail is { Confirmation: not null } file)
+        {
+            file.KeepPromptCommand.Execute(null);
+            return;
+        }
+
+        // And on the Projects index: the area-delete card's Keep.
+        if (ActiveSection == AppSection.Projects && Projects.IsListVisible && Projects.Confirmation is not null)
+        {
+            Projects.KeepPromptCommand.Execute(null);
             return;
         }
 

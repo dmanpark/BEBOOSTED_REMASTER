@@ -671,6 +671,30 @@ public sealed class TrackerSectionViewModelTests
     }
 
     [Fact]
+    public void ShellEscape_OnAnItemsDeleteCard_WithItsPanelOpen_ClosesOnlyTheCard()
+    {
+        var scene = Open();
+        scene.Shell.NavigateCommand.Execute(AppSection.Projects);
+        scene.Select("Mobs");
+        var knight = scene.Tracker.Rows[1];
+        knight.OpenCommand.Execute(null);
+        var panel = scene.Detail.ItemPanel;
+        Assert.NotNull(panel);
+        var counts = new Counts(scene);
+        knight.RequestDeleteCommand.Execute(null);
+        Assert.NotNull(scene.Detail.Confirmation);
+
+        scene.Shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.Same(panel, scene.Detail.ItemPanel);
+        Assert.True(scene.Detail.IsItemPanelOpen);
+        Assert.Equal(["Spore Crawler", "Mycelium Knight", "Puffcap"], Titles(scene.Tracker));
+        Assert.Equal(3, scene.Sections.GetItems(scene.Tracker.SectionId).Count);
+        Assert.Equal((0, 0), (counts.Reloads, counts.Announcements));
+    }
+
+    [Fact]
     public void DeletingAnItemDeletedElsewhere_SaysSoInTheDomainsWords()
     {
         var scene = Open();

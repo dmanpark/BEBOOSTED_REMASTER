@@ -126,4 +126,27 @@ public sealed class ProjectsViewModelTests
         Assert.StartsWith("DECA", shell.Inbox.Tasks[0].MetaText, StringComparison.Ordinal);
         Assert.Equal(project.Id, shell.Inbox.Tasks[0].Task.ProjectId);
     }
+
+    [Fact]
+    public void ShellEscape_OnTheIndexsAreaDeleteCard_KeepsTheArea_AndItsProjects()
+    {
+        var shell = TestShell.Create();
+        var service = TestShell.ProjectServiceOf(shell);
+        var seeded = TestShell.SeedWorkspacesThroughSliceC(shell);
+        shell.Projects.ReloadList();
+        shell.NavigateCommand.Execute(AppSection.Projects);
+        var announcements = 0;
+        shell.Calendar.DataChanged += () => announcements++;
+        shell.Projects.Groups.Single(g => g.Title == "Personal").RequestDeleteCommand.Execute(null);
+        Assert.Equal("Delete area", shell.Projects.Confirmation?.ConfirmLabel);
+
+        shell.EscapePressedCommand.Execute(null);
+
+        Assert.Null(shell.Projects.Confirmation);
+        Assert.True(shell.Projects.IsListVisible);
+        Assert.Contains(service.GetAreas(), a => a.Id == seeded.Personal.Id);
+        Assert.Equal(seeded.Personal.Id, service.GetProjects().Single(p => p.Id == seeded.Overgrome.Id).AreaId);
+        Assert.Equal(["Overgrome", "Stock Bot"], shell.Projects.Groups.Single(g => g.Title == "Personal").Cards.Select(c => c.Name));
+        Assert.Equal(0, announcements);
+    }
 }
