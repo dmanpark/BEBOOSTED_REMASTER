@@ -210,3 +210,20 @@ Owner items before the merge: the File chip ruling corrected in the program reco
 | Memory | No run was killed. |
 
 Gate: **green** at `99d7b50`.
+
+## Pre-merge fix round (2026-12-08)
+
+Owner rulings on the pre-merge review's Minors: confirmation cards open with focus on Keep (`Stay` on the leave prompt), so Enter right after a card opens keeps (`fea636f`); text typed in a Log row survives a refresh from outside the Log (`340e817`); the Tracker header re-decides its layout when its width changes (`d150e44`). An independent review approved all three: 0 Critical, 0 Important, 4 Minors deferred to issue #3. The remaining deferred items are in issue #3, linked from PR #2.
+
+| Step | Result |
+|---|---|
+| `dotnet format --verify-no-changes` | exit 0 |
+| `dotnet build -warnaserror` | 0 warnings, 0 errors (Debug and Release) |
+| BeBoosted.Tests | 1849 passed, 0 failed |
+| BeBoosted.Desktop.Tests, non-Ui | 1848 passed, 0 failed (`-- xUnit.MaxParallelThreads=2`) |
+| BeBoosted.Desktop.Tests, Ui A–M | 375 passed, 0 failed, 15 skipped (390) |
+| BeBoosted.Desktop.Tests, Ui N–Z | 530 passed, 0 failed, 38 skipped (568) |
+| Disposable-profile launch | Release `BeBoosted.exe`, `BEBOOSTED_DATA_DIR` = fresh `%TEMP%b-gate-fixround-f71a453b`. Main window after 6.4 s; ran 5 s; `CloseMainWindow` exited gracefully, exit code 0. Log: 25 migrations applied, the last `Applied migration 25 section_indexes`. |
+| Memory | No run was killed. |
+
+Gate: **green** at `d150e44`.

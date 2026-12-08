@@ -1290,17 +1290,17 @@ file (`2026-11-30-project-workspaces-progress.md`) and the verification record
   for this machine's memory. The final review traced the A–M memory pressure to the
   Board's static thumbnail cache, now capped at 64 card-width bitmaps.
 
-### Tests added (totals 1,849 + 2,742 passed / 53 skipped)
-From the 2026-11-30 baseline (1,561 + 2,173 / 25): 288 BeBoosted.Tests and 569 Desktop
+### Tests added (totals 1,849 + 2,753 passed / 53 skipped)
+From the 2026-11-30 baseline (1,561 + 2,173 / 25): 288 BeBoosted.Tests and 580 Desktop
 tests, covering migrations 0021–0025 and their column lists, repository round trips on
 real SQLite, move atomicity with database and disk snapshots, cross-project guards,
 view-model transitions (one reload and one notice per mutation) and headless UI. The
 53 skips are opt-in screenshot captures.
 
 ### Verification
-Pre-merge gate at `99d7b50` (2026-12-07): format clean; `build -warnaserror`
-0 warnings; BeBoosted.Tests 1,849 passed; Desktop non-Ui 1,844, Ui A–M 374 (15
-skipped), Ui N–Z 524 (38 skipped); Release launch on a disposable profile applied
+Pre-merge gate at `d150e44` (2026-12-08): format clean; `build -warnaserror`
+0 warnings; BeBoosted.Tests 1,849 passed; Desktop non-Ui 1,848, Ui A–M 375 (15
+skipped), Ui N–Z 530 (38 skipped); Release launch on a disposable profile applied
 migrations 21–25 and exited 0. Each slice gate is in the verification record.
 
 ### Problems discovered during self-review
@@ -1310,16 +1310,20 @@ close could lose up to 30 s of Writing edits; the Board's thumbnail cache could 
 about 175–300 MB. The owner then ruled on the parked items, and they shipped in the
 second close pass. A pre-merge review of the last pass found that Escape did not keep
 Frame 06's confirmation cards or the index's area-delete card; fixed with tests.
+A last fix round: cards open with focus on Keep, a Log row keeps typed text through an
+outside refresh, and the Tracker header re-decides its layout on resize. Deferred items
+are in GitHub issue #3.
 
 ### Known remaining limitations
-- A reload while a Log row is in edit mode puts back the stored values of fields not yet
-  committed; the first click on the edit row's date button after typing can be lost.
+- A reload while a Log row is in edit mode keeps the typed text (fixed 2026-12-08), but
+  the first click on the edit row's date button after typing can be lost. Other
+  deferred items are in GitHub issue #3.
 - Window close saves a dirty Writing editor best-effort; a failure there is only logged.
 - Moving a linked File during a sync can leave empty group folders under the old
   project (nothing moves); Move File is disabled while that File syncs.
 
 ### Local commit
-Branch `feature/project-workspaces`, cut from `main` at `7c375bc`; code head `99d7b50`. Slice gates: A `20aa25c`, B `2297ef1`, C `634b198`, D `7c2bff7`. Not merged
+Branch `feature/project-workspaces`, cut from `main` at `7c375bc`; code head `d150e44`. Slice gates: A `20aa25c`, B `2297ef1`, C `634b198`, D `7c2bff7`. Not merged
 or pushed; both are the owner's decision.
 
 ---
