@@ -24,18 +24,39 @@ public partial class LogSectionView : UserControl
             if (_subscribed is { } old)
             {
                 old.EditBegun -= OnEditBegun;
+                old.EditKept -= OnEditKept;
             }
 
             _subscribed = DataContext as LogSectionViewModel;
             if (_subscribed is { } log)
             {
                 log.EditBegun += OnEditBegun;
+                log.EditKept += OnEditKept;
             }
         };
     }
 
     /// <summary>The menu's Edit puts keyboard focus in the row's title, once the row has its fields laid out.</summary>
     private void OnEditBegun(LogEntryRowViewModel row) => FocusEditField("EditEntryTitle", row);
+
+    /// <summary>
+    /// A refresh from outside the Log rebuilds the rows while a field is being typed in: focus goes
+    /// back to the same field of the rebuilt row, which holds what was typed. Raised before the old
+    /// rows go, so the field that has focus now is the one to put it back in.
+    /// </summary>
+    private void OnEditKept(LogEntryRowViewModel row)
+    {
+        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox
+            {
+                Name: "EditEntryTitle" or "EditEntryResult" or "EditEntryNote",
+                DataContext: LogEntryRowViewModel { } focusedRow,
+            } focused
+            && focusedRow.Id == row.Id
+            && focused.Name is { } field)
+        {
+            FocusEditField(field, row);
+        }
+    }
 
     private LogSectionViewModel? Log => DataContext as LogSectionViewModel;
 

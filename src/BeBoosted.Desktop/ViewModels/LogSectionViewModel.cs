@@ -28,6 +28,12 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
     /// <summary>The entry whose row is in edit mode; it outlives the reloads its own saves cause.</summary>
     private LogEntryId? _editingId;
 
+    /// <summary>
+    /// True while the edited row's own field save runs: its reload puts the fields back from the
+    /// store (a refused value goes back to the stored one). Any other reload keeps what was typed.
+    /// </summary>
+    private bool _savingEditField;
+
     internal LogSectionViewModel(
         ProjectSection section,
         SectionService sections,
@@ -159,11 +165,21 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
             .ToList();
         SummaryText = SummaryTextFor(LogSummary.For(entries, Section.HigherIsBetter), unit);
 
-        // The row in edit mode stays in edit mode, with the stored values; an entry that has gone
-        // takes its edit mode with it.
+        // The row in edit mode stays in edit mode; an entry that has gone takes its edit mode with
+        // it. Its own field saves put the stored values back; any other refresh (a write from
+        // outside the Log) keeps what was typed and not yet saved, as the Writing editor keeps its draft.
+        var typing = _savingEditField ? null : EditingRow;
         EditingRow = rows.FirstOrDefault(row => row.Id == _editingId);
         _editingId = EditingRow?.Id;
-        EditingRow?.BeginEditing();
+        if (EditingRow is { } editing)
+        {
+            editing.BeginEditing();
+            if (typing is not null)
+            {
+                editing.KeepTyped(typing);
+                EditKept?.Invoke(editing);
+            }
+        }
 
         // One Reset per reload, not a Remove and an Add per entry.
         Entries.Clear();
@@ -186,6 +202,13 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
     /// <summary>Raised when the menu's Edit has put a row in edit mode: the view puts focus in its title.</summary>
     public event Action<LogEntryRowViewModel>? EditBegun;
+
+    /// <summary>
+    /// Raised when a refresh from outside the Log has rebuilt the row in edit mode with what was
+    /// typed, before the rebuilt rows replace the old ones: the view puts focus back in the field
+    /// that had it.
+    /// </summary>
+    public event Action<LogEntryRowViewModel>? EditKept;
 
     /// <summary>
     /// The row menu's Delete: asks on the page's confirmation card, and confirming deletes only
@@ -290,9 +313,7 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
         var entry = row.Entry;
         var title = row.EditTitle;
-        return TryMutate(
-            () => _sections.UpdateLogEntry(entry.Id, entry.LoggedOn, title, entry.Result, entry.Note),
-            refresh: _announce);
+        return SaveEditField(() => _sections.UpdateLogEntry(entry.Id, entry.LoggedOn, title, entry.Result, entry.Note));
     }
 
     /// <summary>
@@ -322,17 +343,15 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
             return true;
         }
 
-        return TryMutate(
-            () =>
+        return SaveEditField(() =>
+        {
+            if (!parsed)
             {
-                if (!parsed)
-                {
-                    throw new DomainException(ItemPanelViewModel.NotANumberText);
-                }
+                throw new DomainException(ItemPanelViewModel.NotANumberText);
+            }
 
-                _sections.UpdateLogEntry(entry.Id, entry.LoggedOn, entry.Title, result, entry.Note);
-            },
-            refresh: _announce);
+            _sections.UpdateLogEntry(entry.Id, entry.LoggedOn, entry.Title, result, entry.Note);
+        });
     }
 
     /// <summary>Saves the edited note when it changed; blank clears it.</summary>
@@ -350,10 +369,8 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
             return true;
         }
 
-        return TryMutate(
-            () => _sections.UpdateLogEntry(
-                entry.Id, entry.LoggedOn, entry.Title, entry.Result, note.Length == 0 ? null : note),
-            refresh: _announce);
+        return SaveEditField(() => _sections.UpdateLogEntry(
+            entry.Id, entry.LoggedOn, entry.Title, entry.Result, note.Length == 0 ? null : note));
     }
 
     /// <summary>
@@ -369,9 +386,7 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
 
         var entry = row.Entry;
         var (title, result, note) = (row.EditTitle, row.EditResult, row.EditNote);
-        var saved = TryMutate(
-            () => _sections.UpdateLogEntry(entry.Id, date, entry.Title, entry.Result, entry.Note),
-            refresh: _announce);
+        var saved = SaveEditField(() => _sections.UpdateLogEntry(entry.Id, date, entry.Title, entry.Result, entry.Note));
         if (EditingRow is { } reloaded)
         {
             reloaded.EditTitle = title;
@@ -380,6 +395,23 @@ public sealed partial class LogSectionViewModel : GuardedViewModelBase
         }
 
         return saved;
+    }
+
+    /// <summary>
+    /// One of the edited row's own saves, through the guard with one reload and one announcement.
+    /// Its reload puts the stored values back in the fields (see <see cref="Load"/>).
+    /// </summary>
+    private bool SaveEditField(Action save)
+    {
+        _savingEditField = true;
+        try
+        {
+            return TryMutate(save, refresh: _announce);
+        }
+        finally
+        {
+            _savingEditField = false;
+        }
     }
 
     /// <summary>
@@ -467,6 +499,28 @@ public sealed partial class LogEntryRowViewModel(
         EditResult = EditResultFor(Entry.Result);
         EditNote = Entry.Note ?? string.Empty;
         IsEditing = true;
+    }
+
+    /// <summary>
+    /// After <see cref="BeginEditing"/> on a rebuilt row: each field typed in on <paramref name="before"/>
+    /// and not yet saved keeps what was typed; a field left as it was takes the value now stored.
+    /// </summary>
+    internal void KeepTyped(LogEntryRowViewModel before)
+    {
+        if (!string.Equals(before.EditTitle, before.Entry.Title, StringComparison.Ordinal))
+        {
+            EditTitle = before.EditTitle;
+        }
+
+        if (!string.Equals(before.EditResult, EditResultFor(before.Entry.Result), StringComparison.Ordinal))
+        {
+            EditResult = before.EditResult;
+        }
+
+        if (!string.Equals(before.EditNote, before.Entry.Note ?? string.Empty, StringComparison.Ordinal))
+        {
+            EditNote = before.EditNote;
+        }
     }
 
     [RelayCommand]

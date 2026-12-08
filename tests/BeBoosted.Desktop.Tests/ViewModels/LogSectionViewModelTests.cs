@@ -870,4 +870,86 @@ public sealed class LogSectionViewModelTests
         Assert.True(scene.Shell.Projects.OnLeft());
         Assert.Equal(20, StoredEntry(scene, row.Id).Result);
     }
+
+    // ---- an outside refresh while a row is being edited (H2) -----------------------------------
+
+    [Fact]
+    public void AnOutsideRefresh_KeepsTheRowEditing_WithWhatWasTyped_AndWritesNothing()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditTitle = "Test 2 · single truss, braced";
+        row.EditResult = "21";
+        row.EditNote = "Cross-bracing added.";
+        var counts = new Counts(scene);
+
+        scene.Shell.Calendar.NotifyTasksMutated();
+
+        Assert.Equal(1, counts.Reloads);
+        var reloaded = Row(scene, row.Id);
+        Assert.NotSame(row, reloaded);
+        Assert.Same(reloaded, scene.Log.EditingRow);
+        Assert.True(reloaded.IsEditing);
+        Assert.Equal(
+            ("Test 2 · single truss, braced", "21", "Cross-bracing added."),
+            (reloaded.EditTitle, reloaded.EditResult, reloaded.EditNote));
+        var stored = StoredEntry(scene, row.Id);
+        Assert.Equal(
+            ("Test 2 · single truss", (double?)19, (string?)null),
+            (stored.Title, stored.Result, stored.Note));
+    }
+
+    [Fact]
+    public void AnOutsideRefresh_TakesAnOutsideChange_ToAFieldNothingWasTypedIn()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditResult = "21";
+        var entry = StoredEntry(scene, row.Id);
+        scene.Sections.UpdateLogEntry(entry.Id, entry.LoggedOn, "Test 2 · renamed elsewhere", entry.Result, "Noted elsewhere.");
+
+        scene.Shell.Calendar.NotifyTasksMutated();
+
+        var reloaded = Row(scene, row.Id);
+        Assert.True(reloaded.IsEditing);
+        Assert.Equal(
+            ("Test 2 · renamed elsewhere", "21", "Noted elsewhere."),
+            (reloaded.EditTitle, reloaded.EditResult, reloaded.EditNote));
+    }
+
+    [Fact]
+    public void AnOutsideRefresh_AfterTheEditedEntryWasDeleted_LeavesEditMode()
+    {
+        var scene = OpenLoadTests();
+        var row = Row(scene, "Test 2 · single truss");
+        row.EditCommand.Execute(null);
+        row.EditTitle = "Test 2 · single truss, braced";
+        scene.Sections.DeleteLogEntry(row.Id);
+
+        scene.Shell.Calendar.NotifyTasksMutated();
+
+        Assert.Null(scene.Log.EditingRow);
+        Assert.DoesNotContain(scene.Log.Entries, e => e.IsEditing);
+        Assert.True(scene.Log.FinishEdit());
+        Assert.Equal(3, scene.Log.Entries.Count);
+    }
+
+    [Fact]
+    public void AnOutsideRefresh_KeepsTheAddEntryRowsTypedFields()
+    {
+        var scene = OpenLoadTests();
+        scene.Log.SetNewEntryDate(Today.AddDays(-1));
+        scene.Log.NewEntryTitle = "Test 5 · glued gussets";
+        scene.Log.NewEntryResult = "33";
+        scene.Log.NewEntryNote = "Still drying.";
+
+        scene.Shell.Calendar.NotifyTasksMutated();
+
+        Assert.Equal(
+            (Today.AddDays(-1), "Test 5 · glued gussets", "33", "Still drying."),
+            (scene.Log.NewEntryDate, scene.Log.NewEntryTitle, scene.Log.NewEntryResult, scene.Log.NewEntryNote));
+        Assert.Equal(4, scene.Log.Entries.Count);
+    }
 }

@@ -547,4 +547,25 @@ public sealed class LogUiTests
         Assert.Equal("kg", EditBox(window, "Test 2 · single truss", "Result").PlaceholderText);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void AnOutsideRefresh_WhileAFieldIsTypedIn_KeepsItsTextAndFocus_AndWritesNothing()
+    {
+        var scene = Show();
+        var window = scene.Window;
+        OpenRowMenu(window, "Test 2 · single truss", "Edit");
+        var note = EditBox(window, "Test 2 · single truss", "Entry note");
+        Click(window, note);
+        window.KeyTextInput("Cross-bracing added.");
+        Render(window);
+
+        scene.Shell.Calendar.NotifyTasksMutated();
+        Render(window);
+
+        var reloaded = EditBox(window, "Test 2 · single truss", "Entry note");
+        Assert.Equal("Cross-bracing added.", reloaded.Text);
+        Assert.True(reloaded.IsFocused);
+        Assert.Null(scene.Sections.GetLogEntries(scene.LoadTests.Id)[2].Note);
+        window.Close();
+    }
 }
