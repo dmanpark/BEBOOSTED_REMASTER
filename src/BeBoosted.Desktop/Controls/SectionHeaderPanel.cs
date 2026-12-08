@@ -9,6 +9,10 @@ namespace BeBoosted.Desktop.Controls;
 /// both fit on one row with <see cref="ColumnSpacing"/> between them; otherwise they move onto a
 /// row of their own under the title, at its left edge, so the two never overlap. With any other
 /// number of children this lays them over each other, as a plain <see cref="Panel"/> does.
+/// The decision is made afresh from the width at hand on every pass: measure decides from the
+/// available width (the layout measures again whenever that width changes, so the reported height
+/// follows), and arrange decides again from the width it is given, so a header arranged narrower
+/// than it was measured at puts the tools under the title rather than over it.
 /// </summary>
 public sealed class SectionHeaderPanel : Panel
 {
@@ -19,9 +23,6 @@ public sealed class SectionHeaderPanel : Panel
     /// <summary>The space between the title's row and the tools' row under it.</summary>
     public static readonly StyledProperty<double> RowSpacingProperty =
         AvaloniaProperty.Register<SectionHeaderPanel, double>(nameof(RowSpacing), 12);
-
-    /// <summary>Measure's decision, kept so arrange lays out the size measure reported.</summary>
-    private bool _toolsBesideTitle = true;
 
     static SectionHeaderPanel()
     {
@@ -52,8 +53,7 @@ public sealed class SectionHeaderPanel : Panel
         tools.Measure(availableSize);
         var (titleSize, toolsSize) = (title.DesiredSize, tools.DesiredSize);
 
-        _toolsBesideTitle = titleSize.Width + ColumnSpacing + toolsSize.Width <= availableSize.Width;
-        return _toolsBesideTitle
+        return FitsBeside(titleSize, toolsSize, availableSize.Width)
             ? new Size(titleSize.Width + ColumnSpacing + toolsSize.Width, Math.Max(titleSize.Height, toolsSize.Height))
             : new Size(Math.Max(titleSize.Width, toolsSize.Width), titleSize.Height + RowSpacing + toolsSize.Height);
     }
@@ -67,7 +67,7 @@ public sealed class SectionHeaderPanel : Panel
 
         var (title, tools) = (Children[0], Children[1]);
         var (titleSize, toolsSize) = (title.DesiredSize, tools.DesiredSize);
-        if (_toolsBesideTitle)
+        if (FitsBeside(titleSize, toolsSize, finalSize.Width))
         {
             // One row; each part is centred in it by its own vertical alignment.
             var height = Math.Max(titleSize.Height, toolsSize.Height);
@@ -80,4 +80,8 @@ public sealed class SectionHeaderPanel : Panel
         tools.Arrange(new Rect(0, titleSize.Height + RowSpacing, toolsSize.Width, toolsSize.Height));
         return finalSize;
     }
+
+    /// <summary>Whether the title and the tools fit on one row of <paramref name="width"/>, with the spacing between.</summary>
+    private bool FitsBeside(Size titleSize, Size toolsSize, double width)
+        => titleSize.Width + ColumnSpacing + toolsSize.Width <= width;
 }

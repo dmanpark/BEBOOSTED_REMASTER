@@ -11,6 +11,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using BeBoosted.Application.Projects;
+using BeBoosted.Desktop.Controls;
 using BeBoosted.Desktop.Seeding;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
@@ -585,5 +586,67 @@ public sealed class TrackerUiTests
         Assert.True(showDropped.Right <= centre.Right + 0.5, $"Show dropped {showDropped} leaves the centre {centre}");
         Assert.True(chips.IsEffectivelyVisible);
         window.Close();
+    }
+
+    /// <summary>
+    /// The header re-decides beside or below whenever its width changes: chips beside the title at
+    /// 1440, on their own row under it at 1100, and beside it again back at 1440.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheHeader_RedecidesBesideOrBelow_AsTheWindowNarrowsAndWidens()
+    {
+        var scene = Show(1440, 960);
+        var window = scene.Window;
+        Click(window, RailEntry(window, "Mobs"));
+
+        AssertChipsBeside(window);
+
+        window.Width = 1100;
+        window.Height = 720;
+        Render(window);
+        var tracker = Tracker(window);
+        var title = BoundsIn(window, Named<TextBlock>(tracker, "TrackerTitle"));
+        var label = BoundsIn(window, Named<TextBlock>(tracker, "TrackerKindLabel"));
+        var chips = BoundsIn(window, Named<Control>(tracker, "TrackerHeaderTools"));
+        Assert.True(chips.Top >= Math.Max(title.Bottom, label.Bottom), $"the chips {chips} are not under the title {title} at 1100");
+        Assert.False(chips.Intersects(title) || chips.Intersects(label), $"the chips {chips} overlap the title {title} at 1100");
+        Assert.True(Math.Abs(chips.Left - title.Left) < 0.5, $"the chips {chips} do not start at the title's left edge {title}");
+
+        window.Width = 1440;
+        window.Height = 960;
+        Render(window);
+
+        AssertChipsBeside(window);
+        window.Close();
+
+        static void AssertChipsBeside(Window window)
+        {
+            var tracker = Tracker(window);
+            var title = BoundsIn(window, Named<TextBlock>(tracker, "TrackerTitle"));
+            var chips = BoundsIn(window, Named<Control>(tracker, "TrackerHeaderTools"));
+            var header = BoundsIn(window, Assert.IsType<SectionHeaderPanel>(Named<Control>(tracker, "TrackerHeaderTools").Parent));
+            Assert.True(chips.Top < title.Bottom && title.Top < chips.Bottom, $"the chips {chips} are not beside the title {title}");
+            Assert.True(chips.Left > title.Right, $"the chips {chips} overlap the title {title}");
+            Assert.True(Math.Abs(chips.Right - header.Right) < 0.5, $"the chips {chips} are not at the header's right end {header}");
+        }
+    }
+
+    /// <summary>
+    /// Arranged narrower than it was measured at (a parent that measures at one width and arranges
+    /// at another), the header decides from the arranged width: the tools go under the title
+    /// rather than right-aligned over it.
+    /// </summary>
+    [AvaloniaFact]
+    public void TheHeaderPanel_ArrangedNarrowerThanMeasured_PutsTheToolsUnderTheTitle()
+    {
+        var title = new Border { Width = 300, Height = 30 };
+        var tools = new Border { Width = 400, Height = 24 };
+        var panel = new SectionHeaderPanel { Children = { title, tools } };
+
+        panel.Measure(new Size(1000, double.PositiveInfinity));
+        panel.Arrange(new Rect(0, 0, 600, panel.DesiredSize.Height));
+
+        Assert.Equal(new Rect(0, 0, 300, 30), title.Bounds);
+        Assert.Equal(new Rect(0, 42, 400, 24), tools.Bounds);
     }
 }
