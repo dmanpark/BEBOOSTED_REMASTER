@@ -400,4 +400,28 @@ public sealed class WritingUiTests
         Assert.Equal(Typed, Editor(window).Text);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void EnterPressedAsTheLeavePromptOpens_Stays()
+    {
+        var resources = new InMemoryResourceRepository();
+        var scene = TypeIntoStory(resources);
+        var window = scene.Window;
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        resources.NextUpdateFailure = new DomainException("The vault door is jammed.");
+        scene.Shell.NavigateCommand.Execute(AppSection.Calendar);
+        Render(window);
+
+        var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
+        Assert.True(card.IsEffectivelyVisible);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: null);
+        Render(window);
+
+        Assert.Equal(AppSection.Projects, scene.Shell.ActiveSection);
+        Assert.Null(scene.Detail.Confirmation);
+        Assert.False(card.IsEffectivelyVisible);
+        Assert.Equal(Typed, Editor(window).Text);
+        window.Close();
+    }
 }

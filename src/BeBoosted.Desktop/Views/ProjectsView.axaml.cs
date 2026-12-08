@@ -126,11 +126,16 @@ public partial class ProjectsView : UserControl
         }
     }
 
+    /// <summary>
+    /// An open card takes focus on its non-destructive button (Keep, or the leave prompt's Stay),
+    /// never on the confirm: a Button presses on Enter's key-down, so an Enter pressed or held as
+    /// the card opens keeps. A Button does not handle Escape, which still reaches the shell.
+    /// </summary>
     private bool FocusOpenPrompt()
         => this.GetVisualDescendants()
             .OfType<Button>()
             .FirstOrDefault(button => button.IsEffectivelyVisible
-                && button.Name is "FilePromptConfirmButton" or "ProjectPromptConfirmButton" or "IndexPromptConfirmButton")
+                && button.Name is "FilePromptKeepButton" or "ProjectPromptKeepButton" or "IndexPromptKeepButton")
             ?.Focus() == true;
 
     /// <summary>

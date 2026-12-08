@@ -529,6 +529,34 @@ public sealed class TrackerUiTests
         window.Close();
     }
 
+    /// <summary>
+    /// The card opens with focus on Keep, never on Delete: an Enter pressed (or held, its repeats
+    /// arriving) as the card opens keeps the item.
+    /// </summary>
+    [AvaloniaFact]
+    public void EnterPressedAsTheItemDeleteCardOpens_KeepsTheItem()
+    {
+        var scene = ShowMobs();
+        var window = scene.Window;
+        var row = Row(window, "Mycelium Knight");
+        var menu = Assert.IsType<ContextMenu>(row.ContextMenu);
+        row.RaiseEvent(new ContextRequestedEventArgs());
+        Render(window);
+        var delete = Assert.Single(menu.Items.OfType<MenuItem>());
+        delete.Command!.Execute(delete.CommandParameter);
+        menu.Close();
+        Render(window);
+
+        var card = Named<Border>(Workspace(window), "ProjectConfirmationCard");
+        Assert.True(card.IsEffectivelyVisible);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: null);
+        Render(window);
+
+        Assert.False(card.IsEffectivelyVisible);
+        Assert.Equal(["Spore Crawler", "Mycelium Knight", "Puffcap"], RowTitles(window));
+        window.Close();
+    }
+
     // ---- the header at narrow widths (F4 fix round 1) -------------------------------------------
 
     private static Rect BoundsIn(Window window, Control control)
