@@ -369,6 +369,17 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Closing the window keeps what a Writing section's editor holds (final review I3). Best
+    /// effort: the close is never cancelled or held, whatever the save does; a failed save is
+    /// reported and logged by the guard as any other is.
+    /// </summary>
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        (DataContext as ShellViewModel)?.SaveBeforeClosing();
+        base.OnClosing(e);
+    }
+
+    /// <summary>
     /// Button raises Click before it runs its Command, so the focus move is posted: the
     /// dismissal (which removes the chip and its button) runs first, then the input gets
     /// focus back with its text untouched.

@@ -1,0 +1,179 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.SequenceSectionView"
+             x:DataType="vm:SequenceSectionViewModel">
+
+  <!-- A Sequence in the project page's center (spec "Sections", Sequence view; frame D1): the
+       title with a mono SEQUENCE under it, then one row per step with its number in mono, the
+       Daily list's round checkbox and the title; a checked title recedes. The step's attached
+       cards sit at the row's end as small chips (kind label in mono, title in Newsreader, as in
+       D1), before the expand chevron. A step with spec text
+       or a linked task expands to show them under its title. An inline Add step row sits at the
+       foot. Rows drag to reorder. Nothing here measures progress: no rings, bars or done-counts. -->
+
+  <UserControl.Styles>
+    <!-- The step's 18px checkbox: the Daily list's round one, lime with a graphite edge once checked. -->
+    <Style Selector="Button.stepCheck">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderStrong}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="Button.stepCheck:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="Button.stepCheck.checked">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+
+    <!-- The row whose panel is open: a lime wash and a lime left edge, as a Tracker's row. -->
+    <Style Selector="Border.sequenceRow.selected">
+      <Setter Property="Background" Value="{DynamicResource BrushLimeWash}" />
+    </Style>
+    <!-- The row a dragged step would take the place of. -->
+    <Style Selector="Border.sequenceRow.dropTarget">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+
+    <!-- The disclosure chevron turns down while the step is open. -->
+    <Style Selector="Path.stepChevron">
+      <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    </Style>
+    <Style Selector="Path.stepChevron.open">
+      <Setter Property="RenderTransform" Value="rotate(90deg)" />
+    </Style>
+
+    <Style Selector="TextBox.addStep">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0,6" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="24,22,24,0">
+    <!-- ================= Header ================= -->
+    <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,14">
+      <TextBlock x:Name="SequenceTitle" Text="{Binding Title}" FontSize="{StaticResource TextSizeSectionTitle}"
+                 FontWeight="SemiBold" LetterSpacing="-0.2" TextTrimming="CharacterEllipsis" />
+      <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" />
+    </StackPanel>
+
+    <!-- ================= Steps ================= -->
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="0,0,0,28">
+        <ItemsControl x:Name="SequenceRows" ItemsSource="{Binding Steps}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:SequenceStepViewModel">
+              <Border x:Name="SequenceRow" Classes="sequenceRow" Classes.selected="{Binding IsSelected}"
+                      Background="Transparent" Padding="0,11"
+                      BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
+                      DragDrop.AllowDrop="True"
+                      PointerPressed="OnRowPointerPressed" PointerMoved="OnRowPointerMoved"
+                      PointerReleased="OnRowPointerReleased" PointerCaptureLost="OnRowPointerCaptureLost">
+                <Border.ContextMenu>
+                  <ContextMenu>
+                    <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
+                              AutomationProperties.Name="{Binding Title, StringFormat='Delete step {0}'}" />
+                  </ContextMenu>
+                </Border.ContextMenu>
+                <Grid ColumnDefinitions="44,34,*,Auto,Auto">
+                  <Border x:Name="SelectedEdge" Grid.Column="0" Width="3" HorizontalAlignment="Left"
+                          Margin="0,-11,0,-11" Background="{StaticResource BrushHighlighterLime}"
+                          IsVisible="{Binding IsSelected}" />
+                  <TextBlock x:Name="StepNumber" Grid.Column="0" Classes="mono" Text="{Binding NumberText}"
+                             FontSize="{StaticResource TextSizeBody}" Margin="8,0,0,0" VerticalAlignment="Top" />
+                  <Button x:Name="StepCheck" Grid.Column="1" Classes="stepCheck" Classes.checked="{Binding IsDone}"
+                          VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,1,0,0"
+                          Command="{Binding ToggleDoneCommand}"
+                          AutomationProperties.Name="{Binding CheckName}" ToolTip.Tip="{Binding CheckName}">
+                    <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                          StrokeThickness="1.8" IsVisible="{Binding IsDone}" />
+                  </Button>
+                  <StackPanel Grid.Column="2" Spacing="5">
+                    <!-- The title opens the step's panel. -->
+                    <Button Classes="link" HorizontalAlignment="Left"
+                            Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding OpenName}">
+                      <TextBlock x:Name="StepTitle" Text="{Binding Title}" Classes.secondary="{Binding IsDone}"
+                                 FontSize="{StaticResource TextSizeBodyLarge}" TextWrapping="Wrap" />
+                    </Button>
+                    <!-- Inset 2px to line up with the title inside its link button. -->
+                    <StackPanel x:Name="StepDetails" Spacing="4" Margin="2,0,0,0" IsVisible="{Binding IsExpanded}">
+                      <TextBlock x:Name="StepSpec" Text="{Binding Spec}" TextWrapping="Wrap"
+                                 IsVisible="{Binding HasSpec}" />
+                      <ItemsControl x:Name="StepLinkedTasks" ItemsSource="{Binding LinkedTasks}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:SequenceLinkedTaskViewModel">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <Button Classes="link" Command="{Binding EditCommand}"
+                                      AutomationProperties.Name="{Binding EditName}">
+                                <TextBlock Classes="secondary" Text="{Binding Title}" TextDecorations="Underline" />
+                              </Button>
+                              <TextBlock Classes="secondary" Text="·" VerticalAlignment="Center"
+                                         IsVisible="{Binding HasSession}" />
+                              <TextBlock Classes="mono secondary" Text="{Binding SessionText}"
+                                         FontSize="{StaticResource TextSizeSmall}" LetterSpacing="0.6"
+                                         VerticalAlignment="Center" IsVisible="{Binding HasSession}" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </StackPanel>
+                  <!-- The step's attached cards: chips at the row's end, before the chevron. -->
+                  <ItemsControl x:Name="StepAttachedChips" Grid.Column="3" ItemsSource="{Binding Attached}"
+                                IsVisible="{Binding HasAttached}" VerticalAlignment="Top" Margin="12,-3,0,0">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:AttachedCardViewModel">
+                        <Border x:Name="StepAttachedChip" Padding="8,3" MaxWidth="220"
+                                Background="{StaticResource BrushPaperWhite}"
+                                BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                                CornerRadius="{StaticResource RadiusControl}">
+                          <StackPanel Orientation="Horizontal" Spacing="7">
+                            <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" VerticalAlignment="Center" />
+                            <TextBlock Classes="serif" Text="{Binding Title}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <!-- Shows or hides the spec text and linked tasks; only a step with either has one. -->
+                  <Button x:Name="StepExpand" Grid.Column="4" Classes="icon" VerticalAlignment="Top"
+                          Margin="8,0,4,0" IsVisible="{Binding CanExpand}"
+                          Command="{Binding ToggleExpandedCommand}"
+                          AutomationProperties.Name="{Binding ExpandName}" ToolTip.Tip="{Binding ExpandName}">
+                    <Path Classes="icon stepChevron" Classes.open="{Binding IsExpanded}"
+                          Data="{StaticResource IconChevronRight}" Width="10" Height="10"
+                          StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}" />
+                  </Button>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- The inline Add step row: type a step, Enter adds it at the end, unchecked. -->
+        <DockPanel Margin="0,8,0,0">
+          <Panel DockPanel.Dock="Left" Width="44">
+            <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                  StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}"
+                  HorizontalAlignment="Left" Margin="8,0,0,0" VerticalAlignment="Center" />
+          </Panel>
+          <TextBox x:Name="AddStepField" Classes="addStep" Text="{Binding NewStepTitle}"
+                   PlaceholderText="Add step" AutomationProperties.Name="Add step"
+                   KeyDown="OnAddStepKeyDown" />
+        </DockPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

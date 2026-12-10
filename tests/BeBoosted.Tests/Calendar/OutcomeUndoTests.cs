@@ -237,7 +237,7 @@ public sealed class OutcomeUndoTests : IDisposable
         var recorded = _world.Service.RecordOutcome(session.Id, BlockOutcome.NeedsMoreTime, TimeSpan.FromMinutes(40));
         Later();
         _world.Service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Stats HW", null, task.Deadline, TimeSpan.FromMinutes(40)));
+            task.Id, new TaskDetailsRequest("Stats HW", null, task.Deadline, TimeSpan.FromMinutes(40), null));
         var changed = _world.Dump();
 
         var refusal = Assert.Throws<DomainException>(() => _world.Service.UndoOutcome(recorded));
@@ -307,7 +307,7 @@ public sealed class OutcomeUndoTests : IDisposable
                 break;
             default:
                 _world.Service.UpdateTaskDetails(
-                    task.Id, new TaskDetailsRequest("Stats HW, part 2", null, task.Deadline, TimeSpan.FromMinutes(40)));
+                    task.Id, new TaskDetailsRequest("Stats HW, part 2", null, task.Deadline, TimeSpan.FromMinutes(40), null));
                 break;
         }
 

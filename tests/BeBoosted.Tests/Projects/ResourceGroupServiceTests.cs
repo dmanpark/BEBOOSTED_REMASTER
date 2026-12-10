@@ -103,6 +103,7 @@ public sealed class ResourceGroupServiceTests
             new SqliteCalendarBlockRepository(f.Database.Factory),
             new SqliteOccurrenceCompletionRepository(f.Database.Factory),
             new SqliteOccurrenceExceptionRepository(f.Database.Factory), f, f.Groups,
+            new SqliteAreaRepository(f.Database.Factory), new SqliteProjectSectionRepository(f.Database.Factory),
             provenanceInvalidator: null, reconciler: reconciler);
 
     /// <summary>
@@ -240,7 +241,8 @@ public sealed class ResourceGroupServiceTests
         if (unclaimTheProject)
         {
             f.Projects.Update(Project.Rehydrate(
-                f.Project.Id, f.Project.Name, f.Project.AccentColor, f.Now, f.Now, string.Empty));
+                f.Project.Id, f.Project.Name, f.Project.AccentColor, f.Now, f.Now, string.Empty,
+                f.Project.AreaId, f.Project.Status, f.Project.TargetDate));
         }
         else
         {

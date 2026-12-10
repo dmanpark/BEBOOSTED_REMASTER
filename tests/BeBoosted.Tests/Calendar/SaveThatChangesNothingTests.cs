@@ -127,7 +127,7 @@ public sealed class SaveThatChangesNothingTests : IDisposable
         var afterNeedsMoreTime = _world.Dump();
 
         _world.Service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Stats HW", null, null, TimeSpan.FromMinutes(40)),
+            task.Id, new TaskDetailsRequest("Stats HW", null, null, TimeSpan.FromMinutes(40), null),
             new TaskCompletionRequest(Tuesday, Completed: false));
 
         Assert.Equal(afterNeedsMoreTime, _world.Dump());
@@ -150,7 +150,7 @@ public sealed class SaveThatChangesNothingTests : IDisposable
         var session = _world.World.AddOneOff(task, Tuesday.AddDays(1), At(9), At(10));
         _world.Later();
         var schedule = new TaskScheduleRequest(Tuesday.AddDays(1), At(9), At(10), null, Title: "  ");
-        var details = new TaskDetailsRequest("  Stats HW ", null, Tuesday.AddDays(10), TimeSpan.FromMinutes(60));
+        var details = new TaskDetailsRequest("  Stats HW ", null, Tuesday.AddDays(10), TimeSpan.FromMinutes(60), null);
         var unchanged = _world.Dump();
 
         _world.Service.UpdateSessionSchedule(task.Id, session.Id, schedule, null, null, out var sessionChanged);

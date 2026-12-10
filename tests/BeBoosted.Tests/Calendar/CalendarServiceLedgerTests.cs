@@ -142,7 +142,7 @@ public sealed class CalendarServiceLedgerTests : IDisposable
     {
         var (task, _) = AddOneOffSession();
         var details = new TaskDetailsRequest(
-            task.Title, task.ProjectId, task.Deadline, task.EstimatedDuration);
+            task.Title, task.ProjectId, task.Deadline, task.EstimatedDuration, task.SectionItemId);
 
         _service.UpdateTaskDetails(
             task.Id, details, new TaskCompletionRequest(Date, Completed: true));

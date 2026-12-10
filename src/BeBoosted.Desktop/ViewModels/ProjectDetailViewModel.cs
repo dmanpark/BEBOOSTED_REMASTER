@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Avalonia.Media;
 using BeBoosted.Application.Projects;
 using BeBoosted.Desktop.Services;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -65,7 +67,11 @@ public sealed record ProjectTaskStatusInfo(
 internal sealed record HeldOccurrence(
     Domain.CalendarBlockId BlockId, DateOnly Date, DateOnly OriginalDate, TimeOnly StartTime, bool Done);
 
-/// <summary>Frame 05: a deliberately sparse project — tasks, upcoming blocks, and Files.</summary>
+/// <summary>
+/// The project page (Slice A): a header, a section rail, the selected entry in the center, and
+/// a right column with this project's tasks. Frame 05's content, rearranged; the same view
+/// model hosts it.
+/// </summary>
 public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 {
     private readonly ProjectsViewModel _owner;
@@ -74,6 +80,7 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     private readonly Application.Calendar.CalendarService _calendar;
     private readonly Application.Abstractions.IClock _clock;
     private readonly DriveServices _drive;
+    private readonly SectionService _sections;
 
     public ProjectDetailViewModel(
         ProjectsViewModel owner,
@@ -83,24 +90,206 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         Application.Calendar.CalendarService calendar,
         Application.Abstractions.IClock clock,
         INoticeSink notices,
-        DriveServices drive)
+        DriveServices drive,
+        SectionService sections)
         : base(notices)
     {
         _owner = owner;
         _service = service;
+        _sections = sections;
         _files = files;
         _calendar = calendar;
         _clock = clock;
         _drive = drive;
         Project = project;
+        RailEntries.Add(_boardEntry);
+        SelectedRailEntry = _boardEntry;
+        Board = new BoardViewModel(
+            owner, this, service, clock, project.Id, project.AccentColor, owner.BoardSearchDelay, notices);
         Refresh();
     }
 
+    /// <summary>The center's Board. It lives as long as this page, so a File opened from it comes back to it unchanged.</summary>
+    public BoardViewModel Board { get; }
+
     public Project Project { get; private set; }
+
+    private readonly ProjectRailEntryViewModel _boardEntry = ProjectRailEntryViewModel.Board();
+
+    /// <summary>
+    /// The section rail's entries: the Board first, then the project's sections in their order.
+    /// Every kind is listed: Trackers, Sequences, Logs and Writing sections.
+    /// Entries keep their instances across refreshes, so the rail's selection survives a write.
+    /// </summary>
+    public ObservableCollection<ProjectRailEntryViewModel> RailEntries { get; } = [];
+
+    /// <summary>The entry the center shows. Opening a project always lands on the Board.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBoardSelected))]
+    public partial ProjectRailEntryViewModel? SelectedRailEntry { get; set; }
+
+    /// <summary>The Tracker the center shows, or null while the Board is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTrackerSelected))]
+    public partial TrackerSectionViewModel? Tracker { get; private set; }
+
+    /// <summary>The Sequence the center shows, or null while the Board or a Tracker is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSequenceSelected))]
+    public partial SequenceSectionViewModel? Sequence { get; private set; }
+
+    /// <summary>The Log the center shows, or null while another entry is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLogSelected))]
+    public partial LogSectionViewModel? Log { get; private set; }
+
+    /// <summary>The Writing section the center shows, or null while another entry is selected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWritingSelected))]
+    public partial WritingSectionViewModel? Writing { get; private set; }
+
+    /// <summary>The open item panel over the right column, or null when none is open.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsItemPanelOpen))]
+    public partial ItemPanelViewModel? ItemPanel { get; private set; }
+
+    public bool IsItemPanelOpen => ItemPanel is not null;
+
+    public bool IsBoardSelected => SelectedRailEntry is null || SelectedRailEntry.IsBoard;
+
+    public bool IsTrackerSelected => Tracker is not null;
+
+    public bool IsSequenceSelected => Sequence is not null;
+
+    public bool IsLogSelected => Log is not null;
+
+    public bool IsWritingSelected => Writing is not null;
 
     public string Name => Project.Name;
 
     public IBrush AccentBrush => ProjectsViewModel.BrushFor(Project.AccentColor);
+
+    // ---- the header's area chip, status button and target date (Slice B) ----------------
+
+    /// <summary>What the area chip offers: every area, No area, then New area….</summary>
+    public ObservableCollection<AreaOptionViewModel> AreaOptions { get; } = [];
+
+    /// <summary>The project's area, or "No area".</summary>
+    [ObservableProperty]
+    public partial string AreaChipText { get; private set; } = ProjectGroupViewModel.NoAreaTitle;
+
+    public string AreaChipName => $"Area: {AreaChipText}";
+
+    /// <summary>The status button's word: Active, Paused or Done.</summary>
+    public string StatusText => ProjectStatusOptionViewModel.LabelFor(Project.Status);
+
+    public string StatusName => $"Status: {StatusText}";
+
+    /// <summary>The status menu, in the Copy table's order.</summary>
+    public IReadOnlyList<ProjectStatusOptionViewModel> StatusOptions
+        => [.. Enum.GetValues<ProjectStatus>().Select(s => new ProjectStatusOptionViewModel(s, s == Project.Status))];
+
+    public bool HasTargetDate => Project.TargetDate is not null;
+
+    /// <summary>The target date in mono, as the index card shows it; null when unset.</summary>
+    public string? TargetDateText
+        => Project.TargetDate is { } date ? ProjectsViewModel.FormatTargetDate(date, _clock.Today) : null;
+
+    public string TargetDateName => TargetDateText is { } text ? $"Target date {text}" : "Set the target date";
+
+    /// <summary>The date the picker opens on: the target date, or today when there is none.</summary>
+    public DateTimeOffset PickerDate
+        => new((Project.TargetDate ?? _clock.Today).ToDateTime(TimeOnly.MinValue));
+
+    /// <summary>The name typed into the area chip's New area… prompt.</summary>
+    [ObservableProperty]
+    public partial string NewAreaName { get; set; } = string.Empty;
+
+    /// <summary>Choosing the status the project already has changes nothing and announces nothing.</summary>
+    public void SetStatus(ProjectStatus status)
+    {
+        if (status == Project.Status)
+        {
+            return;
+        }
+
+        _owner.MutateProjects(() => _service.SetProjectStatus(Project.Id, status));
+    }
+
+    /// <summary>Moves the project to the chosen area, or out of every area for No area.</summary>
+    public void MoveToArea(AreaOptionViewModel option)
+    {
+        if (option.IsNewArea || option.AreaId == Project.AreaId)
+        {
+            return;
+        }
+
+        _owner.MutateProjects(() => _service.MoveProjectToArea(Project.Id, option.AreaId));
+    }
+
+    /// <summary>
+    /// New area… from the chip: creates the area and moves the project into it as one unit, so a
+    /// failed move leaves no area behind for a retry to duplicate.
+    /// A blank name is the area's to refuse, and its sentence reaches the notice bar unchanged.
+    /// </summary>
+    public bool TryCreateAreaHere()
+    {
+        var created = _owner.MutateProjects(() => _service.MoveProjectToNewArea(Project.Id, NewAreaName));
+        if (created)
+        {
+            NewAreaName = string.Empty;
+        }
+
+        return created;
+    }
+
+    /// <summary>Sets the target date, or clears it with null.</summary>
+    public void SetTargetDate(DateOnly? date)
+    {
+        if (date == Project.TargetDate)
+        {
+            return;
+        }
+
+        _owner.MutateProjects(() => _service.SetProjectTargetDate(Project.Id, date));
+    }
+
+    [RelayCommand]
+    private void ClearTargetDate() => SetTargetDate(null);
+
+    /// <summary>
+    /// Takes the stored project afresh (its area, status and date are changed from here and
+    /// from the index) and rebuilds the chip's choices.
+    /// </summary>
+    private void RefreshHeader()
+    {
+        if (_owner.FindProject(Project.Id) is { } fresh)
+        {
+            Project = fresh;
+        }
+
+        var areas = _owner.GetAreas();
+        AreaOptions.Clear();
+        foreach (var area in areas)
+        {
+            AreaOptions.Add(AreaOptionViewModel.For(area, area.Id == Project.AreaId));
+        }
+
+        var current = areas.FirstOrDefault(a => a.Id == Project.AreaId);
+        AreaOptions.Add(AreaOptionViewModel.NoArea(current is null));
+        AreaOptions.Add(AreaOptionViewModel.NewArea());
+        AreaChipText = current?.Name ?? ProjectGroupViewModel.NoAreaTitle;
+
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(AreaChipName));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusName));
+        OnPropertyChanged(nameof(StatusOptions));
+        OnPropertyChanged(nameof(HasTargetDate));
+        OnPropertyChanged(nameof(TargetDateText));
+        OnPropertyChanged(nameof(TargetDateName));
+        OnPropertyChanged(nameof(PickerDate));
+    }
 
     /// <summary>
     /// Every task in this project, exactly once. A task's sessions are folded into its
@@ -206,6 +395,16 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         };
     }
 
+    /// <summary>
+    /// Puts a Board action's two-step confirmation (Remove a card, Delete a File) on this page's
+    /// confirmation card, through the same pending-action slot the project's own delete uses.
+    /// </summary>
+    internal void Ask(ConfirmationPrompt prompt, Action confirmed)
+    {
+        Confirmation = prompt;
+        _pendingConfirmedAction = confirmed;
+    }
+
     [RelayCommand]
     private void ConfirmPrompt()
     {
@@ -222,8 +421,582 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
         _pendingConfirmedAction = null;
     }
 
+    // ---- sections: the rail, + Section, and the rail's menu (Slice C) ---------------------
+
+    /// <summary>
+    /// The kinds + Section offers, one line each in the Copy table's words: all four.
+    /// </summary>
+    public IReadOnlyList<NewSectionKindViewModel> NewSectionKinds
+        => field ??= [
+            new NewSectionKindViewModel(this, SectionKind.Tracker, "Tracker · Named items with a status"),
+            new NewSectionKindViewModel(this, SectionKind.Sequence, "Sequence · Steps in order"),
+            new NewSectionKindViewModel(this, SectionKind.Log, "Log · Dated entries with a result"),
+            new NewSectionKindViewModel(this, SectionKind.Writing, "Writing · One long note"),
+        ];
+
+    /// <summary>The kind + Section will create; Tracker until another line is chosen.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsNewSectionLabel))]
+    [NotifyPropertyChangedFor(nameof(NewSectionLabelName))]
+    [NotifyPropertyChangedFor(nameof(ShowsNewSectionLogFields))]
+    public partial SectionKind NewSectionKind { get; set; } = SectionKind.Tracker;
+
+    /// <summary>A Tracker's number and a Log's result each have a label to ask for.</summary>
+    public bool ShowsNewSectionLabel => NewSectionKind is SectionKind.Tracker or SectionKind.Log;
+
+    /// <summary>The label field's caption and accessible name: a Log's is its result, a Tracker's its number.</summary>
+    public string NewSectionLabelName => NewSectionKind == SectionKind.Log ? "Result label" : "Number label";
+
+    /// <summary>Only a Log asks for its result's unit and direction.</summary>
+    public bool ShowsNewSectionLogFields => NewSectionKind == SectionKind.Log;
+
+    /// <summary>A new Log's result unit ("kg"); optional.</summary>
+    [ObservableProperty]
+    public partial string NewSectionUnit { get; set; } = string.Empty;
+
+    /// <summary>Which way a new Log's best result runs; higher until Lower is chosen.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewSectionLowerIsBetter))]
+    public partial bool NewSectionHigherIsBetter { get; set; } = true;
+
+    /// <summary>The other side of <see cref="NewSectionHigherIsBetter"/>, for the direction's second choice.</summary>
+    public bool NewSectionLowerIsBetter
+    {
+        get => !NewSectionHigherIsBetter;
+        set => NewSectionHigherIsBetter = !value;
+    }
+
+    partial void OnNewSectionKindChanged(SectionKind value)
+    {
+        foreach (var kind in NewSectionKinds)
+        {
+            kind.IsSelected = kind.Kind == value;
+        }
+    }
+
+    /// <summary>The name typed into + Section.</summary>
+    [ObservableProperty]
+    public partial string NewSectionName { get; set; } = string.Empty;
+
+    /// <summary>The Tracker's number label typed into + Section ("Qty", "HP"); optional.</summary>
+    [ObservableProperty]
+    public partial string NewSectionLabel { get; set; } = string.Empty;
+
+    /// <summary>+ Section opens clean.</summary>
+    public void BeginNewSection()
+    {
+        NewSectionName = string.Empty;
+        NewSectionLabel = string.Empty;
+        NewSectionUnit = string.Empty;
+        NewSectionHigherIsBetter = true;
+        NewSectionKind = SectionKind.Tracker;
+    }
+
+    /// <summary>
+    /// Creates a section of the chosen kind at the end of the rail and shows it; a Sequence takes
+    /// no number label, and only a Log takes a unit and direction, whatever was typed before the
+    /// kind was chosen. A Writing section takes no label either: it is made with its Note (and,
+    /// when the project has no ordinary File, a File called "Notes") in one unit.
+    /// A refused name keeps what was typed and the flyout open; the notice says why.
+    /// </summary>
+    public bool TryCreateSection()
+    {
+        ProjectSectionId? created = null;
+        var kind = NewSectionKind;
+        var name = NewSectionName;
+        var label = ShowsNewSectionLabel ? NewSectionLabel : null;
+        var unit = ShowsNewSectionLogFields ? NewSectionUnit : null;
+        var higherIsBetter = !ShowsNewSectionLogFields || NewSectionHigherIsBetter;
+        if (!TryMutate(
+                () => created = kind == SectionKind.Writing
+                    ? _service.CreateWritingSection(Project.Id, name).Id
+                    : _sections.CreateSection(Project.Id, kind, name, label, unit, higherIsBetter).Id,
+                refresh: _owner.NotifyTasksMutated))
+        {
+            return false;
+        }
+
+        BeginNewSection();
+        if (RailEntries.FirstOrDefault(entry => entry.SectionId == created) is { } shown)
+        {
+            SelectedRailEntry = shown;
+        }
+
+        return true;
+    }
+
+    internal bool RenameSection(ProjectRailEntryViewModel entry, string title)
+        => entry.SectionId is { } id
+            && TryMutate(() => _sections.RenameSection(id, title), refresh: _owner.NotifyTasksMutated);
+
+    internal bool SetSectionLabel(ProjectRailEntryViewModel entry, string label)
+        => entry.SectionId is { } id
+            && TryMutate(() => _sections.SetSectionNumberLabel(id, label), refresh: _owner.NotifyTasksMutated);
+
+    /// <summary>A Log's Edit labels: its result label, unit and direction, in one write.</summary>
+    internal bool SetLogLabels(ProjectRailEntryViewModel entry, string label, string unit, bool higherIsBetter)
+        => entry.SectionId is { } id
+            && TryMutate(
+                () => _sections.SetSectionLogFormat(id, label, unit, higherIsBetter),
+                refresh: _owner.NotifyTasksMutated);
+
+    /// <summary>
+    /// A Log's delete sentence: its entries counted, the singular for one, and the empty
+    /// section's own sentence. Log entries link to no task and no card, so nothing else is said.
+    /// </summary>
+    internal static string DeleteLogText(string title, int entries) => entries switch
+    {
+        0 => $"Delete '{title}'? It's empty, so nothing else goes with it.",
+        1 => $"Delete '{title}'? Its 1 entry goes with it.",
+        _ => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture, $"Delete '{title}'? Its {entries} entries go with it."),
+    };
+
+    /// <summary>
+    /// The delete sentence in the owner's wording (2026-12-03): single quotes as the app's other
+    /// delete prompts use, the singular for one item, and its own sentence for an empty section.
+    /// </summary>
+    internal static string DeleteSectionText(string title, int items) => items switch
+    {
+        0 => $"Delete '{title}'? It's empty, so nothing else goes with it.",
+        1 => $"Delete '{title}'? Its 1 item goes with it. Tasks linked to it stay, unlinked. Board cards stay.",
+        _ => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"Delete '{title}'? Its {items} items go with it. Tasks linked to them stay, unlinked. Board cards stay."),
+    };
+
+    /// <summary>
+    /// A Writing section's delete sentence: its Note stays, so nothing is said to go with it.
+    /// It names the Note's File, or, once the Note is already gone, says nothing else is deleted.
+    /// </summary>
+    internal static string DeleteWritingText(string title, string? noteFile) => noteFile is { } file
+        ? $"Delete '{title}'? Its note stays in {file}."
+        : $"Delete '{title}'? Nothing else is deleted.";
+
+    /// <summary>The title of the File holding a Writing section's Note, or null when there is no Note.</summary>
+    private string? NoteFileTitle(ProjectSectionId id)
+        => _sections.GetSections(Project.Id).FirstOrDefault(s => s.Id == id)?.NoteResourceId is { } noteId
+            && _owner.FindResource(noteId) is { } note
+                ? _files.GetById(note.FileId)?.Title
+                : null;
+
+    /// <summary>The confirmation card's button for a section delete.</summary>
+    public const string DeleteSectionConfirmLabel = "Delete section";
+
+    /// <summary>
+    /// Deleting a section asks first, on this page's confirmation card, counting the items that
+    /// go with it. Confirming deletes the section; the database takes its items and unlinks
+    /// their tasks, and no Board card is touched.
+    /// </summary>
+    internal void RequestDeleteSection(ProjectRailEntryViewModel entry)
+    {
+        if (entry.SectionId is not { } id)
+        {
+            return;
+        }
+
+        var isLog = entry.IsLog;
+        var isWriting = entry.IsWriting;
+        var count = 0;
+        string? noteFile = null;
+        if (!TryRead(
+                () =>
+                {
+                    if (isWriting)
+                    {
+                        noteFile = NoteFileTitle(id);
+                    }
+                    else
+                    {
+                        count = isLog ? _sections.GetLogEntries(id).Count : _sections.GetItems(id).Count;
+                    }
+                },
+                TrackerSectionViewModel.ReadFailedText))
+        {
+            return;
+        }
+
+        var message = isWriting
+            ? DeleteWritingText(entry.Title, noteFile)
+            : isLog ? DeleteLogText(entry.Title, count) : DeleteSectionText(entry.Title, count);
+        Ask(
+            new ConfirmationPrompt(message, DeleteSectionConfirmLabel, IsTaskDeletion: false),
+            () => TryMutate(() => _sections.DeleteSection(id), refresh: _owner.NotifyTasksMutated));
+    }
+
+    /// <summary>Whether dropping one rail entry on another would move a section. The Board never moves and never takes a drop.</summary>
+    public bool CanMoveSection(ProjectRailEntryViewModel moved, ProjectRailEntryViewModel target)
+        => moved.IsSection && target.IsSection && moved.SectionId != target.SectionId;
+
+    /// <summary>
+    /// Moves a section to the place of the section it was dropped on, in the project's full order:
+    /// upward it goes before that section, downward after it.
+    /// </summary>
+    public bool MoveSection(ProjectRailEntryViewModel moved, ProjectRailEntryViewModel target)
+    {
+        if (!CanMoveSection(moved, target) || moved.SectionId is not { } id || target.SectionId is not { } onto)
+        {
+            return false;
+        }
+
+        return TryMutate(
+            () =>
+            {
+                var ordered = _sections.GetSections(Project.Id);
+                var index = ordered.ToList().FindIndex(section => section.Id == onto);
+                if (index < 0)
+                {
+                    throw new DomainException("That section no longer exists.");
+                }
+
+                _sections.MoveSection(id, index);
+            },
+            refresh: _owner.NotifyTasksMutated);
+    }
+
+    /// <summary>A rail selection shows the Board, or builds the selected Tracker's or Sequence's view.</summary>
+    partial void OnSelectedRailEntryChanged(ProjectRailEntryViewModel? value)
+    {
+        // The rail's list moving its entries can push a passing selection back here; the
+        // refresh puts the real one back when it is done.
+        if (_refreshingRail)
+        {
+            return;
+        }
+
+        // Leaving a Writing section keeps what was typed in its editor (E3).
+        if (Writing is { } leaving && value?.SectionId != leaving.SectionId)
+        {
+            leaving.SaveIfDirty();
+        }
+
+        // Leaving a Log commits the row in edit mode, as clicking away would; a refused commit
+        // says why and the section changes anyway, as for Writing (F4).
+        if (Log is { } leavingLog && value?.SectionId != leavingLog.SectionId)
+        {
+            leavingLog.CommitPending();
+        }
+
+        if (value?.Section is { Kind: SectionKind.Tracker } section)
+        {
+            if (Tracker?.SectionId != section.Id)
+            {
+                var tracker = new TrackerSectionViewModel(
+                    section, _sections, _clock, _notices, _owner.NotifyTasksMutated, Ask);
+                tracker.ItemSelected += OpenItem;
+                Sequence = null;
+                Log = null;
+                Writing = null;
+                Tracker = tracker;
+            }
+        }
+        else if (value?.Section is { Kind: SectionKind.Sequence } steps)
+        {
+            if (Sequence?.SectionId != steps.Id)
+            {
+                var sequence = new SequenceSectionViewModel(
+                    steps, _stepLinks, _sections, _notices, _owner.NotifyTasksMutated, _owner.RequestTaskEdit, Ask);
+                sequence.StepSelected += OpenItem;
+                Tracker = null;
+                Log = null;
+                Writing = null;
+                Sequence = sequence;
+            }
+        }
+        else if (value?.Section is { Kind: SectionKind.Log } entries)
+        {
+            if (Log?.SectionId != entries.Id)
+            {
+                Tracker = null;
+                Sequence = null;
+                Writing = null;
+                Log = new LogSectionViewModel(entries, _sections, _clock, _notices, _owner.NotifyTasksMutated, Ask);
+            }
+        }
+        else if (value?.Section is { Kind: SectionKind.Writing } writing)
+        {
+            if (Writing?.SectionId != writing.Id)
+            {
+                Tracker = null;
+                Sequence = null;
+                Log = null;
+                Writing = new WritingSectionViewModel(
+                    writing, _owner.FindResource, noteId => _owner.NoteReaderFor(Project, noteId),
+                    _service, _owner.NotifyTasksMutated, _clock, _notices);
+            }
+        }
+        else
+        {
+            Tracker = null;
+            Sequence = null;
+            Log = null;
+            Writing = null;
+        }
+    }
+
+    /// <summary>
+    /// The page is being left (another project, the project list, or another section of the app):
+    /// a Writing section's editor saves what was typed in it (E3), and a Log row in edit mode
+    /// commits its fields (F4). Returns false when that save failed.
+    /// </summary>
+    internal bool SaveBeforeLeaving() => (Log?.CommitPending() ?? true) && (Writing?.SaveIfDirty() ?? true);
+
+    /// <summary>The leave prompt's buttons (spec Copy table, "Leaving after a save failed twice").</summary>
+    internal const string LeaveConfirmLabel = "Leave";
+
+    internal const string StayLabel = "Stay";
+
+    /// <summary>
+    /// A leave the person asked for (the rail, another project, Back; F3): saves a Writing
+    /// section's editor first. The first failed save stays put with its notice; a later one, with
+    /// nothing saved, finished or typed since, asks on this page's card. <c>Stay</c> changes
+    /// nothing; <c>Leave</c> drops the unsaved text, with no write, and runs <paramref name="leave"/>.
+    /// Returns true when the page can be left now.
+    /// </summary>
+    internal bool LeaveOrAsk(Action leave)
+    {
+        // A Log row in edit mode commits first; a refused commit stays put with the notice (F4).
+        // The refusal puts the field back from the store, so the next leave goes.
+        if (Log is { } log && !log.CommitPending())
+        {
+            return false;
+        }
+
+        if (Writing is not { } writing || writing.SaveToLeave(out var askToLeave))
+        {
+            return true;
+        }
+
+        if (askToLeave)
+        {
+            // The card does not block the page: text typed after it opened (or another section
+            // shown) is not what was asked about, so Leave then tries the save again instead.
+            var asked = writing.EditText;
+            Ask(
+                new ConfirmationPrompt(
+                    $"Leave without saving? Your edits to '{writing.Title}' will be lost.",
+                    LeaveConfirmLabel,
+                    IsTaskDeletion: false)
+                { KeepLabel = StayLabel },
+                () =>
+                {
+                    if (ReferenceEquals(Writing, writing)
+                        && string.Equals(writing.EditText, asked, StringComparison.Ordinal))
+                    {
+                        writing.DiscardEdits();
+                    }
+
+                    leave();
+                });
+        }
+
+        return false;
+    }
+
+    /// <summary>Another section, or the Board, closes the item panel: it belongs to the section it opened from.</summary>
+    partial void OnTrackerChanged(TrackerSectionViewModel? value) => CloseItemPanel();
+
+    partial void OnSequenceChanged(SequenceSectionViewModel? value) => CloseItemPanel();
+
+    partial void OnLogChanged(LogSectionViewModel? value) => CloseItemPanel();
+
+    partial void OnWritingChanged(WritingSectionViewModel? value) => CloseItemPanel();
+
+    /// <summary>The section the center shows, when it holds items: the item panel opens on its items.</summary>
+    private ProjectSection? ShownItemSection => Tracker?.Section ?? Sequence?.Section;
+
+    /// <summary>Marks the row of the item whose panel is open, or clears the mark.</summary>
+    private void MarkSelectedItem(SectionItemId? id)
+    {
+        if (Tracker is { } tracker)
+        {
+            tracker.SelectedItemId = id;
+        }
+
+        if (Sequence is { } sequence)
+        {
+            sequence.SelectedItemId = id;
+        }
+    }
+
+    /// <summary>
+    /// Opens the item panel on an item of the shown Tracker (C4) or a step of the shown Sequence,
+    /// over the right column, and marks its row. Opening the item already shown changes nothing.
+    /// A failed read leaves the panel as it was; the notice says why.
+    /// </summary>
+    internal void OpenItem(SectionItemId id)
+    {
+        if (ShownItemSection is not { } section || ItemPanel?.ItemId == id)
+        {
+            return;
+        }
+
+        ItemPanelViewModel? panel = null;
+        if (!TryRead(
+                () => panel = ItemPanelViewModel.Read(
+                    id, section, _sections, _notices, _owner.NotifyTasksMutated, CloseItemPanelKeepingEdits),
+                TrackerSectionViewModel.ReadFailedText))
+        {
+            return;
+        }
+
+        ItemPanel?.MarkClosed();
+        ItemPanel = panel;
+        MarkSelectedItem(id);
+    }
+
+    /// <summary>
+    /// × or Escape: commits what was typed in the panel, as clicking away would, then closes it.
+    /// When a commit reports an error the panel stays open so the person sees the field.
+    /// </summary>
+    public void CloseItemPanelKeepingEdits()
+    {
+        if (ItemPanel is { } panel && !panel.CommitPending() && ReferenceEquals(ItemPanel, panel))
+        {
+            return;
+        }
+
+        CloseItemPanel();
+    }
+
+    /// <summary>Closes the item panel without committing anything (another section, or the item is gone).</summary>
+    public void CloseItemPanel()
+    {
+        if (ItemPanel is not { } panel)
+        {
+            return;
+        }
+
+        panel.MarkClosed();
+        ItemPanel = null;
+        MarkSelectedItem(null);
+    }
+
+    /// <summary>
+    /// Brings the rail up to the stored sections, keeping each entry's instance: gone ones leave,
+    /// new ones arrive, the rest are updated and put in order behind the Board. A selected
+    /// section that is gone falls back to the Board; a selected Tracker or Sequence reloads once.
+    /// </summary>
+    private void RefreshSections()
+    {
+        var sections = _sections.GetSections(Project.Id)
+            .Where(s => s.Kind is SectionKind.Tracker or SectionKind.Sequence or SectionKind.Log or SectionKind.Writing)
+            .ToList();
+        var ids = sections.Select(s => s.Id).ToHashSet();
+        var selected = SelectedRailEntry;
+        if (selected is { SectionId: { } selectedId } && !ids.Contains(selectedId))
+        {
+            SelectedRailEntry = _boardEntry;
+        }
+
+        selected = SelectedRailEntry;
+        _refreshingRail = true;
+        try
+        {
+            SyncRail(sections, ids);
+        }
+        finally
+        {
+            _refreshingRail = false;
+        }
+
+        if (!ReferenceEquals(SelectedRailEntry, selected))
+        {
+            SelectedRailEntry = selected;
+        }
+
+        ProjectSection? shown = null;
+        if (Tracker is { } tracker && sections.FirstOrDefault(s => s.Id == tracker.SectionId) is { } fresh)
+        {
+            tracker.Reload(fresh);
+            shown = fresh;
+        }
+        else if (Sequence is { } sequence && sections.FirstOrDefault(s => s.Id == sequence.SectionId) is { } freshSteps)
+        {
+            sequence.Reload(freshSteps, _stepLinks);
+            shown = freshSteps;
+        }
+        else if (Log is { } log && sections.FirstOrDefault(s => s.Id == log.SectionId) is { } freshLog)
+        {
+            log.Reload(freshLog);
+        }
+        else if (Writing is { } writing && sections.FirstOrDefault(s => s.Id == writing.SectionId) is { } freshWriting)
+        {
+            writing.Reload(freshWriting);
+        }
+
+        // The open panel reloads with the page, once; an item deleted meanwhile closes it.
+        if (shown is not null && ItemPanel is { } panel && !panel.Reload(shown))
+        {
+            CloseItemPanel();
+        }
+    }
+
+    /// <summary>The open tasks linked to items of this project, with their next sessions, as of the last refresh.</summary>
+    private IReadOnlyList<SequenceStepLink> _stepLinks = [];
+
+    /// <summary>
+    /// Each open task that links to an item, with its next upcoming session in mono capitals
+    /// (<c>THU 3:00 – 4:30 PM</c>), for the Sequence's linked-task lines.
+    /// </summary>
+    private static List<SequenceStepLink> StepLinksFor(
+        IEnumerable<TaskItem> open, Dictionary<TaskId, List<ProjectScheduledBlock>> sessionsByTask)
+    {
+        var links = new List<SequenceStepLink>();
+        foreach (var task in open)
+        {
+            if (task.SectionItemId is not { } itemId)
+            {
+                continue;
+            }
+
+            var next = sessionsByTask.GetValueOrDefault(task.Id)?
+                .Where(s => s.State == ProjectBlockState.Upcoming)
+                .OrderBy(s => s.Date)
+                .ThenBy(s => s.StartTime)
+                .FirstOrDefault();
+            var text = next is null
+                ? null
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{next.Date:ddd} {SessionListBuilder.TimeRange(next.StartTime, next.EndTime)}").ToUpperInvariant();
+            links.Add(new SequenceStepLink(itemId, task.Id, task.Title, text));
+        }
+
+        return links;
+    }
+
+    private bool _refreshingRail;
+
+    private void SyncRail(List<ProjectSection> sections, HashSet<ProjectSectionId> ids)
+    {
+        foreach (var gone in RailEntries.Where(e => e.SectionId is { } id && !ids.Contains(id)).ToList())
+        {
+            RailEntries.Remove(gone);
+        }
+
+        for (var position = 0; position < sections.Count; position++)
+        {
+            var section = sections[position];
+            var existing = RailEntries.FirstOrDefault(e => e.SectionId == section.Id);
+            if (existing is null)
+            {
+                RailEntries.Insert(position + 1, ProjectRailEntryViewModel.For(this, section));
+                continue;
+            }
+
+            existing.Update(section);
+            var at = RailEntries.IndexOf(existing);
+            if (at != position + 1)
+            {
+                RailEntries.Move(at, position + 1);
+            }
+        }
+    }
+
     public void Refresh()
     {
+        RefreshHeader();
         var (open, recent) = _service.GetProjectTasks(Project.Id);
         _openTaskCount = open.Count;
         var sessionsByTask = _service.GetScheduledBlocks(Project.Id)
@@ -276,10 +1049,24 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
             Tasks.Add(row);
         }
 
+        var files = _files.GetForProject(Project.Id);
         Files.Clear();
-        foreach (var file in _files.GetForProject(Project.Id))
+        foreach (var file in files)
         {
-            Files.Add(new FolioCardViewModel(this, file, _service.CountResources(file.Id), Project.AccentColor));
+            Files.Add(new FolioCardViewModel(this, file));
+        }
+
+        Board.Refresh(files);
+        _stepLinks = StepLinksFor(open, sessionsByTask);
+        RefreshSections();
+
+        // A change elsewhere rebuilt the rows: a standing offer goes back under its row while it
+        // still applies, read afresh, and is dropped once it does not.
+        // The read is guarded as the completion's own is: a failure offers nothing and throws nothing.
+        if (_offer is { } standing)
+        {
+            _offer = CalendarViewModel.ReadCompletionOffer(_sections, standing.TaskId);
+            ShowOffer();
         }
 
         OnPropertyChanged(nameof(HasTasks));
@@ -529,10 +1316,117 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// failure too, which is what clears a row whose task another pane already
     /// removed.
     /// </summary>
+    /// <remarks>
+    /// Any row's change withdraws the completion offer standing under a row. Once a completion
+    /// has saved, the offer for its task, when one applies (Slice C), stands under its row as a
+    /// text button until the page is left or another row changes; with none, the completion
+    /// stays silent. Unticking never offers.
+    /// </remarks>
     internal void SetTaskRowDone(TaskItem task, bool done)
-        => TryMutate(
-            () => _ = done ? _calendar.CompleteTask(task.Id) : _calendar.ReopenTask(task.Id),
+    {
+        _offer = null;
+        var completed = false;
+        TryMutate(
+            () =>
+            {
+                if (done)
+                {
+                    completed = _calendar.CompleteTask(task.Id);
+                }
+                else
+                {
+                    _calendar.ReopenTask(task.Id);
+                }
+            },
             refresh: _owner.NotifyTasksMutated);
+        if (completed && CalendarViewModel.ReadCompletionOffer(_sections, task.Id) is { } offer)
+        {
+            _offer = offer;
+            ShowOffer();
+        }
+    }
+
+    /// <summary>
+    /// A completion saved in the task editor opened from this page's row: its offer, when one
+    /// applies, stands under the row as a completion from the row's own circle does, replacing
+    /// any offer standing before.
+    /// </summary>
+    internal void OfferCompletion(TaskId taskId)
+    {
+        _offer = CalendarViewModel.ReadCompletionOffer(_sections, taskId);
+        ShowOffer();
+    }
+
+    /// <summary>The completion offer standing under a just-completed row; null when none stands.</summary>
+    private CompletionOffer? _offer;
+
+    /// <summary>
+    /// Puts the standing offer, if any, under its row, and clears every other row's button: one
+    /// inline offer at a time. A row no longer listed drops it.
+    /// </summary>
+    private void ShowOffer()
+    {
+        foreach (var listed in Tasks.Where(listed => listed.HasOffer))
+        {
+            listed.HideOffer();
+        }
+
+        if (_offer is not { } offer)
+        {
+            return;
+        }
+
+        if (Tasks.FirstOrDefault(row => row.TaskId == offer.TaskId && row.IsCompletedRow) is not { } row)
+        {
+            _offer = null;
+            return;
+        }
+
+        row.ShowOffer(CompletionOfferText.Action(offer), () => TakeOffer(offer));
+    }
+
+    /// <summary>
+    /// The inline button: marks the item Done once, through the same
+    /// <see cref="SectionService.SetItemStatus"/> call the item panel makes, guarded, with one
+    /// reload and one announcement when it saved; a refusal's sentence reaches the notice sink as
+    /// written and the page is rebuilt without the offer. An offer already taken or withdrawn
+    /// does nothing, and one that no longer applies when checked again is cleared, writing and
+    /// saying nothing.
+    /// </summary>
+    private void TakeOffer(CompletionOffer offer)
+    {
+        if (_offer != offer)
+        {
+            return;
+        }
+
+        // Checked again first: an offer that no longer applies writes nothing and says nothing.
+        _offer = null;
+        if (!CalendarViewModel.StillApplies(_sections, offer))
+        {
+            ShowOffer();
+            return;
+        }
+
+        var taken = false;
+        TryMutate(
+            () =>
+            {
+                _sections.SetItemStatus(offer.ItemId, ItemStatus.Done);
+                taken = true;
+            },
+            refresh: () =>
+            {
+                if (taken)
+                {
+                    _owner.NotifyTasksMutated();
+                }
+                else
+                {
+                    Refresh();
+                }
+            });
+    }
 
     /// <summary>
     /// The occurrence half: a repeating task completes per occurrence, so its row ticks
@@ -542,6 +1436,8 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     /// </summary>
     internal void SetOccurrenceRowDone(Domain.CalendarBlockId blockId, DateOnly date, bool done)
     {
+        // Another row changing withdraws a completion offer standing under a row.
+        _offer = null;
         Application.Calendar.RecordedOutcome? recorded = null;
         TryMutate(
             () => _ = done
@@ -560,6 +1456,10 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
 
     internal void RequestSessionEdit(Domain.CalendarBlockId blockId, DateOnly occurrenceDate)
         => _owner.RequestSessionEdit(blockId, occurrenceDate);
+
+    /// <summary>The header's way back to the projects index.</summary>
+    [RelayCommand]
+    private void Back() => _owner.CloseDetail();
 
     /// <summary>Opens the composer scoped to this project.</summary>
     [RelayCommand]
@@ -735,6 +1635,111 @@ public sealed partial class ProjectDetailViewModel : GuardedViewModelBase
     public void OpenFile(Domain.ProjectFileId id) => _owner.OpenFile(id);
 }
 
+/// <summary>
+/// One entry in the project page's section rail: the Board, or a section with its kind glyph.
+/// A section's entry carries its own Rename and Edit labels fields and its Delete.
+/// </summary>
+public sealed partial class ProjectRailEntryViewModel : ViewModelBase
+{
+    private readonly ProjectDetailViewModel? _owner;
+
+    private ProjectRailEntryViewModel(ProjectDetailViewModel? owner, ProjectSection? section, string title)
+    {
+        _owner = owner;
+        Section = section;
+        Title = title;
+    }
+
+    /// <summary>The section this entry stands for; null for the Board.</summary>
+    public ProjectSection? Section { get; private set; }
+
+    public ProjectSectionId? SectionId => Section?.Id;
+
+    [ObservableProperty]
+    public partial string Title { get; private set; }
+
+    public bool IsBoard => Section is null;
+
+    public bool IsSection => Section is not null;
+
+    public bool IsTracker => Section?.Kind == SectionKind.Tracker;
+
+    public bool IsSequence => Section?.Kind == SectionKind.Sequence;
+
+    public bool IsLog => Section?.Kind == SectionKind.Log;
+
+    public bool IsWriting => Section?.Kind == SectionKind.Writing;
+
+    /// <summary>The Edit labels field for a Log's unit.</summary>
+    [ObservableProperty]
+    public partial string UnitText { get; set; } = string.Empty;
+
+    /// <summary>The Edit labels choice of a Log's direction.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LowerIsBetter))]
+    public partial bool HigherIsBetter { get; set; } = true;
+
+    /// <summary>The other side of <see cref="HigherIsBetter"/>, for the direction's second choice.</summary>
+    public bool LowerIsBetter
+    {
+        get => !HigherIsBetter;
+        set => HigherIsBetter = !value;
+    }
+
+    /// <summary>The Save button's accessible name: a Log's form saves three fields, a Tracker's one.</summary>
+    public string SaveLabelsName => IsLog ? "Save labels" : "Save number label";
+
+    /// <summary>The Edit labels field's caption and accessible name: a Log's is its result, a Tracker's its number.</summary>
+    public string LabelFieldName => IsLog ? "Result label" : "Number label";
+
+    /// <summary>A Tracker and a Log have labels to edit; a Sequence's or a Writing section's menu leaves Edit labels out.</summary>
+    public bool HasLabels => IsTracker || IsLog;
+
+    /// <summary>The section's number label, or empty.</summary>
+    public string NumberLabel => Section?.NumberLabel ?? string.Empty;
+
+    /// <summary>The Rename field.</summary>
+    [ObservableProperty]
+    public partial string RenameTitle { get; set; } = string.Empty;
+
+    /// <summary>The Edit labels field.</summary>
+    [ObservableProperty]
+    public partial string LabelText { get; set; } = string.Empty;
+
+    public static ProjectRailEntryViewModel Board() => new(null, null, "Board");
+
+    internal static ProjectRailEntryViewModel For(ProjectDetailViewModel owner, ProjectSection section)
+        => new(owner, section, section.Title);
+
+    /// <summary>Takes the stored section afresh, keeping this instance (and the rail's selection).</summary>
+    internal void Update(ProjectSection section)
+    {
+        Section = section;
+        Title = section.Title;
+        OnPropertyChanged(nameof(NumberLabel));
+    }
+
+    public void BeginRename() => RenameTitle = Title;
+
+    /// <summary>Edit labels opens on the stored label and, for a Log, its unit and direction.</summary>
+    public void BeginEditLabels()
+    {
+        LabelText = NumberLabel;
+        UnitText = Section?.ResultUnit ?? string.Empty;
+        HigherIsBetter = Section?.HigherIsBetter ?? true;
+    }
+
+    public bool TryCommitRename() => _owner?.RenameSection(this, RenameTitle) == true;
+
+    public bool TryCommitLabels()
+        => IsLog
+            ? _owner?.SetLogLabels(this, LabelText, UnitText, HigherIsBetter) == true
+            : _owner?.SetSectionLabel(this, LabelText) == true;
+
+    [RelayCommand]
+    private void RequestDelete() => _owner?.RequestDeleteSection(this);
+}
+
 /// <param name="onSetDone">
 /// Flips whatever this row's circle stands for, to the state passed in — the whole task
 /// for a one-off row, the named occurrence for a repeating one. One callback because the
@@ -851,6 +1856,36 @@ public sealed partial class ProjectTaskRowViewModel(
     [RelayCommand]
     private void ToggleDone() => onSetDone?.Invoke(!IsDone);
 
+    /// <summary>
+    /// The completion offer under this just-completed row (<c>Mark "Spore Crawler" done</c>), or
+    /// null. It stays until the page is left or another row changes.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOffer))]
+    public partial string? OfferText { get; private set; }
+
+    public bool HasOffer => OfferText is not null;
+
+    private Action? _takeOffer;
+
+    /// <summary>The page puts its completion offer under this row.</summary>
+    internal void ShowOffer(string text, Action take)
+    {
+        _takeOffer = take;
+        OfferText = text;
+    }
+
+    /// <summary>The page clears this row's button when another row's offer takes its place.</summary>
+    internal void HideOffer()
+    {
+        _takeOffer = null;
+        OfferText = null;
+    }
+
+    /// <summary>The inline text button: takes the offer, through the page.</summary>
+    [RelayCommand]
+    private void TakeOffer() => _takeOffer?.Invoke();
+
     public string EditControlName => $"Edit task {task.Title}";
 
     /// <summary>Opens the one canonical Task editor for this task.</summary>
@@ -874,21 +1909,17 @@ public sealed partial class ProjectTaskRowViewModel(
     }
 }
 
-public sealed partial class FolioCardViewModel(
-    ProjectDetailViewModel owner, ProjectFile file, int resourceCount, string accentColor) : ViewModelBase
+/// <summary>
+/// One of the project's Files, as <see cref="ProjectDetailViewModel.Files"/> lists them. Nothing
+/// on screen shows these since the Board's chips replaced the File shelf; the list is kept for
+/// the project delete prompt's count and the callers that read a project's Files. It reads no
+/// more than the Files themselves.
+/// </summary>
+public sealed partial class FolioCardViewModel(ProjectDetailViewModel owner, ProjectFile file) : ViewModelBase
 {
     public ProjectFile File { get; } = file;
 
     public string Title => File.Title;
-
-    public string? Description => File.Description;
-
-    public bool HasDescription => File.Description is not null;
-
-    /// <summary>Lazy: brushes are composition resources and must be created on the UI thread.</summary>
-    public IBrush AccentBrush => ProjectsViewModel.BrushFor(accentColor);
-
-    public string CountText => $"{resourceCount} resource{(resourceCount == 1 ? string.Empty : "s")}";
 
     public bool IsLinked => File.IsLinked;
 
@@ -899,4 +1930,19 @@ public sealed partial class FolioCardViewModel(
 
     [RelayCommand]
     private void Open() => owner.OpenFile(File.Id);
+}
+
+/// <summary>One kind line in + Section; choosing it makes it the kind created.</summary>
+public sealed partial class NewSectionKindViewModel(ProjectDetailViewModel owner, SectionKind kind, string label)
+    : ViewModelBase
+{
+    public SectionKind Kind { get; } = kind;
+
+    public string Label { get; } = label;
+
+    [ObservableProperty]
+    public partial bool IsSelected { get; internal set; } = kind == SectionKind.Tracker;
+
+    [RelayCommand]
+    private void Select() => owner.NewSectionKind = Kind;
 }

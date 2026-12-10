@@ -172,7 +172,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
         var service = CreateService(new FailingBlockWriteMutations(_database.Factory));
 
         Assert.Throws<InvalidOperationException>(() => service.CreateTask(
-            new TaskDetailsRequest("Evening workout", null, null, null),
+            new TaskDetailsRequest("Evening workout", null, null, null, null),
             new TaskScheduleRequest(Date, new TimeOnly(18, 30), new TimeOnly(19, 15), null)));
 
         Assert.Empty(_tasks.GetAll());
@@ -217,7 +217,7 @@ public sealed class CalendarMutationAtomicityTests : IDisposable
         var service = CreateService(new FailingBlockWriteMutations(_database.Factory));
 
         Assert.Throws<InvalidOperationException>(() => service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Elapsed work", null, null, TimeSpan.FromMinutes(60)),
+            task.Id, new TaskDetailsRequest("Elapsed work", null, null, TimeSpan.FromMinutes(60), null),
             new TaskCompletionRequest(_clock.Today, Completed: true)));
 
         Assert.False(_tasks.GetById(task.Id)!.IsCompleted);

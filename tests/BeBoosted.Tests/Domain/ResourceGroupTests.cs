@@ -189,7 +189,7 @@ public sealed class ResourceGroupTests
 
         var resource = Resource.Rehydrate(
             ResourceId.New(), ProjectFileId.New(), ResourceKind.Note, "Source",
-            null, "body", null, null, Now, ResourceIndexState.Pending, Now, groupId, null);
+            null, "body", null, null, Now, ResourceIndexState.Pending, Now, groupId, null, null, null);
 
         Assert.Equal(groupId, resource.GroupId);
     }
@@ -203,7 +203,7 @@ public sealed class ResourceGroupTests
     {
         var resource = Resource.Rehydrate(
             ResourceId.New(), ProjectFileId.New(), ResourceKind.Note, "Source",
-            null, "body", null, null, Now, ResourceIndexState.Pending, Now, null, null);
+            null, "body", null, null, Now, ResourceIndexState.Pending, Now, null, null, null, null);
 
         Assert.Null(resource.GroupId);
     }

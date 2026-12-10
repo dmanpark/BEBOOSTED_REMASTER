@@ -258,7 +258,7 @@ public sealed class PlanningServiceTests : IDisposable
         // A scheduled task fills the whole planning window today; deadline today → unplaceable.
         var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory), new SqliteOccurrenceExceptionRepository(_database.Factory));
         calendar.CreateTask(
-            new TaskDetailsRequest("All-day", null, null, null),
+            new TaskDetailsRequest("All-day", null, null, null, null),
             new TaskScheduleRequest(
                 new DateOnly(2026, 8, 11), new TimeOnly(8, 0), new TimeOnly(21, 0), null));
         AddTask("Urgent today", 45, new DateOnly(2026, 8, 11));
@@ -279,7 +279,7 @@ public sealed class PlanningServiceTests : IDisposable
     {
         var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory), new SqliteOccurrenceExceptionRepository(_database.Factory));
         calendar.CreateTask(
-            new TaskDetailsRequest("All-day", null, null, null),
+            new TaskDetailsRequest("All-day", null, null, null, null),
             new TaskScheduleRequest(
                 new DateOnly(2026, 8, 11), new TimeOnly(8, 0), new TimeOnly(21, 0), null));
         AddTask("Urgent today", 45, new DateOnly(2026, 8, 11));
@@ -303,7 +303,7 @@ public sealed class PlanningServiceTests : IDisposable
         // The calendar fills up after that draft was proposed; a re-plan now fits nothing.
         var calendar = new CalendarService(_blocks, new SqliteOccurrenceCompletionRepository(_database.Factory), new SqliteCalendarMutations(_database.Factory), _tasks, _clock, new SqliteSessionNoteRepository(_database.Factory), new SqliteOccurrenceExceptionRepository(_database.Factory));
         calendar.CreateTask(
-            new TaskDetailsRequest("All-day", null, null, null),
+            new TaskDetailsRequest("All-day", null, null, null, null),
             new TaskScheduleRequest(
                 new DateOnly(2026, 8, 11), new TimeOnly(8, 0), new TimeOnly(21, 0), null));
 
@@ -347,7 +347,7 @@ public sealed class PlanningServiceTests : IDisposable
         for (var date = Today; date <= Week.Anchor.AddDays(6); date = date.AddDays(1))
         {
             _calendar.CreateTask(
-                new TaskDetailsRequest("Busy", null, null, null),
+                new TaskDetailsRequest("Busy", null, null, null, null),
                 new TaskScheduleRequest(
                     date,
                     date == Today ? new TimeOnly(12, 0) : DeterministicScheduler.WindowStart,

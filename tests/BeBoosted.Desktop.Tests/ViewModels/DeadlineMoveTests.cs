@@ -14,6 +14,7 @@ using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 using BeBoosted.Infrastructure.Ai;
 using Microsoft.Data.Sqlite;
@@ -102,7 +103,7 @@ public sealed class DeadlineMoveTests
         private static TaskItem Copy(TaskItem task) => TaskItem.Rehydrate(
             task.Id, task.Title, task.EstimatedDuration, task.OriginalEstimate, task.Deadline, task.ProjectId,
             task.Constraints, task.Recurrence, task.Origin, task.ProvenanceId, task.IsCompleted, task.CompletedAt,
-            task.CreatedAt, task.ModifiedAt);
+            task.CreatedAt, task.ModifiedAt, task.SectionItemId);
     }
 
     /// <summary>The Calendar's own task reads; one read of every task fails while armed.</summary>
@@ -149,6 +150,10 @@ public sealed class DeadlineMoveTests
 
         public InMemoryProjectRepository Projects { get; } = new();
 
+        public InMemoryProjectSectionRepository Sections { get; } = new();
+
+        public InMemorySectionItemRepository Items { get; } = new();
+
         public ShellViewModel Shell => _shell ??= Build();
 
         public CalendarViewModel Calendar => Shell.Calendar;
@@ -179,6 +184,26 @@ public sealed class DeadlineMoveTests
 
         public TaskItem Stored(TaskItem task) => Assert.IsType<TaskItem>(Tasks.GetById(task.Id));
 
+        /// <summary>A Tracker item in <paramref name="project"/>, written straight to the stores.</summary>
+        public SectionItem AddItem(Project project, string title)
+        {
+            var section = ProjectSection.Create(project.Id, SectionKind.Tracker, "Drafts", null, 0, Clock.Now);
+            Sections.Add(section);
+            var item = SectionItem.Create(section.Id, title, 0, Clock.Now);
+            Items.Add(item);
+            return item;
+        }
+
+        /// <summary>A task in <paramref name="project"/> linked to <paramref name="item"/>.</summary>
+        public TaskItem AddLinkedTask(string title, DateOnly deadline, Project project, SectionItem item)
+        {
+            var task = TaskItem.Create(
+                title, Clock.Now, estimatedDuration: TimeSpan.FromMinutes(60), deadline: deadline, projectId: project.Id);
+            task.LinkItem(item.Id, Clock.Now);
+            Tasks.Add(task);
+            return task;
+        }
+
         public HorizonDeadlineViewModel Deadline(TaskItem task)
             => Assert.Single(Shell.Horizon.Weeks.SelectMany(week => week.Deadlines), d => d.TaskId == task.Id);
 
@@ -186,7 +211,8 @@ public sealed class DeadlineMoveTests
 
         private ShellViewModel Build()
         {
-            var shell = TestShell.Create(tasks: Tasks, blocks: Blocks, projects: Projects, today: Today);
+            var shell = TestShell.Create(
+                tasks: Tasks, blocks: Blocks, projects: Projects, today: Today, sections: Sections, sectionItems: Items);
             shell.Calendar.DataChanged += () => Announcements++;
             shell.Calendar.Days.CollectionChanged += (_, e) =>
             {
@@ -286,6 +312,7 @@ public sealed class DeadlineMoveTests
                 new InMemoryAiProvenanceRepository(), Tasks, new AiPermissionSettings(store), Clock);
             return new CalendarViewModel(
                 new AppSettings(store), Clock, Service, tasks, planning, Projects,
+                TestShell.EmptySectionService(Projects, Tasks, Blocks, Clock),
                 new InboxQueryService(Tasks, Blocks),
                 new PrioritySortService(new InMemoryPrioritizationRepository(), Clock),
                 ai, new CoverageService(Blocks, completions, exceptions, Clock), Notices);
@@ -375,7 +402,7 @@ public sealed class DeadlineMoveTests
         harness.Service.DeleteTask(gone.Id);
         harness.Service.CompleteTask(done.Id);
         harness.Service.UpdateTaskDetails(
-            moved.Id, new TaskDetailsRequest("Moved", null, new DateOnly(2026, 12, 1), TimeSpan.FromMinutes(60)));
+            moved.Id, new TaskDetailsRequest("Moved", null, new DateOnly(2026, 12, 1), TimeSpan.FromMinutes(60), null));
         harness.ResetCounts();
 
         Assert.False(harness.Calendar.MoveDeadline(gone.Id, ThisFriday, NextMonday));
@@ -450,6 +477,41 @@ public sealed class DeadlineMoveTests
         Assert.False(scene.Shell.Failures.HasMessage);
     }
 
+    // ---- A task's item rides along ----
+
+    [Fact]
+    public void ADeadlineMove_KeepsTheTasksItem()
+    {
+        var scene = new Scene();
+        var thesis = scene.AddProject("Thesis");
+        var draft = scene.AddItem(thesis, "Second draft");
+        var essay = scene.AddLinkedTask("Essay", ThisFriday, thesis, draft);
+
+        Assert.True(scene.Shell.Horizon.Move(scene.Deadline(essay), scene.Week(NextMonday)));
+
+        var stored = scene.Stored(essay);
+        Assert.Equal(NextFriday, stored.Deadline);
+        Assert.Equal(draft.Id, stored.SectionItemId);
+        Assert.False(scene.Shell.Failures.HasMessage);
+    }
+
+    [Fact]
+    public void UndoingADeadlineMove_KeepsTheTasksItem()
+    {
+        var scene = new Scene();
+        var thesis = scene.AddProject("Thesis");
+        var draft = scene.AddItem(thesis, "Second draft");
+        var essay = scene.AddLinkedTask("Essay", ThisFriday, thesis, draft);
+        Assert.True(scene.Shell.Horizon.Move(scene.Deadline(essay), scene.Week(NextMonday)));
+
+        scene.Calendar.UndoNewestEntryCommand.Execute(null);
+
+        var stored = scene.Stored(essay);
+        Assert.Equal(ThisFriday, stored.Deadline);
+        Assert.Equal(draft.Id, stored.SectionItemId);
+        Assert.False(scene.Shell.Failures.HasMessage);
+    }
+
     [Fact]
     public void UndoAfterALaterEditOfTheTitleProjectAndEstimate_KeepsThem_AndRestoresOnlyTheDate()
     {
@@ -458,7 +520,7 @@ public sealed class DeadlineMoveTests
         var thesis = harness.AddProject("Thesis");
         Assert.True(harness.Calendar.MoveDeadline(essay.Id, ThisFriday, NextMonday));
         harness.Service.UpdateTaskDetails(
-            essay.Id, new TaskDetailsRequest("Essay, final draft", thesis.Id, NextFriday, TimeSpan.FromMinutes(150)));
+            essay.Id, new TaskDetailsRequest("Essay, final draft", thesis.Id, NextFriday, TimeSpan.FromMinutes(150), null));
 
         harness.Undo();
 
@@ -478,7 +540,7 @@ public sealed class DeadlineMoveTests
         var essay = harness.AddTask("Essay", ThisFriday);
         Assert.True(harness.Calendar.MoveDeadline(essay.Id, ThisFriday, NextMonday));
         var later = new DateOnly(2026, 12, 1);
-        harness.Service.UpdateTaskDetails(essay.Id, new TaskDetailsRequest("Essay", null, later, TimeSpan.FromMinutes(60)));
+        harness.Service.UpdateTaskDetails(essay.Id, new TaskDetailsRequest("Essay", null, later, TimeSpan.FromMinutes(60), null));
         harness.ResetCounts();
 
         harness.Undo();

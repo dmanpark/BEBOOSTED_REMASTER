@@ -8,6 +8,7 @@ using BeBoosted.Domain;
 using BeBoosted.Domain.Ai;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -244,6 +245,69 @@ public sealed class DeskViewModelTests
 
         Assert.Equal([first.Id, second.Id], desk.Cited.Select(c => c.Resource.Id));
         Assert.Equal(["Reading notes"], desk.Materials.Select(m => m.Title));
+    }
+
+    // ---- The linked item's attached cards (Slice D) ----
+
+    [Fact]
+    public void ATaskLinkedToAnItem_ListsTheItemsAttachedCardsFirst_InItsOrder_ThenTheFilesAsToday()
+    {
+        var rig = new Rig();
+        var project = rig.AddProject("Physics Bridge");
+        var reference = rig.AddFile(project, "Reference");
+        var photos = rig.AddFile(project, "Photos");
+        var template = Resource.CreateStored(
+            reference.Id, ResourceKind.Document, "Gusset template", "gusset_template.pdf",
+            Path.Combine("bridge", "gusset_template.pdf"), rig.Now);
+        rig.Resources.Add(template);
+        var glue = rig.AddNote(reference, "Glue cure times", "PVA: clamp 30 min.");
+        rig.AddNote(photos, "Joint test", "Held.");
+        var sections = TestShell.SectionServiceOf(rig.Shell);
+        var procedure = sections.CreateSection(project.Id, SectionKind.Sequence, "Build procedure", null);
+        var step = sections.CreateItem(procedure.Id, "Glue the gussets");
+        sections.AttachCard(step.Id, glue.Id);
+        sections.AttachCard(step.Id, template.Id);
+        var task = rig.AddTask("Glue gussets", project);
+        task.LinkItem(step.Id, rig.Now);
+        rig.Tasks.Update(task);
+        var session = rig.AddSession(task, Today, Nine, HalfTen);
+
+        var desk = rig.Open(session, Today);
+
+        Assert.True(desk.HasAttached);
+        Assert.Equal(
+            [("NOTE", "Glue cure times"), ("PDF", "Gusset template")],
+            desk.Attached.Select(a => (a.KindLabel, a.Title)));
+        Assert.Equal("Open Glue cure times", desk.Attached[0].OpenActionName);
+        Assert.Equal(["Reference", "Photos"], desk.Materials.Select(m => m.Title));
+
+        desk.OpenAttachedCommand.Execute(desk.Attached[1]);
+
+        Assert.Equal(reference.Id, desk.OpenFile?.File.Id);
+    }
+
+    [Fact]
+    public void DetachingTheCardElsewhere_TakesItOffTheDesk_OnTheNextRefresh()
+    {
+        var rig = new Rig();
+        var project = rig.AddProject("Physics Bridge");
+        var reference = rig.AddFile(project, "Reference");
+        var glue = rig.AddNote(reference, "Glue cure times", "PVA: clamp 30 min.");
+        var sections = TestShell.SectionServiceOf(rig.Shell);
+        var tracker = sections.CreateSection(project.Id, SectionKind.Tracker, "Materials", "Qty");
+        var item = sections.CreateItem(tracker.Id, "Wood glue");
+        sections.AttachCard(item.Id, glue.Id);
+        var task = rig.AddTask("Buy glue", project);
+        task.LinkItem(item.Id, rig.Now);
+        rig.Tasks.Update(task);
+        var desk = rig.Open(rig.AddSession(task, Today, Nine, HalfTen), Today);
+        Assert.Single(desk.Attached);
+
+        sections.DetachCard(item.Id, glue.Id);
+        desk.Refresh();
+
+        Assert.Empty(desk.Attached);
+        Assert.False(desk.HasAttached);
     }
 
     // ---- The right column: one File, read only ----
@@ -807,5 +871,41 @@ public sealed class DeskViewModelTests
         var desk = rig.Open(series, Wednesday);
 
         Assert.False(desk.IsNowInSession);
+    }
+
+    /// <summary>
+    /// The owner's ruling on the completion offer (C6): the Desk mirrors the Calendar's plain
+    /// notices, but a toast carrying the offer is not one. The Desk stays silent on a completion,
+    /// as it always was, while the Calendar's toast carries the offer underneath.
+    /// </summary>
+    [Fact]
+    public void ACompletionOfferOnTheCalendarsToast_IsNotMirroredOnTheDesk()
+    {
+        var rig = new Rig();
+        var overgrome = rig.AddProject("Overgrome");
+        var sections = TestShell.SectionServiceOf(rig.Shell);
+        var mobs = sections.CreateSection(overgrome.Id, SectionKind.Tracker, "Mobs", "HP");
+        var crawler = sections.CreateItem(mobs.Id, "Spore Crawler");
+        var sketch = rig.AddTask("Sketch the Spore Crawler", overgrome);
+        sections.LinkTaskToItem(sketch.Id, crawler.Id);
+        var desk = rig.Open(rig.AddSession(rig.AddTask("Read"), Today, Nine, HalfTen), Today);
+        var mirrored = new List<string?>();
+        desk.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DeskViewModel.CalendarNotice))
+            {
+                mirrored.Add(desk.CalendarNotice);
+            }
+        };
+        rig.Shell.Calendar.ViewKind = CalendarViewKind.Today;
+        rig.Shell.Calendar.Reload();
+
+        rig.Shell.Calendar.Daily.UnscheduledRows.Single(r => r.TaskId == sketch.Id).ToggleDoneCommand.Execute(null);
+
+        // The premise: the offer is on the Calendar's toast, under the Desk.
+        Assert.Equal("Mark \"Spore Crawler\" done", rig.Shell.Calendar.ToastActionText);
+        Assert.True(rig.Shell.Calendar.IsUndoToastVisible);
+        Assert.Null(desk.CalendarNotice);
+        Assert.All(mirrored, Assert.Null);
     }
 }

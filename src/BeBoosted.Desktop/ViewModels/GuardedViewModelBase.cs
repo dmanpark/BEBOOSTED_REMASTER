@@ -96,6 +96,33 @@ public abstract class GuardedViewModelBase : ViewModelBase
         return Settle(mutationError, refresh);
     }
 
+    /// <summary>What the guard says when a write landed and the view could not be brought up to date.</summary>
+    protected const string SavedButNotUpdatedText =
+        "Your change was saved, but this view could not be updated. "
+        + "Move away and back to see the current state.";
+
+    /// <summary>
+    /// Runs what follows a write that has already succeeded (the refresh and its announcement,
+    /// and anything said after them), for a caller that cannot hand its refresh to
+    /// <see cref="TryMutate(Action, Action?)"/> because it must not refresh after a refusal.
+    /// A failure here is logged and reported as the guard reports a failed refresh, and never
+    /// escapes: the write stands. Returns false when it failed.
+    /// </summary>
+    protected bool AfterSave(Action followUp)
+    {
+        try
+        {
+            followUp();
+            return true;
+        }
+        catch (Exception refreshError)
+        {
+            Log.Error(refreshError, "A guarded refresh failed");
+            _notices.Report(SavedButNotUpdatedText);
+            return false;
+        }
+    }
+
     private bool Settle(Exception? mutationError, Action? refresh)
     {
         // Not after a storage failure: re-reading the store that just failed is how one
@@ -112,9 +139,7 @@ public abstract class GuardedViewModelBase : ViewModelBase
 
                 if (mutationError is null)
                 {
-                    _notices.Report(
-                        "Your change was saved, but this view could not be updated. "
-                        + "Move away and back to see the current state.");
+                    _notices.Report(SavedButNotUpdatedText);
                     return true;
                 }
 

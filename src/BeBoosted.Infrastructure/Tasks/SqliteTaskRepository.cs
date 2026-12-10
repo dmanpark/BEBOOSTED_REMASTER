@@ -31,7 +31,7 @@ public sealed class SqliteTaskRepository : ITaskRepository
     private const string Columns =
         "id, title, estimated_minutes, original_estimate_minutes, deadline, project_id, " +
         "not_before, earliest_time, latest_time, " +
-        "recurrence, origin, provenance_id, is_completed, completed_at, created_at, modified_at";
+        "recurrence, origin, provenance_id, is_completed, completed_at, created_at, modified_at, section_item_id";
 
     public void Add(TaskItem task)
     {
@@ -42,7 +42,7 @@ public sealed class SqliteTaskRepository : ITaskRepository
             INSERT INTO tasks ({Columns})
             VALUES ($id, $title, $estimatedMinutes, $originalEstimateMinutes, $deadline, $projectId,
                     $notBefore, $earliestTime, $latestTime, $recurrence, $origin, $provenanceId,
-                    $isCompleted, $completedAt, $createdAt, $modifiedAt);
+                    $isCompleted, $completedAt, $createdAt, $modifiedAt, $sectionItemId);
             """;
         BindParameters(command, task);
         command.ExecuteNonQuery();
@@ -60,7 +60,8 @@ public sealed class SqliteTaskRepository : ITaskRepository
                 project_id = $projectId, not_before = $notBefore, earliest_time = $earliestTime,
                 latest_time = $latestTime, recurrence = $recurrence, origin = $origin,
                 provenance_id = $provenanceId, is_completed = $isCompleted,
-                completed_at = $completedAt, created_at = $createdAt, modified_at = $modifiedAt
+                completed_at = $completedAt, created_at = $createdAt, modified_at = $modifiedAt,
+                section_item_id = $sectionItemId
             WHERE id = $id;
             """;
         BindParameters(command, task);
@@ -156,6 +157,9 @@ public sealed class SqliteTaskRepository : ITaskRepository
                 : DBNull.Value);
         command.Parameters.AddWithValue("$createdAt", task.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$modifiedAt", task.ModifiedAt.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue(
+            "$sectionItemId",
+            task.SectionItemId is { } sectionItemId ? sectionItemId.ToString() : DBNull.Value);
     }
 
     private static TaskItem Map(SqliteDataReader reader)
@@ -193,6 +197,7 @@ public sealed class SqliteTaskRepository : ITaskRepository
             reader.GetInt64(12) == 1,
             reader.IsDBNull(13) ? null : DateTimeOffset.Parse(reader.GetString(13), CultureInfo.InvariantCulture),
             DateTimeOffset.Parse(reader.GetString(14), CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(reader.GetString(15), CultureInfo.InvariantCulture));
+            DateTimeOffset.Parse(reader.GetString(15), CultureInfo.InvariantCulture),
+            reader.IsDBNull(16) ? null : SectionItemId.Parse(reader.GetString(16)));
     }
 }

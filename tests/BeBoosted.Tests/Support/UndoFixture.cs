@@ -28,6 +28,8 @@ public sealed class UndoFixture : IDisposable
     public UndoFixture()
     {
         Projects = new SqliteProjectRepository(World.Database.Factory);
+        Sections = new SqliteProjectSectionRepository(World.Database.Factory);
+        Items = new SqliteSectionItemRepository(World.Database.Factory);
         Ranks = new SqlitePrioritizationRepository(World.Database.Factory);
         Proposals = new SqlitePlanningProposalRepository(World.Database.Factory);
         Service = CreateService();
@@ -38,6 +40,10 @@ public sealed class UndoFixture : IDisposable
     public SqliteConnectionFactory Factory => World.Database.Factory;
 
     public SqliteProjectRepository Projects { get; }
+
+    public SqliteProjectSectionRepository Sections { get; }
+
+    public SqliteSectionItemRepository Items { get; }
 
     public SqlitePrioritizationRepository Ranks { get; }
 
@@ -57,7 +63,7 @@ public sealed class UndoFixture : IDisposable
     public CalendarService CreateService(ICalendarMutations? mutations = null)
         => new(
             World.Blocks, World.Completions, mutations ?? new SqliteCalendarMutations(Factory), World.Tasks, World,
-            World.Notes, World.Exceptions, Projects);
+            World.Notes, World.Exceptions, Projects, Items);
 
     /// <summary>Every row of every table, as <see cref="DatabaseDump"/> writes it.</summary>
     public string Dump() => DatabaseDump.Of(Factory);
@@ -122,7 +128,8 @@ public sealed class UndoFixture : IDisposable
             Projects, new SqliteProjectFileRepository(Factory), resources, storage,
             new SqliteProjectMutations(Factory), new SimpleLocalIndexer(resources, storage, World),
             World.Tasks, World.Blocks, World.Completions, World.Exceptions, World,
-            new SqliteResourceGroupRepository(Factory));
+            new SqliteResourceGroupRepository(Factory), new SqliteAreaRepository(Factory),
+            new SqliteProjectSectionRepository(Factory));
     }
 
     /// <summary>Rank rows for both tasks in today's period and this week's, and one comparison of them.</summary>

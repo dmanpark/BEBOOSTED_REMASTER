@@ -1,0 +1,586 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             xmlns:views="using:BeBoosted.Desktop.Views"
+             x:Class="BeBoosted.Desktop.Views.ProjectWorkspaceView"
+             x:DataType="vm:ProjectDetailViewModel">
+
+  <!-- The project page (spec "Project page", Slice A): a 52px header, a 220px section rail,
+       the selected entry in the center, and a 280px right column with this project's tasks.
+       Before sections exist the center is always the Board. -->
+
+  <UserControl.Resources>
+    <!-- A Tracker's kind glyph in the rail: a circle beside two rows, centred on the column the
+         lower row's first stroke spans (2.5 to 6.5). -->
+    <StreamGeometry x:Key="RailIconTracker">M2.5,4.5 A2,2 0 1 1 6.5,4.5 A2,2 0 1 1 2.5,4.5 Z M8.5,4.5 L14,4.5 M2.5,10.5 L6.5,10.5 M8.5,10.5 L14,10.5</StreamGeometry>
+    <!-- A Sequence's: three short steps down a line, each with its rule, as numbered rows read. -->
+    <StreamGeometry x:Key="RailIconSequence">M2.5,2.5 L4.5,2.5 M2.5,7.5 L4.5,7.5 M2.5,12.5 L4.5,12.5 M7.5,2.5 L14,2.5 M7.5,7.5 L14,7.5 M7.5,12.5 L14,12.5</StreamGeometry>
+    <!-- A Log's: a flask, as frame D2's rail draws it, for a section of tests and their results. -->
+    <StreamGeometry x:Key="RailIconLog">M5,1.5 L11,1.5 M6.5,1.5 L6.5,6 L2.5,13.5 L13.5,13.5 L9.5,6 L9.5,1.5 M4.5,10 L11.5,10</StreamGeometry>
+    <!-- A Writing section's: a paragraph, three lines of text, the last one short. -->
+    <StreamGeometry x:Key="RailIconWriting">M2.5,3.5 L13.5,3.5 M2.5,7.5 L13.5,7.5 M2.5,11.5 L9,11.5</StreamGeometry>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <!-- The rail entry a dragged section would take the place of. -->
+    <Style Selector="DockPanel.railEntry.dropTarget">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+
+    <!-- A finished task stays where it is and recedes, rather than moving to a
+         section of its own — the project's history stays legible in one list. The
+         class is named for the row rather than the state: a bare `Border.done` would
+         claim any Border on this page that ever picks up a `done` class. -->
+    <Style Selector="Border.taskDone">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <!-- Recession alone left the word "done" carrying the whole state; the title is
+         struck through the way the old completed row's was. -->
+    <Style Selector="Border.taskDone TextBlock.taskTitle">
+      <Setter Property="TextDecorations" Value="Strikethrough" />
+    </Style>
+
+    <!-- The row's 18px gutter control. Same checkbox the Daily list draws — lime fill
+         and a graphite edge once checked, with the tick Path inside — kept round because
+         that is the shape this screen's gutter has always had. It is a checkbox rather
+         than a one-way button so a completion (of the task, or of the occurrence the
+         affix names) can be undone here instead of only in the editor. -->
+    <Style Selector="Button.projectCheck">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderStrong}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="Button.projectCheck:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <Style Selector="Button.projectCheck.checked">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+
+    <!-- A kind line in + Section: a flat row, lime-washed once chosen. -->
+    <Style Selector="Button.sectionKind">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="10,7" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="{DynamicResource RadiusSmall}" />
+    </Style>
+    <Style Selector="Button.sectionKind:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushHoverWash}" />
+    </Style>
+    <Style Selector="Button.sectionKind.selected">
+      <Setter Property="Background" Value="{DynamicResource BrushLimeWash}" />
+    </Style>
+    <Style Selector="Button.sectionKind.selected:pointerover /template/ Border#PART_ButtonBorder">
+      <Setter Property="Background" Value="{DynamicResource BrushLimeWash}" />
+    </Style>
+
+    <!-- The overflow's actions: full-width rows, left-aligned, like a menu. -->
+    <Style Selector="StackPanel.overflowMenu > Button">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- ================= Header ================= -->
+    <Border x:Name="ProjectHeader" DockPanel.Dock="Top" Height="52"
+            BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,0,1">
+      <DockPanel Margin="18,0" VerticalAlignment="Center">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
+                    HorizontalAlignment="Right">
+          <Button Height="30" Padding="14,0"
+                  Command="{Binding AskBeBoostedCommand}"
+                  AutomationProperties.Name="Ask BeBoosted about this project">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Border Width="14" Height="14" Background="{StaticResource BrushHighlighterLime}"
+                      CornerRadius="3">
+                <Path Classes="icon" Data="{StaticResource IconSpark}" Width="8" Height="8"
+                      StrokeThickness="1.6" />
+              </Border>
+              <TextBlock Text="Ask BeBoosted about this project" />
+            </StackPanel>
+          </Button>
+          <Border Width="1" Margin="4,8" Background="{StaticResource BrushRuleDefault}" />
+          <!-- Rename and Delete act on the project itself, so they sit out of the way. The
+               one flyout shows either the two actions or the rename field; it always opens
+               on the actions. -->
+          <Button x:Name="ProjectOverflowButton" Classes="icon" VerticalAlignment="Center"
+                  AutomationProperties.Name="Project actions" ToolTip.Tip="Project actions">
+            <Path Classes="icon" Data="{StaticResource IconMore}" Width="14" Height="14"
+                  StrokeThickness="1.3" Stroke="{StaticResource BrushGraphite}" />
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard"
+                      Opening="OnOverflowOpening">
+                <Panel>
+                  <StackPanel x:Name="OverflowActions" Classes="overflowMenu" Width="180" Spacing="6" Margin="2">
+                    <Button Content="Rename…" Click="OnBeginProjectRenameClick"
+                            AutomationProperties.Name="Rename this project" />
+                    <Button Content="Delete" Click="OnDeleteProjectClick"
+                            AutomationProperties.Name="{Binding Name, StringFormat='Delete project {0}'}" />
+                  </StackPanel>
+                  <StackPanel x:Name="RenameForm" Width="264" Spacing="10" Margin="4" IsVisible="False">
+                    <TextBlock Text="Rename project" FontWeight="SemiBold" />
+                    <TextBox x:Name="RenameField" Text="{Binding RenameName}" PlaceholderText="Project name"
+                             AutomationProperties.Name="Project name" />
+                    <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
+                            Click="OnRenameProjectClick"
+                            AutomationProperties.Name="Save project name" />
+                  </StackPanel>
+                </Panel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+        <!-- Last, so it fills what the actions leave: a DockPanel bounds the title's width,
+             which is what lets a long name trim instead of running under the actions. -->
+        <DockPanel>
+          <Button DockPanel.Dock="Left" Classes="link" Command="{Binding BackCommand}"
+                  AutomationProperties.Name="Back to Projects">
+            <TextBlock Classes="secondary" Text="Projects" />
+          </Button>
+          <Path DockPanel.Dock="Left" Classes="icon" Data="{StaticResource IconChevronRight}" Width="10" Height="10"
+                Margin="10,0,0,0" StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}"
+                VerticalAlignment="Center" />
+          <!-- The project's accent: a 3px bar beside the title, not a rule under the header. -->
+          <Border DockPanel.Dock="Left" x:Name="ProjectAccentBar" Width="3" Height="24" Margin="14,0,10,0"
+                  Background="{Binding AccentBrush}" VerticalAlignment="Center" />
+          <!-- Left-aligned with the area chip, status and target date docked after the title,
+               so they sit beside a short name and a long one trims instead of pushing them out. -->
+          <DockPanel HorizontalAlignment="Left">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10"
+                        Margin="0,0,16,0" VerticalAlignment="Center">
+              <!-- The area chip: every area, No area, or New area…, which asks for a name. -->
+              <Button x:Name="AreaChip" Height="26" Padding="10,0"
+                      CornerRadius="{StaticResource RadiusSmall}"
+                      AutomationProperties.Name="{Binding AreaChipName}">
+                <TextBlock Text="{Binding AreaChipText}" FontSize="{StaticResource TextSizeSmall}" />
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                          Opening="OnAreaFlyoutOpening">
+                    <Panel>
+                      <ItemsControl x:Name="AreaChoices" ItemsSource="{Binding AreaOptions}" Width="200" Margin="2">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <StackPanel Spacing="6" />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:AreaOptionViewModel">
+                            <Button Click="OnAreaOptionClick"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                    AutomationProperties.Name="{Binding AccessibleName}">
+                              <DockPanel>
+                                <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
+                                      Width="9" Height="9" StrokeThickness="1.8"
+                                      IsVisible="{Binding IsCurrent}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Name}" />
+                              </DockPanel>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <StackPanel x:Name="NewAreaForm" Width="240" Spacing="10" Margin="4" IsVisible="False">
+                        <TextBlock Text="New area" FontWeight="SemiBold" />
+                        <StackPanel Spacing="6">
+                          <TextBlock Classes="metaLabel" Text="Area name" />
+                          <TextBox Text="{Binding NewAreaName}"
+                                   AutomationProperties.Name="New area name"
+                                   KeyDown="OnNewAreaNameKeyDown" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                          <Button Content="Cancel" Click="OnCancelNewAreaClick"
+                                  AutomationProperties.Name="Cancel new area" />
+                          <Button Classes="primary" Content="Create"
+                                  Click="OnCreateAreaClick"
+                                  AutomationProperties.Name="Create area" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Panel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Border Width="1" Margin="0,4" Background="{StaticResource BrushRuleDefault}" />
+              <!-- The status button: quiet, `Active ▾`, never a filled pill. -->
+              <Button x:Name="StatusButton" Height="26" Padding="10,0"
+                      AutomationProperties.Name="{Binding StatusName}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource TextSizeSmall}"
+                             VerticalAlignment="Center" />
+                  <Path Classes="icon" Data="{StaticResource IconChevronRight}" Width="8" Height="8"
+                        StrokeThickness="1.5" Stroke="{StaticResource BrushGraphite}"
+                        VerticalAlignment="Center" RenderTransformOrigin="50%,50%">
+                    <Path.RenderTransform>
+                      <RotateTransform Angle="90" />
+                    </Path.RenderTransform>
+                  </Path>
+                </StackPanel>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                    <ItemsControl ItemsSource="{Binding StatusOptions}" Width="160" Margin="2">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Spacing="6" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProjectStatusOptionViewModel">
+                          <Button Click="OnStatusOptionClick"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                  AutomationProperties.Name="{Binding AccessibleName}">
+                            <DockPanel>
+                              <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
+                                    Width="9" Height="9" StrokeThickness="1.8"
+                                    IsVisible="{Binding IsCurrent}" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Label}" />
+                            </DockPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Border Width="1" Margin="0,4" Background="{StaticResource BrushRuleDefault}" />
+              <!-- The target date in mono, or a quiet `Target date` when there is none. Either
+                   opens the app's date picker, with Clear beside it once a date is set. -->
+              <Button x:Name="TargetDateButton" Classes="link" VerticalAlignment="Center"
+                      ToolTip.Tip="Target date"
+                      AutomationProperties.Name="{Binding TargetDateName}">
+                <Panel>
+                  <TextBlock Classes="mono" Text="{Binding TargetDateText}"
+                             FontSize="{StaticResource TextSizeSmall}" LetterSpacing="0.8"
+                             IsVisible="{Binding HasTargetDate}" />
+                  <TextBlock Classes="metaLabel" Text="Target date"
+                             IsVisible="{Binding !HasTargetDate}" />
+                </Panel>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                          Opening="OnTargetDateFlyoutOpening">
+                    <StackPanel Spacing="8" Margin="2">
+                      <DatePickerPresenter x:Name="TargetDatePicker" Width="296"
+                                           Confirmed="OnTargetDateConfirmed"
+                                           Dismissed="OnTargetDateDismissed" />
+                      <Button Classes="link" HorizontalAlignment="Left" Click="OnClearTargetDateClick"
+                              IsVisible="{Binding HasTargetDate}"
+                              AutomationProperties.Name="Remove target date">
+                        <TextBlock Classes="metaLabel" Text="Remove" />
+                      </Button>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </StackPanel>
+            <TextBlock Text="{Binding Name}" FontSize="{StaticResource TextSizeSectionTitle}"
+                       FontWeight="SemiBold" LetterSpacing="-0.2" VerticalAlignment="Center"
+                       Margin="0,0,16,0" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </DockPanel>
+      </DockPanel>
+    </Border>
+
+    <Border DockPanel.Dock="Top" Name="ProjectConfirmationCard" Margin="48,14,48,0" Padding="16,14"
+            Background="{StaticResource BrushFolioUnderlay}"
+            BorderBrush="{StaticResource BrushGraphite}" BorderThickness="1.5"
+            CornerRadius="{StaticResource RadiusPanel}"
+            IsVisible="{Binding Confirmation, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <StackPanel Spacing="12">
+        <TextBlock Text="{Binding Confirmation.Message, FallbackValue=''}"
+                   FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+          <Border Classes="focusRing">
+            <Button Name="ProjectPromptKeepButton"
+                    Content="{Binding Confirmation.KeepLabel, FallbackValue='Keep'}"
+                    Command="{Binding KeepPromptCommand}" />
+          </Border>
+          <Border Classes="focusRing">
+            <Button Name="ProjectPromptConfirmButton" FontWeight="SemiBold"
+                    BorderBrush="{StaticResource BrushAccentUmber}"
+                    Content="{Binding Confirmation.ConfirmLabel, FallbackValue=''}"
+                    Command="{Binding ConfirmPromptCommand}"
+                    AutomationProperties.Name="{Binding Confirmation.ConfirmLabel, FallbackValue='', StringFormat='Confirm: {0}'}" />
+          </Border>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- The last column is Auto: 280 from the right column, 360 while the item panel (same cell)
+         is open, so the middle column ends where the panel begins. -->
+    <Grid ColumnDefinitions="220,*,Auto">
+
+      <!-- ================= Section rail ================= -->
+      <!-- The Board first, then the sections in order, each with its kind glyph; + Section at the
+           foot. A section's menu offers Rename, Edit labels and Delete; sections drag to reorder
+           (the Board stays first and never moves). -->
+      <Border x:Name="SectionRail" Grid.Column="0" Width="220"
+              BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <Button x:Name="AddSectionButton" DockPanel.Dock="Bottom" Classes="link"
+                  HorizontalAlignment="Left" Margin="18,8,16,18"
+                  AutomationProperties.Name="Add a section">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                    StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}" VerticalAlignment="Center" />
+              <TextBlock Classes="secondary" Text="Section" FontSize="{StaticResource TextSizeBodyLarge}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedLeft" ShowMode="Standard" Opening="OnNewSectionOpening">
+                <StackPanel x:Name="NewSectionForm" Width="280" Spacing="10" Margin="4">
+                  <TextBlock Text="New section" FontWeight="SemiBold" />
+                  <!-- The kinds, one line each: Tracker, Sequence, Log and Writing. The chosen one is washed
+                       lime and checked; Tracker is chosen when the flyout opens. -->
+                  <ItemsControl x:Name="NewSectionKindList" ItemsSource="{Binding NewSectionKinds}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Spacing="4" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:NewSectionKindViewModel">
+                        <Button Classes="sectionKind" Classes.selected="{Binding IsSelected}"
+                                Command="{Binding SelectCommand}" AutomationProperties.Name="{Binding Label}">
+                          <DockPanel>
+                            <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource IconCheck}"
+                                  Width="9" Height="9" StrokeThickness="1.8" VerticalAlignment="Center"
+                                  IsVisible="{Binding IsSelected}" />
+                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                          </DockPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <StackPanel Spacing="6">
+                    <TextBlock Classes="metaLabel" Text="Section name" />
+                    <TextBox x:Name="NewSectionNameField" Text="{Binding NewSectionName}"
+                             AutomationProperties.Name="Section name" KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <!-- A Tracker's number and a Log's result have a label; a Sequence has none. -->
+                  <StackPanel Spacing="6" IsVisible="{Binding ShowsNewSectionLabel}">
+                    <TextBlock Classes="metaLabel" Text="{Binding NewSectionLabelName}" />
+                    <TextBox Text="{Binding NewSectionLabel}" AutomationProperties.Name="{Binding NewSectionLabelName}"
+                             KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <!-- Only a Log has a unit and a direction for its best result. -->
+                  <StackPanel Spacing="6" IsVisible="{Binding ShowsNewSectionLogFields}">
+                    <TextBlock Classes="metaLabel" Text="Unit" />
+                    <TextBox Text="{Binding NewSectionUnit}" AutomationProperties.Name="Unit"
+                             KeyDown="OnNewSectionKeyDown" />
+                  </StackPanel>
+                  <StackPanel Spacing="4" IsVisible="{Binding ShowsNewSectionLogFields}">
+                    <RadioButton Content="Higher is better" AutomationProperties.Name="Higher is better"
+                                 IsChecked="{Binding NewSectionHigherIsBetter, Mode=TwoWay}" />
+                    <RadioButton Content="Lower is better" AutomationProperties.Name="Lower is better"
+                                 IsChecked="{Binding NewSectionLowerIsBetter, Mode=TwoWay}" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Cancel" Click="OnCancelNewSectionClick"
+                            AutomationProperties.Name="Cancel new section" />
+                    <Button Classes="primary" Content="Create" Click="OnCreateSectionClick"
+                            AutomationProperties.Name="Create section" />
+                  </StackPanel>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+
+          <!-- AlwaysSelected: a Ctrl+click on the selected entry must not leave the center with
+               nothing to show. -->
+          <ListBox x:Name="SectionRailList" ItemsSource="{Binding RailEntries}" SelectionMode="AlwaysSelected"
+                   SelectedItem="{Binding SelectedRailEntry, Mode=TwoWay}"
+                   Background="Transparent" Padding="0" Margin="12,16"
+                   AutomationProperties.Name="Sections">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ProjectRailEntryViewModel">
+                <DockPanel x:Name="RailEntry" Classes="railEntry" Background="Transparent"
+                           DragDrop.AllowDrop="True"
+                           PointerPressed="OnRailEntryPointerPressed"
+                           ContextRequested="OnRailEntryContextRequested">
+                  <DockPanel.ContextMenu>
+                    <ContextMenu Opening="OnRailMenuOpening">
+                      <MenuItem Header="Rename" Click="OnRailRenameClick"
+                                AutomationProperties.Name="{Binding Title, StringFormat='Rename section {0}'}" />
+                      <MenuItem Header="Edit labels" Click="OnRailEditLabelsClick" IsVisible="{Binding HasLabels}"
+                                AutomationProperties.Name="{Binding Title, StringFormat='Edit the labels of {0}'}" />
+                      <MenuItem Header="Delete" Command="{Binding RequestDeleteCommand}"
+                                AutomationProperties.Name="{Binding Title, StringFormat='Delete section {0}'}" />
+                    </ContextMenu>
+                  </DockPanel.ContextMenu>
+                  <FlyoutBase.AttachedFlyout>
+                    <Flyout Placement="RightEdgeAlignedTop" ShowMode="Standard">
+                      <Panel>
+                        <StackPanel x:Name="SectionRenameForm" Width="264" Spacing="10" Margin="4">
+                          <TextBlock Text="Rename section" FontWeight="SemiBold" />
+                          <TextBox Text="{Binding RenameTitle}" AutomationProperties.Name="Section name"
+                                   KeyDown="OnSectionRenameKeyDown" />
+                          <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
+                                  Click="OnSectionRenameSaveClick" AutomationProperties.Name="Save section name" />
+                        </StackPanel>
+                        <StackPanel x:Name="SectionLabelsForm" Width="264" Spacing="10" Margin="4" IsVisible="False">
+                          <TextBlock Text="Edit labels" FontWeight="SemiBold" />
+                          <StackPanel Spacing="6">
+                            <TextBlock Classes="metaLabel" Text="{Binding LabelFieldName}" />
+                            <TextBox Text="{Binding LabelText}" AutomationProperties.Name="{Binding LabelFieldName}"
+                                     KeyDown="OnSectionLabelsKeyDown" />
+                          </StackPanel>
+                          <!-- A Log's result also has a unit and a direction. -->
+                          <StackPanel Spacing="6" IsVisible="{Binding IsLog}">
+                            <TextBlock Classes="metaLabel" Text="Unit" />
+                            <TextBox Text="{Binding UnitText}" AutomationProperties.Name="Unit"
+                                     KeyDown="OnSectionLabelsKeyDown" />
+                          </StackPanel>
+                          <StackPanel Spacing="4" IsVisible="{Binding IsLog}">
+                            <RadioButton Content="Higher is better" AutomationProperties.Name="Higher is better"
+                                         IsChecked="{Binding HigherIsBetter, Mode=TwoWay}" />
+                            <RadioButton Content="Lower is better" AutomationProperties.Name="Lower is better"
+                                         IsChecked="{Binding LowerIsBetter, Mode=TwoWay}" />
+                          </StackPanel>
+                          <Button Classes="primary" Content="Save" HorizontalAlignment="Right"
+                                  Click="OnSectionLabelsSaveClick" AutomationProperties.Name="{Binding SaveLabelsName}" />
+                        </StackPanel>
+                      </Panel>
+                    </Flyout>
+                  </FlyoutBase.AttachedFlyout>
+                  <!-- The kind glyph: a Tracker's, a status circle beside rows; a Sequence's, steps
+                       down a line; a Log's, a flask. -->
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconTracker}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsTracker}" />
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconSequence}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsSequence}" />
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconLog}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsLog}" />
+                  <Path DockPanel.Dock="Right" Classes="icon" Data="{StaticResource RailIconWriting}"
+                        Width="13" Height="13" StrokeThickness="1.3" Stroke="{StaticResource BrushPencilGray}"
+                        VerticalAlignment="Center" Margin="8,0,4,0" IsVisible="{Binding IsWriting}" />
+                  <TextBlock Text="{Binding Title}" FontSize="{StaticResource TextSizeBodyLarge}"
+                             FontWeight="Medium" Margin="4,2" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <!-- ================= Center ================= -->
+      <!-- The selected entry: the Board, a Tracker, a Sequence, a Log or a Writing section. -->
+      <views:BoardView x:Name="ProjectCenter" Grid.Column="1" IsVisible="{Binding IsBoardSelected}" />
+      <Panel Grid.Column="1" IsVisible="{Binding IsTrackerSelected}">
+        <views:TrackerSectionView x:Name="TrackerCenter" DataContext="{Binding Tracker}" />
+      </Panel>
+      <Panel Grid.Column="1" IsVisible="{Binding IsSequenceSelected}">
+        <views:SequenceSectionView x:Name="SequenceCenter" DataContext="{Binding Sequence}" />
+      </Panel>
+      <Panel Grid.Column="1" IsVisible="{Binding IsLogSelected}">
+        <views:LogSectionView x:Name="LogCenter" DataContext="{Binding Log}" />
+      </Panel>
+      <Panel Grid.Column="1" IsVisible="{Binding IsWritingSelected}">
+        <views:WritingSectionView x:Name="WritingCenter" DataContext="{Binding Writing}" />
+      </Panel>
+
+      <!-- ================= Right column ================= -->
+      <Border x:Name="ProjectRightColumn" Grid.Column="2" Width="280" HorizontalAlignment="Right"
+              BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="1,0,0,0">
+        <ScrollViewer>
+          <StackPanel Spacing="2" Margin="20,22,20,24">
+            <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,0,0,1"
+                    Padding="0,0,0,8">
+              <DockPanel>
+                <TextBlock Classes="metaLabel" Text="THIS PROJECT" />
+                <TextBlock DockPanel.Dock="Right" Classes="meta"
+                           HorizontalAlignment="Right"
+                           Text="{Binding TaskCountText}" />
+              </DockPanel>
+            </Border>
+
+            <!-- Frame 05's one list, condensed to the column: the title on its own line and
+                 the status (the next session, which opens it) beneath. -->
+            <ItemsControl ItemsSource="{Binding Tasks}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ProjectTaskRowViewModel">
+                  <StackPanel>
+                    <Border BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1"
+                            Padding="0,9"
+                            Classes.taskDone="{Binding IsCompletedRow}">
+                      <DockPanel>
+                        <Panel DockPanel.Dock="Left" Width="18" Margin="0,1,10,0" VerticalAlignment="Top">
+                          <Button Name="TaskCheckButton"
+                                  Classes="projectCheck" Classes.checked="{Binding IsDone}"
+                                  IsVisible="{Binding ShowCheck}"
+                                  Click="OnTaskCheckClick"
+                                  Command="{Binding ToggleDoneCommand}"
+                                  AutomationProperties.Name="{Binding CheckControlName}"
+                                  ToolTip.Tip="{Binding CheckControlName}">
+                            <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                                  StrokeThickness="1.8" IsVisible="{Binding IsDone}" />
+                          </Button>
+                        </Panel>
+
+                        <StackPanel Spacing="2">
+                          <!-- The row opens the whole task; the affix opens the session it
+                               names. Same scope split the editors already draw. -->
+                          <Button Classes="link" HorizontalAlignment="Left"
+                                  HorizontalContentAlignment="Left"
+                                  Command="{Binding EditCommand}"
+                                  AutomationProperties.Name="{Binding EditControlName}">
+                            <TextBlock Classes="taskTitle" Text="{Binding Title}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </Button>
+                          <Button Classes="link" HorizontalAlignment="Left"
+                                  IsVisible="{Binding HasSessionAffix}"
+                                  Command="{Binding OpenSessionCommand}"
+                                  AutomationProperties.Name="{Binding SessionControlName}">
+                            <TextBlock Classes="meta" Text="{Binding StatusText}" />
+                          </Button>
+                          <TextBlock Classes="meta" Margin="2,0"
+                                     IsVisible="{Binding !HasSessionAffix}"
+                                     Text="{Binding StatusText}" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+                    <!-- The completion offer (Slice C): a text button under the row just completed,
+                         outside its recession, until the page is left or another row changes. -->
+                    <Button Name="CompletionOfferButton" Classes="link" HorizontalAlignment="Left"
+                            Margin="28,4,0,4"
+                            IsVisible="{Binding HasOffer}"
+                            Command="{Binding TakeOfferCommand}"
+                            ToolTip.Tip="{Binding OfferText}"
+                            AutomationProperties.Name="{Binding OfferText}">
+                      <TextBlock Classes="secondary" Text="{Binding OfferText}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </Button>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Button Classes="link" HorizontalAlignment="Left" Margin="0,10,0,0"
+                    Command="{Binding NewTaskCommand}"
+                    AutomationProperties.Name="{Binding Project.Name, StringFormat='New task in {0}'}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12"
+                      StrokeThickness="1.5" Stroke="{StaticResource BrushPencilGray}" />
+                <TextBlock Classes="secondary" Text="New task" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- ================= Item panel ================= -->
+      <!-- 360px in the right column's place while an item is open (C4); × or Escape closes it. -->
+      <Panel Grid.Column="2" Width="360" HorizontalAlignment="Right"
+             IsVisible="{Binding IsItemPanelOpen}">
+        <views:ItemPanelView x:Name="ItemPanelHost" DataContext="{Binding ItemPanel}" />
+      </Panel>
+    </Grid>
+  </DockPanel>
+</UserControl>

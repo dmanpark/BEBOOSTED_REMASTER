@@ -44,6 +44,6 @@ internal sealed class DeadlineMoveUndoEntry(
         }
 
         calendar.UpdateTaskDetails(
-            TaskId, new TaskDetailsRequest(task.Title, task.ProjectId, OldDate, task.EstimatedDuration));
+            TaskId, new TaskDetailsRequest(task.Title, task.ProjectId, OldDate, task.EstimatedDuration, task.SectionItemId));
     }
 }

@@ -13,6 +13,8 @@ using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Desktop.Views;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
+using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 
@@ -1440,5 +1442,76 @@ public sealed class TaskEditorScopeUiTests
         Assert.Null(scene.Shell.Calendar.ActiveTaskEditor);
         Assert.Same(blockView,
             TopLevel.GetTopLevel(scene.Window)!.FocusManager!.GetFocusedElement());
+    }
+
+    // ---- The Item field (Slice C) ----
+
+    [AvaloniaFact]
+    public void TheItemField_SitsUnderProject_WaitsForAProject_AndItsPickerHoldsHeadingsInert_AndDimsDoneItems()
+    {
+        var now = new DateTimeOffset(Date.ToDateTime(new TimeOnly(8, 0)));
+        var tasks = new InMemoryTaskRepository();
+        var projects = new InMemoryProjectRepository();
+        var bridge = Project.Create("Physics Bridge", ProjectPalette.ColorFor(0), now);
+        projects.Add(bridge);
+        var shell = TestShell.Create(tasks: tasks, projects: projects);
+        var sections = TestShell.SectionServiceOf(shell);
+        var materials = sections.CreateSection(bridge.Id, SectionKind.Tracker, "Materials", "Qty");
+        var balsa = sections.CreateItem(materials.Id, "Balsa strips");
+        sections.SetItemStatus(sections.CreateItem(materials.Id, "Gusset plates").Id, ItemStatus.Done);
+        var loose = TaskItem.Create("Read the brief", now);
+        tasks.Add(loose);
+        var linked = TaskItem.Create("Cut balsa strips", now, projectId: bridge.Id);
+        linked.LinkItem(balsa.Id, now);
+        tasks.Add(linked);
+        var window = new MainWindow { DataContext = shell, Width = 1280, Height = 800 };
+        window.Show();
+
+        shell.Calendar.OpenWholeTaskEditor(loose.Id);
+        window.CaptureRenderedFrame();
+
+        var picker = Find<ComboBox>(window, "TaskItemSelector");
+        Assert.True(picker.IsEffectivelyVisible);
+        Assert.False(picker.IsEnabled);
+        Assert.Equal("Item", AutomationProperties.GetName(picker));
+        Assert.Equal("None", picker.PlaceholderText);
+        Assert.True(HasText(window, "ITEM"));
+        var project = Find<ComboBox>(window, "TaskProjectSelector");
+        Assert.True(
+            picker.TranslatePoint(default, window)?.Y > project.TranslatePoint(default, window)?.Y,
+            "The Item field sits under Project.");
+
+        shell.Calendar.OpenWholeTaskEditor(linked.Id);
+        window.CaptureRenderedFrame();
+        picker = Find<ComboBox>(window, "TaskItemSelector");
+        Assert.True(picker.IsEnabled);
+        Assert.Equal("Balsa strips", Assert.IsType<ItemOptionViewModel>(picker.SelectedItem).Text);
+
+        picker.IsDropDownOpen = true;
+        window.CaptureRenderedFrame();
+
+        var rows = Enumerable.Range(0, picker.ItemCount)
+            .Select(index => Assert.IsType<ComboBoxItem>(picker.ContainerFromIndex(index)))
+            .ToList();
+        string TextOf(ComboBoxItem row) => Assert.IsType<ItemOptionViewModel>(row.DataContext).Text;
+        Assert.Equal(
+            ["None", "MATERIALS", "Balsa strips", "DONE", "Gusset plates"], rows.Select(TextOf));
+        Assert.Equal(["MATERIALS", "DONE"], rows.Where(row => !row.IsEnabled).Select(TextOf));
+        TextBlock BlockOf(ComboBoxItem row, string text) => row.GetVisualDescendants().OfType<TextBlock>()
+            .Single(block => block.IsEffectivelyVisible && block.Text == text);
+        var gusset = rows.Single(row => TextOf(row) == "Gusset plates");
+        Assert.Equal(0.55, BlockOf(gusset, "Gusset plates").Opacity, 2);
+        Assert.Equal(1.0, BlockOf(rows.Single(row => TextOf(row) == "Balsa strips"), "Balsa strips").Opacity, 2);
+        var sectionName = BlockOf(gusset, "Materials");
+        Assert.True(Avalonia.Application.Current!.TryGetResource("BrushPencilGray", null, out var pencilGray));
+        Assert.Same(pencilGray, sectionName.Foreground);
+        Assert.True(
+            sectionName.TranslatePoint(default, gusset)?.X > BlockOf(gusset, "Gusset plates").TranslatePoint(default, gusset)?.X,
+            "The section name follows the title.");
+        Assert.DoesNotContain(
+            rows.Single(row => TextOf(row) == "Balsa strips").GetVisualDescendants().OfType<TextBlock>(),
+            block => block.IsEffectivelyVisible && block.Text == "Materials");
+        picker.IsDropDownOpen = false;
+        window.Close();
     }
 }

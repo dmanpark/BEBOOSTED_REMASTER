@@ -81,6 +81,8 @@ public sealed class ProjectServiceTests : IDisposable
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks, blocks, _completions,
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
             _groups,
+            new SqliteAreaRepository(_database.Factory),
+            new SqliteProjectSectionRepository(_database.Factory),
             provenanceInvalidator: null,
             reconciler: new ResourceLayoutReconciler(
                 _projects, _files, _resources, _storage, _clock, _groups));
@@ -135,6 +137,7 @@ public sealed class ProjectServiceTests : IDisposable
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks,
             new SqliteCalendarBlockRepository(_database.Factory), _completions,
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, _groups,
+            new SqliteAreaRepository(_database.Factory), new SqliteProjectSectionRepository(_database.Factory),
             invalidator);
 
     /// <summary>Records every invalidation so a test can assert none happened.</summary>
@@ -211,6 +214,7 @@ public sealed class ProjectServiceTests : IDisposable
             new SimpleLocalIndexer(_resources, _storage, _clock), _tasks,
             new SqliteCalendarBlockRepository(_database.Factory), _completions,
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock, _groups,
+            new SqliteAreaRepository(_database.Factory), new SqliteProjectSectionRepository(_database.Factory),
             invalidator);
 
     /// <summary>A project holding one File with two imported documents.</summary>
@@ -250,7 +254,7 @@ public sealed class ProjectServiceTests : IDisposable
         TimeOnly end,
         RecurrenceRule? recurrence = null)
         => calendar.CreateTask(
-            new TaskDetailsRequest(title, projectId, null, null),
+            new TaskDetailsRequest(title, projectId, null, null, null),
             new TaskScheduleRequest(date, start, end, recurrence)).Id;
 
     [Fact]
@@ -372,6 +376,20 @@ public sealed class ProjectServiceTests : IDisposable
     }
 
     [Fact]
+    public void SearchInProject_FindsACardByItsCustomTitle()
+    {
+        var project = _service.CreateProject("College Admissions");
+        var file = _service.CreateFile(project.Id, "Essay Research", null);
+        var link = _service.AddLink(file.Id, "Site", "https://example.com");
+        link.SetCustomTitle("Zephyr bookmark", _clock.Now);
+        _resources.Update(link);
+
+        var matches = _resources.SearchInProject(project.Id, "zephyr");
+
+        Assert.Equal(link.Id, Assert.Single(matches).Id);
+    }
+
+    [Fact]
     public void DeleteProject_CascadesFilesAndResources_AndUnlinksTasks()
     {
         var project = _service.CreateProject("DECA");
@@ -441,7 +459,7 @@ public sealed class ProjectServiceTests : IDisposable
             calendar, "Other club", other.Id,
             _clock.Today.AddDays(1), new TimeOnly(16, 0), new TimeOnly(17, 0));
         calendar.CreateTask(
-            new TaskDetailsRequest("Unlinked", null, null, null),
+            new TaskDetailsRequest("Unlinked", null, null, null, null),
             new TaskScheduleRequest(
                 _clock.Today.AddDays(1), new TimeOnly(16, 0), new TimeOnly(17, 0), null));
 
@@ -460,7 +478,7 @@ public sealed class ProjectServiceTests : IDisposable
         var doneTaskId = AddScheduledProjectTask(
             calendar, "Stats HW", project.Id, _clock.Today, new TimeOnly(9, 0), new TimeOnly(10, 0));
         calendar.UpdateTaskDetails(
-            doneTaskId, new TaskDetailsRequest("Stats HW", project.Id, null, null),
+            doneTaskId, new TaskDetailsRequest("Stats HW", project.Id, null, null, null),
             new TaskCompletionRequest(_clock.Today, Completed: true));
         AddScheduledProjectTask(
             calendar, "Essay draft", project.Id,
@@ -529,7 +547,8 @@ public sealed class ProjectServiceTests : IDisposable
             new SimpleLocalIndexer(new SqliteResourceRepository(_database.Factory), _storage, _clock),
             tasks2, blocks2, new SqliteOccurrenceCompletionRepository(_database.Factory),
             new SqliteOccurrenceExceptionRepository(_database.Factory), _clock,
-            new SqliteResourceGroupRepository(_database.Factory));
+            new SqliteResourceGroupRepository(_database.Factory),
+            new SqliteAreaRepository(_database.Factory), new SqliteProjectSectionRepository(_database.Factory));
 
         var reloaded = projects2.GetAll().Single(p => p.Name == "Schoolwork");
         var scheduled = service2.GetScheduledBlocks(reloaded.Id);
@@ -702,7 +721,7 @@ public sealed class ProjectServiceTests : IDisposable
         var mutations = new SqliteProjectMutations(_database.Factory);
 
         Assert.Throws<InvalidOperationException>(() =>
-            mutations.Execute((_, fileRepo, resourceRepo, _, _) =>
+            mutations.Execute((_, fileRepo, resourceRepo, _, _, _, _) =>
             {
                 resourceRepo.Delete(link.Id);
                 fileRepo.Delete(file.Id);

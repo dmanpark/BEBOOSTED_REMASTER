@@ -5,6 +5,7 @@ using BeBoosted.Application.Tasks;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 
 namespace BeBoosted.Application.Projects;
@@ -23,11 +24,21 @@ public sealed class ProjectService(
     IOccurrenceExceptionRepository exceptions,
     IClock clock,
     IResourceGroupRepository groups,
+    IAreaRepository areas,
+    IProjectSectionRepository sections,
     IProvenanceInvalidator? provenanceInvalidator = null,
     ResourceLayoutReconciler? reconciler = null,
     IAppDataPaths? dataPaths = null)
 {
     public Project CreateProject(string name)
+    {
+        var project = NewProject(name);
+        projects.Add(project);
+        return project;
+    }
+
+    /// <summary>A validated project with its accent and its claimed folder segment, not yet written.</summary>
+    private Project NewProject(string name)
     {
         var accent = ProjectPalette.ColorFor(projects.GetAll().Count);
         var project = Project.Create(name, accent, clock.Now);
@@ -36,8 +47,6 @@ public sealed class ProjectService(
         var claimed = SiblingProjectSegments(exclude: null);
         var reserved = storage.ReserveFolderSegment(string.Empty, preferred, claimed);
         project.RelocateTo(reserved, clock.Now);
-
-        projects.Add(project);
         return project;
     }
 
@@ -59,6 +68,165 @@ public sealed class ProjectService(
         reconciler?.ReconcileProject(id);
         return project;
     }
+
+    // ---- Areas, and a project's area, status and target date ----
+
+    /// <summary>Every area in the index's order.</summary>
+    public IReadOnlyList<Area> GetAreas() => areas.GetAll();
+
+    /// <summary>A new area goes after the last one.</summary>
+    public Area CreateArea(string name)
+    {
+        var area = NewArea(name);
+        areas.Add(area);
+        return area;
+    }
+
+    public Area RenameArea(AreaId id, string name)
+    {
+        var area = RequireArea(id);
+        area.Rename(name, clock.Now);
+        areas.Update(area);
+        return area;
+    }
+
+    /// <summary>Swaps the area with the one before it; the first area stays where it is.</summary>
+    public void MoveAreaUp(AreaId id) => ShiftArea(id, -1);
+
+    /// <summary>Swaps the area with the one after it; the last area stays where it is.</summary>
+    public void MoveAreaDown(AreaId id) => ShiftArea(id, +1);
+
+    /// <summary>
+    /// Renumbers every area by its position after the swap, so the order is dense whatever
+    /// it was before, and writes only the areas whose number changed, in one unit.
+    /// </summary>
+    private void ShiftArea(AreaId id, int offset)
+    {
+        var ordered = areas.GetAll().ToList();
+        var index = ordered.FindIndex(a => a.Id == id);
+        if (index < 0)
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+
+        var target = index + offset;
+        if (target < 0 || target >= ordered.Count)
+        {
+            return;
+        }
+
+        (ordered[index], ordered[target]) = (ordered[target], ordered[index]);
+        var now = clock.Now;
+        var changed = new List<Area>();
+        for (var position = 0; position < ordered.Count; position++)
+        {
+            if (ordered[position].SortOrder != position)
+            {
+                ordered[position].Reorder(position, now);
+                changed.Add(ordered[position]);
+            }
+        }
+
+        areas.SaveOrder(changed);
+    }
+
+    /// <summary>
+    /// Deletes the area only. Its projects fall to "No area" through the foreign key's
+    /// ON DELETE SET NULL; nothing else about them changes.
+    /// </summary>
+    public void DeleteArea(AreaId id) => areas.Delete(RequireArea(id).Id);
+
+    /// <summary>
+    /// A new project filed straight into an area: the project row is written with its area,
+    /// inside one unit, so it is never saved without it. With no area it is the plain
+    /// <see cref="CreateProject(string)"/>.
+    /// </summary>
+    public Project CreateProject(string name, AreaId? areaId)
+    {
+        if (areaId is not { } target)
+        {
+            return CreateProject(name);
+        }
+
+        RequireArea(target);
+        var project = NewProject(name);
+        project.MoveToArea(areaId, clock.Now);
+        mutations.Execute((projectRepo, _, _, _, _, _) => projectRepo.Add(project));
+        return project;
+    }
+
+    /// <summary>
+    /// New project with "New area…": the area and the project in it are written as one unit,
+    /// so a failure leaves neither, and a retry cannot make a second area. A blank area name
+    /// is refused before anything is written.
+    /// </summary>
+    public Project CreateProjectInNewArea(string name, string areaName)
+    {
+        var area = NewArea(areaName);
+        var project = NewProject(name);
+        project.MoveToArea(area.Id, clock.Now);
+        mutations.Execute((projectRepo, _, _, _, _, areaRepo) =>
+        {
+            areaRepo.Add(area);
+            projectRepo.Add(project);
+        });
+        return project;
+    }
+
+    /// <summary>
+    /// "New area…" from a project's header: creates the area and moves the project into it as
+    /// one unit, so a failed move leaves no area behind.
+    /// </summary>
+    public Area MoveProjectToNewArea(ProjectId id, string areaName)
+    {
+        var area = NewArea(areaName);
+        var project = Require(id);
+        project.MoveToArea(area.Id, clock.Now);
+        mutations.Execute((projectRepo, _, _, _, _, areaRepo) =>
+        {
+            areaRepo.Add(area);
+            projectRepo.Update(project);
+        });
+        return area;
+    }
+
+    /// <summary>A validated area placed after the last one, not yet written.</summary>
+    private Area NewArea(string name)
+    {
+        var existing = areas.GetAll();
+        var order = existing.Count == 0 ? 0 : existing.Max(a => a.SortOrder) + 1;
+        return Area.Create(name, order, clock.Now);
+    }
+
+    public void MoveProjectToArea(ProjectId id, AreaId? areaId)
+    {
+        var project = Require(id);
+        if (areaId is { } target)
+        {
+            RequireArea(target);
+        }
+
+        project.MoveToArea(areaId, clock.Now);
+        projects.Update(project);
+    }
+
+    /// <summary>Changes the status only: a project marked Done keeps its tasks and sessions as they are.</summary>
+    public void SetProjectStatus(ProjectId id, ProjectStatus status)
+    {
+        var project = Require(id);
+        project.SetStatus(status, clock.Now);
+        projects.Update(project);
+    }
+
+    public void SetProjectTargetDate(ProjectId id, DateOnly? targetDate)
+    {
+        var project = Require(id);
+        project.SetTargetDate(targetDate, clock.Now);
+        projects.Update(project);
+    }
+
+    private Area RequireArea(AreaId id)
+        => areas.GetById(id) ?? throw new DomainException("That area no longer exists.");
 
     /// <summary>Every other Project's claimed segment, so a reservation can never collide with one.</summary>
     private HashSet<string> SiblingProjectSegments(ProjectId? exclude)
@@ -108,16 +276,77 @@ public sealed class ProjectService(
 
     public ProjectFile CreateFile(ProjectId projectId, string title, string? description)
     {
-        var project = Require(projectId);
-        var file = ProjectFile.Create(projectId, title, description, clock.Now);
-
-        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
-        var claimed = SiblingFileSegments(projectId, exclude: null);
-        var reserved = storage.ReserveFolderSegment(project.FolderSegment, preferred, claimed);
-        file.RelocateTo(reserved, clock.Now);
-
+        var file = NewFile(Require(projectId), title, description);
         files.Add(file);
         return file;
+    }
+
+    /// <summary>A validated File with its claimed folder segment (reserved on disk), not yet written.</summary>
+    private ProjectFile NewFile(Project project, string title, string? description)
+    {
+        var file = ProjectFile.Create(project.Id, title, description, clock.Now);
+
+        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
+        var claimed = SiblingFileSegments(project.Id, exclude: null);
+        var reserved = storage.ReserveFolderSegment(project.FolderSegment, preferred, claimed);
+        file.RelocateTo(reserved, clock.Now);
+        return file;
+    }
+
+    /// <summary>The File a Writing section's Note goes in when the project has no ordinary File.</summary>
+    public const string WritingNotesFileTitle = "Notes";
+
+    /// <summary>
+    /// A Writing section (D4): the section and its Note, written as one unit. The Note, titled
+    /// like the section and empty, goes in the project's first ordinary File (one linked to
+    /// neither Drive nor a folder, in the Files' display order); when there is none, a File
+    /// called "Notes" is made for it through <see cref="NewFile"/>, its folder segment reserved
+    /// as <see cref="CreateFile"/> reserves one, and written in the same unit. A failure leaves
+    /// no section, no Note and no new File row (an empty reserved folder may stay on disk, as
+    /// it does when <see cref="CreateFile"/> itself fails). The Note is indexed once the unit
+    /// commits: the indexer writes through its own connection, which would wait on this unit's
+    /// write lock if it ran inside it.
+    /// </summary>
+    public ProjectSection CreateWritingSection(ProjectId projectId, string title)
+    {
+        var project = Require(projectId);
+
+        // Validated before anything is reserved or written; its place is read inside the unit.
+        var section = ProjectSection.Create(projectId, SectionKind.Writing, title, null, 0, clock.Now);
+        ProjectFile? newFile = null;
+        var file = files.GetForProject(projectId).FirstOrDefault(f => !f.IsLinked);
+        if (file is null)
+        {
+            newFile = NewFile(project, WritingNotesFileTitle, null);
+            file = newFile;
+        }
+
+        var note = NewNote(file.Id, section.Title, string.Empty);
+        section.SetNoteResource(note.Id, clock.Now);
+
+        mutations.Execute((_, fileRepo, resourceRepo, _, _, _, sectionRepo) =>
+        {
+            if (newFile is not null)
+            {
+                fileRepo.Add(newFile);
+            }
+
+            resourceRepo.Add(note);
+            var existing = sectionRepo.GetForProject(projectId);
+            if (existing.Count > 0)
+            {
+                section.Reorder(existing.Max(s => s.SortOrder) + 1, clock.Now);
+            }
+
+            sectionRepo.Add(section);
+        });
+
+        AfterCommit(() =>
+        {
+            indexer.Index(note);
+            resources.Update(note);
+        });
+        return section;
     }
 
     /// <summary>Creates a File that mirrors a Google Drive folder.</summary>
@@ -190,6 +419,12 @@ public sealed class ProjectService(
 
     public ProjectFile? GetFile(ProjectFileId id) => files.GetById(id);
 
+    /// <summary>Every project, in the order they were made: what a move's project picker reads.</summary>
+    public IReadOnlyList<Project> GetProjects() => projects.GetAll();
+
+    /// <summary>A project's Files: what a move's picker offers once a project is chosen.</summary>
+    public IReadOnlyList<ProjectFile> GetFiles(ProjectId projectId) => files.GetForProject(projectId);
+
     /// <summary>
     /// Refuses a content edit on a File that mirrors a Drive folder or a folder on this
     /// computer, in the words of its kind. Runs before any side effect. Only the public content
@@ -243,6 +478,293 @@ public sealed class ProjectService(
         }
 
         return file;
+    }
+
+    /// <summary>
+    /// Moves a File, with its groups and documents, into another Project. This is
+    /// <see cref="RenameFile"/> with a different parent, and it keeps the reconciler's two
+    /// invariants rather than adding a mechanism of its own: the File row names where its
+    /// documents should be, and each resource row names where its bytes are.
+    ///
+    /// Returns how many of the File's documents are still outside its new folder — locked by
+    /// another program, or waiting on a reconcile that failed or was deferred. The move has
+    /// succeeded either way; they stay openable where they are and move on a later reconcile.
+    /// It also returns how many of the File's cards were detached from items in the source
+    /// project: an attachment never crosses projects, so the commit deletes those rows.
+    /// </summary>
+    public FileMoveResult MoveFile(ProjectFileId fileId, ProjectId targetProjectId)
+    {
+        // 1. Refuse unsafe shapes before writing anything — before the reservation too,
+        // since reserving creates a directory.
+        var file = files.GetById(fileId)
+            ?? throw new DomainException("That file no longer exists.");
+        var source = Require(file.ProjectId);
+        var target = Require(targetProjectId);
+        if (target.Id == source.Id)
+        {
+            throw new DomainException($"That File is already in {source.Name}.");
+        }
+
+        if (target.Status == ProjectStatus.Done)
+        {
+            throw new DomainException($"{target.Name} is marked Done. Set it to Active or Paused first.");
+        }
+
+        // FolderFor returns segments verbatim, so an unclaimed parent would resolve to the
+        // resources root and the reconciler would flatten documents into it: the hazard
+        // RenameFile and RequireClaimedGroupParent guard. All three must be claimed — the
+        // source too, because until the commit its folder is where the bytes are.
+        if (source.FolderSegment.Length == 0 || file.FolderSegment.Length == 0
+            || target.FolderSegment.Length == 0)
+        {
+            throw new DomainException(
+                "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+        }
+
+        // A Writing section's Note never leaves its project (owner ruling, 2026-12-06): the
+        // first such section in display order names the refusal.
+        foreach (var section in sections.GetForProject(source.Id))
+        {
+            if (section.Kind == SectionKind.Writing
+                && section.NoteResourceId is { } noteId
+                && resources.GetById(noteId) is { } note
+                && note.FileId == file.Id)
+            {
+                throw WritingNoteCannotLeave(note, section);
+            }
+        }
+
+        // 2. Reserve the File's folder under the target. No owned segment: nothing under the
+        // target is this File's yet, so a same-named sibling displaces it to " (2)".
+        var preferred = ResourceLayout.Sanitize(file.Title, file.Id.ToString());
+        var claimed = SiblingFileSegments(target.Id, exclude: null);
+        var reserved = storage.ReserveFolderSegment(target.FolderSegment, preferred, claimed);
+
+        // 3. The commit point. The Project and the segment change together in one row
+        // update; group rows don't change, because a group's segment is relative to its
+        // File's folder, and tasks are untouched because a task's project is its own. An
+        // attachment never crosses projects, so the same unit detaches this File's cards from
+        // the source project's items: both commit, or neither does.
+        var now = clock.Now;
+        var detached = 0;
+        mutations.Execute((_, fileRepo, resourceRepo, _, _, _, sectionRepo) =>
+        {
+            file.MoveTo(target, reserved, now);
+            fileRepo.Update(file);
+            detached = sectionRepo.DetachCards(
+                source.Id, [.. resourceRepo.GetForFile(file.Id).Select(resource => resource.Id)]);
+        });
+
+        // 4. Bytes follow, best-effort. Through AfterCommit, as RenameGroup does: the File
+        // already belongs to the target, so a throw here could only misreport a move that
+        // happened. Whatever doesn't move is recorded where it actually is and converges on
+        // a later reconcile or launch. A linked File is skipped by the reconciler: its items
+        // hold no bytes.
+        AfterCommit(() => reconciler?.ReconcileProject(target.Id));
+
+        // 5. What didn't move, for the notice. No identity changes, so no provenance
+        // invalidation: every resource id, and so every citation, still resolves.
+        return new FileMoveResult(
+            file.IsLinked ? 0 : CountOutsideFolder(file, ResourceLayout.FolderFor(target, file)), detached);
+    }
+
+    /// <summary>
+    /// Moves cards, one or a batch, into <paramref name="targetFileId"/>, filed in
+    /// <paramref name="targetGroupId"/> there or loose when null. The target File may be in this
+    /// project or another. This is <see cref="MoveResourceToGroup"/> with a wider target, and it
+    /// keeps <see cref="MoveFile"/>'s two invariants one card at a time: each row's File and group
+    /// are its commit point and name where its document should be, and its stored path keeps
+    /// naming where the bytes are until the reconciler moves them.
+    ///
+    /// Every card is validated before anything is written, and one refusal refuses the batch.
+    /// Returns how many cards moved and how many of their documents are still outside their new
+    /// folder; the move has succeeded either way, and those converge on a later reconcile. Also
+    /// how many of the cards left their project and were detached from its items in the same unit.
+    /// </summary>
+    public CardMoveResult MoveResources(
+        IReadOnlyCollection<ResourceId> ids, ProjectFileId targetFileId, ResourceGroupId? targetGroupId)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var distinct = ids.Distinct().ToList();
+        if (distinct.Count == 0)
+        {
+            throw new DomainException("Select at least one card to move.");
+        }
+
+        // 1. Refuse the whole batch before writing anything. Nothing here touches storage:
+        // a card move reserves no folder, because the target File already holds its own.
+        var cards = distinct.Select(RequireResource).ToList();
+        var targetFile = files.GetById(targetFileId)
+            ?? throw new DomainException("That file no longer exists.");
+        var target = Require(targetFile.ProjectId);
+
+        // Cards from a linked File belong to their source, which would only put them back.
+        // Checked in the order given, so the notice names the first refused card.
+        var sourceFiles = new Dictionary<ProjectFileId, ProjectFile?>();
+        foreach (var card in cards)
+        {
+            if (!sourceFiles.TryGetValue(card.FileId, out var sourceFile))
+            {
+                sourceFile = files.GetById(card.FileId);
+                sourceFiles[card.FileId] = sourceFile;
+            }
+
+            if (sourceFile?.LinkKind is { } kind)
+            {
+                var source = kind == LinkedSourceKind.Drive ? "Drive" : "a folder";
+                throw new DomainException(
+                    $"\"{card.DisplayTitle}\" is synced from {source}, so it can't move. Nothing was moved.");
+            }
+        }
+
+        RequireUnlinked(targetFileId);
+
+        // A Writing section's Note never leaves its project (owner ruling, 2026-12-06); a move
+        // between Files of its own project stays allowed. Checked in the order given, so the
+        // notice names the first refused card.
+        var writingNotes = new Dictionary<ProjectId, Dictionary<ResourceId, ProjectSection>>();
+        foreach (var card in cards)
+        {
+            if (sourceFiles[card.FileId]?.ProjectId is not { } from || from == target.Id)
+            {
+                continue;
+            }
+
+            if (!writingNotes.TryGetValue(from, out var notes))
+            {
+                notes = [];
+                foreach (var section in sections.GetForProject(from))
+                {
+                    if (section.Kind == SectionKind.Writing && section.NoteResourceId is { } noteId)
+                    {
+                        notes.TryAdd(noteId, section);
+                    }
+                }
+
+                writingNotes[from] = notes;
+            }
+
+            if (notes.TryGetValue(card.Id, out var owner))
+            {
+                throw WritingNoteCannotLeave(card, owner);
+            }
+        }
+
+        // MoveFile's guard, applied when a card would arrive from another project: the picker
+        // offers no Done project under "Another project…". A move between Files of the cards'
+        // own project stays allowed whatever its status, as MoveResourceToGroup always has.
+        if (target.Status == ProjectStatus.Done
+            && sourceFiles.Values.Any(file => file?.ProjectId != target.Id))
+        {
+            throw new DomainException($"{target.Name} is marked Done. Set it to Active or Paused first.");
+        }
+
+        // FolderFor returns segments verbatim, so an unclaimed target would resolve to the
+        // resources root, and reconciling it would flatten documents into it: MoveFile's hazard.
+        if (target.FolderSegment.Length == 0 || targetFile.FolderSegment.Length == 0)
+        {
+            throw new DomainException(
+                "This project's folder isn't set up yet. Restart BeBoosted, then try again.");
+        }
+
+        // MoveResourceToGroup's rule: resources.group_id only requires the group row to exist,
+        // so a group from another File would commit and then never resolve in the layout.
+        ResourceGroup? group = null;
+        if (targetGroupId is { } groupId)
+        {
+            group = groups.GetById(groupId)
+                ?? throw new DomainException("That group no longer exists.");
+            if (group.FileId != targetFileId)
+            {
+                throw new DomainException("That group isn't in the File you're moving to.");
+            }
+        }
+
+        // 2. The commit point: every row in one unit, so a failure part-way moves no card.
+        // A card already where it is asked to go is left unwritten, but still counted and
+        // still reconciled below, as MoveResourceToGroup treats a repeat as its recovery path.
+        // A card leaving its project is detached from that project's items in the same unit;
+        // one moving between Files of its own project keeps its attachments.
+        var leaving = new Dictionary<ProjectId, List<ResourceId>>();
+        foreach (var card in cards)
+        {
+            if (sourceFiles[card.FileId]?.ProjectId is { } from && from != target.Id)
+            {
+                if (!leaving.TryGetValue(from, out var departing))
+                {
+                    leaving[from] = departing = [];
+                }
+
+                departing.Add(card.Id);
+            }
+        }
+
+        var now = clock.Now;
+        var detached = 0;
+        mutations.Execute((_, _, resourceRepo, _, _, _, sectionRepo) =>
+        {
+            foreach (var card in cards.Where(c => c.FileId != targetFileId || c.GroupId != targetGroupId))
+            {
+                card.MoveToFile(targetFileId, targetGroupId, now);
+                resourceRepo.Update(card);
+            }
+
+            foreach (var (from, departing) in leaving)
+            {
+                detached += sectionRepo.DetachCards(from, departing);
+            }
+        });
+
+        // 3. Bytes follow, best-effort, as in MoveFile: the rows already name the target, so a
+        // throw here could only misreport a move that happened. No indexer and no provenance
+        // invalidation: ids, bytes and extracted text are unchanged, so every citation resolves.
+        AfterCommit(() => reconciler?.ReconcileProject(target.Id));
+
+        // 4. What didn't move, for the notice.
+        var folder = ResourceLayout.FolderFor(target, targetFile, group);
+        return new CardMoveResult(cards.Count, CountNotIn(cards.Select(c => c.Id), folder), detached);
+    }
+
+    /// <summary>The refusal for a move that would take a Writing section's Note to another project.</summary>
+    private static DomainException WritingNoteCannotLeave(Resource note, ProjectSection section)
+        => new($"'{note.DisplayTitle}' is the note for the '{section.Title}' section, so it can't move to another project.");
+
+    /// <summary>
+    /// The cards whose recorded path is not directly in <paramref name="folder"/>. Exact folder,
+    /// not a prefix as <see cref="CountOutsideFolder"/> uses: a card taken out of a group into its
+    /// own File's loose folder already sits under that folder, inside the group's, and it hasn't
+    /// arrived until it is loose. Read after the commit, so a failed read reports nothing waiting.
+    /// </summary>
+    private int CountNotIn(IEnumerable<ResourceId> ids, string folder)
+    {
+        try
+        {
+            return ids.Count(id => resources.GetById(id)?.StoredPath is { } path
+                && !string.Equals(Path.GetDirectoryName(path), folder, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The File's documents whose recorded path is not under <paramref name="folder"/>. Read
+    /// after the commit, so a failed read reports nothing waiting rather than turning a move
+    /// that succeeded into an error; the documents are recorded where they are either way.
+    /// </summary>
+    private int CountOutsideFolder(ProjectFile file, string folder)
+    {
+        var prefix = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+        try
+        {
+            return resources.GetForFile(file.Id).Count(resource => resource.StoredPath is { } path
+                && !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
     }
 
     /// <summary>
@@ -623,9 +1145,13 @@ public sealed class ProjectService(
     }
 
     public Resource AddNote(ProjectFileId fileId, string title, string content)
+        => AddAndIndex(NewNote(fileId, title, content));
+
+    /// <summary>A validated note for an ordinary File, not yet written.</summary>
+    private Resource NewNote(ProjectFileId fileId, string title, string content)
     {
         RequireUnlinked(fileId);
-        return AddAndIndex(Resource.CreateNote(fileId, title, content, clock.Now));
+        return Resource.CreateNote(fileId, title, content, clock.Now);
     }
 
     /// <summary>Imports a document or image: bytes are copied into app-controlled storage.</summary>
@@ -670,7 +1196,7 @@ public sealed class ProjectService(
             id, fileId, kind,
             string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(originalName) : title.Trim(),
             null, null, originalName, storedPath, clock.Now, ResourceIndexState.Pending, clock.Now,
-            groupId: null, drive: null); // A newly imported resource arrives loose in the File.
+            groupId: null, drive: null, pinnedAt: null, customTitle: null); // A newly imported resource arrives loose in the File.
         return AddAndIndex(resource);
     }
 
@@ -728,11 +1254,113 @@ public sealed class ProjectService(
         return resource;
     }
 
+    /// <summary>
+    /// A project's Board. With a non-blank query every match comes back in
+    /// <see cref="BoardView.Cards"/> and nothing is pinned-split; the match is
+    /// <see cref="IResourceRepository.SearchInProject"/>'s (title, custom title and indexed
+    /// text, which for a note includes its content). Otherwise pinned cards come first in pin
+    /// order and the rest newest first. <paramref name="fileId"/> narrows either to one File.
+    /// </summary>
+    public BoardView GetBoard(ProjectId projectId, ProjectFileId? fileId, string? query)
+    {
+        var projectFiles = files.GetForProject(projectId).ToDictionary(f => f.Id);
+        if (fileId is { } only && !projectFiles.ContainsKey(only))
+        {
+            return new BoardView([], []);
+        }
+
+        var term = query?.Trim() ?? string.Empty;
+        var searching = term.Length > 0;
+        var found = searching
+            ? resources.SearchInProject(projectId, term)
+            : projectFiles.Keys.SelectMany(resources.GetForFile).ToList();
+        var cards = found
+            .Where(r => projectFiles.ContainsKey(r.FileId) && (fileId is null || r.FileId == fileId))
+            .Select(r => ToCard(r, projectFiles[r.FileId]))
+            .ToList();
+
+        var rest = (searching ? cards : cards.Where(c => c.PinnedAt is null))
+            .OrderByDescending(c => c.AddedAt)
+            .ToList();
+        var pinned = searching
+            ? []
+            : cards.Where(c => c.PinnedAt is not null).OrderBy(c => c.PinnedAt).ThenBy(c => c.AddedAt).ToList();
+        return new BoardView(pinned, rest);
+    }
+
+    private static BoardCard ToCard(Resource resource, ProjectFile file)
+        => new(
+            resource.Id, resource.FileId, file.Title, file.LinkKind, resource.Kind, resource.DisplayTitle,
+            resource.Kind == ResourceKind.Document ? ExtensionOf(resource.OriginalFileName) : null,
+            resource.Url, resource.Kind == ResourceKind.Note ? NotePreview(resource.Content) : null,
+            resource.StoredPath, resource.AddedAt, resource.PinnedAt, resource.OriginalFileName,
+            resource.ModifiedAt, resource.GroupId);
+
+    private static string? ExtensionOf(string? fileName)
+    {
+        var extension = Path.GetExtension(fileName ?? string.Empty).TrimStart('.');
+        return extension.Length == 0 ? null : extension.ToUpperInvariant();
+    }
+
+    /// <summary>The first two non-empty lines of a note, joined by a newline; null when it has none.</summary>
+    private static string? NotePreview(string? content)
+    {
+        var lines = (content ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => line.Length > 0)
+            .Take(2)
+            .ToList();
+        return lines.Count == 0 ? null : string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// Pins a card to the top of its Board. Allowed on linked cards: pinning changes neither
+    /// the bytes nor the identity, so no reconcile and no provenance invalidation.
+    /// </summary>
+    public void PinResource(ResourceId id)
+    {
+        var resource = RequireResource(id);
+        resource.Pin(clock.Now);
+        resources.Update(resource);
+    }
+
+    public void UnpinResource(ResourceId id)
+    {
+        var resource = RequireResource(id);
+        resource.Unpin(clock.Now);
+        resources.Update(resource);
+    }
+
+    /// <summary>
+    /// Renames a card. An ordinary card renames its <see cref="Resource.Title"/>, as
+    /// <see cref="RenameResource"/> does. A card in a linked File can't go through that path
+    /// (its contents change only at the source), so it sets <see cref="Resource.CustomTitle"/>
+    /// instead, which sync never touches; a blank name clears it and the source title returns.
+    /// </summary>
+    public Resource RenameCard(ResourceId id, string title)
+    {
+        var resource = RequireResource(id);
+        if (files.GetById(resource.FileId)?.LinkKind is null)
+        {
+            return RenameResource(id, title);
+        }
+
+        resource.SetCustomTitle(title, clock.Now);
+        resources.Update(resource);
+        return resource;
+    }
+
+    private Resource RequireResource(ResourceId id)
+        => resources.GetById(id) ?? throw new DomainException("That resource no longer exists.");
+
     public IReadOnlyList<Resource> GetResources(ProjectFileId fileId) => resources.GetForFile(fileId);
 
     /// <summary>Absolute path of a stored document/image, or null for links/notes.</summary>
     public string? ResolveStoredPath(Resource resource)
         => resource.StoredPath is { } storedPath ? storage.ResolvePath(storedPath) : null;
+
+    /// <summary>Absolute path of a stored relative path, as a Board card carries it.</summary>
+    public string ResolveStoredFile(string storedPath) => storage.ResolvePath(storedPath);
 
     public int CountResources(ProjectFileId fileId) => resources.CountForFile(fileId);
 

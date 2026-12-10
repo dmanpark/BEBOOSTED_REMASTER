@@ -30,7 +30,15 @@ public sealed class DefaultAppDataPaths : IAppDataPaths
             return new DefaultAppDataPaths(overrideRoot);
         }
 
-        var root = OperatingSystem.IsMacOS()
+        return new DefaultAppDataPaths(PlatformDefaultRoot());
+    }
+
+    /// <summary>
+    /// The real profile's root on this platform, ignoring BEBOOSTED_DATA_DIR: the folder a
+    /// disposable profile must never be. Reads no files.
+    /// </summary>
+    public static string PlatformDefaultRoot()
+        => OperatingSystem.IsMacOS()
             ? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "Library",
@@ -39,8 +47,6 @@ public sealed class DefaultAppDataPaths : IAppDataPaths
             : Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "BeBoosted");
-        return new DefaultAppDataPaths(root);
-    }
 
     /// <summary>Creates the directories if missing. Called once by the composition root.</summary>
     public void EnsureDirectoriesExist()

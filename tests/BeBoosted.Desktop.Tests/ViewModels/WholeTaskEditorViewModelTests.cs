@@ -2,12 +2,14 @@ using BeBoosted.Application.Abstractions;
 using BeBoosted.Application.Calendar;
 using BeBoosted.Application.Planning;
 using BeBoosted.Application.Prioritization;
+using BeBoosted.Application.Projects;
 using BeBoosted.Application.Tasks;
 using BeBoosted.Desktop.Tests.Support;
 using BeBoosted.Desktop.ViewModels;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Scheduling;
 using BeBoosted.Domain.Tasks;
 using Microsoft.Data.Sqlite;
@@ -221,6 +223,84 @@ public sealed class WholeTaskEditorViewModelTests
 
         Assert.False(editor.HasEstimateMarginNote);
         Assert.Null(editor.EstimateMarginNote);
+    }
+
+    // ---- The project picker and project status (Slice B) ----
+
+    private static Project AddProject(Context context, string name, ProjectStatus status)
+    {
+        var project = Project.Create(name, ProjectPalette.ColorFor(0), context.Clock.Now);
+        project.SetStatus(status, context.Clock.Now);
+        context.Projects.Add(project);
+        return project;
+    }
+
+    /// <summary>Stock Bot (Paused), Overgrome and Physics Bridge (Active), Econ Unit 4 Review (Done).</summary>
+    private static Project AddStatusProjects(Context context)
+    {
+        AddProject(context, "Stock Bot", ProjectStatus.Paused);
+        AddProject(context, "Physics Bridge", ProjectStatus.Active);
+        var econ = AddProject(context, "Econ Unit 4 Review", ProjectStatus.Done);
+        AddProject(context, "Overgrome", ProjectStatus.Active);
+        return econ;
+    }
+
+    [Fact]
+    public void TheProjectPicker_ListsActiveProjects_ThenPaused_AndNoDoneOnes_ForANewTask()
+    {
+        var context = Create();
+        AddStatusProjects(context);
+
+        var editor = context.Calendar.OpenNewWholeTaskEditor(Date, null, null, scheduled: false);
+
+        Assert.Equal(
+            ["No project", "Overgrome", "Physics Bridge", "Stock Bot"],
+            editor.ProjectOptions.Select(o => o.Name));
+    }
+
+    [Fact]
+    public void TheProjectPicker_LeavesOutADoneProject_TheTaskIsNotIn()
+    {
+        var context = Create();
+        AddStatusProjects(context);
+        var other = context.Projects.GetAll().Single(p => p.Name == "Overgrome");
+        var task = AddTask(context, "Sketch the map", other.Id);
+
+        var editor = Open(context, task);
+
+        Assert.DoesNotContain(editor.ProjectOptions, o => o.Name == "Econ Unit 4 Review");
+        Assert.Equal("Overgrome", editor.SelectedProject?.Name);
+    }
+
+    /// <summary>A task started from a project's own page belongs to it, Done or not.</summary>
+    [Fact]
+    public void ANewTaskFromADoneProjectsPage_ListsAndPreselectsThatProject()
+    {
+        var context = Create();
+        var econ = AddStatusProjects(context);
+
+        context.Calendar.OpenNewTaskEditorInProject(econ.Id);
+
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(context.Calendar.ActiveTaskEditor);
+        Assert.Equal(
+            ["No project", "Overgrome", "Physics Bridge", "Stock Bot", "Econ Unit 4 Review"],
+            editor.ProjectOptions.Select(o => o.Name));
+        Assert.Equal(econ.Id, editor.SelectedProject?.Id);
+    }
+
+    [Fact]
+    public void TheProjectPicker_KeepsADoneProject_ForATaskAlreadyInIt()
+    {
+        var context = Create();
+        var econ = AddStatusProjects(context);
+        var task = AddTask(context, "Review elasticity", econ.Id);
+
+        var editor = Open(context, task);
+
+        Assert.Equal(
+            ["No project", "Overgrome", "Physics Bridge", "Stock Bot", "Econ Unit 4 Review"],
+            editor.ProjectOptions.Select(o => o.Name));
+        Assert.Equal(econ.Id, editor.SelectedProject?.Id);
     }
 
     [Fact]
@@ -1295,5 +1375,273 @@ public sealed class WholeTaskEditorViewModelTests
         Assert.Null(fixture.Editor.Confirmation); // nothing left to confirm
         Assert.Equal(VanishedRowNotice, fixture.Editor.ScheduleNotice);
         Assert.Single(fixture.Editor.Sessions);
+    }
+
+    // ---- The Item field (Slice C) ----
+
+    /// <summary>The whole shell, so the Calendar, the calendar service and the sections share their stores.</summary>
+    private sealed record ItemScene(ShellViewModel Shell, InMemoryTaskRepository Tasks, Project Bridge, SectionService Sections)
+    {
+        public CalendarViewModel Calendar => Shell.Calendar;
+    }
+
+    /// <summary>Physics Bridge, with no sections yet; Garden Plan beside it.</summary>
+    private static ItemScene CreateItemScene()
+    {
+        var tasks = new InMemoryTaskRepository();
+        var projects = new InMemoryProjectRepository();
+        var now = new DateTimeOffset(Date.ToDateTime(new TimeOnly(8, 0)));
+        var bridge = Project.Create("Physics Bridge", ProjectPalette.ColorFor(0), now);
+        projects.Add(bridge);
+        projects.Add(Project.Create("Garden Plan", ProjectPalette.ColorFor(1), now));
+        var shell = TestShell.Create(tasks: tasks, projects: projects, today: Date);
+        return new ItemScene(shell, tasks, bridge, TestShell.SectionServiceOf(shell));
+    }
+
+    private static ProjectSection Materials(ItemScene scene)
+        => scene.Sections.CreateSection(scene.Bridge.Id, SectionKind.Tracker, "Materials", "Qty");
+
+    private static SectionItem AddItem(ItemScene scene, ProjectSection section, string title, ItemStatus status = ItemStatus.Planned)
+    {
+        var item = scene.Sections.CreateItem(section.Id, title);
+        return status == ItemStatus.Planned ? item : scene.Sections.SetItemStatus(item.Id, status);
+    }
+
+    private static TaskItem AddLinkedTask(ItemScene scene, string title, SectionItem? item)
+    {
+        var now = new DateTimeOffset(Date.ToDateTime(new TimeOnly(8, 0)));
+        var task = TaskItem.Create(title, now, projectId: scene.Bridge.Id);
+        if (item is not null)
+        {
+            task.LinkItem(item.Id, now);
+        }
+
+        scene.Tasks.Add(task);
+        return task;
+    }
+
+    private static WholeTaskEditorViewModel OpenItemEditor(ItemScene scene, TaskItem task)
+    {
+        var editor = scene.Calendar.OpenWholeTaskEditor(task.Id);
+        Assert.NotNull(editor);
+        return editor;
+    }
+
+    private static string[] Texts(WholeTaskEditorViewModel editor) => [.. editor.ItemOptions.Select(o => o.Text)];
+
+    private static ItemOptionViewModel Option(WholeTaskEditorViewModel editor, string text)
+        => editor.ItemOptions.Single(o => o.Text == text);
+
+    [Fact]
+    public void ANewTaskWithNoProject_HasTheItemFieldDisabled_ShowingNone()
+    {
+        var scene = CreateItemScene();
+
+        var editor = scene.Calendar.OpenNewWholeTaskEditor(Date, null, null, scheduled: false);
+
+        Assert.False(editor.IsItemEnabled);
+        Assert.Equal(["None"], Texts(editor));
+        Assert.Equal("None", editor.SelectedItem?.Text);
+        Assert.Null(editor.BuildDetails().SectionItemId);
+    }
+
+    [Fact]
+    public void TheItemPicker_GroupsTheProjectsItemsBySection_WithDoneItemsLastAndDimmed_AndNoDroppedOnes()
+    {
+        var scene = CreateItemScene();
+        var materials = Materials(scene);
+        var steps = scene.Sections.CreateSection(scene.Bridge.Id, SectionKind.Sequence, "Build steps", null);
+        scene.Sections.CreateSection(scene.Bridge.Id, SectionKind.Log, "Build log", null);
+        AddItem(scene, materials, "Balsa strips");
+        AddItem(scene, materials, "Gusset plates", ItemStatus.Done);
+        AddItem(scene, materials, "Carbon rods", ItemStatus.Dropped);
+        AddItem(scene, steps, "Cut the deck", ItemStatus.InProgress);
+        AddItem(scene, steps, "Sand the joints", ItemStatus.Done);
+        var task = AddLinkedTask(scene, "Glue the gussets", null);
+
+        var editor = OpenItemEditor(scene, task);
+
+        Assert.True(editor.IsItemEnabled);
+        Assert.Equal(
+            ["None", "MATERIALS", "Balsa strips", "BUILD STEPS", "Cut the deck", "DONE", "Gusset plates", "Sand the joints"],
+            Texts(editor));
+        Assert.Equal(
+            ["MATERIALS", "BUILD STEPS", "DONE"],
+            editor.ItemOptions.Where(o => o.IsHeading).Select(o => o.Text));
+        Assert.Equal(
+            ["Gusset plates", "Sand the joints"],
+            editor.ItemOptions.Where(o => o.IsDimmed).Select(o => o.Text));
+        Assert.Equal("None", editor.SelectedItem?.Text);
+    }
+
+    /// <summary>Under DONE the sections mix, so each Done row names its own (owner ruling, 2026-12-04).</summary>
+    [Fact]
+    public void ADoneRow_CarriesItsSectionName_SoSameNamedItemsStayApart()
+    {
+        var scene = CreateItemScene();
+        var materials = Materials(scene);
+        var steps = scene.Sections.CreateSection(scene.Bridge.Id, SectionKind.Sequence, "Build steps", null);
+        AddItem(scene, materials, "Balsa strips");
+        AddItem(scene, materials, "Glue", ItemStatus.Done);
+        AddItem(scene, steps, "Glue", ItemStatus.Done);
+        var task = AddLinkedTask(scene, "Glue the gussets", null);
+
+        var editor = OpenItemEditor(scene, task);
+
+        var doneRows = editor.ItemOptions.SkipWhile(o => o.Text != "DONE").Skip(1).ToList();
+        Assert.Equal(["Glue", "Glue"], doneRows.Select(o => o.Text));
+        Assert.Equal(["Materials", "Build steps"], doneRows.Select(o => o.SectionName));
+        Assert.Null(Option(editor, "Balsa strips").SectionName);
+        Assert.Null(Option(editor, "DONE").SectionName);
+    }
+
+    [Fact]
+    public void TheItemPicker_ListsADroppedItem_LastUnderDropped_OnlyWhenItIsTheTasksOwn()
+    {
+        var scene = CreateItemScene();
+        var materials = Materials(scene);
+        AddItem(scene, materials, "Balsa strips");
+        AddItem(scene, materials, "Gusset plates", ItemStatus.Done);
+        var carbon = AddItem(scene, materials, "Carbon rods", ItemStatus.Dropped);
+        AddItem(scene, materials, "Steel pins", ItemStatus.Dropped);
+        var task = AddLinkedTask(scene, "Order carbon rods", carbon);
+
+        var editor = OpenItemEditor(scene, task);
+
+        Assert.Equal(
+            ["None", "MATERIALS", "Balsa strips", "DONE", "Gusset plates", "DROPPED", "Carbon rods"],
+            Texts(editor));
+        Assert.True(Option(editor, "DROPPED").IsHeading);
+        Assert.True(Option(editor, "Carbon rods").IsDimmed);
+        Assert.Equal(carbon.Id, editor.SelectedItem?.Id);
+        Assert.False(editor.IsDirty);
+    }
+
+    [Fact]
+    public void OpeningALinkedTask_SelectsItsItem_AndChangingTheProjectClearsIt()
+    {
+        var scene = CreateItemScene();
+        var balsa = AddItem(scene, Materials(scene), "Balsa strips");
+        var task = AddLinkedTask(scene, "Cut balsa strips", balsa);
+        var editor = OpenItemEditor(scene, task);
+        Assert.Equal(balsa.Id, editor.SelectedItem?.Id);
+
+        editor.SelectedProject = editor.ProjectOptions.Single(o => o.Name == "Garden Plan");
+
+        Assert.Equal("None", editor.SelectedItem?.Text);
+        Assert.Equal(["None"], Texts(editor));
+        Assert.True(editor.IsDirty);
+
+        editor.SelectedProject = editor.ProjectOptions.Single(o => o.Name == "Physics Bridge");
+
+        Assert.Equal("None", editor.SelectedItem?.Text);
+        Assert.Equal(["None", "MATERIALS", "Balsa strips"], Texts(editor));
+        Assert.True(editor.IsDirty);
+
+        editor.SelectedProject = editor.ProjectOptions.Single(o => o.Name == "No project");
+
+        Assert.False(editor.IsItemEnabled);
+        Assert.Equal(["None"], Texts(editor));
+    }
+
+    [Fact]
+    public void AHeading_CannotBeChosen()
+    {
+        var scene = CreateItemScene();
+        var balsa = AddItem(scene, Materials(scene), "Balsa strips");
+        var task = AddLinkedTask(scene, "Cut balsa strips", balsa);
+        var editor = OpenItemEditor(scene, task);
+
+        editor.SelectedItem = Option(editor, "MATERIALS");
+
+        Assert.Equal(balsa.Id, editor.SelectedItem?.Id);
+        Assert.False(editor.IsDirty);
+    }
+
+    [Fact]
+    public void SavingTheEditor_LinksTheChosenItem_AndNoneUnlinksIt()
+    {
+        var scene = CreateItemScene();
+        var balsa = AddItem(scene, Materials(scene), "Balsa strips");
+        var task = AddLinkedTask(scene, "Cut balsa strips", null);
+
+        var editor = OpenItemEditor(scene, task);
+        editor.SelectedItem = Option(editor, "Balsa strips");
+        Assert.True(editor.IsDirty);
+        editor.SaveCommand.Execute(null);
+
+        Assert.Null(editor.Error);
+        Assert.Equal(balsa.Id, scene.Tasks.GetById(task.Id)?.SectionItemId);
+
+        var again = OpenItemEditor(scene, task);
+        Assert.Equal(balsa.Id, again.SelectedItem?.Id);
+        again.SelectedItem = Option(again, "None");
+        again.SaveCommand.Execute(null);
+
+        Assert.Null(again.Error);
+        Assert.Null(scene.Tasks.GetById(task.Id)?.SectionItemId);
+    }
+
+    [Fact]
+    public void ANewTask_SavesWithTheChosenItem()
+    {
+        var scene = CreateItemScene();
+        var balsa = AddItem(scene, Materials(scene), "Balsa strips");
+        scene.Calendar.OpenNewTaskEditorInProject(scene.Bridge.Id);
+        var editor = Assert.IsType<WholeTaskEditorViewModel>(scene.Calendar.ActiveTaskEditor);
+
+        editor.Title = "Cut balsa strips";
+        editor.SelectedItem = Option(editor, "Balsa strips");
+        editor.SaveCommand.Execute(null);
+
+        Assert.Null(editor.Error);
+        Assert.Equal(balsa.Id, Assert.Single(scene.Tasks.GetAll()).SectionItemId);
+    }
+
+    [Fact]
+    public void DiscardingTheDraft_PutsTheItemBack()
+    {
+        var scene = CreateItemScene();
+        var materials = Materials(scene);
+        var balsa = AddItem(scene, materials, "Balsa strips");
+        AddItem(scene, materials, "Gusset plates");
+        var task = AddLinkedTask(scene, "Cut balsa strips", balsa);
+        var editor = OpenItemEditor(scene, task);
+        editor.SelectedProject = editor.ProjectOptions.Single(o => o.Name == "Garden Plan");
+        editor.AddSessionCommand.Execute(null); // the draft is dirty, so the gate opens
+        Assert.NotNull(editor.Gate);
+
+        editor.GateDiscardAndContinueCommand.Execute(null);
+
+        Assert.Equal("Physics Bridge", editor.SelectedProject?.Name);
+        Assert.Equal(balsa.Id, editor.SelectedItem?.Id);
+        Assert.False(editor.IsDirty);
+    }
+
+    /// <summary>The item is deleted while the editor is open: the save fails whole.</summary>
+    [Fact]
+    public void AnItemDeletedWhileTheEditorIsOpen_FailsTheSaveWhole_WithTheMessageVerbatim()
+    {
+        var scene = CreateItemScene();
+        var balsa = AddItem(scene, Materials(scene), "Balsa strips");
+        var task = AddLinkedTask(scene, "Cut balsa strips", null);
+        var editor = OpenItemEditor(scene, task);
+        editor.Title = "Cut balsa strips, twice";
+        editor.SelectedItem = Option(editor, "Balsa strips");
+        var before = scene.Tasks.GetById(task.Id)?.ModifiedAt;
+        var announcements = 0;
+        scene.Calendar.DataChanged += () => announcements++;
+
+        scene.Sections.DeleteItem(balsa.Id);
+        editor.SaveCommand.Execute(null);
+
+        Assert.Equal("That item no longer exists.", editor.Error);
+        Assert.Same(editor, scene.Calendar.ActiveTaskEditor);
+        var stored = scene.Tasks.GetById(task.Id);
+        Assert.Equal("Cut balsa strips", stored?.Title);
+        Assert.Null(stored?.SectionItemId);
+        Assert.Equal(before, stored?.ModifiedAt);
+        Assert.Equal(0, announcements);
+        Assert.True(editor.IsDirty);
     }
 }

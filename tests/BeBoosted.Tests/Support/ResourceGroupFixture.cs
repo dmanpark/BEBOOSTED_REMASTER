@@ -110,6 +110,7 @@ public sealed class ResourceGroupFixture : IDisposable, IAppDataPaths, IClock
             new SqliteCalendarBlockRepository(Database.Factory),
             new SqliteOccurrenceCompletionRepository(Database.Factory),
             new SqliteOccurrenceExceptionRepository(Database.Factory), this, groupRows,
+            new SqliteAreaRepository(Database.Factory), new SqliteProjectSectionRepository(Database.Factory),
             invalidator, Reconciler(bytes, groups: groupRows), dataPaths: this);
     }
 
@@ -166,7 +167,7 @@ public sealed class ResourceGroupFixture : IDisposable, IAppDataPaths, IClock
             ResourceLayout.ClaimedFolders(Project, File, Groups.GetForFile(File.Id)));
         var resource = Resource.Rehydrate(
             id, File.Id, ResourceKind.Document, name, null, null, name, stored,
-            Now, ResourceIndexState.Pending, Now, null, null);
+            Now, ResourceIndexState.Pending, Now, null, null, null, null);
         resource.MarkIndexed(Now);
         Resources.Add(resource);
         Resources.SetIndexText(resource.Id, content);

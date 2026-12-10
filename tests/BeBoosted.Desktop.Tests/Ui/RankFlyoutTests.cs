@@ -167,7 +167,8 @@ public sealed class RankFlyoutTests
             new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(new InMemoryResourceRepository(), projects),
             new InMemoryAiProvenanceRepository(), tasks, new AiPermissionSettings(store), clock);
         var calendar = new CalendarViewModel(
-            new AppSettings(store), clock, service, tasks, planning, projects, inboxQuery,
+            new AppSettings(store), clock, service, tasks, planning, projects,
+            TestShell.EmptySectionService(projects, tasks, blocks, clock), inboxQuery,
             new PrioritySortService(ranks, clock), ai,
             new CoverageService(blocks, completions, mutations.Exceptions, clock), notices)
         {

@@ -52,6 +52,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IPlanningProposalRepository, SqlitePlanningProposalRepository>();
         services.AddSingleton<PlanningService>();
         services.AddSingleton<IProjectRepository, SqliteProjectRepository>();
+        services.AddSingleton<IAreaRepository, SqliteAreaRepository>();
+        services.AddSingleton<IProjectSectionRepository, SqliteProjectSectionRepository>();
+        services.AddSingleton<ISectionItemRepository, SqliteSectionItemRepository>();
+        services.AddSingleton<ILogEntryRepository, SqliteLogEntryRepository>();
+        services.AddSingleton<IItemAttachmentRepository, SqliteItemAttachmentRepository>();
         services.AddSingleton<IProjectFileRepository, SqliteProjectFileRepository>();
         services.AddSingleton<IResourceRepository, SqliteResourceRepository>();
         services.AddSingleton<IResourceGroupRepository, SqliteResourceGroupRepository>();
@@ -62,6 +67,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ResourceLayoutStartup>();
         services.AddSingleton<IResourceIndexer, SimpleLocalIndexer>();
         services.AddSingleton<ProjectService>();
+        services.AddSingleton<SectionService>();
         services.AddSingleton<CaptureModelSettings>();
         services.AddSingleton<ISecretProtector>(_ => OperatingSystem.IsWindows()
             ? new DpapiSecretProtector()

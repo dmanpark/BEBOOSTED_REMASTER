@@ -13,6 +13,7 @@ using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Planning;
 using BeBoosted.Domain.Prioritization;
 using BeBoosted.Domain.Projects;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 using Microsoft.Data.Sqlite;
 
@@ -71,6 +72,21 @@ public sealed class InMemoryTaskRepository : ITaskRepository
     {
         _tasks.RemoveAll(t => t.Id == id);
         Deleted?.Invoke(id);
+    }
+
+    /// <summary>
+    /// tasks.section_item_id ON DELETE SET NULL: the item goes, the task keeps everything else,
+    /// its modified time included, since the database changes nothing else either.
+    /// </summary>
+    internal void ClearSectionItem(SectionItemId itemId)
+    {
+        foreach (var task in _tasks.Where(t => t.SectionItemId == itemId).ToList())
+        {
+            _tasks[_tasks.IndexOf(task)] = TaskItem.Rehydrate(
+                task.Id, task.Title, task.EstimatedDuration, task.OriginalEstimate, task.Deadline, task.ProjectId,
+                task.Constraints, task.Recurrence, task.Origin, task.ProvenanceId, task.IsCompleted,
+                task.CompletedAt, task.CreatedAt, task.ModifiedAt, null);
+        }
     }
 
     public TaskItem? GetById(TaskId id) => _tasks.FirstOrDefault(t => t.Id == id);
@@ -443,19 +459,25 @@ public sealed class InMemoryCalendarMutations(
 
 /// <summary>
 /// Passes the shared in-memory repositories straight through — no transaction and no
-/// rollback, so atomicity itself is proven against real SQLite in BeBoosted.Tests.
+/// rollback, so atomicity itself is proven against real SQLite in BeBoosted.Tests. Without an
+/// area or section store of its own it gets a fresh, empty one.
 /// </summary>
 public sealed class InMemoryProjectMutations(
     IProjectRepository projects,
     IProjectFileRepository files,
     IResourceRepository resources,
     ITaskRepository tasks,
-    IResourceGroupRepository groups) : IProjectMutations
+    IResourceGroupRepository groups,
+    IAreaRepository? areas = null,
+    IProjectSectionRepository? sections = null) : IProjectMutations
 {
+    private readonly IAreaRepository _areas = areas ?? new InMemoryAreaRepository();
+    private readonly IProjectSectionRepository _sections = sections ?? new InMemoryProjectSectionRepository();
+
     public void Execute(
         Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-            IResourceGroupRepository> mutation)
-        => mutation(projects, files, resources, tasks, groups);
+            IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
+        => mutation(projects, files, resources, tasks, groups, _areas, _sections);
 }
 
 /// <summary>
@@ -477,7 +499,7 @@ public sealed class FailingProjectMutations(string message = "The database is bu
 {
     public void Execute(
         Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-            IResourceGroupRepository> mutation)
+            IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
         => throw new DomainException(message);
 }
 
@@ -567,6 +589,9 @@ public sealed class InMemoryProjectRepository : IProjectRepository
     /// <summary>Mirrors project_files.project_id ON DELETE CASCADE.</summary>
     public InMemoryProjectFileRepository? Files { get; set; }
 
+    /// <summary>Mirrors project_sections.project_id ON DELETE CASCADE.</summary>
+    public InMemoryProjectSectionRepository? Sections { get; set; }
+
     public void Add(Project project) => _projects[project.Id] = Clone(project);
 
     public void Update(Project project) => _projects[project.Id] = Clone(project);
@@ -580,7 +605,8 @@ public sealed class InMemoryProjectRepository : IProjectRepository
     private static Project Clone(Project project)
         => Project.Rehydrate(
             project.Id, project.Name, project.AccentColor,
-            project.CreatedAt, project.ModifiedAt, project.FolderSegment);
+            project.CreatedAt, project.ModifiedAt, project.FolderSegment,
+            project.AreaId, project.Status, project.TargetDate);
 
     public void Delete(ProjectId id)
     {
@@ -592,6 +618,7 @@ public sealed class InMemoryProjectRepository : IProjectRepository
             }
         }
 
+        Sections?.DeleteForProject(id);
         _projects.Remove(id);
     }
 
@@ -600,6 +627,306 @@ public sealed class InMemoryProjectRepository : IProjectRepository
 
     public IReadOnlyList<Project> GetAll()
         => _projects.Values.OrderBy(p => p.CreatedAt).Select(Clone).ToList();
+
+    /// <summary>
+    /// projects.area_id ON DELETE SET NULL: the area goes, the row keeps everything else,
+    /// its modified time included, since the database changes nothing else either.
+    /// </summary>
+    internal void ClearArea(AreaId areaId)
+    {
+        foreach (var project in _projects.Values.Where(p => p.AreaId == areaId).ToList())
+        {
+            _projects[project.Id] = Project.Rehydrate(
+                project.Id, project.Name, project.AccentColor,
+                project.CreatedAt, project.ModifiedAt, project.FolderSegment,
+                null, project.Status, project.TargetDate);
+        }
+    }
+}
+
+public sealed class InMemoryAreaRepository : IAreaRepository
+{
+    private readonly Dictionary<AreaId, Area> _areas = [];
+
+    /// <summary>Mirrors projects.area_id ON DELETE SET NULL.</summary>
+    public InMemoryProjectRepository? Projects { get; set; }
+
+    public void Add(Area area) => _areas[area.Id] = Clone(area);
+
+    public void Update(Area area)
+    {
+        if (!_areas.ContainsKey(area.Id))
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+
+        _areas[area.Id] = Clone(area);
+    }
+
+    /// <summary>All or nothing, as the SQLite transaction is: a missing area writes none of them.</summary>
+    public void SaveOrder(IReadOnlyList<Area> areas)
+    {
+        if (areas.Any(area => !_areas.ContainsKey(area.Id)))
+        {
+            throw new DomainException("That area no longer exists.");
+        }
+
+        foreach (var area in areas)
+        {
+            _areas[area.Id] = Clone(area);
+        }
+    }
+
+    public void Delete(AreaId id)
+    {
+        Projects?.ClearArea(id);
+        _areas.Remove(id);
+    }
+
+    public Area? GetById(AreaId id)
+        => _areas.GetValueOrDefault(id) is { } area ? Clone(area) : null;
+
+    public IReadOnlyList<Area> GetAll()
+        => _areas.Values.OrderBy(a => a.SortOrder).ThenBy(a => a.CreatedAt).Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static Area Clone(Area area)
+        => Area.Rehydrate(area.Id, area.Name, area.SortOrder, area.CreatedAt, area.ModifiedAt);
+}
+
+public sealed class InMemoryProjectSectionRepository : IProjectSectionRepository
+{
+    private readonly Dictionary<ProjectSectionId, ProjectSection> _sections = [];
+
+    /// <summary>Mirrors section_items.section_id ON DELETE CASCADE.</summary>
+    public InMemorySectionItemRepository? Items { get; set; }
+
+    /// <summary>Mirrors log_entries.section_id ON DELETE CASCADE.</summary>
+    public InMemoryLogEntryRepository? Logs { get; set; }
+
+    public void Add(ProjectSection section) => _sections[section.Id] = Clone(section);
+
+    public void Update(ProjectSection section)
+    {
+        if (!_sections.ContainsKey(section.Id))
+        {
+            throw new DomainException("That section no longer exists.");
+        }
+
+        _sections[section.Id] = Clone(section);
+    }
+
+    public void SaveOrder(IReadOnlyList<ProjectSection> sections)
+    {
+        if (sections.Any(section => !_sections.ContainsKey(section.Id)))
+        {
+            throw new DomainException("That section no longer exists.");
+        }
+
+        foreach (var section in sections)
+        {
+            _sections[section.Id] = Clone(section);
+        }
+    }
+
+    public void Delete(ProjectSectionId id)
+    {
+        Items?.DeleteForSection(id);
+        Logs?.DeleteForSection(id);
+        _sections.Remove(id);
+    }
+
+    /// <summary>Mirrors project_sections.note_resource_id ON DELETE SET NULL: nothing else, not even modified_at, changes.</summary>
+    internal void ClearNoteResource(ResourceId resourceId)
+    {
+        foreach (var section in _sections.Values.Where(s => s.NoteResourceId == resourceId).ToList())
+        {
+            _sections[section.Id] = ProjectSection.Rehydrate(
+                section.Id, section.ProjectId, section.Kind, section.Title, section.NumberLabel,
+                section.SortOrder, null, section.ResultUnit, section.HigherIsBetter,
+                section.CreatedAt, section.ModifiedAt);
+        }
+    }
+
+    internal void DeleteForProject(ProjectId projectId)
+    {
+        foreach (var section in _sections.Values.Where(s => s.ProjectId == projectId).ToList())
+        {
+            Delete(section.Id);
+        }
+    }
+
+    public ProjectSection? GetById(ProjectSectionId id)
+        => _sections.GetValueOrDefault(id) is { } section ? Clone(section) : null;
+
+    public IReadOnlyList<ProjectSection> GetForProject(ProjectId projectId)
+        => _sections.Values
+            .Where(s => s.ProjectId == projectId)
+            .OrderBy(s => s.SortOrder).ThenBy(s => s.CreatedAt)
+            .Select(Clone).ToList();
+
+    public int DetachCards(ProjectId projectId, IReadOnlyCollection<ResourceId> resourceIds)
+    {
+        if (Items is not { Attachments: { } attachments } items)
+        {
+            return 0;
+        }
+
+        var inProject = _sections.Values
+            .Where(s => s.ProjectId == projectId)
+            .SelectMany(s => items.GetForSection(s.Id))
+            .Select(i => i.Id)
+            .ToHashSet();
+        return attachments.RemoveWhere(a => inProject.Contains(a.ItemId) && resourceIds.Contains(a.ResourceId));
+    }
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static ProjectSection Clone(ProjectSection section)
+        => ProjectSection.Rehydrate(
+            section.Id, section.ProjectId, section.Kind, section.Title, section.NumberLabel,
+            section.SortOrder, section.NoteResourceId, section.ResultUnit, section.HigherIsBetter,
+            section.CreatedAt, section.ModifiedAt);
+}
+
+public sealed class InMemorySectionItemRepository : ISectionItemRepository
+{
+    private readonly Dictionary<SectionItemId, SectionItem> _items = [];
+
+    /// <summary>Mirrors tasks.section_item_id ON DELETE SET NULL.</summary>
+    public InMemoryTaskRepository? Tasks { get; set; }
+
+    /// <summary>Mirrors item_attachments.item_id ON DELETE CASCADE.</summary>
+    public InMemoryItemAttachmentRepository? Attachments { get; set; }
+
+    public void Add(SectionItem item) => _items[item.Id] = Clone(item);
+
+    public void Update(SectionItem item)
+    {
+        if (!_items.ContainsKey(item.Id))
+        {
+            throw new DomainException("That item no longer exists.");
+        }
+
+        _items[item.Id] = Clone(item);
+    }
+
+    public void SaveOrder(IReadOnlyList<SectionItem> items)
+    {
+        if (items.Any(item => !_items.ContainsKey(item.Id)))
+        {
+            throw new DomainException("That item no longer exists.");
+        }
+
+        foreach (var item in items)
+        {
+            _items[item.Id] = Clone(item);
+        }
+    }
+
+    public void Delete(SectionItemId id)
+    {
+        Tasks?.ClearSectionItem(id);
+        Attachments?.DeleteForItem(id);
+        _items.Remove(id);
+    }
+
+    internal void DeleteForSection(ProjectSectionId sectionId)
+    {
+        foreach (var item in _items.Values.Where(i => i.SectionId == sectionId).ToList())
+        {
+            Delete(item.Id);
+        }
+    }
+
+    public SectionItem? GetById(SectionItemId id)
+        => _items.GetValueOrDefault(id) is { } item ? Clone(item) : null;
+
+    public IReadOnlyList<SectionItem> GetForSection(ProjectSectionId sectionId)
+        => _items.Values
+            .Where(i => i.SectionId == sectionId)
+            .OrderBy(i => i.SortOrder).ThenBy(i => i.CreatedAt)
+            .Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static SectionItem Clone(SectionItem item)
+        => SectionItem.Rehydrate(
+            item.Id, item.SectionId, item.Title, item.Status, item.Number, item.Spec,
+            item.SortOrder, item.DoneAt, item.CreatedAt, item.ModifiedAt);
+}
+
+public sealed class InMemoryLogEntryRepository : ILogEntryRepository
+{
+    private readonly Dictionary<LogEntryId, LogEntry> _entries = [];
+
+    public void Add(LogEntry entry) => _entries[entry.Id] = Clone(entry);
+
+    public void Update(LogEntry entry)
+    {
+        if (!_entries.ContainsKey(entry.Id))
+        {
+            throw new DomainException("That entry no longer exists.");
+        }
+
+        _entries[entry.Id] = Clone(entry);
+    }
+
+    public void Delete(LogEntryId id) => _entries.Remove(id);
+
+    internal void DeleteForSection(ProjectSectionId sectionId)
+    {
+        foreach (var entry in _entries.Values.Where(e => e.SectionId == sectionId).ToList())
+        {
+            _entries.Remove(entry.Id);
+        }
+    }
+
+    public LogEntry? GetById(LogEntryId id)
+        => _entries.GetValueOrDefault(id) is { } entry ? Clone(entry) : null;
+
+    public IReadOnlyList<LogEntry> GetForSection(ProjectSectionId sectionId)
+        => _entries.Values
+            .Where(e => e.SectionId == sectionId)
+            .OrderByDescending(e => e.LoggedOn).ThenByDescending(e => e.CreatedAt)
+            .Select(Clone).ToList();
+
+    /// <summary>A detached copy, for the reason <see cref="InMemoryProjectRepository"/> makes one.</summary>
+    private static LogEntry Clone(LogEntry entry)
+        => LogEntry.Rehydrate(
+            entry.Id, entry.SectionId, entry.LoggedOn, entry.Title, entry.Result, entry.Note,
+            entry.CreatedAt, entry.ModifiedAt);
+}
+
+public sealed class InMemoryItemAttachmentRepository : IItemAttachmentRepository
+{
+    private readonly List<ItemAttachment> _rows = [];
+
+    public void Add(ItemAttachment attachment)
+    {
+        if (_rows.Any(r => r.ItemId == attachment.ItemId && r.ResourceId == attachment.ResourceId))
+        {
+            throw new InvalidOperationException("That card is already attached to that item.");
+        }
+
+        _rows.Add(attachment);
+    }
+
+    public void Remove(SectionItemId itemId, ResourceId resourceId)
+        => _rows.RemoveAll(r => r.ItemId == itemId && r.ResourceId == resourceId);
+
+    internal void DeleteForItem(SectionItemId itemId) => _rows.RemoveAll(r => r.ItemId == itemId);
+
+    internal void DeleteForResource(ResourceId resourceId) => _rows.RemoveAll(r => r.ResourceId == resourceId);
+
+    /// <summary>Removes the rows <paramref name="match"/> picks; returns how many distinct cards lost one.</summary>
+    internal int RemoveWhere(Func<ItemAttachment, bool> match)
+    {
+        var doomed = _rows.Where(match).ToList();
+        _rows.RemoveAll(doomed.Contains);
+        return doomed.Select(r => r.ResourceId).Distinct().Count();
+    }
+
+    public IReadOnlyList<ItemAttachment> GetForItem(SectionItemId itemId)
+        => _rows.Where(r => r.ItemId == itemId).OrderBy(r => r.SortOrder).ToList();
 }
 
 public sealed class InMemoryProjectFileRepository : IProjectFileRepository
@@ -763,14 +1090,37 @@ public sealed class InMemoryResourceRepository : IResourceRepository
     private readonly Dictionary<ResourceId, Resource> _resources = [];
     private readonly Dictionary<ResourceId, string> _indexText = [];
 
+    /// <summary>Mirrors item_attachments.resource_id ON DELETE CASCADE.</summary>
+    public InMemoryItemAttachmentRepository? Attachments { get; set; }
+
+    /// <summary>Mirrors project_sections.note_resource_id ON DELETE SET NULL.</summary>
+    public InMemoryProjectSectionRepository? Sections { get; set; }
+
     public void Add(Resource resource) => _resources[resource.Id] = Clone(resource);
 
-    public void Update(Resource resource) => _resources[resource.Id] = Clone(resource);
+    /// <summary>
+    /// Thrown by the next <see cref="Update"/> and then cleared; null, the default, lets writes
+    /// run. A Writing section's save is otherwise impossible to fail while its Note exists.
+    /// </summary>
+    public Exception? NextUpdateFailure { get; set; }
+
+    public void Update(Resource resource)
+    {
+        if (NextUpdateFailure is { } failure)
+        {
+            NextUpdateFailure = null;
+            throw failure;
+        }
+
+        _resources[resource.Id] = Clone(resource);
+    }
 
     public void Delete(ResourceId id)
     {
         _resources.Remove(id);
         _indexText.Remove(id);
+        Attachments?.DeleteForResource(id);
+        Sections?.ClearNoteResource(id);
     }
 
     public Resource? GetById(ResourceId id)
@@ -783,20 +1133,50 @@ public sealed class InMemoryResourceRepository : IResourceRepository
     public IReadOnlyList<Resource> GetForGroup(ResourceGroupId groupId)
         => _resources.Values.Where(r => r.GroupId == groupId).OrderBy(r => r.AddedAt).Select(Clone).ToList();
 
-    public int CountForFile(ProjectFileId fileId) => GetForFile(fileId).Count;
+    /// <summary>
+    /// Thrown by the next <see cref="CountForFile"/> and then cleared; null, the default,
+    /// lets counts run. A File's delete prompt counts first, and nothing else can fail it.
+    /// </summary>
+    public Exception? NextCountFailure { get; set; }
+
+    public int CountForFile(ProjectFileId fileId)
+    {
+        if (NextCountFailure is { } failure)
+        {
+            NextCountFailure = null;
+            throw failure;
+        }
+
+        return GetForFile(fileId).Count;
+    }
 
     public void SetIndexText(ResourceId id, string text) => _indexText[id] = text;
 
     public string? GetIndexText(ResourceId id) => _indexText.GetValueOrDefault(id);
 
+    /// <summary>
+    /// Thrown by the next <see cref="SearchInProject"/> and then cleared; null, the default,
+    /// lets searches run. The Board's delayed search is otherwise impossible to fail.
+    /// </summary>
+    public Exception? NextSearchFailure { get; set; }
+
     public IReadOnlyList<Resource> SearchInProject(ProjectId projectId, string query)
-        => _resources.Values
+    {
+        if (NextSearchFailure is { } failure)
+        {
+            NextSearchFailure = null;
+            throw failure;
+        }
+
+        return _resources.Values
             .Where(r => _indexText.GetValueOrDefault(r.Id, string.Empty)
                     .Contains(query, StringComparison.OrdinalIgnoreCase)
-                || r.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
+                || r.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (r.CustomTitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             .OrderBy(r => r.AddedAt)
             .Select(Clone)
             .ToList();
+    }
 
     /// <summary>
     /// A detached copy, carrying GroupId with everything else. Storing the caller's own
@@ -807,10 +1187,18 @@ public sealed class InMemoryResourceRepository : IResourceRepository
         => Resource.Rehydrate(
             resource.Id, resource.FileId, resource.Kind, resource.Title, resource.Url,
             resource.Content, resource.OriginalFileName, resource.StoredPath, resource.AddedAt,
-            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive, resource.Folder);
+            resource.IndexState, resource.ModifiedAt, resource.GroupId, resource.Drive, resource.Folder,
+            resource.PinnedAt, resource.CustomTitle);
 }
 
-public sealed class FakeResourceStorage : IResourceStorage
+/// <summary>
+/// Storage that keeps no bytes by default: a stored path resolves under a folder that is never
+/// written, so whatever reads it finds nothing there. Given a <c>root</c>, it copies each
+/// imported file's bytes under that folder and resolves to the real path, for a test (a gate
+/// capture) that must show what was imported, an image card's thumbnail above all. The test
+/// owns the folder and deletes it.
+/// </summary>
+public sealed class FakeResourceStorage(string? root = null) : IResourceStorage
 {
     private readonly HashSet<string> _stored = [];
     private readonly HashSet<string> _folders = [];
@@ -821,6 +1209,13 @@ public sealed class FakeResourceStorage : IResourceStorage
     {
         var storedPath = FreePath(relativeFolder, preferredFileName, claimedFolders);
         _stored.Add(storedPath);
+        if (root is not null && File.Exists(sourcePath))
+        {
+            var target = ResolvePath(storedPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(target) ?? root);
+            File.Copy(sourcePath, target, overwrite: true);
+        }
+
         return storedPath;
     }
 
@@ -835,14 +1230,28 @@ public sealed class FakeResourceStorage : IResourceStorage
 
         var storedPath = FreePath(relativeFolder, preferredFileName, claimedFolders);
         _stored.Add(storedPath);
+        if (root is not null && File.Exists(ResolvePath(currentStoredPath)))
+        {
+            var target = ResolvePath(storedPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(target) ?? root);
+            File.Move(ResolvePath(currentStoredPath), target);
+        }
+
         return storedPath;
     }
 
-    public string ResolvePath(string storedPath) => Path.Combine("fake-resources", storedPath);
+    public string ResolvePath(string storedPath) => Path.Combine(root ?? "fake-resources", storedPath);
 
     public bool Exists(string storedPath) => _stored.Contains(storedPath);
 
-    public void Delete(string storedPath) => _stored.Remove(storedPath);
+    public void Delete(string storedPath)
+    {
+        _stored.Remove(storedPath);
+        if (root is not null)
+        {
+            File.Delete(ResolvePath(storedPath));
+        }
+    }
 
     public string ReserveFolderSegment(
         string relativeParent, string preferredSegment, IReadOnlySet<string> claimed, string? ownedSegment = null)
@@ -1041,6 +1450,51 @@ public static class TestShell
     /// <summary>Tuesday, August 11, 2026 — the date used across the design frames.</summary>
     public static readonly DateOnly DesignDate = new(2026, 8, 11);
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ShellViewModel, ProjectService>
+        ProjectServices = new();
+
+    /// <summary>
+    /// The <see cref="ProjectService"/> a shell from <see cref="Create"/> was built with, for
+    /// tests that write through the Application services (the workspace seed, Board data).
+    /// </summary>
+    public static ProjectService ProjectServiceOf(ShellViewModel shell)
+        => ProjectServices.TryGetValue(shell, out var service)
+            ? service
+            : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ShellViewModel, Tuple<SectionService, CalendarService>>
+        WorkspaceServices = new();
+
+    /// <summary>The <see cref="SectionService"/> a shell from <see cref="Create"/> was built with.</summary>
+    public static SectionService SectionServiceOf(ShellViewModel shell)
+        => WorkspaceServices.TryGetValue(shell, out var services)
+            ? services.Item1
+            : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
+
+    /// <summary>The <see cref="CalendarService"/> a shell from <see cref="Create"/> was built with.</summary>
+    public static CalendarService CalendarServiceOf(ShellViewModel shell)
+        => WorkspaceServices.TryGetValue(shell, out var services)
+            ? services.Item2
+            : throw new InvalidOperationException("This shell was not built by TestShell.Create.");
+
+#if DEBUG
+    /// <summary>
+    /// Writes the <c>bb seed</c> sample set through the services this shell was built with, so
+    /// captures and view-model tests see what <c>bb seed</c> writes.
+    /// </summary>
+    internal static BeBoosted.Desktop.Seeding.SeededWorkspace SeedWorkspaces(ShellViewModel shell)
+        => BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(
+            ProjectServiceOf(shell), SectionServiceOf(shell), CalendarServiceOf(shell));
+
+    /// <summary>
+    /// The sample set as it stood after Slice C, for the tests and captures written against it
+    /// before Slice D added sections, Files and attachments to the same projects.
+    /// </summary>
+    internal static BeBoosted.Desktop.Seeding.SeededWorkspace SeedWorkspacesThroughSliceC(ShellViewModel shell)
+        => BeBoosted.Desktop.Seeding.WorkspaceSeed.Populate(
+            ProjectServiceOf(shell), SectionServiceOf(shell), CalendarServiceOf(shell), throughSliceC: true);
+#endif
+
     /// <summary>
     /// A CalendarService over in-memory doubles with its own completion store. Pass
     /// <paramref name="exceptions"/> to choose the exception store it writes to; the coverage of
@@ -1079,7 +1533,8 @@ public static class TestShell
         INoticeSink? notices = null,
         CalibrationService? calibration = null,
         InMemoryOccurrenceCompletionRepository? completions = null,
-        IOccurrenceExceptionRepository? exceptions = null)
+        IOccurrenceExceptionRepository? exceptions = null,
+        SectionService? sections = null)
     {
         var aiPermissions = new AiPermissionSettings(store);
         var aiService = new AiService(
@@ -1087,6 +1542,7 @@ public static class TestShell
             new InMemoryAiProvenanceRepository(), tasks, aiPermissions, clock);
         return new CalendarViewModel(
             new AppSettings(store), clock, service, tasks, planning, projects,
+            sections ?? EmptySectionService(projects, tasks, blocks, clock),
             new InboxQueryService(tasks, blocks),
             new PrioritySortService(ranks ?? new InMemoryPrioritizationRepository(), clock),
             aiService,
@@ -1096,6 +1552,17 @@ public static class TestShell
             notices ?? new StrictNoticeSink(),
             calibration);
     }
+
+    /// <summary>
+    /// A SectionService over section and item stores of its own, both empty, for a Calendar whose
+    /// rig holds no items: the item picker then offers only None.
+    /// </summary>
+    public static SectionService EmptySectionService(
+        IProjectRepository projects, ITaskRepository tasks, ICalendarBlockRepository blocks, IClock clock)
+        => new(
+            projects, new InMemoryProjectSectionRepository(), new InMemorySectionItemRepository(), tasks, blocks,
+            new InMemorySessionOutcomeLedger(), clock, new InMemoryLogEntryRepository(),
+            new InMemoryResourceRepository(), new InMemoryProjectFileRepository(), new InMemoryItemAttachmentRepository());
 
     /// <summary>
     /// The exception store <paramref name="service"/> was built with (it keeps it private),
@@ -1131,7 +1598,11 @@ public static class TestShell
         BeBoosted.Application.Linked.IFolderSource? folderSource = null,
         ITaskRepository? deskTasks = null,
         IOccurrenceExceptionRepository? exceptions = null,
-        BeBoosted.Desktop.Platform.IKeymapService? keymap = null)
+        BeBoosted.Desktop.Platform.IKeymapService? keymap = null,
+        InMemoryResourceGroupRepository? groups = null,
+        InMemoryAreaRepository? areas = null,
+        InMemoryProjectSectionRepository? sections = null,
+        InMemorySectionItemRepository? sectionItems = null)
     {
         var settingsStore = store ?? new InMemorySettingsStore();
         var settings = new AppSettings(settingsStore);
@@ -1150,9 +1621,13 @@ public static class TestShell
         // One exception store: the calendar writes it, and coverage, calibration and the
         // project rows read the same one.
         var exceptionStore = calendarMutations.Exceptions;
+        // The calendar checks a task's item against the same section and item stores the
+        // SectionService writes, as the app's container wires it.
+        var sectionRepo = sections ?? new InMemoryProjectSectionRepository();
+        var itemRepo = sectionItems ?? new InMemorySectionItemRepository();
         var calendarService = new CalendarService(
             blockRepository, completionRepository, calendarMutations, repository, clock,
-            calendarMutations.Notes, exceptionStore);
+            calendarMutations.Notes, exceptionStore, sectionItems: itemRepo, sections: sectionRepo);
         var inboxQuery = new InboxQueryService(repository, blockRepository);
         var coverage = new CoverageService(blockRepository, completionRepository, exceptionStore, clock);
         var prioritization = ranks ?? new InMemoryPrioritizationRepository();
@@ -1169,7 +1644,8 @@ public static class TestShell
             calibration, projectRepo, projectSort: projectSort);
         var fileRepo = files ?? new InMemoryProjectFileRepository();
         var resourceRepo = resources ?? new InMemoryResourceRepository();
-        var groupRepo = new InMemoryResourceGroupRepository();
+        var groupRepo = groups ?? new InMemoryResourceGroupRepository();
+        var areaRepo = areas ?? new InMemoryAreaRepository();
 
         // The service now leaves child rows to the database's ON DELETE CASCADE, so the
         // doubles have to model it or they model the very bug this seam prevents.
@@ -1177,6 +1653,21 @@ public static class TestShell
         fileRepo.Resources = resourceRepo;
         fileRepo.Groups = groupRepo;
         groupRepo.Resources = resourceRepo;
+        areaRepo.Projects = projectRepo;
+        projectRepo.Sections = sectionRepo;
+        sectionRepo.Items = itemRepo;
+        // Migration 0024's cascades: a section takes its log entries, an item or a card takes its
+        // attachment rows, and a card's delete clears a Writing section's note.
+        var attachmentRepo = itemRepo.Attachments ?? resourceRepo.Attachments ?? new InMemoryItemAttachmentRepository();
+        var logRepo = sectionRepo.Logs ??= new InMemoryLogEntryRepository();
+        itemRepo.Attachments = attachmentRepo;
+        resourceRepo.Attachments = attachmentRepo;
+        resourceRepo.Sections = sectionRepo;
+        if (repository is InMemoryTaskRepository memoryTaskRepository)
+        {
+            itemRepo.Tasks = memoryTaskRepository;
+        }
+
         var storage = resourceStorage ?? new FakeResourceStorage();
         var aiPermissions = new AiPermissionSettings(settingsStore);
         var provider = aiProvider ?? new BeBoosted.Infrastructure.Ai.LocalHeuristicAiProvider(resourceRepo, projectRepo);
@@ -1186,9 +1677,10 @@ public static class TestShell
         var projectService = new ProjectService(
             projectRepo, fileRepo, resourceRepo, storage,
             projectMutations
-                ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
+                ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
             new FakeIndexer(resourceRepo, clock), repository, blockRepository,
-            completionRepository, exceptionStore, clock, groupRepo, aiService, dataPaths: new FakeAppDataPaths());
+            completionRepository, exceptionStore, clock, groupRepo, areaRepo, sectionRepo, aiService,
+            dataPaths: new FakeAppDataPaths());
         // One shared sink: every guarded view model reports into it, and it is the same
         // instance the shell exposes as Failures — so a test can assert on the message a
         // guard produced no matter which surface routed the failed mutation.
@@ -1200,17 +1692,20 @@ public static class TestShell
             driveHost.Connection, driveHost.Client,
             new BeBoosted.Application.Drive.DriveSyncService(
                 driveHost.Client, driveHost.Connection, projectRepo, fileRepo, resourceRepo, groupRepo,
-                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
                 storage, clock),
             new BeBoosted.Application.Linked.FolderSyncService(
                 folderSource ?? new BeBoosted.Infrastructure.Linked.LocalFolderSource(),
                 projectRepo, fileRepo, resourceRepo, groupRepo,
-                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo),
+                projectMutations ?? new InMemoryProjectMutations(projectRepo, fileRepo, resourceRepo, repository, groupRepo, areaRepo, sectionRepo),
                 storage, clock));
         var opener = reveal ?? new FakeFileReveal();
-        return new ShellViewModel(
+        var sectionService = new SectionService(
+            projectRepo, sectionRepo, itemRepo, repository, blockRepository, ledgerRepository, clock, logRepo,
+            resourceRepo, fileRepo, attachmentRepo);
+        var shell = new ShellViewModel(
             new CalendarViewModel(
-                settings, clock, calendarService, repository, planning, projectRepo,
+                settings, clock, calendarService, repository, planning, projectRepo, sectionService,
                 inboxQuery, prioritySort, aiService, coverage, failureNotice, calibration),
             new InboxViewModel(
                 taskService, calendarService, inboxQuery, projectRepo, aiService, coverage, prioritySort, repository,
@@ -1218,7 +1713,7 @@ public static class TestShell
             new ProjectsViewModel(
                 projectService, projectRepo, fileRepo, resourceRepo,
                 calendarService, opener, aiService, clock, failureNotice,
-                driveServices),
+                driveServices, sectionService),
             new SettingsViewModel(
                 new FakePaths(), aiPermissions, new CaptureModelSettings(settingsStore),
                 new ReversibleTestProtector(), failureNotice, TestDrive.Settings(settingsStore)),
@@ -1234,8 +1729,13 @@ public static class TestShell
             failureNotice,
             new DeskSources(
                 calendarService, deskTasks ?? repository, projectRepo, fileRepo, resourceRepo, provenanceRepo,
-                projectService, opener),
+                projectService, opener, sectionService),
             coverage);
+        ProjectServices.AddOrUpdate(shell, projectService);
+        WorkspaceServices.AddOrUpdate(
+            shell,
+            Tuple.Create(sectionService, calendarService));
+        return shell;
     }
 
     /// <summary>

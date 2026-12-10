@@ -85,7 +85,7 @@ public sealed class CalendarViewModelCalendarTests
         var task = TaskItem.Create("Overlap", context.Clock.Now, estimatedDuration: TimeSpan.FromMinutes(60));
         context.Tasks.Add(task);
         context.Service.CreateTask(
-            new TaskDetailsRequest("Meeting", null, null, null),
+            new TaskDetailsRequest("Meeting", null, null, null, null),
             new TaskScheduleRequest(
                 TestShell.DesignDate, new TimeOnly(15, 0), new TimeOnly(16, 0), null));
         context.Service.ScheduleTask(task.Id, TestShell.DesignDate, new TimeOnly(15, 30));

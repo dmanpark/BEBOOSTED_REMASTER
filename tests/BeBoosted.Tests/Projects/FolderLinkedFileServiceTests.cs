@@ -116,7 +116,8 @@ public sealed class FolderLinkedFileServiceTests : IDisposable
             new BeBoosted.Infrastructure.Calendar.SqliteCalendarBlockRepository(_f.Database.Factory),
             new BeBoosted.Infrastructure.Calendar.SqliteOccurrenceCompletionRepository(_f.Database.Factory),
             new BeBoosted.Infrastructure.Calendar.SqliteOccurrenceExceptionRepository(_f.Database.Factory),
-            _f, _f.Groups);
+            _f, _f.Groups, new BeBoosted.Infrastructure.Projects.SqliteAreaRepository(_f.Database.Factory),
+            new BeBoosted.Infrastructure.Projects.SqliteProjectSectionRepository(_f.Database.Factory));
 
         var e = Assert.Throws<DomainException>(
             () => service.CreateLinkedFile(_f.Project.Id, "Course folder", LinkedSourceKind.Folder, _folder.Root));

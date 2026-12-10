@@ -1,0 +1,222 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:BeBoosted.Desktop.ViewModels"
+             x:Class="BeBoosted.Desktop.Views.ItemPanelView"
+             x:DataType="vm:ItemPanelViewModel">
+
+  <!-- The item panel (spec "Sections", item panel; frame C2): 360px over the project page's
+       right column. The editable title with ×, the segmented status (a Sequence step's done
+       flag instead), the number under the section's label (none for a step), SPEC, SESSIONS, LINKED TASKS with each task's own sessions, and ATTACHED:
+       the item's Board cards as small tiles, each with its detach ×, and + Attach card, which
+       picks from the project's Board. Each field saves on Enter or when it loses focus; a status saves on
+       click. The status the owner set and the evidence sit side by side and may disagree:
+       nothing here measures progress. -->
+
+  <UserControl.Styles>
+    <!-- The fields sit flat on the panel until focused, as the Tracker's Add item row does. -->
+    <Style Selector="TextBox.panelTitle">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0,2" />
+      <Setter Property="FontSize" Value="{StaticResource TextSizeSectionTitle}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBox.panelSpec">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0,2" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBox.panelNumber">
+      <Setter Property="FontFamily" Value="{StaticResource FontMono}" />
+    </Style>
+    <!-- The done flag's circle: the Daily list's round checkbox, lime with a graphite edge once checked. -->
+    <Style Selector="Border.doneFlag">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushBorderStrong}" />
+    </Style>
+    <Style Selector="Border.doneFlag.checked">
+      <Setter Property="Background" Value="{DynamicResource BrushHighlighterLime}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrushGraphite}" />
+    </Style>
+    <!-- A completed linked task recedes, struck through, as it does in the right column. -->
+    <Style Selector="StackPanel.linkedDone">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <Style Selector="StackPanel.linkedDone TextBlock.linkedTitle">
+      <Setter Property="TextDecorations" Value="Strikethrough" />
+    </Style>
+  </UserControl.Styles>
+
+  <Border Background="{StaticResource BrushPaperWhite}"
+          BorderBrush="{StaticResource BrushRuleDefault}" BorderThickness="1,0,0,0">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Spacing="16" Margin="20,18,20,24">
+
+        <!-- ================= Title and × ================= -->
+        <DockPanel>
+          <Button x:Name="CloseItemPanelButton" DockPanel.Dock="Right" Classes="icon" VerticalAlignment="Top"
+                  Margin="8,4,0,0" Command="{Binding CloseCommand}"
+                  AutomationProperties.Name="{Binding CloseName}" ToolTip.Tip="{Binding CloseName}">
+            <Path Classes="icon" Data="{StaticResource IconClose}" Width="12" Height="12" />
+          </Button>
+          <TextBox x:Name="ItemTitleField" Classes="panelTitle" Text="{Binding Title}"
+                   AutomationProperties.Name="Item title"
+                   KeyDown="OnTitleKeyDown" LostFocus="OnTitleLostFocus" />
+        </DockPanel>
+
+        <!-- ================= Status ================= -->
+        <!-- A Sequence step's done flag stands in for the segmented status: the step's round checkbox. -->
+        <Button x:Name="ItemDoneFlag" Classes="link" HorizontalAlignment="Left" IsVisible="{Binding IsSequence}"
+                Command="{Binding ToggleDoneCommand}"
+                AutomationProperties.Name="{Binding DoneName}" ToolTip.Tip="{Binding DoneName}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Border Classes="doneFlag" Classes.checked="{Binding IsDone}" Width="18" Height="18" CornerRadius="9"
+                    BorderThickness="1.5">
+              <Path Classes="icon" Data="{StaticResource IconCheck}" Width="9" Height="9"
+                    StrokeThickness="1.8" IsVisible="{Binding IsDone}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Text="Done" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Border Classes="segmentGroup" HorizontalAlignment="Stretch" IsVisible="{Binding ShowsStatus}">
+          <ItemsControl x:Name="ItemStatusSegments" ItemsSource="{Binding StatusOptions}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Rows="1" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ItemStatusOptionViewModel">
+                <RadioButton Classes="segment" GroupName="itemPanelStatus" Padding="6,5"
+                             HorizontalAlignment="Stretch"
+                             Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=OneWay}"
+                             Command="{Binding SelectCommand}"
+                             AutomationProperties.Name="{Binding SelectName}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+
+        <!-- ================= Number (a Tracker's; a step has none) ================= -->
+        <DockPanel IsVisible="{Binding ShowsNumber}">
+          <TextBlock DockPanel.Dock="Left" Classes="metaLabel" Text="{Binding NumberLabel}"
+                     MinWidth="56" Margin="0,0,12,0" VerticalAlignment="Center" />
+          <TextBox x:Name="ItemNumberField" Classes="panelNumber" Text="{Binding NumberText}"
+                   AutomationProperties.Name="{Binding NumberFieldName}"
+                   KeyDown="OnNumberKeyDown" LostFocus="OnNumberLostFocus" />
+        </DockPanel>
+
+        <!-- ================= Spec ================= -->
+        <StackPanel Spacing="4">
+          <TextBlock Classes="metaLabel" Text="SPEC" />
+          <TextBox x:Name="ItemSpecField" Classes="panelSpec" Text="{Binding SpecText}"
+                   AutomationProperties.Name="Spec"
+                   KeyDown="OnSpecKeyDown" LostFocus="OnSpecLostFocus" />
+        </StackPanel>
+
+        <!-- ================= Evidence ================= -->
+        <StackPanel Spacing="6">
+          <TextBlock Classes="metaLabel" Text="SESSIONS" />
+          <Border BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                  CornerRadius="{StaticResource RadiusControl}" Padding="10,6">
+            <TextBlock x:Name="ItemEvidenceLine" Classes="mono" Text="{Binding EvidenceText}"
+                       Classes.secondary="{Binding !HasEvidence}"
+                       FontSize="{StaticResource TextSizeSmall}" TextWrapping="Wrap" />
+          </Border>
+        </StackPanel>
+
+        <!-- ================= Linked tasks ================= -->
+        <StackPanel Spacing="4">
+          <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+            <TextBlock Classes="metaLabel" Text="LINKED TASKS" />
+          </Border>
+          <ItemsControl x:Name="ItemLinkedTasks" ItemsSource="{Binding LinkedTasks}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:LinkedTaskRowViewModel">
+                <Border BorderBrush="{StaticResource BrushRuleFaint}" BorderThickness="0,0,0,1" Padding="0,7">
+                  <StackPanel Spacing="2" Classes.linkedDone="{Binding IsCompleted}">
+                    <TextBlock Classes="linkedTitle" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="meta" Text="{Binding SessionsText}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="secondary" Text="No linked tasks." IsVisible="{Binding !HasLinkedTasks}" />
+        </StackPanel>
+
+        <!-- ================= Attached ================= -->
+        <StackPanel Spacing="8">
+          <Border BorderBrush="{StaticResource BrushRuleMedium}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+            <TextBlock Classes="metaLabel" Text="ATTACHED" />
+          </Border>
+          <!-- The item's cards, two to a row as in C2: the Board card's kind label in mono over the
+               title in Newsreader, with × to detach (the card stays on the Board). -->
+          <ItemsControl x:Name="ItemAttachedCards" ItemsSource="{Binding Attached}" IsVisible="{Binding HasAttached}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Columns="2" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:AttachedCardViewModel">
+                <Border Margin="0,0,8,8" Padding="10,8,4,10" MinHeight="64"
+                        Background="{StaticResource BrushPaperWhite}"
+                        BorderBrush="{StaticResource BrushBorderDefault}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusControl}">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="icon" Width="22" Height="22" VerticalAlignment="Top"
+                            Command="{Binding ChooseCommand}"
+                            AutomationProperties.Name="{Binding DetachName}" ToolTip.Tip="{Binding DetachName}">
+                      <Path Classes="icon" Data="{StaticResource IconClose}" Width="9" Height="9" />
+                    </Button>
+                    <StackPanel Spacing="6">
+                      <TextBlock Classes="metaLabel" Text="{Binding KindLabel}" />
+                      <TextBlock Classes="serif" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2"
+                                 TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock x:Name="ItemAttachedEmpty" Classes="secondary" Text="No cards attached."
+                     IsVisible="{Binding !HasAttached}" />
+          <!-- + Attach card: the project's Board cards this item doesn't have yet. -->
+          <Button x:Name="AttachCardButton" HorizontalAlignment="Left" Height="30"
+                  IsEnabled="{Binding CanAttach}" AutomationProperties.Name="Attach card">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Classes="icon" Data="{StaticResource IconPlus}" Width="11" Height="11" StrokeThickness="1.6" />
+              <TextBlock Text="Attach card" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                <ScrollViewer MaxHeight="320" Width="280" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl x:Name="AttachCardChoices" ItemsSource="{Binding AttachChoices}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:AttachedCardViewModel">
+                        <Button Classes="link" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="6,6" Command="{Binding ChooseCommand}" Click="OnAttachChoiceClick"
+                                AutomationProperties.Name="{Binding AttachName}">
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Classes="metaLabel" Text="{Binding KindLabel}"
+                                       Margin="10,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Classes="serif" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                          </DockPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </Border>
+</UserControl>

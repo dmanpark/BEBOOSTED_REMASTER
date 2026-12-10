@@ -295,7 +295,7 @@ public sealed class ResourceGroupRemovalTests
 
         public void Execute(
             Action<IProjectRepository, IProjectFileRepository, IResourceRepository, ITaskRepository,
-                IResourceGroupRepository> mutation)
+                IResourceGroupRepository, IAreaRepository, IProjectSectionRepository> mutation)
         {
             using var connection = factory.Open();
             using var transaction = connection.BeginTransaction();
@@ -303,13 +303,15 @@ public sealed class ResourceGroupRemovalTests
             resourceRepo.Add(Resource.Rehydrate(
                 LateMember, fileId, ResourceKind.Note, "Late arrival", null,
                 "filed while the delete was in flight", null, null, now,
-                ResourceIndexState.Pending, now, groupId, null));
+                ResourceIndexState.Pending, now, groupId, null, null, null));
             mutation(
                 new SqliteProjectRepository(connection, transaction),
                 new SqliteProjectFileRepository(connection, transaction),
                 resourceRepo,
                 new SqliteTaskRepository(connection, transaction),
-                new SqliteResourceGroupRepository(connection, transaction));
+                new SqliteResourceGroupRepository(connection, transaction),
+                new SqliteAreaRepository(connection, transaction),
+                new SqliteProjectSectionRepository(connection, transaction));
             transaction.Commit();
         }
     }
@@ -431,7 +433,8 @@ public sealed class ResourceGroupRemovalTests
         if (unclaimTheProject)
         {
             f.Projects.Update(Project.Rehydrate(
-                f.Project.Id, f.Project.Name, f.Project.AccentColor, f.Now, f.Now, string.Empty));
+                f.Project.Id, f.Project.Name, f.Project.AccentColor, f.Now, f.Now, string.Empty,
+                f.Project.AreaId, f.Project.Status, f.Project.TargetDate));
         }
         else
         {

@@ -59,7 +59,7 @@ public sealed class SessionRecurrenceReconciliationTests : IDisposable
         string title, params DayOfWeek[] days)
     {
         var task = _service.CreateTask(
-            new TaskDetailsRequest(title, null, null, null),
+            new TaskDetailsRequest(title, null, null, null, null),
             new TaskScheduleRequest(
                 Tuesday.AddDays(-7), new TimeOnly(8, 30), new TimeOnly(9, 45),
                 RecurrenceRule.Weekly(1, days)));
@@ -121,11 +121,11 @@ public sealed class SessionRecurrenceReconciliationTests : IDisposable
     private (TaskId TaskId, CalendarBlockId SessionId) AddCompletedOneOff()
     {
         var task = _service.CreateTask(
-            new TaskDetailsRequest("Stats HW", null, null, null),
+            new TaskDetailsRequest("Stats HW", null, null, null, null),
             new TaskScheduleRequest(Tuesday, new TimeOnly(16, 0), new TimeOnly(17, 0), null));
         var sessionId = Assert.Single(_blocks.GetForTask(task.Id)).Id;
         _service.UpdateTaskDetails(
-            task.Id, new TaskDetailsRequest("Stats HW", null, null, null),
+            task.Id, new TaskDetailsRequest("Stats HW", null, null, null, null),
             new TaskCompletionRequest(Tuesday, Completed: true));
         Assert.True(_tasks.GetById(task.Id)!.IsCompleted);
         return (task.Id, sessionId);

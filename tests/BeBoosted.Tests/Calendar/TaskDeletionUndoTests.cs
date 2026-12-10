@@ -3,6 +3,7 @@ using BeBoosted.Application.Prioritization;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects.Sections;
 using BeBoosted.Domain.Tasks;
 using BeBoosted.Tests.Support;
 
@@ -43,6 +44,47 @@ public sealed class TaskDeletionUndoTests : IDisposable
         var deleted = _world.Service.DeleteTask(task.Id);
         _world.Later();
         return deleted;
+    }
+
+    // ---- A linked item ----
+
+    private (TaskItem Task, SectionItem Item) AddLinkedTask()
+    {
+        var project = _world.AddProject();
+        var task = _world.AddTask("Order parts", project.Id);
+        var section = ProjectSection.Create(project.Id, SectionKind.Tracker, "Parts", null, 0, _world.World.Now);
+        _world.Sections.Add(section);
+        var item = SectionItem.Create(section.Id, "Copper wire", 0, _world.World.Now);
+        _world.Items.Add(item);
+        task.LinkItem(item.Id, _world.World.Now);
+        _world.World.Tasks.Update(task);
+        return (task, item);
+    }
+
+    [Fact]
+    public void UndoingADelete_KeepsTheLinkedItem_WhenItStillExists()
+    {
+        var (task, item) = AddLinkedTask();
+        var deleted = Delete(task);
+
+        _world.Service.RestoreDeletedTask(deleted);
+
+        Assert.Equal(item.Id, _world.World.Tasks.GetById(task.Id)!.SectionItemId);
+    }
+
+    [Fact]
+    public void UndoingADelete_RestoresTheTaskUnlinked_WhenItsItemWasDeletedSince()
+    {
+        var (task, item) = AddLinkedTask();
+        var deleted = Delete(task);
+        _world.Items.Delete(item.Id);
+
+        _world.Service.RestoreDeletedTask(deleted);
+
+        var back = _world.World.Tasks.GetById(task.Id)!;
+        Assert.Null(back.SectionItemId);
+        Assert.Equal(task.ProjectId, back.ProjectId);
+        Assert.Equal(task.Title, back.Title);
     }
 
     // ---- The owner's dump test ----

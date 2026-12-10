@@ -34,7 +34,7 @@ public sealed class ProjectFile
 
     public ProjectFileId Id { get; }
 
-    public ProjectId ProjectId { get; }
+    public ProjectId ProjectId { get; private set; }
 
     public string Title { get; private set; }
 
@@ -154,6 +154,32 @@ public sealed class ProjectFile
             throw new DomainException("A File needs a claimed folder segment.");
         }
 
+        FolderSegment = trimmed;
+        ModifiedAt = now;
+    }
+
+    /// <summary>
+    /// Moves this File into another Project, recording the folder segment already reserved
+    /// for it there. The Project and the segment change together, because together they name
+    /// where the File's documents belong: a row holding one without the other would point the
+    /// reconciler at a folder no reservation claimed. Called only after the reservation under
+    /// <paramref name="target"/> has succeeded.
+    /// </summary>
+    public void MoveTo(Project target, string reservedSegment, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.Id == ProjectId)
+        {
+            throw new DomainException("That File is already in this project.");
+        }
+
+        var trimmed = reservedSegment?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            throw new DomainException("A File needs a claimed folder segment.");
+        }
+
+        ProjectId = target.Id;
         FolderSegment = trimmed;
         ModifiedAt = now;
     }

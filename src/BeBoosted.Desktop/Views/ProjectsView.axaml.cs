@@ -1,12 +1,9 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -69,6 +66,12 @@ public partial class ProjectsView : UserControl
         {
             RebindSurfacePrompts();
         }
+
+        // The index's own prompt (deleting an area) is raised from an area header's menu.
+        if (e.PropertyName == nameof(ProjectsViewModel.Confirmation) && Vm?.Confirmation is not null)
+        {
+            PostFocus(FocusOpenPrompt);
+        }
     }
 
     /// <summary>The open Project and File surfaces are replaced as the user navigates.</summary>
@@ -76,6 +79,7 @@ public partial class ProjectsView : UserControl
     {
         Rebind(ref _watchedProject, Vm?.Detail);
         Rebind(ref _watchedFile, Vm?.FileDetail);
+        ApplyFileColumns();
 
         void Rebind(ref INotifyPropertyChanged? watched, INotifyPropertyChanged? current)
         {
@@ -99,6 +103,12 @@ public partial class ProjectsView : UserControl
 
     private void OnSurfacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(FileDetailViewModel.HasAnnotationColumn) && sender is FileDetailViewModel)
+        {
+            ApplyFileColumns();
+            return;
+        }
+
         if (e.PropertyName != nameof(FileDetailViewModel.Confirmation))
         {
             return;
@@ -116,11 +126,16 @@ public partial class ProjectsView : UserControl
         }
     }
 
+    /// <summary>
+    /// An open card takes focus on its non-destructive button (Keep, or the leave prompt's Stay),
+    /// never on the confirm: a Button presses on Enter's key-down, so an Enter pressed or held as
+    /// the card opens keeps. A Button does not handle Escape, which still reaches the shell.
+    /// </summary>
     private bool FocusOpenPrompt()
         => this.GetVisualDescendants()
             .OfType<Button>()
             .FirstOrDefault(button => button.IsEffectivelyVisible
-                && button.Name is "FilePromptConfirmButton" or "ProjectPromptConfirmButton")
+                && button.Name is "FilePromptKeepButton" or "ProjectPromptKeepButton" or "IndexPromptKeepButton")
             ?.Focus() == true;
 
     /// <summary>
@@ -144,6 +159,44 @@ public partial class ProjectsView : UserControl
         LayoutUpdated += onLayout;
     });
 
+    // ---- the index's area headers -------------------------------------------------------
+
+    /// <summary>Points the Done row's chevron right while collapsed and down while open.</summary>
+    public static readonly Avalonia.Data.Converters.IValueConverter ChevronAngle =
+        new Avalonia.Data.Converters.FuncValueConverter<bool, double>(open => open ? 90 : 0);
+
+    /// <summary>
+    /// An area's header keeps the menu its markup gives it; "No area" and the Done row's
+    /// groups have none. The markup's menu is kept on the side so a container reused for an
+    /// area gets it back.
+    /// </summary>
+    private void OnAreaHeaderDataContextChanged(object? sender, EventArgs e)
+    {
+        if (sender is not Border header)
+        {
+            return;
+        }
+
+        header.Tag ??= header.ContextFlyout;
+        header.ContextFlyout = header.DataContext is ProjectGroupViewModel { HasMenu: true }
+            ? header.Tag as FlyoutBase
+            : null;
+    }
+
+    /// <summary>The rename field takes focus, its name selected, as it opens in place of the header.</summary>
+    private void OnAreaRenameFormPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty && e.NewValue is true
+            && sender is Panel form && form.Children.OfType<TextBox>().FirstOrDefault() is { } field)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                field.Focus();
+                field.SelectAll();
+            });
+        }
+    }
+
     private void OnBreadcrumbProjectsClick(object? sender, RoutedEventArgs e)
         => Vm?.CloseDetailCommand.Execute(null);
 
@@ -155,74 +208,11 @@ public partial class ProjectsView : UserControl
         }
     }
 
-    private void OnCreateFileClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail?.TryCreateFile() == true)
-        {
-            CloseFlyout(sender);
-        }
-    }
-
-    private void OnNewFileFlyoutOpening(object? sender, EventArgs e)
-    {
-        if (Vm?.Detail is { } detail)
-        {
-            detail.RefreshDriveConnection();
-            detail.ClearLinkErrors();
-        }
-    }
-
-    private async void OnLinkDriveFolderClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail is { } detail && await detail.TryLinkDriveFolderAsync())
-        {
-            CloseFlyout(sender);
-        }
-    }
-
-    /// <summary>
-    /// The import picker's pattern, for one folder: the view picks, the view model links by path.
-    /// Cancelling the picker does nothing. The modal picker closes the flyout, so a refused
-    /// choice, or one with no local path, is reported to the notice bar by the view model.
-    /// </summary>
-    private async void OnLinkLocalFolderClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail is not { } detail
-            || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storageProvider)
-        {
-            return;
-        }
-
-        var picked = await storageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Link a folder on this computer",
-            AllowMultiple = false,
-        });
-
-        if (picked.Count == 0)
-        {
-            return;
-        }
-
-        if (detail.TryLinkLocalFolder(picked[0].TryGetLocalPath()))
-        {
-            CloseFlyout(sender);
-        }
-    }
+    /// <summary>Frame 06's Move File to… reads its projects as its menu opens.</summary>
+    private void OnMoveFileMenuOpening(object? sender, EventArgs e) => Vm?.FileDetail?.PrepareMoveMenu();
 
     // Rename flyouts seed their field on the way open, so the box shows the current
     // name rather than whatever was typed the last time it was used.
-    private void OnBeginProjectRenameClick(object? sender, RoutedEventArgs e)
-        => Vm?.Detail?.BeginRename();
-
-    private void OnRenameProjectClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm?.Detail?.TryCommitRename() == true)
-        {
-            CloseFlyout(sender);
-        }
-    }
-
     private void OnBeginFileRenameClick(object? sender, RoutedEventArgs e)
         => Vm?.FileDetail?.BeginRename();
 
@@ -316,40 +306,6 @@ public partial class ProjectsView : UserControl
             .FirstOrDefault(item => item.IsEffectivelyVisible && ReferenceEquals(item.DataContext, row))
             ?.Focus() == true;
 
-    /// <summary>
-    /// Focus follows the tick back to the same row's circle. The circle is a checkbox —
-    /// a second press undoes the first — but completing a task rings the central refresh
-    /// chain, and <see cref="ProjectDetailViewModel.Refresh"/> clears Tasks and rebuilds
-    /// every row, so the container the press came from is destroyed and Avalonia focuses
-    /// nothing in its place. A mouse user's pointer is still over the redrawn circle and
-    /// the round trip works; without this a keyboard user could complete but not undo,
-    /// and reversibility is the design the user picked over the one-way alternative.
-    ///
-    /// This is the Week timeline's shape — remember the row's identity before the
-    /// mutation, restore after the layout that rebuilds it — expressed with the
-    /// <see cref="PostFocus"/> retry this view already uses for a moved resource, rather
-    /// than a second mechanism. Click is raised before the Command runs
-    /// (<c>Button.OnClick</c>), so the identity is captured while the old row still
-    /// exists, and it serves mouse and keyboard alike because both go through the same
-    /// click. TaskId, not the row object: the row instance does not survive the rebuild.
-    /// </summary>
-    private void OnTaskCheckClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Control { DataContext: ProjectTaskRowViewModel row })
-        {
-            var id = row.TaskId;
-            PostFocus(() => TryFocusTaskCheck(id));
-        }
-    }
-
-    private bool TryFocusTaskCheck(TaskId id)
-        => this.GetVisualDescendants()
-            .OfType<Button>()
-            .FirstOrDefault(button => button.IsEffectivelyVisible
-                && button.Name == "TaskCheckButton"
-                && button.DataContext is ProjectTaskRowViewModel row && row.TaskId == id)
-            ?.Focus() == true;
-
     private void OnAddLinkClick(object? sender, RoutedEventArgs e)
     {
         if (Vm?.FileDetail?.TryAddLink() == true)
@@ -413,112 +369,12 @@ public partial class ProjectsView : UserControl
         }
     }
 
-    // ---- margin questions ------------------------------------------------------------
+    // ---- the File's columns ------------------------------------------------------------
     //
-    // The note's text, its annotation cards and the question field live in the File's
-    // DataTemplate, so they are reached through their attach events rather than by name.
-    // Everything here is view work on the UI thread: the Runs and their brush are made here,
-    // never in a view model.
+    // The note reading surface itself, margin questions included, is NoteReaderView's. Only
+    // the split of Frame 06's list and reading pane is this view's.
 
-    /// <summary>The space between two cards when the lower one is pushed down.</summary>
-    private const double CardGap = 10;
-
-    private SelectableTextBlock? _noteText;
-    private ItemsControl? _annotationCards;
-    private TextBox? _questionField;
-    private FileDetailViewModel? _marginFile;
     private Grid? _fileColumns;
-
-    private void OnNoteTextAttached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (sender is not SelectableTextBlock note)
-        {
-            return;
-        }
-
-        _noteText = note;
-        note.DataContextChanged += OnNoteTextDataContextChanged;
-        note.PropertyChanged += OnNoteTextPropertyChanged;
-
-        // Handled too: the text block handles its own pointer for selection.
-        note.AddHandler(PointerReleasedEvent, OnNoteTextPointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
-        WatchMarginFile(note.DataContext as FileDetailViewModel);
-    }
-
-    private void OnNoteTextDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (sender is not SelectableTextBlock note)
-        {
-            return;
-        }
-
-        note.DataContextChanged -= OnNoteTextDataContextChanged;
-        note.PropertyChanged -= OnNoteTextPropertyChanged;
-        note.RemoveHandler(PointerReleasedEvent, OnNoteTextPointerReleased);
-        if (ReferenceEquals(_noteText, note))
-        {
-            _noteText = null;
-            WatchMarginFile(null);
-        }
-    }
-
-    private void OnNoteTextDataContextChanged(object? sender, EventArgs e)
-        => WatchMarginFile((sender as Control)?.DataContext as FileDetailViewModel);
-
-    /// <summary>Every selection change goes to the File, normalized: a reversed drag still
-    /// reports its lower index and a positive length.</summary>
-    private void OnNoteTextPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (sender is SelectableTextBlock note
-            && (e.Property == SelectableTextBlock.SelectionStartProperty
-                || e.Property == SelectableTextBlock.SelectionEndProperty))
-        {
-            var (start, end) = (note.SelectionStart, note.SelectionEnd);
-            _marginFile?.SetTextSelection(Math.Min(start, end), Math.Abs(end - start));
-        }
-    }
-
-    private void WatchMarginFile(FileDetailViewModel? file)
-    {
-        if (!ReferenceEquals(file, _marginFile))
-        {
-            if (_marginFile is not null)
-            {
-                _marginFile.PropertyChanged -= OnMarginFilePropertyChanged;
-                _marginFile.QuestionFocusRequested -= OnQuestionFocusRequested;
-            }
-
-            _marginFile = file;
-            if (_marginFile is not null)
-            {
-                _marginFile.PropertyChanged += OnMarginFilePropertyChanged;
-                _marginFile.QuestionFocusRequested += OnQuestionFocusRequested;
-            }
-        }
-
-        RebuildNoteInlines();
-        ApplyFileColumns();
-    }
-
-    private void OnMarginFilePropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(FileDetailViewModel.NoteSegments))
-        {
-            RebuildNoteInlines();
-        }
-        else if (e.PropertyName == nameof(FileDetailViewModel.HasAnnotationColumn))
-        {
-            ApplyFileColumns();
-        }
-        else if (e.PropertyName == nameof(FileDetailViewModel.IsAsking)
-            && sender is FileDetailViewModel { IsAsking: false, PinnedPassage: not null } file
-            && !string.IsNullOrEmpty(file.QuestionText))
-        {
-            // An ask settled and left the pin and the question for another try, so it failed.
-            // The field lost focus when it was disabled for the ask; give it back.
-            OnQuestionFocusRequested();
-        }
-    }
 
     private void OnFileColumnsAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
@@ -547,176 +403,12 @@ public partial class ProjectsView : UserControl
             return;
         }
 
-        var wide = _marginFile?.HasAnnotationColumn == true;
+        var wide = Vm?.FileDetail?.HasAnnotationColumn == true;
         list.Width = new GridLength(wide ? 1 : 1.15, GridUnitType.Star);
         pane.Width = new GridLength(wide ? 2 : 1, GridUnitType.Star);
     }
 
-    /// <summary>
-    /// The note as one Run per segment, a highlighted one in lime wash. The runs concatenate
-    /// to the note's content exactly, so the text block's selection indices are content
-    /// indices.
-    /// </summary>
-    private void RebuildNoteInlines()
-    {
-        if (_noteText is not { } note)
-        {
-            return;
-        }
-
-        var lime = note.TryFindResource("BrushLimeWash", out var brush) ? brush as IBrush : null;
-        var inlines = new InlineCollection();
-        foreach (var segment in _marginFile?.NoteSegments ?? [])
-        {
-            var run = new Run(segment.Text);
-            if (segment.IsHighlighted)
-            {
-                run.Background = lime;
-            }
-
-            inlines.Add(run);
-        }
-
-        note.Inlines = inlines;
-    }
-
-    private void OnQuestionFocusRequested()
-        => PostFocus(() => _questionField is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } field
-            && field.Focus());
-
-    private void OnQuestionFieldAttached(object? sender, VisualTreeAttachmentEventArgs e)
-        => _questionField = sender as TextBox;
-
-    private void OnQuestionFieldDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (ReferenceEquals(_questionField, sender))
-        {
-            _questionField = null;
-        }
-    }
-
-    private void OnAnnotationCardsAttached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (sender is ItemsControl cards)
-        {
-            _annotationCards = cards;
-            cards.LayoutUpdated += OnAnnotationLayoutUpdated;
-        }
-    }
-
-    private void OnAnnotationCardsDetached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (sender is ItemsControl cards)
-        {
-            cards.LayoutUpdated -= OnAnnotationLayoutUpdated;
-            if (ReferenceEquals(_annotationCards, cards))
-            {
-                _annotationCards = null;
-            }
-        }
-    }
-
-    private void OnAnnotationLayoutUpdated(object? sender, EventArgs e) => PlaceAnnotationCards();
-
-    /// <summary>
-    /// Moves each card level with the first line of its passage, as a top margin on its
-    /// container, pushing a card down when the one above would overlap it. The cards arrive
-    /// unplaced first, then by passage start, so walking them in order is walking down the
-    /// note. Converges: a margin only changes the column, never the note's own layout, and a
-    /// margin already in place is left alone.
-    /// </summary>
-    private void PlaceAnnotationCards()
-    {
-        if (_noteText is not { } note
-            || _annotationCards is not { IsEffectivelyVisible: true } cards
-            || _marginFile is not { } file)
-        {
-            return;
-        }
-
-        var textLength = note.Inlines?.Text?.Length ?? 0;
-        var bottom = 0.0;
-        for (var i = 0; i < file.Annotations.Count; i++)
-        {
-            if (cards.ContainerFromIndex(i) is not Control container)
-            {
-                continue;
-            }
-
-            var card = file.Annotations[i];
-            var top = i == 0 ? 0 : bottom + CardGap;
-            if (card.IsPlaced && card.Start < textLength
-                && note.TranslatePoint(new Point(0, note.TextLayout.HitTestTextPosition(card.Start).Top), cards)
-                    is { } level)
-            {
-                top = Math.Max(top, level.Y);
-            }
-
-            var margin = top - bottom;
-            if (Math.Abs(container.Margin.Top - margin) > 0.5)
-            {
-                container.Margin = new Thickness(0, margin, 0, 0);
-            }
-
-            bottom = top + container.Bounds.Height;
-        }
-    }
-
-    /// <summary>
-    /// A click (not a drag) on a highlighted passage focuses its card. The text block has
-    /// already put its caret where the click landed, so the caret is the clicked index.
-    /// </summary>
-    private void OnNoteTextPointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        if (e.InitialPressMouseButton != MouseButton.Left
-            || sender is not SelectableTextBlock note
-            || note.SelectionStart != note.SelectionEnd
-            || _marginFile is not { } file)
-        {
-            return;
-        }
-
-        var index = note.SelectionStart;
-        for (var i = 0; i < file.Annotations.Count; i++)
-        {
-            // Placed cards only: an unplaced card's Start is 0 and means nothing.
-            if (file.Annotations[i] is { IsPlaced: true } card
-                && index >= card.Start && index < card.Start + card.Length
-                && CardBorderAt(i) is { } border)
-            {
-                border.Focus();
-                border.BringIntoView();
-                return;
-            }
-        }
-    }
-
-    private Border? CardBorderAt(int index)
-        => _annotationCards?.ContainerFromIndex(index)?
-            .GetVisualDescendants()
-            .OfType<Border>()
-            .FirstOrDefault(border => border.Name == "AnnotationCard");
-
-    /// <summary>Pressing a card (not one of its buttons) focuses it and scrolls the note to
-    /// its passage.</summary>
-    private void OnAnnotationCardPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (sender is not Border { DataContext: AnnotationCardViewModel card } border
-            || !e.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
-        {
-            return;
-        }
-
-        e.Handled = true;
-        border.Focus();
-        if (card.IsPlaced && _noteText is { } note
-            && note.TextLayout.HitTestTextRange(card.Start, card.Length).FirstOrDefault() is { Height: > 0 } line)
-        {
-            note.BringIntoView(line);
-        }
-    }
-
-    private static void CloseFlyout(object? sender)
+    internal static void CloseFlyout(object? sender)
     {
         if (sender is Control control
             && control.FindAncestorOfType<FlyoutPresenter>() is { Parent: Popup popup })

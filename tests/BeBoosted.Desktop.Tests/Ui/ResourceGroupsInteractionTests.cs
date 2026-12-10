@@ -847,10 +847,11 @@ public sealed class ResourceGroupsInteractionTests
     /// Delete group raises its prompt at the top of the pane while the button that raised
     /// it sits deep in the list, so without this a keyboard user has to Shift+Tab back
     /// past every group and every row to answer it. The same card serves the inherited
-    /// File and resource deletions, which gain the same behaviour.
+    /// File and resource deletions, which gain the same behaviour. Focus lands on Keep, never
+    /// on the destructive button, so an Enter pressed (or held) as the card opens keeps.
     /// </summary>
     [AvaloniaFact]
-    public void RaisingTheDeleteGroupPrompt_FocusesItsConfirmButton()
+    public void RaisingTheDeleteGroupPrompt_FocusesItsKeepButton()
     {
         var fixture = OpenSpanishFile();
         AddNote(fixture.File, "Vocab");
@@ -865,8 +866,53 @@ public sealed class ResourceGroupsInteractionTests
 
         var focused = Focused(fixture.Window);
         Assert.True(focused is not null, "the prompt was raised with nothing focused");
-        Assert.Equal("FilePromptConfirmButton", focused!.Name);
+        Assert.Equal("FilePromptKeepButton", focused!.Name);
         Assert.True(focused.IsEffectivelyVisible);
+        fixture.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void EnterPressedAsTheDeleteGroupPromptOpens_KeepsTheGroup()
+    {
+        var fixture = OpenSpanishFile();
+        AddNote(fixture.File, "Vocab");
+        AddGroup(fixture.File, "Unit 3");
+        MoveByViewModel(fixture.File, "Vocab", "Unit 3");
+        fixture.Window.CaptureRenderedFrame();
+
+        ClickByName(fixture.Window, "Delete group Unit 3");
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, keySymbol: null);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.CaptureRenderedFrame();
+
+        Assert.Null(fixture.File.Confirmation);
+        Assert.Equal("Unit 3", Assert.Single(fixture.File.Groups).Title);
+        fixture.Window.Close();
+    }
+
+    [AvaloniaFact]
+    public void EscapeFromTheFocusedKeep_StillClosesTheDeleteGroupPrompt()
+    {
+        var fixture = OpenSpanishFile();
+        AddNote(fixture.File, "Vocab");
+        AddGroup(fixture.File, "Unit 3");
+        MoveByViewModel(fixture.File, "Vocab", "Unit 3");
+        fixture.Window.CaptureRenderedFrame();
+
+        ClickByName(fixture.Window, "Delete group Unit 3");
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("FilePromptKeepButton", Focused(fixture.Window)?.Name);
+        fixture.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, keySymbol: null);
+        Dispatcher.UIThread.RunJobs();
+        fixture.Window.CaptureRenderedFrame();
+
+        Assert.Null(fixture.File.Confirmation);
+        Assert.Equal("Unit 3", Assert.Single(fixture.File.Groups).Title);
         fixture.Window.Close();
     }
 

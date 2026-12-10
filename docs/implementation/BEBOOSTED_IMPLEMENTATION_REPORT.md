@@ -1,8 +1,8 @@
 # BeBoosted Implementation Report
 
 Maintained incrementally: each phase's record was appended immediately after its
-verification gate passed. Phases 1–8 and the Reality Loop program (Slices A–H) are
-complete.
+verification gate passed. Phases 1–8, the Reality Loop program (Slices A–H) and the
+Project Workspaces program (Slices A–D) are complete.
 
 ## Executive summary
 
@@ -20,7 +20,7 @@ complete.
   previews, and local indexing; and a vendor-neutral AI layer with a deterministic local
   provider driving review-first task capture, project-scoped answers with exact
   citations, plan intents, separate task/calendar permissions, and provenance with
-  Needs-review invalidation. All state is local SQLite behind twenty migrations.
+  Needs-review invalidation. All state is local SQLite behind twenty-five migrations.
 - **Current usability:** a first-time user can capture tasks, rank them, draft and
   approve a realistic day or week, record outcomes, keep project materials in Files, and
   ask project-scoped questions — entirely offline, no account.
@@ -1223,6 +1223,111 @@ commit after them on `main`. Nothing goes to GitHub without the owner's say (202
 
 ---
 
+## Project Workspaces (Slices A–D)
+
+### Intended scope
+Turn projects from "deliberately simple" contexts into workspaces, keeping the calendar
+first and Files as the storage and sync unit
+(`docs/superpowers/specs/2026-11-30-project-workspaces-design.md`, plan
+`docs/superpowers/plans/2026-11-30-project-workspaces-program.md`). Four slices, each
+shippable alone: A the Board, B areas, status and moves, C sections with Tracker items
+and task links, D Sequence, Log and Writing sections with card attachments. The
+progress-metric exclusion stands: section rings were mocked and declined (2026-11-30),
+and nothing in the program shows a percentage, ring, bar or score, or changes an item's
+status on its own. The program's records are in `docs/superpowers/plans/`: the progress
+file (`2026-11-30-project-workspaces-progress.md`) and the verification record
+(`2026-11-30-project-workspaces-program-verification.md`). Captures are in
+`docs/implementation/screenshots/PW-A` to `PW-D`.
+
+### Work completed
+- **Slice A — the Board (migration 0021).** A project page with a header, a section rail
+  (`Board` first), the center and a condensed `THIS PROJECT` column. The Board shows every
+  card from the project's Files in the folio treatment: File chips, search (200 ms,
+  matching custom titles), a pinned row, rename (a linked card writes `custom_title`,
+  which sync never touches), Add with a File question, and Move to… within the card's
+  File. `bb seed <folder>` seeds a fictional sample into a disposable profile and refuses
+  any folder it didn't make.
+- **Slice B — areas, status, moves (migration 0022).** Areas group the index (rename,
+  reorder, delete moves projects to No area); projects are Active, Paused or Done (Done
+  collapse into `Done · n`) and carry an optional target date. A File moves to another
+  project with its documents (the File row is the commit point; bytes follow through the
+  existing `ResourceLayoutReconciler`; documents in use move at next launch). Cards move,
+  one or a selection, to another File in this or another project; synced cards refuse.
+- **Slice C — sections and items (migration 0023).** `+ Section` adds Trackers: named
+  items with a status (Planned, In progress, Done, Dropped), a labelled number, spec
+  text, the item panel with its session evidence and linked tasks. A task links to one
+  item through the whole-task editor's `ITEM` field (same project only, checked in the
+  task's transaction). Completing an item's last open linked task offers, where the
+  completion happened, to mark the item done; the owner decides.
+- **Slice D — Sequence, Log, Writing, attachments (migration 0024).** Sequences: numbered
+  steps with checkboxes, spec text and linked-task lines. Logs: dated entries with a
+  result, a unit and a direction, summarized `LATEST … · BEST …`. Writing: one long
+  note in the existing note reader, margin questions included, created with its Note in
+  an ordinary File. Board cards attach to items (chips on steps, the Tracker's `CARDS`
+  count, first in the Desk's MATERIALS); a move to another project detaches them in the
+  same unit and says so.
+- **Program close.** Owner rulings: the Slice D wording; a Log's `Result label`; a
+  Writing section's Note can't leave its project (card or File move, refused before any
+  write); Writing gets `Edit` / `Done` with a plain editor that saves through
+  `UpdateNote` on Done, blur, leaving the section or page, every 30 s while dirty, and on
+  window close; the Log's add-entry row takes an optional note. Items, steps and Log
+  entries can be deleted (confirmed on the page's card), and a Log entry edits in place.
+  A save that keeps failing asks before leaving. Migration 0025 indexes attachments and
+  task links.
+
+### Architecture and behavior decisions
+- Every multi-row change is one `IProjectMutations` unit (File move plus attachment
+  detach; Writing section plus its Notes File and Note). Migrations are additive and
+  forward-only, one transaction each; foreign keys are enforced (attachments cascade with
+  item or resource, task links set null).
+- The reconciler, `ResourceLayout` and `LocalResourceStorage`'s reservation rules are
+  unchanged. Moves refuse unsafe shapes (unclaimed folders, Done targets, linked Files)
+  before reserving anything.
+- The Board's File chips are not pills: they match the Calendar's
+  `ToggleButton.horizonChip` (Height 28, `RadiusButton`, padding `10,0`), per the owner's
+  2026-11-30 ruling. A5's 15px fully rounded chips did not survive A6.
+- Desktop test runs are throttled to 2 xUnit threads and split (non-Ui, Ui A–M, Ui N–Z)
+  for this machine's memory. The final review traced the A–M memory pressure to the
+  Board's static thumbnail cache, now capped at 64 card-width bitmaps.
+
+### Tests added (totals 1,849 + 2,753 passed / 53 skipped)
+From the 2026-11-30 baseline (1,561 + 2,173 / 25): 288 BeBoosted.Tests and 580 Desktop
+tests, covering migrations 0021–0025 and their column lists, repository round trips on
+real SQLite, move atomicity with database and disk snapshots, cross-project guards,
+view-model transitions (one reload and one notice per mutation) and headless UI. The
+53 skips are opt-in screenshot captures.
+
+### Verification
+Pre-merge gate at `d150e44` (2026-12-08): format clean; `build -warnaserror`
+0 warnings; BeBoosted.Tests 1,849 passed; Desktop non-Ui 1,848, Ui A–M 375 (15
+skipped), Ui N–Z 530 (38 skipped); Release launch on a disposable profile applied
+migrations 21–25 and exited 0. Each slice gate is in the verification record.
+
+### Problems discovered during self-review
+Every task had an independent review; the final whole-branch review found four
+Important issues. Fixed: the item panel saved its rounded display number on close; app
+close could lose up to 30 s of Writing edits; the Board's thumbnail cache could hold
+about 175–300 MB. The owner then ruled on the parked items, and they shipped in the
+second close pass. A pre-merge review of the last pass found that Escape did not keep
+Frame 06's confirmation cards or the index's area-delete card; fixed with tests.
+A last fix round: cards open with focus on Keep, a Log row keeps typed text through an
+outside refresh, and the Tracker header re-decides its layout on resize. Deferred items
+are in GitHub issue #3.
+
+### Known remaining limitations
+- A reload while a Log row is in edit mode keeps the typed text (fixed 2026-12-08), but
+  the first click on the edit row's date button after typing can be lost. Other
+  deferred items are in GitHub issue #3.
+- Window close saves a dirty Writing editor best-effort; a failure there is only logged.
+- Moving a linked File during a sync can leave empty group folders under the old
+  project (nothing moves); Move File is disabled while that File syncs.
+
+### Local commit
+Branch `feature/project-workspaces`, cut from `main` at `7c375bc`; code head `d150e44`. Slice gates: A `20aa25c`, B `2297ef1`, C `634b198`, D `7c2bff7`. Not merged
+or pushed; both are the owner's decision.
+
+---
+
 ## Functional inventory
 
 | Workflow | Status | Notes |
@@ -1240,7 +1345,8 @@ commit after them on `main`. Nothing goes to GitHub without the owner's say (202
 | Plan proposals and approval | Complete | per-block + Approve plan, Why evidence, discard |
 | Undo (10 s toast + session Ctrl+Z/⌘Z) | Complete | approval undo stack |
 | Conflicts | Complete | hatching + emphasis on blocks and proposals; user-resolved |
-| Projects (index, sparse detail view) | Complete | rename/delete exist in the service, no UI affordance yet |
+| Projects (index, sparse detail view) | Superseded | by Project Workspaces |
+| Project workspaces (areas, status, target date, Board, sections, attachments) | Complete | Project Workspaces Slices A–D |
 | Project Files (tactile folios) | Complete | flat by construction |
 | Resources (document/link/note/image) | Complete | app-controlled byte storage, previews, open/reveal |
 | Provenance (Used by / Cited in, Needs review) | Complete | populated by AI answers/tasks |
@@ -1265,6 +1371,18 @@ index_text); `ai_provenance` + `ai_provenance_sources` + `ai_answers` (0007 — 
 **Reality Loop tables (0015–0020)**, all additive (see "Reality Loop (Slices A–H)").
 Migrations 0008–0014 come from the work between Phase 8 and `13a3475` and are not
 described in this report.
+
+**Project Workspaces tables (0021–0025)**, all additive (see "Project Workspaces (Slices A–D)").
+- `0021_board_cards` — card pins and `resources.custom_title`.
+- `0022_areas_and_project_status` — `areas`; `projects.area_id` (set null), `status`
+  (0 Active, 1 Paused, 2 Done) and `target_date`.
+- `0023_sections` — `project_sections` and `section_items` (cascade with project and
+  section); `tasks.section_item_id` (set null).
+- `0024_logs_writing_attachments` — `log_entries` (cascade with section);
+  `project_sections.note_resource_id` (set null), `result_unit`, `higher_is_better`;
+  `item_attachments` (cascade with item and resource).
+- `0025_section_indexes` — indexes on `item_attachments(resource_id)` and
+  `tasks(section_item_id)`.
 - `0015_outcome_ledger` — `session_outcomes` (one row per resolved session and occurrence
   date; cascades with its block and task, project set null) and
   `tasks.original_estimate_minutes`; backfills the estimate, and a Done row for every
@@ -1478,6 +1596,10 @@ BEBOOSTED_DATA_DIR=<temp-dir> ./publish/win-x64/BeBoosted.exe
 `feature/reality-loop` (`2dcdd24`); then docs: record the merge commits *(the commit
 carrying this hash update)*. `origin/main` is behind; pushing is a separate decision for
 the owner.
+
+**Project Workspaces.** Branch `feature/project-workspaces`, cut from `main` at `7c375bc`;
+slice gates `20aa25c` (A), `2297ef1` (B), `634b198` (C), `7c2bff7` (D); Program close at
+`a22e44d`. Not merged or pushed.
 
 ## Final acceptance checklist
 

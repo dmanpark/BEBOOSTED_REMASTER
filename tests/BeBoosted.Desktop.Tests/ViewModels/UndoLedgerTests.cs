@@ -100,6 +100,7 @@ public sealed class UndoLedgerTests
                 new InMemoryAiProvenanceRepository(), Tasks, new AiPermissionSettings(store), Clock);
             Calendar = new CalendarViewModel(
                 new AppSettings(store), Clock, Service, Tasks, Planning, Projects,
+                TestShell.EmptySectionService(Projects, Tasks, Blocks, Clock),
                 new InboxQueryService(Tasks, Blocks),
                 new PrioritySortService(new InMemoryPrioritizationRepository(), Clock),
                 ai, new CoverageService(Blocks, completions, mutations.Exceptions, Clock), Notices);
@@ -291,7 +292,7 @@ public sealed class UndoLedgerTests
         rig.MoveToNextWeek(essay);
         rig.MoveToNextWeek(lab);
         var later = new DateOnly(2026, 12, 1);
-        rig.Service.UpdateTaskDetails(lab.Id, new TaskDetailsRequest("Lab report", null, later, TimeSpan.FromMinutes(30)));
+        rig.Service.UpdateTaskDetails(lab.Id, new TaskDetailsRequest("Lab report", null, later, TimeSpan.FromMinutes(30), null));
         rig.ResetCounts();
 
         rig.Calendar.UndoNewestEntryCommand.Execute(null);
@@ -452,7 +453,7 @@ public sealed class UndoLedgerTests
 
         Assert.Equal(Moved, rig.Calendar.UndoToastText);
         rig.Service.UpdateTaskDetails(
-            essay.Id, new TaskDetailsRequest("Essay, final draft", null, NextFriday, TimeSpan.FromMinutes(90)));
+            essay.Id, new TaskDetailsRequest("Essay, final draft", null, NextFriday, TimeSpan.FromMinutes(90), null));
         Assert.Equal(Moved, rig.EntryFor(essay).Description);
 
         rig.Calendar.UndoNewestEntryCommand.Execute(null);

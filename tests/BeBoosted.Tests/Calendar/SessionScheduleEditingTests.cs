@@ -275,7 +275,7 @@ public sealed class SessionScheduleEditingTests : IDisposable
     public void CreateTask_WithATitledSchedule_PersistsTheSessionTitle()
     {
         var task = _service.CreateTask(
-            new TaskDetailsRequest("Read Jane Eyre 1-20", null, null, null),
+            new TaskDetailsRequest("Read Jane Eyre 1-20", null, null, null, null),
             new TaskScheduleRequest(
                 Anchor, new TimeOnly(9, 0), new TimeOnly(10, 0), null, "Jane Eyre 1-10"));
 

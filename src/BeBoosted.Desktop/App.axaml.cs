@@ -76,6 +76,29 @@ public partial class App : Avalonia.Application
                 return;
             }
 
+#if DEBUG
+            if (Program.SeedFolder is { } seedFolder)
+            {
+                try
+                {
+                    Seeding.WorkspaceSeed.Populate(
+                        _services.GetRequiredService<ProjectService>(),
+                        _services.GetRequiredService<SectionService>(),
+                        _services.GetRequiredService<CalendarService>());
+                    Log.Information("Seeded the sample workspaces into {Folder}", seedFolder);
+                }
+                catch (Exception exception)
+                {
+                    Log.Fatal(exception, "The sample workspaces could not be seeded into {Folder}", seedFolder);
+                    desktop.MainWindow = new StartupErrorWindow(
+                        "bb seed could not write the sample workspaces.",
+                        $"Seeding {seedFolder} failed part-way. Run bb seed again to clear it and retry.\n\n{exception.Message}");
+                    base.OnFrameworkInitializationCompleted();
+                    return;
+                }
+            }
+#endif
+
             try
             {
                 // Ordering, the gate between the two steps, and the reason for both live
@@ -204,7 +227,8 @@ public partial class App : Avalonia.Application
             sp.GetRequiredService<IResourceRepository>(),
             sp.GetRequiredService<IAiProvenanceRepository>(),
             sp.GetRequiredService<ProjectService>(),
-            sp.GetRequiredService<IFileRevealService>()));
+            sp.GetRequiredService<IFileRevealService>(),
+            sp.GetRequiredService<SectionService>()));
         services.AddSingleton<DriveSettingsViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<ShellViewModel>();

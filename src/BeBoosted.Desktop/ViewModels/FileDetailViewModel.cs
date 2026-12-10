@@ -50,6 +50,9 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         File = file;
         Refresh();
         DriveStatus = ComputeDriveStatus();
+
+        // The header's button reads whether it may be pressed now; its menu reads again on opening.
+        PrepareMoveMenu();
     }
 
     /// <summary>
@@ -571,6 +574,42 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         });
     }
 
+    /// <summary>A sync starting or ending holds Move File to… back or lets it go.</summary>
+    partial void OnIsSyncingChanged(bool value)
+        => CanMoveFile = _owner.CanMoveFile(File.Id, File.LinkKind, MoveFileTargets.Count);
+
+    /// <summary>The header's Move File to…: the Board chip's picker, read when its menu opens.</summary>
+    public ObservableCollection<BoardMoveTargetViewModel> MoveFileTargets { get; } = [];
+
+    /// <summary>False while this File syncs, or when there is nowhere to move it.</summary>
+    [ObservableProperty]
+    public partial bool CanMoveFile { get; private set; }
+
+    /// <summary>
+    /// Fills Move File to… with the projects the File may go to. Choosing one asks on this
+    /// surface's confirmation card. A move that goes through closes this File onto its source
+    /// project's Board, where it no longer appears; a refused one leaves it open.
+    /// </summary>
+    public void PrepareMoveMenu()
+    {
+        MoveFileTargets.Clear();
+        var title = Title;
+        var fileId = File.Id;
+        foreach (var target in _owner.MoveFileTargets(fileId, Project.Id, title, project =>
+                 {
+                     if (_owner.MoveFilePrompt(fileId, title, project) is { } prompt)
+                     {
+                         Confirmation = prompt;
+                         _pendingConfirmedAction = () => _owner.MoveFile(fileId, title, project, leaving: _owner.LeaveFile);
+                     }
+                 }))
+        {
+            MoveFileTargets.Add(target);
+        }
+
+        CanMoveFile = _owner.CanMoveFile(fileId, File.LinkKind, MoveFileTargets.Count);
+    }
+
     /// <summary>The open two-step delete confirmation, or null when nothing is pending.</summary>
     [ObservableProperty]
     public partial ConfirmationPrompt? Confirmation { get; private set; }
@@ -586,20 +625,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
     [RelayCommand]
     private void RequestDelete()
     {
-        var count = Resources.Count;
-        var untouched = LinkedFileText.Untouched(File.LinkKind);
-        Confirmation = new ConfirmationPrompt(
-            (count, IsLinked) switch
-            {
-                (0, false) => $"Delete '{Title}'? It's empty, so nothing else goes with it.",
-                (_, false) => $"Delete '{Title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
-                    + "and any stored documents are deleted too.",
-                (0, true) => $"Delete '{Title}'? It's empty, so nothing else goes with it. {untouched}",
-                (1, true) => $"Delete '{Title}'? Its 1 item is removed from BeBoosted. {untouched}",
-                _ => $"Delete '{Title}'? Its {count} items are removed from BeBoosted. {untouched}",
-            },
-            "Delete File",
-            IsTaskDeletion: false);
+        Confirmation = DeletePrompt(Title, Resources.Count, File.LinkKind);
         _pendingConfirmedAction = () =>
         {
             // Routes through TryListMutation like every other mutation here: its only
@@ -611,6 +637,26 @@ public sealed partial class FileDetailViewModel : ViewModelBase
                 _owner.CloseFile();
             }
         };
+    }
+
+    /// <summary>
+    /// A File's delete prompt, shared with the Board's File chip so both ask in the same words.
+    /// </summary>
+    internal static ConfirmationPrompt DeletePrompt(string title, int count, LinkedSourceKind? linkKind)
+    {
+        var untouched = LinkedFileText.Untouched(linkKind);
+        return new ConfirmationPrompt(
+            (count, linkKind is not null) switch
+            {
+                (0, false) => $"Delete '{title}'? It's empty, so nothing else goes with it.",
+                (_, false) => $"Delete '{title}'? Its {count} resource{(count == 1 ? string.Empty : "s")} "
+                    + "and any stored documents are deleted too.",
+                (0, true) => $"Delete '{title}'? It's empty, so nothing else goes with it. {untouched}",
+                (1, true) => $"Delete '{title}'? Its 1 item is removed from BeBoosted. {untouched}",
+                _ => $"Delete '{title}'? Its {count} items are removed from BeBoosted. {untouched}",
+            },
+            "Delete File",
+            IsTaskDeletion: false);
     }
 
     [RelayCommand]
@@ -866,6 +912,7 @@ public sealed partial class FileDetailViewModel : ViewModelBase
         var message = row.Resource.StoredPath is null
             ? $"Remove '{row.Title}' from this File?"
             : $"Remove '{row.Title}' from this File? Its stored document is deleted too.";
+        message += _owner.WritingNoteWarning(Project.Id, row.Resource.Id);
         Confirmation = new ConfirmationPrompt(message, "Remove", IsTaskDeletion: false);
         _pendingConfirmedAction = () => DeleteResource(row);
     }
@@ -1353,7 +1400,7 @@ public sealed partial class ResourceRowViewModel : ViewModelBase
                 OpenNotice = null;
                 break;
             case OpenOutcome.Missing:
-                OpenNotice = $"The stored file for '{Title}' is missing from disk.";
+                OpenNotice = OpenNoticeText.Missing(Title);
                 break;
             case OpenOutcome.CouldNotOpen:
                 OpenNotice = $"Couldn't open '{Title}'.";

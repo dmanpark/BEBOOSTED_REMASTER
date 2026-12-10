@@ -6,6 +6,7 @@ using BeBoosted.Application.Settings;
 using BeBoosted.Domain;
 using BeBoosted.Domain.Calendar;
 using BeBoosted.Domain.Prioritization;
+using BeBoosted.Domain.Projects;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Serilog;
@@ -51,7 +52,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         // whole-task editor every other task row opens. A deadline moves only while the Calendar
         // section shows: the move's undo toast lives there.
         Horizon = new HorizonViewModel(
-            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate, Calendar.OpenTaskEditorForTask,
+            desk.Tasks, desk.Projects, coverage, clock, () => Calendar.VisibleDate,
+            id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.Calendar),
             MoveDeadline, () => IsCalendarActive);
         Inbox = inbox;
         Projects = projects;
@@ -89,7 +91,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         Calendar.DataChanged += Projects.RefreshActive;
 
         // Every edit entry point shares the one canonical Task editor.
-        Inbox.EditRequested += Calendar.OpenTaskEditorForTask;
+        // The completion offer goes where the completion happened: an editor opened from the
+        // Inbox offers nowhere, one opened from a project row offers under that row, and the
+        // Calendar's toast is never set while another screen shows (the owner's ruling on C6).
+        Inbox.EditRequested += id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.None);
+        Calendar.IsActiveScreen = () => IsCalendarActive;
+        Calendar.CompletedFromProjectEditor += id => Projects.Detail?.OfferCompletion(id);
         Inbox.RerankRequested += StartRerank;
         Calendar.RerankRequested += StartRerank;
         // Inbox-originated completes/deletes announce through the same single chain.
@@ -97,12 +104,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
         // Project rows share the same canonical editor and the same single
         // post-mutation chain (task completion and occurrence toggles alike).
-        Projects.TaskEditRequested += Calendar.OpenTaskEditorForTask;
+        Projects.TaskEditRequested += id => Calendar.OpenTaskEditorForTask(id, CompletionOfferPlace.Project);
         // The affix names one session, so clicking it opens that session on that
         // occurrence. The row's title still opens the whole task - F-03's rule is that
         // a list never silently picks a session, and an affix that names it is not a
         // silent pick. Sessions are no longer rows of their own here.
-        Projects.SessionEditRequested += (id, date) => Calendar.OpenTaskEditorForBlock(id, date);
+        Projects.SessionEditRequested += (id, date) => Calendar.OpenTaskEditorForBlock(id, date, CompletionOfferPlace.Project);
         Projects.TasksMutated += Calendar.NotifyTasksMutated;
         // An undoable change made in a project goes on the Calendar's one ledger (H3c).
         Projects.ChangeRecorded += Calendar.Offer;
@@ -210,6 +217,15 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowDragHint))]
     public partial AppSection ActiveSection { get; private set; } = AppSection.Calendar;
 
+    /// <summary>Leaving the Calendar dismisses a completion offer on its toast (fix round 1 of C6).</summary>
+    partial void OnActiveSectionChanged(AppSection oldValue, AppSection newValue)
+    {
+        if (oldValue == AppSection.Calendar && newValue != AppSection.Calendar)
+        {
+            Calendar.DismissCompletionOffer();
+        }
+    }
+
     /// <summary>The Inbox is a drawer over the current calendar surface, never a full page.</summary>
     [ObservableProperty]
     public partial bool IsInboxOpen { get; set; }
@@ -245,6 +261,28 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     [RelayCommand]
     private void Navigate(AppSection section)
     {
+        // The rail asks before dropping a Writing editor's text whose save keeps failing (F3).
+        if (ActiveSection == AppSection.Projects && section != AppSection.Projects
+            && !Projects.LeaveOrAsk(() => Navigate(section)))
+        {
+            return;
+        }
+
+        TryNavigate(section);
+    }
+
+    /// <summary>
+    /// Shows <paramref name="section"/>. Returns false when it stayed where it was: leaving
+    /// Projects saves what a Writing section's editor holds (E3), before anything changes, and a
+    /// save that fails keeps the person on Projects with its notice and their text.
+    /// </summary>
+    private bool TryNavigate(AppSection section)
+    {
+        if (ActiveSection == AppSection.Projects && section != AppSection.Projects && !Projects.OnLeft())
+        {
+            return false;
+        }
+
         // The Desk sits over the section; going anywhere from the rail leaves it.
         CloseDesk();
         ActiveSection = section;
@@ -263,6 +301,8 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
         {
             Projects.OnShown();
         }
+
+        return true;
     }
 
     [RelayCommand]
@@ -603,8 +643,9 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
     }
 
     /// <summary>
-    /// Projects with at least one open task, in the project list's order. A task without a
-    /// project never forms a candidate.
+    /// Active projects with at least one open task, in the project list's order. A task
+    /// without a project never forms a candidate, and neither does a Paused or Done project:
+    /// they are left out of new sorts, while ranks the week already holds stay as they are.
     /// </summary>
     private List<ProjectId> LiveProjectIds()
     {
@@ -612,8 +653,12 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             .Select(task => task.ProjectId)
             .OfType<ProjectId>()
             .ToHashSet();
-        return [.. _desk.Projects.GetAll().Select(p => p.Id).Where(withOpenTasks.Contains)];
+        return [.. SortableProjects().Select(p => p.Id).Where(withOpenTasks.Contains)];
     }
+
+    /// <summary>The projects a new weekly sort may ask about: the Active ones.</summary>
+    private IEnumerable<Project> SortableProjects()
+        => _desk.Projects.GetAll().Where(project => project.Status == ProjectStatus.Active);
 
     /// <summary>
     /// Each live project with its card's counts: open tasks, and the week's approved local
@@ -652,7 +697,7 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
         return
         [
-            .. _desk.Projects.GetAll()
+            .. SortableProjects()
                 .Where(project => openCounts.ContainsKey(project.Id))
                 .Select(project => new ProjectSortCandidate(
                     project, openCounts[project.Id], scheduled.GetValueOrDefault(project.Id))),
@@ -700,18 +745,31 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     public void CloseDesk() => ActiveDesk = null;
 
-    /// <summary>The Desk's "Open in Projects": leave the Desk, and open that File where it is edited.</summary>
-    private void OpenFileInProjects(ProjectId projectId, ProjectFileId fileId)
+    /// <summary>
+    /// The window is closing: a Writing section's editor on the open project page saves what was
+    /// typed in it, as every other way out of the editor does (final review I3). Best effort: a
+    /// failed save is reported through the guard like any other, and the close goes ahead.
+    /// </summary>
+    public void SaveBeforeClosing() => Projects.OnLeft();
+
+    /// <summary>
+    /// The Desk's "Open in Projects": leave the Desk, and open that File where it is edited. When
+    /// the page on screen could not be left (its Writing save failed), nothing opens over it.
+    /// </summary>
+    internal void OpenFileInProjects(ProjectId projectId, ProjectFileId fileId)
     {
-        Navigate(AppSection.Projects);
-        Projects.OpenProject(projectId);
-        Projects.OpenFile(fileId);
+        if (TryNavigate(AppSection.Projects) && Projects.OpenProject(projectId, askToLeave: false))
+        {
+            Projects.OpenFile(fileId);
+        }
     }
 
     /// <summary>
     /// Escape closes the topmost temporary surface: the scope-led editor, the sort, the Desk,
-    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox. One
-    /// press closes one thing. A File open on the Desk does not get a step of its own.
+    /// expanded chat, the Horizon or the session ledger (never both open), then the Inbox, then the
+    /// project page's confirmation card (or a project File's, or the Projects index's), then the item panel, a Writing section's editor or a Log row
+    /// in edit mode, then a selection of cards on the project Board. One press closes one thing. A File open on the
+    /// Desk does not get a step of its own.
     /// </summary>
     [RelayCommand]
     private void EscapePressed()
@@ -762,7 +820,68 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
             return;
         }
 
-        IsInboxOpen = false;
+        if (IsInboxOpen)
+        {
+            IsInboxOpen = false;
+            return;
+        }
+
+        // Under every surface above: the project page's confirmation card. Escape is its Keep
+        // (Stay, on the leave prompt, F3): it closes the card and changes nothing.
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Confirmation: not null } prompted)
+        {
+            prompted.KeepPromptCommand.Execute(null);
+            return;
+        }
+
+        // The same rule on a File open inside a project (Frame 06): its card's Keep, and the
+        // File stays open.
+        if (ActiveSection == AppSection.Projects && Projects.FileDetail is { Confirmation: not null } file)
+        {
+            file.KeepPromptCommand.Execute(null);
+            return;
+        }
+
+        // And on the Projects index: the area-delete card's Keep.
+        if (ActiveSection == AppSection.Projects && Projects.IsListVisible && Projects.Confirmation is not null)
+        {
+            Projects.KeepPromptCommand.Execute(null);
+            return;
+        }
+
+        // Under the card: the item panel over the project page's right column.
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { IsItemPanelOpen: true } withPanel)
+        {
+            withPanel.CloseItemPanelKeepingEdits();
+            return;
+        }
+
+        // Beside it (a Writing section closes the panel): a Writing section's editor. Escape
+        // saves what changed and goes back to reading; a failed save stays in editing (E3).
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Writing: { IsEditing: true } writing })
+        {
+            writing.FinishEditing();
+            return;
+        }
+
+        // Beside it too: a Log row in edit mode. Escape saves what was typed and returns the row
+        // to display; a refused save keeps the row in edit mode, with the notice (F4).
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Log: { EditingRow: not null } log })
+        {
+            log.FinishEdit();
+            return;
+        }
+
+        // Last, under every surface above: a selection of cards on the project's Board.
+        if (ActiveSection == AppSection.Projects && Projects.IsDetailVisible
+            && Projects.Detail is { Board.HasSelection: true } detail)
+        {
+            detail.Board.ClearSelectionCommand.Execute(null);
+        }
     }
 
     // ---- Chatbot composer ----
@@ -795,7 +914,13 @@ public sealed partial class ShellViewModel : GuardedViewModelBase
 
     private string PlanFromChat(PlanningPeriod period)
     {
-        Navigate(AppSection.Calendar);
+        // Held on Projects by a failed Writing save (its notice says why): no plan is drafted
+        // behind the page, and the reply is the chat's own when planning can't run.
+        if (!TryNavigate(AppSection.Calendar))
+        {
+            return "Planning isn't available right now.";
+        }
+
         Calendar.CreateDraft(period);
         if (!Calendar.HasDraft)
         {
